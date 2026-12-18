@@ -43,14 +43,14 @@ impl HdmiRound {
     }
 
     /// The target of `ticket` when it belongs to this round.
-    pub fn on_resolved(&mut self, ticket: u64, confirmed: bool) -> Option<QueryTarget> {
-        let target = self.outstanding.remove(&ticket)?;
-        if confirmed {
-            self.answered = true;
-        } else {
-            self.unanswered = true;
-        }
-        Some(target)
+    pub fn on_resolved(&mut self, ticket: u64) -> Option<QueryTarget> {
+        self.outstanding.remove(&ticket)
+    }
+
+    /// `was_expected`: the receiver answered the field before, or may still.
+    pub fn note(&mut self, confirmed: bool, was_expected: bool) {
+        self.answered |= confirmed;
+        self.unanswered |= !confirmed && was_expected;
     }
 
     pub fn is_done(&self) -> bool {
@@ -95,8 +95,10 @@ pub(super) enum HdmiReads {
     Waiting {
         until: Instant,
     },
-    /// The first round of this connection got no answer; no further round on it.
-    NotOffered,
+    /// No round of this connection got an answer so far; the next one comes much later.
+    NotOffered {
+        until: Instant,
+    },
 }
 
 impl Default for HdmiReads {
@@ -116,7 +118,8 @@ mod tests {
     fn a_first_round_without_any_answer_is_not_offered() {
         let mut round = HdmiRound::default();
         round.track(1, SIGNAL);
-        assert_eq!(round.on_resolved(1, false), Some(SIGNAL));
+        assert_eq!(round.on_resolved(1), Some(SIGNAL));
+        round.note(false, true);
         assert!(round.is_done());
         let read = round.outcome(&HdmiRead::default());
         assert_eq!(read.offered, HdmiOffered::NotOffered);
@@ -127,7 +130,8 @@ mod tests {
     fn a_later_round_without_answer_only_fails() {
         let mut round = HdmiRound::default();
         round.track(1, SIGNAL);
-        round.on_resolved(1, false);
+        round.on_resolved(1);
+        round.note(false, true);
         let before = HdmiRead {
             offered: HdmiOffered::Offered,
             failed: false,
@@ -143,7 +147,7 @@ mod tests {
     fn foreign_tickets_are_not_counted() {
         let mut round = HdmiRound::default();
         round.track(1, SIGNAL);
-        assert_eq!(round.on_resolved(2, true), None);
+        assert_eq!(round.on_resolved(2), None);
         assert!(!round.is_done());
     }
 }

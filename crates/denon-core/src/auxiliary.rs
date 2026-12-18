@@ -12,17 +12,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use denon_protocol::{
-    Availability, Capabilities, DeviceServices, DiracSlot, HIDE_SOURCES_TYPE, INPUT_ASSIGN_TYPE,
-    INPUTS_AREA, InputDefaults, InputSetupPage, KnownSoundModeCategory, KnownSource,
-    MAXIMUM_APP_COMMANDS_PER_REQUEST, NowPlaying, OverviewArea, OverviewPage, ReceiverNames,
-    SOUND_DETAIL_AVAILABILITY, SOURCE_RENAME_TYPE, SoundDetailKind, Source, SpeakerMap,
-    VolumeDisplay, WEB_SOUND_MODE_AREA, WEB_SOUND_MODE_LIST_TYPE, XmlElement, app_command_request,
-    device_services_request, input_defaults_request, parse_app_command_response,
-    parse_audyssey_setup, parse_device_info, parse_device_services, parse_dirac_slots,
-    parse_input_setup, parse_overview_page, parse_receiver_names, parse_sound_detail_availability,
-    parse_speaker_map, parse_status_lite, parse_web_sound_mode_list, parse_xml_tree,
-    receiver_names_request, sound_detail_availability_requests, web_sound_mode_category_query,
-    web_sound_mode_entry_query,
+    Availability, Capabilities, DeviceServices, DiracSlot, HIDE_SOURCES_TYPE, HdmiOutput,
+    INPUT_ASSIGN_TYPE, INPUTS_AREA, InputDefaults, InputSetupPage, KnownSoundModeCategory,
+    KnownSource, MAXIMUM_APP_COMMANDS_PER_REQUEST, NowPlaying, OverviewArea, OverviewPage,
+    ReceiverNames, ResolutionEntry, SOUND_DETAIL_AVAILABILITY, SOURCE_RENAME_TYPE, SoundDetailKind,
+    Source, SpeakerMap, VolumeDisplay, WEB_SOUND_MODE_AREA, WEB_SOUND_MODE_LIST_TYPE, XmlElement,
+    app_command_request, device_services_request, input_defaults_request,
+    parse_app_command_response, parse_audyssey_setup, parse_device_info, parse_device_services,
+    parse_dirac_slots, parse_hdmi_resolutions, parse_input_setup, parse_overview_page,
+    parse_receiver_names, parse_sound_detail_availability, parse_speaker_map, parse_status_lite,
+    parse_web_sound_mode_list, parse_xml_tree, receiver_names_request,
+    sound_detail_availability_requests, web_sound_mode_category_query, web_sound_mode_entry_query,
 };
 use tokio::sync::{Mutex, MutexGuard, OnceCell, mpsc, watch};
 
@@ -30,7 +30,10 @@ use crate::actor::DevicePorts;
 use crate::configuration::DeviceConfiguration;
 use crate::error::Error;
 use crate::heos_link::HeosLink;
-use crate::http::{DeviceHttp, HTTP_DEADLINE, SPEAKER_OVERVIEW_DEADLINE, detect_web_control};
+use crate::http::{
+    DeviceHttp, HTTP_DEADLINE, INFORMATION_PAGE_DEADLINE, SPEAKER_OVERVIEW_DEADLINE,
+    detect_web_control,
+};
 use crate::queue::QueueLoad;
 
 use heos_playback::SessionRequest;
@@ -58,9 +61,13 @@ const SETUP_AREAS: &[&str] = &[
 /// The info page with the input-signal and active-speaker grids.
 const SPEAKER_MAP_AREA: &str = "info";
 const SPEAKER_MAP_KIND: u16 = 2;
+const HTTPS_PREFIX: &str = "https://";
 /// The audio page with the Audyssey settings and whether Audyssey is calibrated.
 const AUDYSSEY_AREA: &str = "audio";
 const AUDYSSEY_KIND: u16 = 9;
+/// The information page with the signal, the TVs and the zones.
+const INFORMATION_AREA: &str = "general";
+const INFORMATION_KIND: u16 = 12;
 
 /// Why a write over HTTP is refused while Telnet is down.
 pub(crate) const NOT_ONLINE: &str = "receiver is not online";
@@ -167,6 +174,19 @@ impl Auxiliary {
         Ok(parse_speaker_map(&body)?)
     }
 
+    pub(crate) async fn read_hdmi_resolutions(
+        &self,
+    ) -> Result<BTreeMap<HdmiOutput, Vec<ResolutionEntry>>, Error> {
+        let body = self
+            .read_setup_page_within(
+                INFORMATION_AREA,
+                INFORMATION_KIND,
+                INFORMATION_PAGE_DEADLINE,
+            )
+            .await?;
+        Ok(parse_hdmi_resolutions(&body)?)
+    }
+
     pub(crate) async fn read_audyssey_calibrated(&self) -> Result<bool, Error> {
         let body = self.read_setup_page(AUDYSSEY_AREA, AUDYSSEY_KIND).await?;
         Ok(parse_audyssey_setup(&body)?)
@@ -174,6 +194,12 @@ impl Auxiliary {
 
     /// One page of the receiver's overview.
     pub(crate) async fn read_overview(&self, area: OverviewArea) -> Result<OverviewPage, Error> {
+        self.web_control_base().await?;
+        if self.offers_setup_overview() == Some(false) {
+            return Err(Error::Unsupported(
+                "this Web Control has no pages of all setup values".to_owned(),
+            ));
+        }
         let deadline = match area {
             OverviewArea::Speakers => SPEAKER_OVERVIEW_DEADLINE,
             _ => HTTP_DEADLINE,
@@ -200,6 +226,14 @@ impl Auxiliary {
         let base = self.web_control_base().await?;
         let url = format!("{base}{AJAX_PREFIX}{area}{AJAX_SUFFIX}?{AJAX_TYPE_PARAMETER}{kind}");
         self.http()?.get_within(&url, deadline).await
+    }
+
+    /// Only the Web Control of the 2022 generation (plain HTTP, measured on the X3800H) has the
+    /// pages that print all setup values. The older one (HTTPS, X3600H) lacks them, and pages it
+    /// does not know hung its web server (2026-12-17). `None` until Web Control was found.
+    pub(crate) fn offers_setup_overview(&self) -> Option<bool> {
+        let base = self.web_control.get()?;
+        Some(!base.starts_with(HTTPS_PREFIX))
     }
 
     /// Detected once per receiver: HTTP on 11080 or HTTPS on 10443, or the configured URL.

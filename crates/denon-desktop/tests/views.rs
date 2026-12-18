@@ -14018,6 +14018,16 @@ fn type_into_search(harness: &mut Harness<'_, Fixture>, text: &str) {
     harness.run_steps(SETTLE_FRAMES);
 }
 
+/// The receiver's web interface has no pages for it (X3600H).
+#[test]
+fn the_overview_is_left_out_where_the_receiver_has_no_pages_for_it() {
+    let mut model = living_room();
+    model.state.device.offers_setup_overview = Some(false);
+    let harness = harness(vec![model], WIDE);
+    let open = english(Text::OverviewOpen);
+    assert!(harness.query_by_label(open).is_none());
+}
+
 #[test]
 fn overview_opens_from_the_header_and_asks_for_a_read() {
     let mut harness = harness(vec![living_room()], WIDE);
@@ -14225,6 +14235,39 @@ fn overview_cells_name_their_row_and_column() {
     choose_section(&mut harness, "Video");
     let level = "Subwoofer, Speaker preset 3: +3.0 dB";
     assert!(harness.query_by_label(level).is_some());
+}
+
+/// The receiver's long titles broke into two lines over one slot and into three over the next,
+/// so the headings of one table stood at different heights.
+#[test]
+fn overview_headings_of_dirac_slots_have_two_lines_and_one_top() {
+    let slots = [
+        "Dirac Live : Aus",
+        "Dirac Live : Sub_Support (Slot1) - Active Room Treatment",
+        "Dirac Live : Sub_Support (Slot2) - Active Room Treatment",
+    ];
+    let distances = [("Front L", "0.0 ms"), ("Front R", "0.1 ms")];
+    let distances = [distances.as_slice(), &[("Surround", "4.0 ms")]].concat();
+    let groups = slots.map(|title| overview_group(title, &distances));
+    let area = OverviewGroup {
+        groups: vec![OverviewGroup {
+            groups: groups.into(),
+            ..overview_group("Distances", &[])
+        }],
+        ..overview_group("Area", &[])
+    };
+    let mut model = living_room();
+    let first = model.setup_overview.start(true).expect("the first page");
+    let page = OverviewPage { groups: vec![area] };
+    model.setup_overview.answer(first, Ok(page), true);
+    let harness = overview_harness(model);
+    let heading = |text: &str| harness.get_by_label(text).rect();
+    let off = heading(english(Text::DiracOff));
+    let [one, two] = [1, 2].map(|slot| heading(&format!("Slot {slot}\nSub_Support (ART)")));
+    assert_eq!([off.top(), one.top()], [two.top(); 2]);
+    assert_eq!(one.height(), two.height());
+    let cell = format!("Front R, {}: 0.1 ms", slots[2]);
+    assert!(harness.query_by_label(&cell).is_some(), "{cell}");
 }
 
 #[test]

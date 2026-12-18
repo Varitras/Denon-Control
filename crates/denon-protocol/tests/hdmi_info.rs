@@ -2,8 +2,8 @@
 
 use denon_protocol::{
     Colorimetry, ColourSpace, Command, FrameRate, HdmiOutput, HdmiSignalField, HdmiTelevisionField,
-    PixelDepth, QueryTarget, ReceiverState, ResolutionEntry, StateChange, encode, parse_line,
-    split_resolution,
+    InOut, PixelDepth, QueryTarget, ReceiverState, ResolutionEntry, StateChange, encode,
+    parse_hdmi_resolutions, parse_line, split_resolution,
 };
 
 fn state_after(lines: &[&str]) -> ReceiverState {
@@ -271,4 +271,65 @@ fn the_field_queries_keep_the_space() {
             .confirmation()
             .is_confirmed_by(&parse_line(b"SSINFMO1RES END"))
     );
+}
+
+fn families(entries: &[ResolutionEntry]) -> Vec<String> {
+    let family = |entry: &ResolutionEntry| match entry {
+        ResolutionEntry::Family(resolution) => {
+            let rates = resolution.rates.iter().map(|rate| rate.hertz.to_string());
+            let rates: Vec<String> = rates.collect();
+            format!("{} {}", resolution.family, rates.join("/"))
+        }
+        ResolutionEntry::Unread(value) => format!("unread {value}"),
+    };
+    entries.iter().map(family).collect()
+}
+
+/// The X3600H writes a colon and a unit that the Telnet list of the X3800H lacks; an output
+/// without a TV has no list.
+#[test]
+fn the_information_page_lists_the_resolutions_per_output() {
+    let page = include_str!("fixtures/http/ajax_general_12_x3600h.xml");
+    let resolutions = parse_hdmi_resolutions(page).expect("information page");
+    assert_eq!(
+        families(&resolutions[&HdmiOutput::One]),
+        [
+            "1080i 50/60",
+            "720p 50/60",
+            "1080p 24/25/30/50/60",
+            "4K 24/25/30/50/60",
+        ]
+    );
+    assert!(!resolutions.contains_key(&HdmiOutput::Two));
+}
+
+/// The X3800H prints the values like its Telnet list, with spaces after some.
+#[test]
+fn the_information_page_of_a_newer_model_reads_the_same() {
+    let page = "<Information><Video><HDMIMonitor2><Resolutions><Value>480p  </Value>\
+        <Value>4K24/60</Value><Value>later</Value></Resolutions></HDMIMonitor2></Video></Information>";
+    let resolutions = parse_hdmi_resolutions(page).expect("information page");
+    assert_eq!(
+        families(&resolutions[&HdmiOutput::Two]),
+        ["480p ", "4K 24/60", "unread later"]
+    );
+    for other in ["<Information/>", "<html/>"] {
+        assert!(parse_hdmi_resolutions(other).is_err(), "{other}");
+    }
+}
+
+/// `YCbCr 4:2:2 -> YCbCr 4:2:2` on the information page while Telnet told 11 (X3600H,
+/// 2026-12-17).
+#[test]
+fn colour_space_one_is_ycbcr_422() {
+    let cos = state_after(&["SSINFSIGCOS 11"]).hdmi.signal.colour_space;
+    assert_eq!(cos.input, Some(ColourSpace::YCbCr422));
+    assert_eq!(cos.output, Some(ColourSpace::YCbCr422));
+}
+
+/// The X3600H puts spaces around the dashes, which then showed as a value.
+#[test]
+fn dashes_between_spaces_are_no_hdr() {
+    let state = state_after(&["SSINFSIGHDR I --- ", "SSINFSIGHDR O --- "]);
+    assert_eq!(state.hdmi.signal.hdr, InOut::default());
 }

@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use denon_core::{
     Confirmation, ConnectionState, DeviceConfiguration, EVENT_CHANNEL_CAPACITY, Error, Event,
-    HdmiOffered, HdmiRead, Receiver, ReceiverHandle, SOURCE_SETUP_LISTS, SimulatedReceiver,
-    SimulatorProfile, Startup,
+    HdmiOffered, HdmiRead, OverviewArea, Receiver, ReceiverHandle, SOURCE_SETUP_LISTS,
+    SimulatedReceiver, SimulatorProfile, Startup,
 };
 use denon_protocol::{
     AutoStandby, Availability, BluetoothOutput, Changed, Channel, ChannelLevel, ColourSpace,
@@ -1535,6 +1535,130 @@ async fn a_source_change_reads_the_resolution_once_the_picture_settles() {
         matches!(event, Event::Changed(Changed::InputResolution(resolution)) if resolution == "4K60")
     })
     .await;
+}
+
+/// Online on TV with slot 2; the receiver keeps slot 1 for Blu-ray and slot 3, which holds no
+/// filter, for the game console.
+async fn with_dirac_slots_per_source() -> (SimulatedReceiver, ReceiverHandle) {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    for line in ["PCDIRACTVSP1 2", "PCDIRACBDSP1 1", "PCDIRACGAME1SP1 3"] {
+        receiver.inject_line(line);
+    }
+    receiver.inject_line("PCDIRAC END");
+    settle().await;
+    assert_eq!(active_dirac_slot(&handle), Some(Some(2)));
+    (receiver, handle)
+}
+
+fn active_dirac_slot(handle: &ReceiverHandle) -> Option<Option<u8>> {
+    handle.snapshot().state.audio.dirac_active_slot
+}
+
+/// Long enough for an injected line, short of the read that follows a source change.
+async fn settle() {
+    tokio::time::sleep(Duration::from_millis(50)).await;
+}
+
+/// The receiver told the new source's slot up to 1.6 s after the source.
+#[tokio::test(start_paused = true)]
+async fn a_source_change_tells_the_dirac_slot_kept_for_the_new_source() {
+    let (receiver, handle) = with_dirac_slots_per_source().await;
+    receiver.inject_line("SIBD");
+    settle().await;
+    assert_eq!(active_dirac_slot(&handle), Some(Some(1)));
+    receiver.inject_line("SIGAME1");
+    settle().await;
+    let without_filter = active_dirac_slot(&handle);
+    assert_eq!(without_filter, Some(Some(1)), "a slot without a filter");
+    receiver.inject_line("SICD");
+    settle().await;
+    assert_eq!(active_dirac_slot(&handle), Some(Some(1)), "nothing known");
+    receiver.inject_line("SITV");
+    settle().await;
+    assert_eq!(active_dirac_slot(&handle), Some(Some(2)));
+}
+
+/// The old source's slot counted as reported, so choosing it for the new source sent nothing.
+#[tokio::test(start_paused = true)]
+async fn the_old_sources_dirac_slot_is_sent_for_the_new_source() {
+    let (receiver, handle) = with_dirac_slots_per_source().await;
+    receiver.inject_line("SIBD");
+    settle().await;
+    let before = sent_count(&receiver, "PSDIRAC 2");
+    let _choice = spawn_send(&handle, Command::DiracSlot(Some(2)));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(sent_count(&receiver, "PSDIRAC 2"), before + 1);
+}
+
+/// The receiver never sends the list by itself, so it is asked for after everything that may
+/// change it, once for a burst.
+#[tokio::test(start_paused = true)]
+async fn the_dirac_slots_per_source_are_asked_for_after_a_change() {
+    const QUERY: &str = "PCDIRAC ?";
+    let (receiver, _handle) = with_dirac_slots_per_source().await;
+    for lines in [
+        ["PSDIRAC OFF", "PSDIRAC 1"].as_slice(),
+        &["SIBD"],
+        &["OPDLSSL3IMP ON", "OPDLSSL3NAME NEW"],
+    ] {
+        let before = sent_count(&receiver, QUERY);
+        for line in lines {
+            receiver.inject_line(line);
+        }
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(sent_count(&receiver, QUERY), before + 1, "{lines:?}");
+    }
+    let (receiver, _handle, _events) = start_online_settled(SimulatorProfile::X3600h).await;
+    receiver.inject_line("SIBD");
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(sent_count(&receiver, QUERY), 0, "a model without Dirac");
+}
+
+/// A quick select may load another slot than the list last told, and its report may come before
+/// the source.
+#[tokio::test(start_paused = true)]
+async fn a_newer_list_corrects_the_dirac_slot_told_at_the_source_change() {
+    let (receiver, handle) = with_dirac_slots_per_source().await;
+    for line in ["PSDIRAC OFF", "SIBD"] {
+        receiver.inject_line(line);
+    }
+    settle().await;
+    assert_eq!(active_dirac_slot(&handle), Some(Some(1)), "the old list");
+    receiver.inject_line("PCDIRACBDSP1 OFF");
+    settle().await;
+    assert_eq!(active_dirac_slot(&handle), Some(None));
+}
+
+/// The list may have been put together before the slot that the receiver reported last.
+#[tokio::test(start_paused = true)]
+async fn a_list_line_never_replaces_a_reported_dirac_slot() {
+    let (receiver, handle) = with_dirac_slots_per_source().await;
+    for line in ["PSDIRAC 1", "PCDIRACTVSP1 OFF"] {
+        receiver.inject_line(line);
+    }
+    settle().await;
+    assert_eq!(active_dirac_slot(&handle), Some(Some(1)), "same source");
+    for line in ["SIBD", "PSDIRAC 2", "PCDIRACBDSP1 OFF"] {
+        receiver.inject_line(line);
+    }
+    settle().await;
+    assert_eq!(active_dirac_slot(&handle), Some(Some(2)), "new source");
+}
+
+/// The receiver may still report another slot for the new source, for example after a quick
+/// select, so the one its list told is no reason to leave out a set.
+#[tokio::test(start_paused = true)]
+async fn the_dirac_slot_told_by_the_list_is_still_sent_when_chosen() {
+    let (receiver, handle) = with_dirac_slots_per_source().await;
+    receiver.inject_line("SIBD");
+    settle().await;
+    assert_eq!(active_dirac_slot(&handle), Some(Some(1)));
+    let sent = sent_count(&receiver, "PSDIRAC 1");
+    let asked = sent_count(&receiver, "PSDIRAC ?");
+    let _choice = spawn_send(&handle, Command::DiracSlot(Some(1)));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(sent_count(&receiver, "PSDIRAC 1"), sent + 1);
+    assert_eq!(sent_count(&receiver, "PSDIRAC ?"), asked + 1);
 }
 
 /// A new stream within the same source changes the input channels; the resolution may change with
@@ -3066,4 +3190,208 @@ async fn a_menu_opened_on_the_physical_remote_is_followed() {
         tokio::time::sleep(POLL_INTERVAL).await;
     }
     assert_eq!(handle.snapshot().state.on_screen_menu, Some(true));
+}
+
+fn television_families(handle: &ReceiverHandle) -> Vec<String> {
+    let televisions = handle.snapshot().state.hdmi.televisions;
+    let television = televisions.get(&HdmiOutput::One);
+    let resolutions = television.map(|television| television.resolutions.clone());
+    let resolutions = resolutions.unwrap_or_default().into_iter();
+    resolutions.map(|resolution| resolution.family).collect()
+}
+
+/// Runs HDMI rounds until the information page was read `reads` times. With the paused clock a
+/// request can meet its time limit before the simulator took it; the next round then repeats it.
+async fn wait_for_information_page(
+    receiver: &SimulatedReceiver,
+    handle: &ReceiverHandle,
+    reads: usize,
+) {
+    let (area, kind) = INFORMATION_PAGE;
+    for _ in 0..20 {
+        if receiver.ajax_reads(area, kind) >= reads {
+            break;
+        }
+        handle.refresh_hdmi_information().await.unwrap();
+        tokio::time::sleep(PAGE_WAIT).await;
+    }
+    tokio::time::sleep(PAGE_WAIT).await;
+}
+
+const INFORMATION_PAGE: (&str, &str) = ("general", "12");
+/// Past a whole HDMI round with unanswered queries and the page read after it.
+const PAGE_WAIT: Duration = Duration::from_secs(60);
+
+/// The X3600H tells the TV and its HDR formats over Telnet but not the resolutions, so the card
+/// had no table (2026-12-17). Its page takes 5 s, hence one read per TV.
+#[tokio::test(start_paused = true)]
+async fn hdmi_resolutions_missing_over_telnet_come_from_the_information_page() {
+    let (area, kind) = INFORMATION_PAGE;
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_unanswered(&["SSINFMO1RES ?"]);
+    let page = include_str!("../../denon-protocol/tests/fixtures/http/ajax_general_12_x3600h.xml");
+    receiver.replace_ajax_page(area, kind, page.to_owned());
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    wait_for_information_page(&receiver, &handle, 1).await;
+    assert_eq!(
+        television_families(&handle),
+        ["1080i", "720p", "1080p", "4K"]
+    );
+    handle.refresh_hdmi_information().await.unwrap();
+    tokio::time::sleep(PAGE_WAIT).await;
+    assert_eq!(receiver.ajax_reads(area, kind), 1, "the same TV");
+
+    receiver.inject_line("SSINFMO1INT NON");
+    receiver.inject_line("SSINFMO1INT HDM");
+    wait_for_information_page(&receiver, &handle, 2).await;
+    assert_eq!(receiver.ajax_reads(area, kind), 2, "a TV connected again");
+}
+
+/// The page took the X3600H 5 s, longer than other pages may take; a read that failed all the same
+/// is repeated with the next round.
+#[tokio::test(start_paused = true)]
+async fn hdmi_resolutions_survive_a_slow_and_a_failed_information_page() {
+    let (area, kind) = INFORMATION_PAGE;
+    let page = include_str!("../../denon-protocol/tests/fixtures/http/ajax_general_12_x3600h.xml");
+    for (delay, reads) in [(6, 1), (40, 2)] {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        receiver.set_unanswered(&["SSINFMO1RES ?"]);
+        receiver.replace_ajax_page(area, kind, page.to_owned());
+        receiver.delay_ajax_page(area, kind, Duration::from_secs(delay));
+        let (handle, mut events) = spawn(&receiver);
+        wait_for_connection(&mut events, ConnectionState::Online).await;
+        tokio::time::sleep(PAGE_WAIT).await;
+        receiver.delay_ajax_page(area, kind, Duration::ZERO);
+        handle.refresh_hdmi_information().await.unwrap();
+        tokio::time::sleep(PAGE_WAIT).await;
+        assert_eq!(television_families(&handle).len(), 4, "{delay} s");
+        assert_eq!(receiver.ajax_reads(area, kind), reads, "{delay} s");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn hdmi_a_model_that_lists_the_resolutions_needs_no_page() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    tokio::time::sleep(PAGE_WAIT).await;
+    assert!(!television_families(&handle).is_empty());
+    let (area, kind) = INFORMATION_PAGE;
+    assert_eq!(receiver.ajax_reads(area, kind), 0);
+}
+
+/// Every field asked again and again would keep each round incomplete on a model that lacks one
+/// (X3600H), so it is left out for a while and then tried once more.
+#[tokio::test(start_paused = true)]
+async fn hdmi_a_field_never_answered_is_left_out_and_tried_again_later() {
+    const SILENT: &str = "SSINFMO1FEA ?";
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_unanswered(&[SILENT]);
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    for _ in 0..6 {
+        handle.refresh_hdmi_information().await.unwrap();
+        tokio::time::sleep(HDMI_ROUND_GAP + Duration::from_secs(8)).await;
+    }
+    assert_eq!(sent_count(&receiver, SILENT), 3);
+    let read = handle.snapshot().hdmi_read;
+    assert!(!read.failed && read.read_at.is_some(), "{read:?}");
+
+    receiver.set_unanswered(&[]);
+    tokio::time::sleep(Duration::from_secs(6 * 60)).await;
+    handle.refresh_hdmi_information().await.unwrap();
+    tokio::time::sleep(HDMI_ROUND_GAP + Duration::from_secs(8)).await;
+    assert_eq!(sent_count(&receiver, SILENT), 4);
+    let televisions = handle.snapshot().state.hdmi.televisions;
+    assert!(!televisions[&HdmiOutput::One].features.is_empty());
+}
+
+/// Left out, such a field would keep its old value under a new reading time.
+#[tokio::test(start_paused = true)]
+async fn hdmi_a_field_that_answered_before_is_always_asked() {
+    const FIELD: &str = "SSINFMO1FEA ?";
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    receiver.set_unanswered(&[FIELD]);
+    let before = sent_count(&receiver, FIELD);
+    for _ in 0..5 {
+        handle.refresh_hdmi_information().await.unwrap();
+        tokio::time::sleep(HDMI_ROUND_GAP + Duration::from_secs(8)).await;
+    }
+    assert!(sent_count(&receiver, FIELD) >= before + 5);
+    assert!(handle.snapshot().hdmi_read.failed);
+}
+
+/// The receiver may have been busy or its television off when the first round got no answer.
+#[tokio::test(start_paused = true)]
+async fn hdmi_queries_without_any_answer_are_tried_again_later() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_hdmi_answering(false);
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.hdmi_read.offered == HdmiOffered::NotOffered
+    })
+    .await;
+    receiver.set_hdmi_answering(true);
+    tokio::time::sleep(Duration::from_secs(11 * 60)).await;
+    assert_eq!(handle.snapshot().hdmi_read.offered, HdmiOffered::Offered);
+}
+
+/// The web server of an X3600H stopped answering while everything else went on (2026-12-17).
+#[tokio::test(start_paused = true)]
+async fn a_hung_web_server_is_left_alone_and_tried_again_later() {
+    const HANGS: Duration = Duration::from_secs(60);
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    for (area, kind) in [("info", "2"), ("audio", "9")] {
+        receiver.delay_ajax_page(area, kind, HANGS);
+    }
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    for count in 0..10 {
+        let digit = count % 2 + 1;
+        receiver.inject_line(&format!("OPINFASP {digit}2021100000000000000000000000000"));
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    }
+    assert!(receiver.ajax_reads("info", "2") <= 3);
+    assert_eq!(handle.snapshot().state.speaker_map, None);
+
+    for (area, kind) in [("info", "2"), ("audio", "9")] {
+        receiver.delay_ajax_page(area, kind, Duration::ZERO);
+    }
+    receiver.inject_line("OPINFASP 22021100000000000000000000000000");
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(
+        handle.snapshot().state.speaker_map,
+        None,
+        "still left alone"
+    );
+    assert!(handle.read_speaker_map().await.is_ok(), "asked by a person");
+    for _ in 0..180 {
+        if handle.snapshot().state.speaker_map.is_some() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_secs(60)).await;
+    }
+    panic!("not read again by itself");
+}
+
+/// The older Web Control (X3600H, HTTPS on 10443) has none of the print pages, and asking it for
+/// pages it does not know hung its web server (2026-12-17).
+#[tokio::test(start_paused = true)]
+async fn only_the_newer_web_control_offers_all_settings() {
+    for (profile, offered) in [
+        (SimulatorProfile::X3800h, true),
+        (SimulatorProfile::X3600h, false),
+    ] {
+        let (receiver, handle, _events) = start_online_settled(profile).await;
+        let offered_now = handle.snapshot().state.device.offers_setup_overview;
+        assert_eq!(offered_now, Some(offered), "{profile:?}");
+        let (area, kind) = OverviewArea::Audio.page();
+        let read = handle.read_overview(OverviewArea::Audio).await;
+        assert_eq!(read.is_ok(), offered, "{profile:?}");
+        assert_eq!(
+            receiver.ajax_reads(area, &kind.to_string()),
+            usize::from(offered)
+        );
+    }
 }

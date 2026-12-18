@@ -264,6 +264,24 @@ fn effect_level_zero_is_read_but_not_sent() {
     assert!(encode(&zero, Some(&capabilities(2))).is_err());
 }
 
+/// The X3600H reports values that the sheet does not offer (2026-12-17): the receiver's word
+/// counts when reading, the sheet when sending.
+#[test]
+fn values_outside_the_sheet_are_read_but_not_sent() {
+    for (line, detail) in [
+        ("PSCNTAMT 00", SoundDetail::ContainmentAmount(0)),
+        ("PSIMAXHPF 070", SoundDetail::ImaxHighPass(70)),
+        ("PSIMAXLPF 070", SoundDetail::ImaxLowPass(70)),
+    ] {
+        assert_eq!(
+            parse_line(line.as_bytes()),
+            StateChange::SoundDetail(detail)
+        );
+        let set = Command::SetSoundDetail(detail);
+        assert!(encode(&set, Some(&capabilities(2))).is_err(), "{line}");
+    }
+}
+
 /// Write probe 2026-10-27: Restorer is echoed in the upmixer modes (where AppCommand0300 offers
 /// it), Center Spread in Dolby Surround.
 #[test]

@@ -84,6 +84,10 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
     ("SSPAAMOD ", "undocumented value"),
     ("SSPAATER", PRESET_SWITCH_SETUP),
     (
+        "PCDIRAC END",
+        "end marker of the list of Dirac slots per source",
+    ),
+    (
         "SSPRS END",
         "end marker of the list that tells per speaker preset whether the layout changed",
     ),
@@ -156,6 +160,7 @@ mod tests {
         "x3600h.txt",
         "x3800h_device_details.txt",
         "x3800h_speaker_preset_switch.txt",
+        "x3800h_dirac_slots_per_source.txt",
         "x3800h_hdmi_page_burst.txt",
         "x3800h_speaker_setup.txt",
     ];

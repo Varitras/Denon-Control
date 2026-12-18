@@ -198,7 +198,7 @@ struct SourceFollowUp {
     /// Set by the first tick after the change, as events carry no time.
     until: Option<f64>,
     /// The new source's Dirac slot arrived. One equal to the old source's is not reported as a
-    /// change, so this may stay unset until the end.
+    /// change, so this may stay unset until the end; see `dirac_slot_arrived`.
     dirac_reported: bool,
 }
 
@@ -547,8 +547,15 @@ impl DeviceModel {
     fn follows_source_change(&self, key: &GroupKey) -> bool {
         let is_dirac = *key == GroupKey::Control(ControlId::Dirac);
         self.source_follow_up
-            .is_some_and(|follow_up| !(is_dirac && follow_up.dirac_reported))
+            .is_some_and(|follow_up| !(is_dirac && self.dirac_slot_arrived(follow_up)))
             && kept_per_source(key)
+    }
+
+    /// Whether the slot shown is the new source's: reported, or the one the receiver's list names
+    /// for it.
+    fn dirac_slot_arrived(&self, follow_up: SourceFollowUp) -> bool {
+        let kept = self.state.kept_dirac_slot();
+        follow_up.dirac_reported || (kept.is_some() && kept == self.state.audio.dirac_active_slot)
     }
 
     /// Whether a Dirac choice has to wait: each source keeps its own slot, and the source may be
@@ -7130,6 +7137,36 @@ mod tests {
         model.tick(deadline, false);
         assert!(!model.dirac_waits());
         assert_eq!(model.next_deadline(), None);
+    }
+
+    /// The core tells the new source's slot from the receiver's list at once. One equal to the old
+    /// source's is not reported as a change, yet nothing is left to wait for.
+    #[test]
+    fn a_dirac_slot_known_for_the_new_source_needs_no_wait() {
+        let mut model = online_model();
+        let preset = DeviceDetail::SpeakerPreset(SpeakerPreset::One);
+        model.state.device.details.insert(preset.kind(), preset);
+        model.state.main.source = tv();
+        let audio = &mut model.state.audio;
+        audio.dirac_active_slot = Some(Some(2));
+        audio.dirac_slots.entry(2).or_default().filter_loaded = Some(true);
+        let blu_ray_slot = (SpeakerPreset::One, "BD".to_owned());
+        audio.dirac_slots_per_source.insert(blu_ray_slot, Some(2));
+        model.tick(1.0, false);
+        let switch = send(&mut model, &Action::Source("BD".to_owned()), 1.0);
+        assert!(model.dirac_waits(), "the source is still on its way");
+        report_source(&mut model, blu_ray());
+        model.on_result(switch, Ok(()));
+        model.tick(2.0, false);
+        assert!(!model.dirac_waits());
+        assert!(model.sound_mode_menu_waits(), "no list tells its mode");
+        confirm(&mut model, &Action::Dirac(Some(1)), 2.1);
+        assert_eq!(
+            entries(&model)[0].changes[0].before,
+            Some(Reported::Dirac(Some(2)))
+        );
+        model.state.audio.dirac_active_slot = Some(Some(1));
+        assert!(model.dirac_waits(), "the slot shown is not the kept one");
     }
 
     /// The source report reaches the model between two ticks; the window may have been idle for

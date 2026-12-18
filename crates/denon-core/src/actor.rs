@@ -3,6 +3,7 @@
 
 mod hdmi_round;
 mod overtaking;
+mod patience;
 mod pending;
 mod sound_mode_selection;
 mod sync;
@@ -21,9 +22,9 @@ use denon_protocol::{
     InputDefaults, InputSetupPage, KnownSoundModeCategory, KnownSource, LibraryItem, LibraryPage,
     LibraryRequest, LibrarySection, MAXIMUM_SET_VOLUME, MusicSource, NowPlaying, OverviewArea,
     OverviewPage, PlaybackCommand, QueryTarget, QueueCommand, QueueEntry, QueueMode, ReceiverNames,
-    ReceiverState, SearchCriterion, SoundDetailKind, Source, SpeakerLayout, SpeakerMap,
-    SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind, encode,
-    encode_with_maximum_volume, parse_line, parse_speaker_layout, unread_value_query,
+    ReceiverState, ResolutionEntry, SearchCriterion, SoundDetailKind, Source, SpeakerLayout,
+    SpeakerMap, SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind,
+    encode, encode_with_maximum_volume, parse_line, parse_speaker_layout, unread_value_query,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -33,6 +34,7 @@ pub use self::hdmi_round::{HdmiOffered, HdmiRead};
 use self::hdmi_round::{HdmiReads, HdmiRound};
 pub use self::overtaking::waits_behind_source;
 use self::overtaking::{Dropping, SwitchedOff, Waiting};
+use self::patience::Patience;
 use self::pending::{Confirmations, Reply, Resolved, answer, confirm_deadline};
 pub use self::pending::{
     HELD_SOURCE_ANSWER_DEADLINE, LONGEST_CONFIRM_DEADLINE, SWITCH_ANSWER_DEADLINE, is_asked_about,
@@ -71,12 +73,17 @@ const AVAILABILITY_DEBOUNCE: Duration = Duration::from_secs(2);
 /// After a switch to TV the receiver still answered the old resolution 0.5 s after `SITV` and the
 /// new one after 1.5 s (2026-11-14); it never sends the resolution itself.
 const RESOLUTION_SETTLE: Duration = Duration::from_secs(3);
+/// A source or preset change reports its source and Dirac lines over up to 2 s; one read after a
+/// pause in them is enough, and the list answered right even 0.1 s after a change (2026-12-17).
+const DIRAC_LIST_DEBOUNCE: Duration = Duration::from_millis(500);
 /// A picture change within one source sends no line and changes no channel (probe 2026-11-15:
 /// none in 180 s while the player switched 4K60 and 1080p60), so the resolution is asked again.
 const RESOLUTION_POLL: Duration = Duration::from_secs(10);
 /// The least gap between two HDMI read rounds, so a burst of triggers (source switches, the TV
 /// turned off and on) runs at most one more round.
 const HDMI_REREAD: Duration = Duration::from_secs(2);
+/// A model without the HDMI queries answers none; a receiver that was only busy gets another round.
+const HDMI_RETRY: Duration = Duration::from_secs(10 * 60);
 /// HEOS controls its streaming module, not what the receiver plays: off the HEOS source a
 /// command would act unheard.
 pub const NOT_ON_HEOS_SOURCE: &str = "the main zone does not play the HEOS source";
@@ -272,6 +279,8 @@ impl Receiver {
             heos_retry_at: None,
             heos_failures: 0,
             resolution_read_at: None,
+            dirac_list_due: None,
+            dirac_slot_from_list: false,
             requests: request_receiver,
             events: events.clone(),
             snapshot,
@@ -289,6 +298,11 @@ impl Receiver {
             connecting: None,
             device_info_read: None,
             speaker_map_read: None,
+            hdmi_page_read: None,
+            hdmi_page_asked: false,
+            hdmi_patience: HashMap::new(),
+            web_control_patience: Patience::default(),
+            app_command_patience: Patience::default(),
             audyssey_read: None,
             availability_read: None,
             services_read: None,
@@ -869,6 +883,15 @@ enum Request {
 type Connecting = Pin<Box<dyn Future<Output = Result<(TelnetReader, TelnetWriter), Error>> + Send>>;
 type DeviceInfoRead = Pin<Box<dyn Future<Output = DeviceInfo> + Send>>;
 type SpeakerMapRead = Pin<Box<dyn Future<Output = Result<SpeakerMap, Error>> + Send>>;
+/// The web services the actor reads from by itself.
+#[derive(Debug, Clone, Copy)]
+enum HttpService {
+    WebControl,
+    AppCommand,
+}
+
+type ResolutionLists = BTreeMap<HdmiOutput, Vec<ResolutionEntry>>;
+type HdmiPageRead = Pin<Box<dyn Future<Output = Result<ResolutionLists, Error>> + Send>>;
 type AudysseyRead = Pin<Box<dyn Future<Output = Result<bool, Error>> + Send>>;
 type ServicesRead = Pin<Box<dyn Future<Output = Result<DeviceServices, Error>> + Send>>;
 type NamesRead = Pin<Box<dyn Future<Output = Result<ReceiverNames, Error>> + Send>>;
@@ -900,6 +923,11 @@ struct Actor {
     heos_failures: usize,
     /// Set by a main zone source switch, once the picture has had time to settle.
     resolution_read_at: Option<Instant>,
+    /// When the Dirac slots per source are asked for again.
+    dirac_list_due: Option<Instant>,
+    /// The active Dirac slot was told by the list at a source change; the receiver has not
+    /// reported one since and may still report another.
+    dirac_slot_from_list: bool,
     requests: mpsc::Receiver<Request>,
     events: broadcast::Sender<Event>,
     /// The single copy of the state: the actor mutates it in place, handles clone it.
@@ -920,6 +948,15 @@ struct Actor {
     connecting: Option<Connecting>,
     device_info_read: Option<DeviceInfoRead>,
     speaker_map_read: Option<SpeakerMapRead>,
+    hdmi_page_read: Option<HdmiPageRead>,
+    /// The information page was asked for the TVs now connected; a read without an answer does
+    /// not count.
+    hdmi_page_asked: bool,
+    /// Per HDMI field query; a field without any answer is left out of the rounds for a while.
+    hdmi_patience: HashMap<&'static str, Patience>,
+    /// For the reads the actor starts by itself; a person's read is always sent.
+    web_control_patience: Patience,
+    app_command_patience: Patience,
     /// Read once per connection after synchronisation; Audyssey calibration rarely changes.
     audyssey_read: Option<AudysseyRead>,
     availability_read: Option<AvailabilityRead>,
@@ -976,6 +1013,10 @@ impl Actor {
                     self.speaker_map_read = None;
                     self.on_speaker_map(speaker_map);
                 }
+                resolutions = completion(&mut self.hdmi_page_read) => {
+                    self.hdmi_page_read = None;
+                    self.on_hdmi_page(resolutions);
+                }
                 audyssey = completion(&mut self.audyssey_read) => {
                     self.audyssey_read = None;
                     self.on_audyssey(audyssey);
@@ -1014,6 +1055,9 @@ impl Actor {
             self.device_info_retry_at,
             self.heos_retry_at,
             self.resolution_read_at,
+            self.web_control_patience.paused_until(),
+            self.app_command_patience.paused_until(),
+            self.dirac_list_due,
             self.hdmi_wait_until(),
             self.held_volume_limit
                 .as_ref()
@@ -1121,6 +1165,8 @@ impl Actor {
         if learned {
             // Queries for gated families were skipped while capabilities were unknown, and the
             // reads over HTTP failed while it was down.
+            self.web_control_patience = Patience::default();
+            self.app_command_patience = Patience::default();
             self.enqueue_queries();
             self.read_after_online(now);
             return;
@@ -1206,13 +1252,50 @@ impl Actor {
             self.held_volume_limit = None;
         }
         if !is_held {
+            let before = self.kept_dirac_slot_of_source();
             self.apply(change.clone());
+            self.take_kept_dirac_slot(&change, before);
         }
         if let Some(line) = unrecognised {
             self.publish(Event::UnrecognisedLine(line));
         }
         for resolved in self.confirmations.on_change(&change, now) {
             self.on_resolved(resolved, now);
+        }
+    }
+
+    fn kept_dirac_slot_of_source(&self) -> (Option<Source>, Option<Option<u8>>) {
+        let snapshot = self.snapshot.borrow();
+        let state = &snapshot.state;
+        (state.main.source.clone(), state.kept_dirac_slot())
+    }
+
+    /// The receiver reports a new source's Dirac slot up to 1.6 s after the source, but its list
+    /// tells it before. Until that report a changed line of the list for the current source counts
+    /// as well: the slot told at the source change was then an old one. After it none does, as the
+    /// list may be older than the report.
+    fn take_kept_dirac_slot(
+        &mut self,
+        change: &StateChange,
+        before: (Option<Source>, Option<Option<u8>>),
+    ) {
+        let (source_before, slot_before) = before;
+        let (source, slot) = self.kept_dirac_slot_of_source();
+        let source_changed = source_before.is_some() && source_before != source;
+        let is_news = match change {
+            StateChange::DiracActiveSlot(_) => {
+                self.dirac_slot_from_list = false;
+                false
+            }
+            StateChange::ZoneSource { .. } => source_changed,
+            StateChange::DiracSlotOfSource { .. } => {
+                self.dirac_slot_from_list && slot_before != slot
+            }
+            _ => false,
+        };
+        if let Some(slot) = slot.filter(|_| is_news) {
+            self.dirac_slot_from_list = true;
+            self.apply(StateChange::DiracActiveSlot(slot));
         }
     }
 
@@ -1247,6 +1330,12 @@ impl Actor {
                 ..
             }
         );
+        if let Changed::HdmiTelevision(output, television) = &changed
+            && television.connected == Some(false)
+        {
+            self.hdmi_page_asked = false;
+            self.forget_television_fields(*output);
+        }
         let input_channels_changed = matches!(changed, Changed::InputChannels(_));
         let main_zone_switched_on = matches!(
             changed,
@@ -1278,6 +1367,16 @@ impl Actor {
                 | Changed::MultEq(_)
                 | Changed::SoundDetail(_)
         );
+        // The slot loaded for each source may have changed with any of these, which the receiver
+        // does not tell.
+        let dirac_list_may_change = main_source_changed
+            || matches!(
+                changed,
+                Changed::DiracActiveSlot(_)
+                    | Changed::DiracSlotName { .. }
+                    | Changed::DiracSlotFilterLoaded { .. }
+                    | Changed::DiracSlotFilterType { .. }
+            );
         self.publish(Event::Changed(changed));
         if let Some(availability) = derived_availability {
             self.publish(Event::Changed(Changed::SoundDetailAvailability(
@@ -1298,6 +1397,9 @@ impl Actor {
         }
         if main_source_changed && online {
             self.resolution_read_at = Some(Instant::now() + RESOLUTION_SETTLE);
+        }
+        if dirac_list_may_change && online {
+            self.schedule_dirac_list_read(Instant::now());
         }
         if availability_may_change && online {
             self.schedule_availability_read(Instant::now());
@@ -1322,12 +1424,17 @@ impl Actor {
             self.speaker_map_outdated = true;
             return;
         }
+        if !self.web_control_patience.may_try(Instant::now()) {
+            self.set_speaker_map_expected(false);
+            return;
+        }
         let auxiliary = Arc::clone(&self.auxiliary);
         self.speaker_map_read = Some(Box::pin(async move { auxiliary.read_speaker_map().await }));
     }
 
     /// A failed read keeps the map the snapshot already has.
     fn on_speaker_map(&mut self, result: Result<SpeakerMap, Error>) {
+        self.note_background_read(HttpService::WebControl, &result);
         // Before the map itself, so the snapshot its change event leads to is already final.
         self.set_speaker_map_expected(false);
         match result {
@@ -1434,7 +1541,7 @@ impl Actor {
 
     fn hdmi_wait_until(&self) -> Option<Instant> {
         match self.hdmi_reads {
-            HdmiReads::Waiting { until } => Some(until),
+            HdmiReads::Waiting { until } | HdmiReads::NotOffered { until } => Some(until),
             _ => None,
         }
     }
@@ -1450,7 +1557,7 @@ impl Actor {
         }
         match &mut self.hdmi_reads {
             HdmiReads::Running { queued, .. } => *queued = true,
-            HdmiReads::Waiting { .. } | HdmiReads::NotOffered => {}
+            HdmiReads::Waiting { .. } | HdmiReads::NotOffered { .. } => {}
             HdmiReads::Idle { ended } => match ended.map(|ended| ended + HDMI_REREAD) {
                 Some(until) if now < until => self.hdmi_reads = HdmiReads::Waiting { until },
                 _ => self.start_hdmi_round(),
@@ -1464,7 +1571,11 @@ impl Actor {
         let interfaces = HdmiOutput::ALL
             .map(|output| QueryTarget::HdmiTelevision(output, HdmiTelevisionField::Interface));
         let signal = HdmiSignalField::ALL.map(QueryTarget::HdmiSignal);
-        for target in interfaces.into_iter().chain(signal) {
+        let signal = signal
+            .into_iter()
+            .filter(|target| self.may_ask_hdmi(*target));
+        let targets: Vec<QueryTarget> = interfaces.into_iter().chain(signal).collect();
+        for target in targets {
             let ticket = self.enqueue(Command::Query(target), Priority::Internal, Vec::new());
             round.track(ticket, target);
         }
@@ -1478,9 +1589,19 @@ impl Actor {
         let HdmiReads::Running { round, .. } = &mut self.hdmi_reads else {
             return;
         };
-        let Some(target) = round.on_resolved(ticket, confirmed) else {
+        let Some(target) = round.on_resolved(ticket) else {
             return;
         };
+        let patience = self.hdmi_patience.entry(target.telnet()).or_default();
+        round.note(
+            confirmed,
+            patience.has_answered() || !patience.has_given_up(),
+        );
+        if confirmed {
+            patience.answered();
+        } else {
+            patience.missed(now);
+        }
         if let QueryTarget::HdmiTelevision(output, HdmiTelevisionField::Interface) = target {
             let connected = self
                 .snapshot
@@ -1494,7 +1615,44 @@ impl Actor {
                 self.read_television_fields(output);
             }
         }
+        if let QueryTarget::HdmiTelevision(_, HdmiTelevisionField::Resolutions) = target
+            && !confirmed
+        {
+            self.read_hdmi_page();
+        }
         self.finish_hdmi_round_if_done(now);
+    }
+
+    /// The X3600H leaves the resolutions out over Telnet but lists them on its information page
+    /// (2026-12-17). That took it 5 s, so it is read once per TV instead of with every round.
+    fn read_hdmi_page(&mut self) {
+        if self.hdmi_page_asked || !self.web_control_patience.may_try(Instant::now()) {
+            return;
+        }
+        self.hdmi_page_asked = true;
+        let auxiliary = Arc::clone(&self.auxiliary);
+        self.hdmi_page_read = Some(Box::pin(
+            async move { auxiliary.read_hdmi_resolutions().await },
+        ));
+    }
+
+    fn on_hdmi_page(&mut self, lists: Result<ResolutionLists, Error>) {
+        self.note_background_read(HttpService::WebControl, &lists);
+        let lists = match lists {
+            Ok(lists) => lists,
+            Err(error) => {
+                tracing::debug!(%error, "HDMI resolutions unavailable");
+                // Only a read that got no answer is worth another one in the next round.
+                self.hdmi_page_asked = !matches!(error, Error::Connection(_));
+                return;
+            }
+        };
+        for (output, entries) in lists {
+            for entry in entries {
+                self.apply(StateChange::HdmiResolution { output, entry });
+            }
+            self.apply(StateChange::HdmiResolutionsEnd { output });
+        }
     }
 
     fn read_television_fields(&mut self, output: HdmiOutput) {
@@ -1503,10 +1661,89 @@ impl Actor {
             .filter(|field| *field != HdmiTelevisionField::Interface);
         for field in fields {
             let target = QueryTarget::HdmiTelevision(output, field);
+            if !self.may_ask_hdmi(target) {
+                if field == HdmiTelevisionField::Resolutions {
+                    self.read_hdmi_page();
+                }
+                continue;
+            }
             let ticket = self.enqueue(Command::Query(target), Priority::Internal, Vec::new());
             if let HdmiReads::Running { round, .. } = &mut self.hdmi_reads {
                 round.track(ticket, target);
             }
+        }
+    }
+
+    /// A field that answered once is always asked: left out, its old value would stand under a new
+    /// reading time.
+    fn may_ask_hdmi(&self, target: QueryTarget) -> bool {
+        self.hdmi_patience
+            .get(target.telnet())
+            .is_none_or(|patience| patience.has_answered() || patience.may_try(Instant::now()))
+    }
+
+    /// Another TV may take what the last one left unanswered.
+    fn forget_television_fields(&mut self, output: HdmiOutput) {
+        for field in HdmiTelevisionField::ALL {
+            let target = QueryTarget::HdmiTelevision(output, field);
+            self.hdmi_patience.remove(target.telnet());
+        }
+    }
+
+    /// Takes how a read of the actor's own went: only a missing answer counts as a miss. A
+    /// receiver in standby may leave out much it answers otherwise.
+    fn note_background_read<T>(&mut self, service: HttpService, result: &Result<T, Error>) {
+        let main_zone_on = self.snapshot.borrow().state.main.power == Some(true);
+        let offers_overview = match service {
+            HttpService::WebControl => self.auxiliary.offers_setup_overview(),
+            HttpService::AppCommand => None,
+        };
+        if let Some(offered) = offers_overview {
+            self.set_setup_overview_offered(offered);
+        }
+        let patience = match service {
+            HttpService::WebControl => &mut self.web_control_patience,
+            HttpService::AppCommand => &mut self.app_command_patience,
+        };
+        let had_given_up = patience.has_given_up();
+        if matches!(result, Err(Error::Connection(_))) {
+            if main_zone_on || had_given_up {
+                patience.missed(Instant::now());
+            }
+            return;
+        }
+        patience.answered();
+        if !had_given_up {
+            return;
+        }
+        tracing::info!(?service, "answers again");
+        match service {
+            HttpService::WebControl => self.refresh_speaker_map(),
+            HttpService::AppCommand => {
+                self.read_device_services();
+                self.schedule_availability_read(Instant::now());
+            }
+        }
+    }
+
+    fn set_setup_overview_offered(&mut self, offered: bool) {
+        let mut changed = None;
+        self.snapshot.send_if_modified(|snapshot| {
+            changed = snapshot.state.set_setup_overview_offered(offered);
+            changed.is_some()
+        });
+        if let Some(changed) = changed {
+            self.publish(Event::Changed(changed));
+        }
+    }
+
+    /// One read per service once its pause is over; its answer brings the others back.
+    fn retry_paused_services(&mut self, now: Instant) {
+        if self.web_control_patience.take_retry(now) {
+            self.read_audyssey();
+        }
+        if self.app_command_patience.take_retry(now) {
+            self.read_receiver_names();
         }
     }
 
@@ -1520,7 +1757,9 @@ impl Actor {
         };
         let read = round.outcome(&self.snapshot.borrow().hdmi_read);
         self.hdmi_reads = match (read.offered, queued) {
-            (HdmiOffered::NotOffered, _) => HdmiReads::NotOffered,
+            (HdmiOffered::NotOffered, _) => HdmiReads::NotOffered {
+                until: now + HDMI_RETRY,
+            },
             (_, true) => HdmiReads::Waiting {
                 until: now + HDMI_REREAD,
             },
@@ -1553,6 +1792,7 @@ impl Actor {
 
     /// A failed read leaves the services unknown.
     fn on_device_services(&mut self, result: Result<DeviceServices, Error>) {
+        self.note_background_read(HttpService::AppCommand, &result);
         let services = match result {
             Ok(services) => services,
             Err(error) => {
@@ -1582,6 +1822,7 @@ impl Actor {
 
     /// A failed read leaves the names unknown; the app then shows its own labels.
     fn on_receiver_names(&mut self, result: Result<ReceiverNames, Error>) {
+        self.note_background_read(HttpService::AppCommand, &result);
         let names = match result {
             Ok(names) => names,
             Err(error) => {
@@ -1606,12 +1847,23 @@ impl Actor {
         self.availability_due = Some(now + AVAILABILITY_DEBOUNCE);
     }
 
+    fn schedule_dirac_list_read(&mut self, now: Instant) {
+        let query = Command::Query(QueryTarget::DiracSlotsPerSource);
+        if self.startup == Startup::Commands || self.encode_for_device(&query).is_err() {
+            return;
+        }
+        self.dirac_list_due = Some(now + DIRAC_LIST_DEBOUNCE);
+    }
+
     /// A read still running keeps the due time, so a trigger during it gets its own read.
     fn start_availability_read(&mut self) {
         if self.availability_read.is_some() {
             return;
         }
         self.availability_due = None;
+        if !self.app_command_patience.may_try(Instant::now()) {
+            return;
+        }
         let auxiliary = Arc::clone(&self.auxiliary);
         self.availability_read = Some(Box::pin(async move {
             auxiliary.read_sound_detail_availability().await
@@ -1623,6 +1875,7 @@ impl Actor {
         &mut self,
         result: Result<BTreeMap<SoundDetailKind, Availability>, Error>,
     ) {
+        self.note_background_read(HttpService::AppCommand, &result);
         let availability = match result {
             Ok(availability) => availability,
             Err(error) => {
@@ -1642,6 +1895,7 @@ impl Actor {
 
     /// A model without the page (or a failed read) leaves the flag unknown.
     fn on_audyssey(&mut self, result: Result<bool, Error>) {
+        self.note_background_read(HttpService::WebControl, &result);
         let calibrated = match result {
             Ok(calibrated) => calibrated,
             Err(error) => {
@@ -1846,8 +2100,12 @@ impl Actor {
             self.device_info_retry_at = None;
             self.start_device_info_read();
         }
+        self.retry_paused_services(now);
         if self.availability_due.is_some_and(|due| now >= due) {
             self.start_availability_read();
+        }
+        if self.dirac_list_due.take_if(|due| now >= *due).is_some() {
+            self.read_unpushed(QueryTarget::DiracSlotsPerSource);
         }
         let held_is_due = self
             .held_volume_limit
@@ -1901,7 +2159,8 @@ impl Actor {
         let rule = item.command.confirmation();
         let is_reported = self.is_reported(&item.command, &rule);
         let may_still_move = matches!(&rule, ConfirmationRule::Exact(expected)
-            if self.confirmations.may_move_besides(expected, now));
+            if self.confirmations.may_move_besides(expected, now)
+                || self.is_dirac_slot_from_list(expected));
         if is_reported && !may_still_move {
             let confirmation = Confirmation {
                 line,
@@ -1938,9 +2197,13 @@ impl Actor {
         }
     }
 
-    /// Follows a set of the value already reported, sent because another command on its way may
-    /// move that value, with the value's query: when it did not move, the receiver sends no echo
-    /// and only the query's answer confirms the set.
+    fn is_dirac_slot_from_list(&self, expected: &StateChange) -> bool {
+        self.dirac_slot_from_list && matches!(expected, StateChange::DiracActiveSlot(_))
+    }
+
+    /// Follows a set of the value already reported, sent because that value may still move, with
+    /// the value's query: when it did not move, the receiver sends no echo and only the query's
+    /// answer confirms the set.
     fn ask_after_set(&mut self, command: &Command) {
         let nothing_known = ReceiverState::default();
         if let Some(query) = unread_value_query(&nothing_known, command) {
@@ -2015,6 +2278,7 @@ impl Actor {
         self.read_device_services();
         self.read_receiver_names();
         self.schedule_resolution_poll(now);
+        self.schedule_dirac_list_read(now);
     }
 
     /// Every error of the link — I/O, end of stream, an over-long line, a missed deadline —
@@ -2026,6 +2290,11 @@ impl Actor {
         self.connecting = None;
         self.device_info_read = None;
         self.cancel_speaker_map_read();
+        self.hdmi_page_read = None;
+        self.hdmi_page_asked = false;
+        self.hdmi_patience.clear();
+        self.web_control_patience = Patience::default();
+        self.app_command_patience = Patience::default();
         self.audyssey_read = None;
         self.availability_read = None;
         self.availability_due = None;
@@ -2033,6 +2302,8 @@ impl Actor {
         self.names_read = None;
         self.held_volume_limit = None;
         self.resolution_read_at = None;
+        self.dirac_list_due = None;
+        self.dirac_slot_from_list = false;
         self.hdmi_reads = HdmiReads::default();
         self.synchronisation = None;
         self.device_info_retry_at = None;

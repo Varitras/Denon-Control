@@ -223,6 +223,8 @@ pub enum QueryTarget {
     DiracSlots,
     /// Per speaker preset, whether the layout changed since the Dirac filters were exported.
     DiracLayoutChanges,
+    /// Per speaker preset and source, the Dirac slot the receiver keeps for it.
+    DiracSlotsPerSource,
     SampleRate,
     ChannelLayout,
     /// Input and output video resolution.
@@ -284,6 +286,7 @@ pub enum ChangeFamily {
     DiracActiveSlot,
     DiracSlots,
     DiracLayoutChanges,
+    DiracSlotsPerSource,
     SampleRate,
     ChannelLayout,
     Resolution,
@@ -358,6 +361,7 @@ impl ChangeFamily {
                 | StateChange::DiracSlotFilterType { .. },
             )
             | (Self::DiracLayoutChanges, StateChange::DiracLayoutChanged { .. })
+            | (Self::DiracSlotsPerSource, StateChange::DiracSlotOfSource { .. })
             | (Self::SampleRate, StateChange::SampleRate(_))
             | (Self::ChannelLayout, StateChange::ChannelLayout(_))
             | (
@@ -488,6 +492,7 @@ impl QueryTarget {
             Self::DiracSlot => ChangeFamily::DiracActiveSlot,
             Self::DiracSlots => ChangeFamily::DiracSlots,
             Self::DiracLayoutChanges => ChangeFamily::DiracLayoutChanges,
+            Self::DiracSlotsPerSource => ChangeFamily::DiracSlotsPerSource,
             Self::SampleRate => ChangeFamily::SampleRate,
             Self::ChannelLayout => ChangeFamily::ChannelLayout,
             Self::Resolution => ChangeFamily::Resolution,

@@ -189,6 +189,13 @@ impl SetupOverview {
                 self.end_round();
                 return None;
             }
+            // A refusal other than "no such page": the web server is in trouble, and the next
+            // pages may hang it (X3600H, 2026-12-17).
+            Err(Error::DeviceReported(_)) => {
+                page.state = PageState::Failed;
+                self.end_round();
+                return None;
+            }
             Err(_) => page.state = PageState::Failed,
         }
         self.next(can_read)
@@ -426,6 +433,21 @@ mod tests {
         let next = overview.answer(read, Err(unreachable()), true);
         assert_eq!(next.map(|read| read.area), Some(OverviewArea::Inputs));
         assert!(!overview.web_control_unreachable());
+    }
+
+    /// The X3600H refused pages it does not know with HTTP 500, and shortly after its web server
+    /// stopped answering (2026-12-17).
+    #[test]
+    fn a_server_error_ends_the_read() {
+        let (mut overview, read) = read_until(OverviewArea::Video);
+        let refused = Error::DeviceReported("HTTP 500".to_owned());
+        assert_eq!(overview.answer(read, Err(refused), true), None);
+        assert!(!overview.is_reading());
+        assert!(!overview.web_control_unreachable());
+        let state = |section| overview.section_state(section);
+        assert_eq!(state(OverviewSection::Audio), SectionState::Read);
+        assert_eq!(state(OverviewSection::Video), SectionState::Failed);
+        assert_eq!(state(OverviewSection::Network), SectionState::NotRead);
     }
 
     #[test]

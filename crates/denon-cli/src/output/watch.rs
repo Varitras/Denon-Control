@@ -231,6 +231,7 @@ fn side_texts<T>(values: &InOut<T>, text: impl Fn(&T) -> String) -> Vec<String> 
 
 fn colour_space_text(space: ColourSpace) -> String {
     match space {
+        ColourSpace::YCbCr422 => "YCbCr 4:2:2".to_owned(),
         ColourSpace::YCbCr444 => "YCbCr 4:4:4".to_owned(),
         ColourSpace::Rgb => "RGB".to_owned(),
         ColourSpace::YCbCr420 => "YCbCr 4:2:0".to_owned(),
@@ -342,6 +343,9 @@ pub fn describe_change(change: &Changed) -> WatchLine {
         }
         Changed::ReceiverNames(names) => {
             WatchLine::new("receiver_names", None, receiver_names_text(names))
+        }
+        Changed::SetupOverviewOffered(offered) => {
+            WatchLine::new("setup_overview_offered", None, yes_no(*offered))
         }
         Changed::SoundDetailAvailability(availability) => {
             let listed: Vec<String> = SoundDetailKind::ALL

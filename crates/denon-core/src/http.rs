@@ -28,6 +28,8 @@ pub(crate) const HTTP_DEADLINE: Duration = Duration::from_secs(3);
 /// presets with "off" and three slots, the most it can have, take about 19 s. Every other read
 /// of the receiver waits behind it.
 pub(crate) const SPEAKER_OVERVIEW_DEADLINE: Duration = Duration::from_secs(30);
+/// The information page took the X3600H 5.0 s (2026-12-17).
+pub(crate) const INFORMATION_PAGE_DEADLINE: Duration = Duration::from_secs(15);
 const HTTP_SCHEME: &str = "http";
 const HTTPS_SCHEME: &str = "https";
 /// Answers on both generations and is cheap: the zone power flags.

@@ -428,6 +428,12 @@ pub enum StateChange {
         preset: SpeakerPreset,
         changed: bool,
     },
+    /// `PCDIRAC<source>SP<preset> <slot>|OFF`: the slot the receiver keeps for a source.
+    DiracSlotOfSource {
+        preset: SpeakerPreset,
+        source: Source,
+        slot: Option<u8>,
+    },
     InputFormat(String),
     SampleRate(String),
     ChannelLayout(String),
@@ -588,6 +594,8 @@ pub enum Changed {
     DeviceDetail(DeviceDetail),
     DeviceServices(DeviceServices),
     ReceiverNames(ReceiverNames),
+    /// Whether Web Control has the pages that print all setup values.
+    SetupOverviewOffered(bool),
     Zone2Setting(Zone2Setting),
     SpeakerSetup(SpeakerSetupLine),
     /// The whole new map; a kind missing from it is unknown.

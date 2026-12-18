@@ -29,6 +29,8 @@ const DIRAC_FILTER_LOADED: &str = "IMP ";
 const DIRAC_FILTER_TYPE: &str = "TYP ";
 const DIRAC_SLOT_NAME: &str = "NAME";
 const DIRAC_LAYOUT_AS_EXPORTED: &str = "USE";
+/// Between source and speaker preset in `PCDIRACTVSP1`.
+const PRESET_OF_SOURCE: &str = "SP";
 const DIRAC_LAYOUT_CHANGED: &str = "NON";
 const LIST_END: &str = "END";
 /// `OPSMLALL MUS091Stereo`: category, two-digit number, active flag, display name.
@@ -161,6 +163,7 @@ const RULES: &[(&str, Rule)] = &[
     ("CV", channel_volume),
     ("OPDLSSL", dirac_slot),
     ("SSPRSPR", dirac_layout_changed),
+    ("PCDIRAC", dirac_slot_of_source),
     ("OPINFASP ", |value| {
         non_empty(value).map(|map| StateChange::ActiveSpeakers(map.to_owned()))
     }),
@@ -625,6 +628,22 @@ fn dirac_layout_changed(value: &str) -> Option<StateChange> {
     Some(StateChange::DiracLayoutChanged { preset, changed })
 }
 
+/// `PCDIRAC<source>SP<preset> <slot>|OFF`, sent only as an answer. The list names slots without a
+/// loaded filter too (X3800H, 2026-12-17).
+fn dirac_slot_of_source(value: &str) -> Option<StateChange> {
+    let (key, slot) = keyed(value)?;
+    let (source, preset) = key.rsplit_once(PRESET_OF_SOURCE)?;
+    let slot = match slot {
+        OFF => None,
+        slot => Some(number(slot)?),
+    };
+    Some(StateChange::DiracSlotOfSource {
+        preset: SpeakerPreset::from_token(preset)?,
+        source: Source::from_token(non_empty(source)?),
+        slot,
+    })
+}
+
 /// `SSINFSIGRES I<input>` and `SSINFSIGRES O<output>` arrive as separate lines.
 fn resolution(value: &str) -> Option<StateChange> {
     if let Some(input) = value.strip_prefix(INPUT_RESOLUTION_MARK) {
@@ -685,7 +704,7 @@ fn listed(value: &str) -> Vec<String> {
         .collect()
 }
 
-/// `I<value>` or `O<value>`, as `SSINFSIGRES`; `---` is no value.
+/// `I<value>` or `O<value>`, as `SSINFSIGRES`; `---` is no value, also between spaces (X3600H).
 fn signal_side(value: &str) -> Option<(SignalSide, Option<String>)> {
     let (side, rest) = if let Some(rest) = value.strip_prefix(INPUT_RESOLUTION_MARK) {
         (SignalSide::Input, rest)
@@ -695,7 +714,7 @@ fn signal_side(value: &str) -> Option<(SignalSide, Option<String>)> {
             value.strip_prefix(OUTPUT_RESOLUTION_MARK)?,
         )
     };
-    let rest = non_empty(rest)?;
+    let rest = non_empty(rest.trim())?;
     Some((side, (rest != NO_RESOLUTION).then(|| rest.to_owned())))
 }
 

@@ -4,12 +4,13 @@ use std::ops::Range;
 
 use eframe::egui::{
     self, Align, Label, Layout, Response, RichText, Role, ScrollArea, Sense, TextStyle,
-    TextWrapMode, Ui, WidgetInfo, WidgetText, vec2,
+    TextWrapMode, Ui, Vec2, WidgetInfo, WidgetText, vec2,
 };
 
 use super::setup_overview::title_text;
 use super::theme::{RADIUS_SMALL, Tokens};
 use super::widgets::{CARD_GAP, UNKNOWN_VALUE, card, section_label};
+use crate::model::dirac_heading::{ColumnHeading, column_headings};
 use crate::model::overview_cards::{Block, Card, Row, Table};
 use crate::text::{Language, Text, tr};
 
@@ -191,10 +192,34 @@ fn corner(table: &Table, language: Language) -> &'static str {
     }
 }
 
+/// The text over each value column. A Dirac slot takes two lines of its own, so the slots of one
+/// table look alike however long their names are.
+fn heading_texts(table: &Table, language: Language) -> Vec<String> {
+    let headings = column_headings(&table.columns).into_iter();
+    headings
+        .map(|heading| match heading {
+            ColumnHeading::Printed(title) => title.to_owned(),
+            ColumnHeading::DiracOff => tr(language, Text::DiracOff).to_owned(),
+            ColumnHeading::DiracSlot {
+                number,
+                name,
+                filter_type,
+            } => {
+                let slot = tr(language, Text::OverviewDiracSlot);
+                format!("{slot} {number}\n{name} ({filter_type})")
+            }
+        })
+        .collect()
+}
+
 /// Each column as wide as its longest entry, the room left over shared out.
 fn column_widths(ui: &Ui, language: Language, table: &Table) -> Vec<f32> {
     let tokens = Tokens::get(ui.ctx());
     let heading = |text: &str| {
+        let has_own_lines = text.contains('\n');
+        if has_own_lines {
+            return width_of(ui, RichText::new(text));
+        }
         let words = text
             .split(' ')
             .map(|word| width_of(ui, RichText::new(word)));
@@ -208,7 +233,7 @@ fn column_widths(ui: &Ui, language: Language, table: &Table) -> Vec<f32> {
     });
     let label_width = labels.fold(heading(corner(table, language)), f32::max);
     let mut widths = vec![label_width.ceil() + CELL_GAP];
-    for (index, column) in table.columns.iter().enumerate() {
+    for (index, column) in heading_texts(table, language).iter().enumerate() {
         let values = table.rows.iter().map(|row| {
             let value = row.values.get(index).and_then(Option::as_ref);
             width_of(ui, value_text(&tokens, value))
@@ -224,9 +249,13 @@ fn column_widths(ui: &Ui, language: Language, table: &Table) -> Vec<f32> {
 }
 
 fn cell(ui: &mut Ui, width: f32, height: f32, text: RichText) -> Response {
-    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    aligned_cell(ui, vec2(width, height), Align::Center, text)
+}
+
+fn aligned_cell(ui: &mut Ui, size: Vec2, align: Align, text: RichText) -> Response {
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let inner = rect.with_max_x(rect.right() - CELL_GAP);
-    let layout = Layout::left_to_right(Align::Center);
+    let layout = Layout::left_to_right(align);
     let builder = egui::UiBuilder::new().max_rect(inner).layout(layout);
     ui.new_child(builder).add(Label::new(text).wrap())
 }
@@ -240,17 +269,13 @@ fn spoken_cell(table: &Table, row: &Row, index: usize) -> String {
 }
 
 /// The height the longest heading takes once broken into lines.
-fn heading_height(ui: &Ui, table: &Table, widths: &[f32]) -> f32 {
-    let heights = table
-        .columns
-        .iter()
-        .zip(&widths[1..])
-        .map(|(column, width)| {
-            let text = WidgetText::from(RichText::new(column));
-            let wrap = Some(TextWrapMode::Wrap);
-            let galley = text.into_galley(ui, wrap, width - CELL_GAP, TextStyle::Body);
-            galley.size().y
-        });
+fn heading_height(ui: &Ui, headings: &[String], widths: &[f32]) -> f32 {
+    let heights = headings.iter().zip(&widths[1..]).map(|(column, width)| {
+        let text = WidgetText::from(RichText::new(column));
+        let wrap = Some(TextWrapMode::Wrap);
+        let galley = text.into_galley(ui, wrap, width - CELL_GAP, TextStyle::Body);
+        galley.size().y
+    });
     heights.fold(ROW_HEIGHT, f32::max)
 }
 
@@ -268,13 +293,14 @@ fn headings(ui: &mut Ui, language: Language, table: &Table, widths: &[f32]) {
             }
         });
     }
-    let height = heading_height(ui, table, widths);
+    let columns = heading_texts(table, language);
+    let height = heading_height(ui, &columns, widths);
     ui.horizontal(|ui| {
-        let columns = table.columns.iter().map(String::as_str);
+        let columns = columns.iter().map(String::as_str);
         let texts = std::iter::once(corner(table, language)).chain(columns);
         for (text, width) in texts.zip(widths) {
             let text = RichText::new(text).color(tokens.text_faint);
-            cell(ui, *width, height, text);
+            aligned_cell(ui, vec2(*width, height), Align::Min, text);
         }
     });
 }
