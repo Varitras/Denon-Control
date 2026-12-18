@@ -6,7 +6,7 @@ use std::time::Duration;
 use denon_core::{
     Command, Confirmation, ConnectionState, DeviceConfiguration, DeviceDetail, Error, Event,
     KnownSoundMode, KnownSource, PlaybackCommand, Receiver, ReceiverHandle, SimulatedReceiver,
-    SimulatorProfile, SoundDetail, SoundMode, Source, Startup, Zone,
+    SimulatorProfile, SoundDetail, SoundMode, Source, Startup, Volume, Zone,
 };
 use tokio::task::JoinHandle;
 
@@ -270,4 +270,76 @@ async fn heos_does_not_wait_for_a_held_source() {
     let paused = tokio::time::timeout(AT_ONCE, pause).await;
     assert_eq!(paused, Ok(Ok(())), "waited for the held source");
     held.await.expect("task").expect("source");
+}
+
+fn volume(zone: Zone) -> Command {
+    Command::SetVolume {
+        zone,
+        volume: Volume::from_decibels(-35.0).expect("volume"),
+    }
+}
+
+/// A recall waiting behind the held source sets the volume of its zone too: sent before it, the
+/// volume asked for later was overwritten. Mute and the other zone's volume stay free.
+#[tokio::test(start_paused = true)]
+async fn a_volume_waits_behind_a_held_quick_select() {
+    for (step, line) in [
+        (volume(Zone::Main), "MV45"),
+        (
+            Command::StepVolume {
+                zone: Zone::Main,
+                up: true,
+            },
+            "MVUP",
+        ),
+    ] {
+        let (receiver, handle) = start().await;
+        handle.send(power(Zone::Zone2, true)).await.expect("on");
+        let held = hold_source(&handle, Zone::Main).await;
+        let recall = Command::QuickSelectRecall {
+            zone: Zone::Main,
+            slot: 2,
+        };
+        let recall = send_in_background(&handle, recall).await;
+        let mut sent = vec![held, recall];
+        sent.push(send_in_background(&handle, step.clone()).await);
+        let mute = Command::Mute {
+            zone: Zone::Main,
+            muted: true,
+        };
+        sent.push(send_in_background(&handle, mute).await);
+        sent.push(send_in_background(&handle, volume(Zone::Zone2)).await);
+        for answer in sent {
+            answer.await.expect("task").expect("confirmed");
+        }
+        let recall_at = position(&receiver, "MSQUICK2").expect("recall sent");
+        let at = position(&receiver, line);
+        assert!(at.is_some_and(|at| at > recall_at), "{step:?}: {at:?}");
+        for free in ["MUON", "Z245"] {
+            let at = position(&receiver, free);
+            assert!(at.is_some_and(|at| at < recall_at), "{free}: {at:?}");
+        }
+    }
+}
+
+/// A zone 2 source switches zone 2 on and may bring its power-on volume.
+#[tokio::test(start_paused = true)]
+async fn a_zone2_volume_waits_behind_a_held_zone2_source() {
+    let (receiver, handle) = start().await;
+    handle.send(power(Zone::Zone2, true)).await.expect("on");
+    let held = hold_source(&handle, Zone::Zone2).await;
+    let set = send_in_background(&handle, volume(Zone::Zone2)).await;
+    let mute = Command::Mute {
+        zone: Zone::Zone2,
+        muted: true,
+    };
+    let mute = send_in_background(&handle, mute).await;
+    for answer in [held, set, mute] {
+        answer.await.expect("task").expect("confirmed");
+    }
+    let source_at = position(&receiver, "Z2TUNER").expect("source sent");
+    let at = position(&receiver, "Z245");
+    assert!(at.is_some_and(|at| at > source_at), "{at:?}");
+    let mute_at = position(&receiver, "Z2MUON");
+    assert!(mute_at.is_some_and(|at| at < source_at), "{mute_at:?}");
 }
