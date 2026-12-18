@@ -508,9 +508,32 @@ pub fn source_restore(source: KnownSource, before: Option<InputValue>) -> Restor
 }
 
 fn set_from<T>(before: Option<T>, build: impl FnOnce(T) -> Action) -> Restore {
-    match before {
-        Some(value) => Restore::Set(vec![build(value)]),
-        None => Restore::Unknown,
+    let Some(value) = before else {
+        return Restore::Unknown;
+    };
+    let action = build(value);
+    if !is_sendable_value(&action) {
+        return Restore::NotReversible(Text::HistoryReasonReadOnlyValue);
+    }
+    Restore::Set(vec![action])
+}
+
+/// Receivers report some values the encoder never sends (the X3600H's front HDMI socket, IMAX
+/// 70 Hz); a restore to one would only be refused when sent. The encoder's own checks decide.
+fn is_sendable_value(action: &Action) -> bool {
+    match action {
+        Action::SetSoundDetail(detail) => detail.is_in_set_range(),
+        Action::SetSourceValue {
+            value: InputValue::Connector(_, connector),
+            ..
+        } => connector.is_settable(),
+        Action::SetSourceValue {
+            value: InputValue::InputMode(mode),
+            ..
+        } => mode.is_settable(),
+        Action::SetHdcp { setting, .. } => setting.is_settable(),
+        Action::SetSignalFormat { format, .. } => format.is_settable(),
+        _ => true,
     }
 }
 

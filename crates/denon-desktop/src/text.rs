@@ -582,6 +582,7 @@ texts! {
     HistoryReasonFavourite => ("Favoriten lassen sich hier nicht zurücknehmen", "Favourites cannot be taken back here"),
     HistoryReasonQueue => ("Eine Änderung der Warteschlange lässt sich nicht zurücknehmen", "A queue change cannot be taken back"),
     HistoryReasonNothingChanged => ("Am Receiver hat sich nichts geändert", "Nothing changed on the receiver"),
+    HistoryReasonReadOnlyValue => ("Der vorherige Wert wird nur gelesen und lässt sich nicht setzen", "The previous value is only read and cannot be set"),
     HistoryReasonUnknown => ("Der vorherige Wert ist unbekannt", "The previous value is unknown"),
     HistoryReasonSleepRunning => ("Ein laufender Einschlaf-Timer lässt sich nicht zurücknehmen", "A running sleep timer cannot be taken back"),
     HistoryReasonUndone => ("Rückgängig gemacht", "Undone"),
