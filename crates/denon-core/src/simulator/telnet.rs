@@ -157,6 +157,7 @@ pub(super) struct TelnetSide {
     pub(super) split_reads: AtomicBool,
     pub(super) answering: AtomicBool,
     pub(super) hdmi_answering: AtomicBool,
+    pub(super) dirac_filters_valid: AtomicBool,
 }
 
 struct TelnetInner {
@@ -209,6 +210,7 @@ impl TelnetSide {
             split_reads: AtomicBool::new(false),
             answering: AtomicBool::new(true),
             hdmi_answering: AtomicBool::new(true),
+            dirac_filters_valid: AtomicBool::new(false),
         }
     }
 

@@ -462,6 +462,15 @@ impl SimulatedReceiver {
             .store(answering, Ordering::SeqCst);
     }
 
+    /// `true` models a receiver whose Dirac filters are valid for its speaker layout: it takes a
+    /// slot set while another slot is active. By default the filters have lost that validity, as
+    /// on the X3800H in the probes of 2026-12-13, and such a slot drops to Off.
+    pub fn set_dirac_filters_valid(&self, valid: bool) {
+        self.telnet
+            .dirac_filters_valid
+            .store(valid, Ordering::SeqCst);
+    }
+
     /// Delivers outgoing Telnet bytes in small fragments, so lines straddle reads.
     pub fn set_split_reads(&self, split: bool) {
         self.telnet.split_reads.store(split, Ordering::SeqCst);

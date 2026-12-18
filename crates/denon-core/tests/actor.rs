@@ -2702,6 +2702,21 @@ async fn direct_dirac_slot_switch_is_sent_as_one_command() {
     assert_eq!(dirac_lines_sent(&receiver, before), ["PSDIRAC 1"]);
 }
 
+/// The drop to Off of 2026-12-13 came from filters that had lost their calibration validity;
+/// with filters exported anew the receiver switched straight from one slot to the other.
+#[tokio::test(start_paused = true)]
+async fn a_direct_dirac_slot_switch_with_valid_filters_is_taken() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    receiver.set_dirac_filters_valid(true);
+    let result = handle.send(Command::DiracSlot(Some(1))).await;
+    assert!(result.is_ok(), "{result:?}");
+    tokio::time::sleep(CONFIRM_DEADLINE).await;
+    assert_eq!(
+        handle.snapshot().state.audio.dirac_active_slot,
+        Some(Some(1))
+    );
+}
+
 /// Probe 2026-12-13 on the X3800H: the receiver echoes the requested slot and drops to Off a
 /// moment later. The echo alone is not the receiver taking the slot.
 #[tokio::test(start_paused = true)]
