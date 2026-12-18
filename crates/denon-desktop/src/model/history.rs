@@ -334,8 +334,9 @@ impl History {
 
     /// Compares each change with the receiver's value now: a value only a setup window reads
     /// is read first unless `read_done`, and then counts only if that read answered its list;
-    /// a value already back at its before is left out; a value changed since or unknown is
-    /// asked about. The actions keep the order the changes were filed in.
+    /// a value already back at its before is left out, but for a Dirac slot (see
+    /// `confirmed_by_the_core`); a value changed since or unknown is asked about. The actions
+    /// keep the order the changes were filed in.
     pub fn plan_undo(
         &self,
         id: u64,
@@ -388,11 +389,11 @@ impl History {
             let already_back = now.is_some()
                 && now == change.before
                 && !follows_connector_write(&change.key, &actions);
-            if already_back {
+            if already_back && !confirmed_by_the_core(&change.key) {
                 continue;
             }
             // Two unknown values are no proof that nothing changed.
-            let unchanged = now.is_some() && now == change.after;
+            let unchanged = already_back || (now.is_some() && now == change.after);
             if !unchanged {
                 lines.push(words.changed_since(change, now.as_ref()));
             }
@@ -578,6 +579,13 @@ fn follows_connector_write(key: &GroupKey, actions: &[Action]) -> bool {
                 if written == source
         )
     })
+}
+
+/// Whether a set of `key` to the value shown still goes to the core: the Dirac slot shown can be
+/// the one the receiver's list names for the source, not yet reported, and the core sends the set
+/// then and confirms it without sending once the slot is reported.
+fn confirmed_by_the_core(key: &GroupKey) -> bool {
+    *key == GroupKey::Control(ControlId::Dirac)
 }
 
 /// Whether the entry would put back the source of zone 2 while zone 2 is off or its power is
