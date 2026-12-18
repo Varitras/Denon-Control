@@ -1555,8 +1555,10 @@ fn active_dirac_slot(handle: &ReceiverHandle) -> Option<Option<u8>> {
 }
 
 /// Long enough for an injected line, short of the read that follows a source change.
+const LINE_ARRIVAL: Duration = Duration::from_millis(50);
+
 async fn settle() {
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    tokio::time::sleep(LINE_ARRIVAL).await;
 }
 
 /// The receiver told the new source's slot up to 1.6 s after the source.
@@ -1641,6 +1643,27 @@ async fn a_late_list_row_for_the_new_source_replaces_the_old_sources_dirac_slot(
     receiver.inject_line("PCDIRACCDSP1 1");
     settle().await;
     assert_eq!(active_dirac_slot(&handle), Some(Some(1)));
+}
+
+/// The row for the new source named a slot without a filter, which does not count; the filter
+/// loaded afterwards, and the row repeated, still left the old source's slot shown.
+#[tokio::test(start_paused = true)]
+async fn a_dirac_slot_row_counts_once_its_filter_loads() {
+    let (receiver, handle) = with_dirac_slots_per_source().await;
+    let mut events = handle.subscribe();
+    for line in ["SICD", "PCDIRACCDSP1 3"] {
+        receiver.inject_line(line);
+    }
+    settle().await;
+    assert_eq!(active_dirac_slot(&handle), Some(Some(2)), "no filter yet");
+    for line in ["OPDLSSL3IMP ON", "PCDIRACCDSP1 3"] {
+        receiver.inject_line(line);
+    }
+    let applied = wait_for(&mut events, |event| {
+        *event == Event::Changed(Changed::DiracActiveSlot(Some(3)))
+    });
+    let applied = tokio::time::timeout(LINE_ARRIVAL, applied).await;
+    assert!(applied.is_ok(), "{:?}", active_dirac_slot(&handle));
 }
 
 /// The list may have been put together before the slot that the receiver reported last.
