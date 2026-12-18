@@ -211,6 +211,13 @@ impl History {
         id
     }
 
+    /// Drops every entry, open batches included. Ids are not given out again, so an id still held
+    /// elsewhere names no new entry.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.open_batches.clear();
+    }
+
     /// Lists every batch still collecting changes that has any.
     pub fn close_all_batches(&mut self) {
         for entry in std::mem::take(&mut self.open_batches) {

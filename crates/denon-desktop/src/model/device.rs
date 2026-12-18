@@ -7,7 +7,7 @@ use std::time::SystemTime;
 
 use denon_core::{
     Capabilities, Changed, Command, ConnectionState, Connector, DeviceDetail, DeviceDetailKind,
-    DiracSlot, DistanceUnit, Error, Event, HEOS_REPLY_DEADLINE, HdmiOffered, HdmiRead,
+    DiracSlot, DistanceUnit, Error, Event, HEOS_REPLY_DEADLINE, HdmiOffered, HdmiRead, Identity,
     InputSetupRead, KnownSoundMode, KnownSoundModeCategory, KnownSource, LibrarySection,
     MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, PlayState, Progress, QUICK_SELECT_SLOTS,
     QueryTarget, QuietRefusal, ReceiverState, Snapshot, SoundMode, SoundModeCategory,
@@ -216,6 +216,49 @@ struct AwaitedMove {
     until: Option<f64>,
 }
 
+/// The MAC address and serial number the receiver reported, kept across connections: each
+/// connection starts without them.
+#[derive(Debug, Clone, Default)]
+struct KnownIdentity {
+    mac: Option<String>,
+    serial: Option<String>,
+}
+
+impl KnownIdentity {
+    /// Whether `identity` is surely another receiver: a MAC address or serial number known on
+    /// both sides differs. A value not known on one side says nothing.
+    fn is_other(&self, identity: &Identity) -> bool {
+        let differs = |known: &Option<String>, reported: &Option<String>| {
+            known
+                .as_deref()
+                .zip(reported.as_deref())
+                .is_some_and(|(known, reported)| !same_identifier(known, reported))
+        };
+        differs(&self.mac, &identity.mac) || differs(&self.serial, &identity.serial)
+    }
+
+    fn learn(&mut self, identity: &Identity) {
+        if identity.mac.is_some() {
+            self.mac.clone_from(&identity.mac);
+        }
+        if identity.serial.is_some() {
+            self.serial.clone_from(&identity.serial);
+        }
+    }
+}
+
+/// The device info and Telnet's `VIALL` block both tell the MAC address, not necessarily with the
+/// same separators or case.
+fn same_identifier(one: &str, other: &str) -> bool {
+    let significant = |text: &str| {
+        text.chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|character| character.to_ascii_uppercase())
+            .collect::<String>()
+    };
+    significant(one) == significant(other)
+}
+
 /// The main zone's source changed a moment ago, whoever changed it: the values the receiver keeps
 /// per source (`kept_per_source`) may still be the ones of the source before.
 #[derive(Debug, Clone, Copy, Default)]
@@ -340,6 +383,7 @@ pub struct DeviceModel {
     /// the value its report will show when the action tells it; see `may_still_move`.
     own_switches: BTreeMap<ControlId, AwaitedReport<Option<Reported>>>,
     source_follow_up: Option<SourceFollowUp>,
+    known_identity: KnownIdentity,
     notice: Option<Notice>,
     progress_anchor: Option<ProgressAnchor>,
     last_tick: Option<f64>,
@@ -401,6 +445,7 @@ impl DeviceModel {
             sent_volumes: BTreeMap::new(),
             own_switches: BTreeMap::new(),
             source_follow_up: None,
+            known_identity: KnownIdentity::default(),
             notice: None,
             progress_anchor: None,
             last_tick: None,
@@ -438,6 +483,7 @@ impl DeviceModel {
         self.speaker_map_expected = snapshot.speaker_map_expected;
         self.hdmi_read = snapshot.hdmi_read;
         self.set_connection(snapshot.connection);
+        self.note_identity();
         self.note_source_change(source_before.as_ref());
         self.fill_awaited_afters();
         self.file_awaited_moves();
@@ -520,6 +566,28 @@ impl DeviceModel {
             self.notice = None;
         }
         self.connection = connection;
+    }
+
+    /// Two receivers may swap their network addresses: then another receiver answers after
+    /// connecting, and an undo would set the values of the one before on it.
+    fn note_identity(&mut self) {
+        let Some(identity) = self.state.identity.clone() else {
+            return;
+        };
+        if self.known_identity.is_other(&identity) {
+            self.known_identity = KnownIdentity::default();
+            self.forget_history();
+            self.notice = Some(Notice::OtherReceiver);
+        }
+        self.known_identity.learn(&identity);
+    }
+
+    fn forget_history(&mut self) {
+        for run in std::mem::take(&mut self.undo_runs) {
+            self.end_undo(run, false);
+        }
+        self.paused_undos.clear();
+        self.history.clear();
     }
 
     /// Starts the wait for the new source's values. The first source told after connecting is no

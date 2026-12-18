@@ -1065,6 +1065,32 @@ mod tests {
         assert_eq!(fixture.session.repaint_delay(overdue), Some(Duration::ZERO));
     }
 
+    /// Two receivers swapped their network addresses: after connecting, the address answers with
+    /// another MAC address in its device info.
+    #[tokio::test]
+    async fn another_receiver_at_the_address_clears_the_history() {
+        const REDACTED_MAC: &str = "MAC_REDACTED";
+        const OTHER_MAC: &str = "0005CD000002";
+        let mut fixture = Fixture::online().await;
+        fixture
+            .session
+            .dispatch(Fixture::volume(-42.5), FIRST_SEND, CLOCK, false);
+        fixture
+            .receive_until(|session| session.models()[0].history().newest_to_undo().is_some())
+            .await;
+        let other_receiver = fixture
+            .simulator
+            .device_info()
+            .replace(REDACTED_MAC, OTHER_MAC);
+        fixture.simulator.replace_device_info(other_receiver);
+        fixture.simulator.drop_connections();
+        fixture
+            .receive_until(|session| session.models()[0].notice() == Some(&Notice::OtherReceiver))
+            .await;
+        let model = &fixture.session.models()[0];
+        assert_eq!(model.history().entries().count(), 0);
+    }
+
     /// The first action of an undo goes to the receiver as a click's would.
     #[tokio::test]
     async fn an_undo_reaches_the_receiver() {
