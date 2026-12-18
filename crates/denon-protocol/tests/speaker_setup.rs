@@ -403,6 +403,35 @@ fn surround_back_count_does_not_replace_the_presence() {
     assert_eq!(speakers.surround_back_count.as_deref(), Some("2SP"));
 }
 
+/// The X3600H without surround back speakers sends `SSSPCSBK NON`, then `SSSPCSBK 1SP`; `NON`
+/// was taken for a count and the second line then made the app show a back speaker.
+#[test]
+fn surround_back_none_is_absent_in_either_order() {
+    for lines in [
+        ["SSSPCSBK NON", "SSSPCSBK 1SP"],
+        ["SSSPCSBK 1SP", "SSSPCSBK NON"],
+    ] {
+        let mut state = ReceiverState::default();
+        for line in lines {
+            state.apply(setup(line));
+        }
+        let speakers = &state.speaker_setup;
+        assert_eq!(
+            speakers.configuration.get("SBK").map(String::as_str),
+            Some("NON"),
+            "{lines:?}"
+        );
+        assert_eq!(speakers.surround_back_count.as_deref(), Some("1SP"));
+    }
+    assert_eq!(
+        setup_line("SSSPCSBK NON"),
+        Some(SpeakerSetupLine::Configuration {
+            name: "SBK".to_owned(),
+            value: "NON".to_owned(),
+        })
+    );
+}
+
 /// The read of 2026-12-13 with the menu on "Directional" and "Front/back".
 #[test]
 fn recorded_configuration_keeps_every_name() {
