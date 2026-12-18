@@ -396,10 +396,9 @@ pub struct DeviceModel {
     /// `may_still_move`.
     own_switches: BTreeMap<ControlId, AwaitedReport<Option<Reported>>>,
     source_follow_up: Option<SourceFollowUp>,
-    /// The main zone's source changed on a Dirac model, and the receiver has neither reported a
-    /// slot since nor does its list name the new source's: the speaker setup a write would land
-    /// in is unknown. Unlike `source_follow_up` without a time limit, as the shown values may
-    /// still be the old slot's whenever the new one arrives.
+    /// The core's mark `Snapshot::dirac_slot_awaited`: the speaker setup a write would land in
+    /// is unknown. Unlike `source_follow_up` without a time limit, as the shown values may still
+    /// be the old slot's whenever the new one arrives.
     new_dirac_slot_awaited: bool,
     known_identity: KnownIdentity,
     notice: Option<Notice>,
@@ -504,7 +503,7 @@ impl DeviceModel {
         self.set_connection(snapshot.connection);
         self.note_identity();
         self.note_source_change(source_before.as_ref());
-        self.note_kept_dirac_slot();
+        self.follow_dirac_slot_wait(snapshot.dirac_slot_awaited);
         self.fill_awaited_afters();
         self.file_awaited_moves();
         self.end_reported_volumes();
@@ -623,15 +622,16 @@ impl DeviceModel {
         let has_changed = before.is_some() && now.is_some() && before != now;
         if has_changed && self.can_control() {
             self.source_follow_up = Some(SourceFollowUp::default());
-            self.new_dirac_slot_awaited = self.is_dirac_model() && !self.shows_kept_dirac_slot();
         }
     }
 
-    /// The receiver's list may name the new source's slot after the source change; that slot
-    /// loads another speaker setup, which is read again.
-    fn note_kept_dirac_slot(&mut self) {
-        if self.new_dirac_slot_awaited && self.shows_kept_dirac_slot() {
-            self.new_dirac_slot_awaited = false;
+    /// Only the core knows whether it can still ask for the new source's slot, so its mark is
+    /// taken as it is. A wait that ends without a report of its own, by a list row naming the
+    /// slot shown, still loads another speaker setup, which is read again.
+    fn follow_dirac_slot_wait(&mut self, awaited: bool) {
+        let ended = self.new_dirac_slot_awaited && !awaited;
+        self.new_dirac_slot_awaited = awaited;
+        if ended {
             self.note_speaker_setup_switch(true);
         }
     }
@@ -646,15 +646,6 @@ impl DeviceModel {
             self.new_dirac_slot_awaited = false;
             self.note_speaker_setup_switch(true);
         }
-    }
-
-    fn is_dirac_model(&self) -> bool {
-        let reported = self.state.audio.dirac_active_slot.is_some();
-        reported
-            || self
-                .capabilities
-                .as_ref()
-                .is_some_and(|capabilities| capabilities.has_dirac)
     }
 
     /// Whether the slot shown is the one the receiver's list names for the current source.
@@ -2690,6 +2681,7 @@ mod tests {
             capabilities: Some(capabilities(zones)),
             speaker_map_expected: false,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         }
     }
 
@@ -2776,6 +2768,7 @@ mod tests {
                 capabilities: Some(capabilities(2)),
                 speaker_map_expected: false,
                 hdmi_read: Default::default(),
+                dirac_slot_awaited: false,
             });
             let shown = model.shown_progress(13.0).expect("progress");
             assert_eq!(
@@ -6674,6 +6667,7 @@ mod tests {
             capabilities: model.capabilities.clone(),
             speaker_map_expected: false,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         });
     }
 
@@ -7682,7 +7676,7 @@ mod tests {
     }
 
     /// A receiver online on TV with slot 2, whose source then changes to Blu-ray: by this app's
-    /// own command or by the remote control.
+    /// own command or by the remote control. The core has no slot for it yet and asks.
     fn source_changed(own_command: bool) -> DeviceModel {
         let mut model = online_model();
         model.state.main.source = tv();
@@ -7692,7 +7686,11 @@ mod tests {
             let request = send(&mut model, &Action::Source("BD".to_owned()), 1.0);
             model.on_result(request, Ok(()));
         }
-        report_source(&mut model, blu_ray());
+        let mut now = snapshot(ConnectionState::Online, 2);
+        now.state = model.state.clone();
+        now.state.main.source = blu_ray();
+        now.dirac_slot_awaited = true;
+        model.resync(now);
         model.tick(2.0, false);
         model
     }
@@ -8327,6 +8325,19 @@ mod tests {
         model.tick(1.0, false);
         report_source(&mut model, blu_ray());
         assert!(!model.speaker_setup_switching());
+    }
+
+    /// A list row naming the slot shown ends the core's wait without any report; the new
+    /// source's setup is still another one than the setup read before.
+    #[test]
+    fn a_dirac_wait_ended_by_the_list_reads_the_speaker_setup_again() {
+        let mut model = source_changed(false);
+        read_speaker_setup(&mut model, speaker_read());
+        let mut now = snapshot(ConnectionState::Online, 2);
+        now.state = model.state.clone();
+        model.resync(now);
+        assert!(!model.speaker_setup_switching());
+        assert!(model.take_speaker_setup_reread());
     }
 
     /// A speaker setup read started while the app's own Dirac slot switch was on its way may

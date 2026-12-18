@@ -1725,6 +1725,45 @@ async fn the_dirac_slot_told_by_the_list_is_still_sent_when_chosen() {
     assert_eq!(sent_count(&receiver, "PSDIRAC ?"), asked + 1);
 }
 
+/// Applications held speaker editing while the new source's slot was unknown, but derived the
+/// wait themselves, also where the core asked for nothing.
+#[tokio::test(start_paused = true)]
+async fn the_snapshot_marks_the_dirac_slot_awaited_until_it_is_known() {
+    let (receiver, handle) = with_dirac_slots_per_source().await;
+    let asked = sent_count(&receiver, "PSDIRAC ?");
+    receiver.inject_line("SICD");
+    settle().await;
+    assert!(
+        handle.snapshot().dirac_slot_awaited,
+        "no list row for the new source"
+    );
+    wait_for_snapshot(&handle, |snapshot| !snapshot.dirac_slot_awaited).await;
+    assert!(
+        sent_count(&receiver, "PSDIRAC ?") > asked,
+        "ended by the answer"
+    );
+    receiver.inject_line("SIBD");
+    settle().await;
+    assert!(
+        !handle.snapshot().dirac_slot_awaited,
+        "the list row tells the slot"
+    );
+}
+
+/// Before the device info read the slot cannot be asked for, so nothing would end the wait.
+#[tokio::test(start_paused = true)]
+async fn a_source_change_without_device_info_marks_no_dirac_wait() {
+    let (receiver, handle, mut events) = start_online(SimulatorProfile::X3800h).await;
+    receiver.set_http_available(false);
+    reconnect(&receiver, &mut events).await;
+    assert!(handle.snapshot().capabilities.is_none());
+    receiver.inject_line("PSDIRAC 2");
+    receiver.inject_line("SICD");
+    settle().await;
+    assert!(handle.snapshot().state.audio.dirac_active_slot.is_some());
+    assert!(!handle.snapshot().dirac_slot_awaited);
+}
+
 /// A new stream within the same source changes the input channels; the resolution may change with
 /// it and is not sent either.
 #[tokio::test(start_paused = true)]

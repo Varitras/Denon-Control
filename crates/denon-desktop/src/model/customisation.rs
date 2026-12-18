@@ -862,6 +862,7 @@ mod tests {
                 capabilities: Some(capabilities),
                 speaker_map_expected: false,
                 hdmi_read: Default::default(),
+                dirac_slot_awaited: false,
             },
         );
         assert_eq!(reported_model(&model).as_deref(), Some("AVC-X3800H"));

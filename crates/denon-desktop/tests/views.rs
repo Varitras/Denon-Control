@@ -172,6 +172,7 @@ fn device(name: &str, zones: u8, has_dirac: bool, state: ReceiverState) -> Devic
             capabilities: Some(capabilities(zones, has_dirac)),
             speaker_map_expected: false,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         },
     )
 }
@@ -459,6 +460,7 @@ fn offline_device_shows_reconnecting() {
         capabilities: Some(capabilities(2, true)),
         speaker_map_expected: false,
         hdmi_read: Default::default(),
+        dirac_slot_awaited: false,
     });
     let mut harness = harness(vec![model], WIDE);
 
@@ -493,6 +495,7 @@ fn status_dot_describes_the_status_on_hover() {
         capabilities: Some(capabilities(2, true)),
         speaker_map_expected: false,
         hdmi_read: Default::default(),
+        dirac_slot_awaited: false,
     });
     let mut harness = harness(vec![model], WIDE);
     let tooltip = |harness: &Harness<'_, Fixture>| {
@@ -544,6 +547,7 @@ fn synchronising_device_says_so_and_waits() {
             capabilities: Some(capabilities(2, true)),
             speaker_map_expected: false,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         },
     );
     let harness = harness(vec![model], WIDE);
@@ -566,6 +570,7 @@ fn tab_of_a_synchronising_device_says_synchronising_not_connecting() {
                 capabilities: Some(capabilities(2, true)),
                 speaker_map_expected: false,
                 hdmi_read: Default::default(),
+                dirac_slot_awaited: false,
             },
         );
         let harness = harness(vec![model], WIDE);
@@ -4810,6 +4815,7 @@ fn customise_is_disabled_without_a_model() {
             capabilities: None,
             speaker_map_expected: false,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         },
     );
     let harness = harness(vec![unknown], WIDE);
@@ -4869,6 +4875,7 @@ fn a_customisation_belongs_to_its_model() {
             capabilities: Some(other_capabilities),
             speaker_map_expected: false,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         },
     );
     let mut harness = harness_on(Text::TabSound, vec![living_room(), other], WIDE);
@@ -4890,6 +4897,7 @@ fn customising_works_while_the_receiver_synchronises() {
             capabilities: Some(capabilities(2, true)),
             speaker_map_expected: false,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         },
     );
     let mut harness = harness_on(Text::TabSound, vec![synchronising], WIDE);
@@ -4999,6 +5007,7 @@ fn bedroom_of_another_model() -> DeviceModel {
             capabilities: Some(other_capabilities),
             speaker_map_expected: false,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         },
     )
 }
@@ -5209,6 +5218,7 @@ fn no_context_menu_without_a_model() {
             capabilities: None,
             speaker_map_expected: false,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         },
     );
     let mut harness = harness_on(Text::TabSound, vec![unknown], WIDE);
@@ -5234,6 +5244,7 @@ fn a_model_with_surrounding_spaces_finds_its_customisation() {
             capabilities: Some(spaced),
             speaker_map_expected: false,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         },
     );
     let mut harness = harness_on(Text::TabSound, vec![device], WIDE);
@@ -8853,6 +8864,7 @@ fn an_unreachable_receiver_does_not_claim_nothing_plays() {
         capabilities: Some(capabilities(2, true)),
         speaker_map_expected: false,
         hdmi_read: Default::default(),
+        dirac_slot_awaited: false,
     });
     let harness = harness(vec![model], WIDE);
     assert!(harness.query_by_label("Nothing is playing.").is_none());
@@ -9226,6 +9238,7 @@ fn expecting_speaker_map(expected: bool) -> DeviceModel {
             capabilities: Some(capabilities(2, true)),
             speaker_map_expected: expected,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         },
     )
 }
@@ -10797,6 +10810,7 @@ fn hdmi_device(state: ReceiverState, hdmi_read: HdmiRead) -> DeviceModel {
             capabilities: Some(capabilities(2, true)),
             speaker_map_expected: false,
             hdmi_read,
+            dirac_slot_awaited: false,
         },
     )
 }
@@ -11380,6 +11394,7 @@ fn an_undo_question_closes_when_another_receiver_answers() {
         capabilities: Some(capabilities(2, true)),
         speaker_map_expected: false,
         hdmi_read: Default::default(),
+        dirac_slot_awaited: false,
     };
     harness.state_mut().devices[0].apply(&Event::StateReset, || other_receiver);
     harness.run_steps(SETTLE_FRAMES);
@@ -12973,6 +12988,7 @@ fn living_room_connected(connection: ConnectionState, main_power: Option<bool>) 
             capabilities: Some(capabilities(2, true)),
             speaker_map_expected: false,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         },
     )
 }
@@ -13642,6 +13658,7 @@ fn report_speaker_preset(model: &mut DeviceModel, preset: SpeakerPreset) {
             capabilities: Some(capabilities(2, true)),
             speaker_map_expected: false,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         },
     );
 }

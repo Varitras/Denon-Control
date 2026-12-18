@@ -183,6 +183,12 @@ pub struct Snapshot {
     pub speaker_map_expected: bool,
     /// How the HDMI read rounds of this connection went; the values are in `state.hdmi`.
     pub hdmi_read: HdmiRead,
+    /// The main zone changed its source and neither the receiver nor its list has told the new
+    /// source's Dirac slot since, so a speaker setup write would land in an unknown setup. Set
+    /// only while the receiver can be asked for the slot; ends with its answer, a list row or
+    /// the connection. Applications follow this mark: one derived again from the state after
+    /// missed events would wait for a slot nobody asks for any more.
+    pub dirac_slot_awaited: bool,
 }
 
 /// Ports other than the receiver's fixed ones exist only for the simulator.
@@ -265,6 +271,7 @@ impl Receiver {
             capabilities: None,
             speaker_map_expected: startup != Startup::Commands,
             hdmi_read: HdmiRead::default(),
+            dirac_slot_awaited: false,
         });
         let (queue_load, queue_load_receiver) = watch::channel(QueueLoad::Empty);
         let (published_capabilities, capabilities_receiver) = watch::channel(None);
@@ -1221,6 +1228,7 @@ impl Actor {
         self.snapshot
             .send_modify(|snapshot| snapshot.capabilities.clone_from(&capabilities));
         self.capabilities = capabilities;
+        self.publish_dirac_slot_wait();
     }
 
     /// Identity must exist before the firmware lines arrive, or the state model drops them.
@@ -1296,6 +1304,7 @@ impl Actor {
             let source_before = self.main_source();
             self.apply(change.clone());
             self.take_kept_dirac_slot(&change, source_before, now);
+            self.publish_dirac_slot_wait();
         }
         if let Some(line) = unrecognised {
             self.publish(Event::UnrecognisedLine(line));
@@ -1334,12 +1343,14 @@ impl Actor {
     ) {
         match change {
             StateChange::DiracActiveSlot(_) => {
-                if self.dirac_slot_awaited {
-                    self.publish(Event::DiracSlotReported);
-                }
+                let was_awaited = self.dirac_slot_awaited;
                 self.dirac_slot_from_list = false;
                 self.dirac_slot_awaited = false;
                 self.dirac_slot_query_due = None;
+                self.publish_dirac_slot_wait();
+                if was_awaited {
+                    self.publish(Event::DiracSlotReported);
+                }
                 return;
             }
             StateChange::ZoneSource { .. } => {
@@ -1363,9 +1374,24 @@ impl Actor {
             return;
         };
         self.dirac_slot_from_list = true;
+        self.publish_dirac_slot_wait();
         if active != Some(slot) {
             self.apply(StateChange::DiracActiveSlot(slot));
         }
+    }
+
+    /// Before the events that end the wait go out, so a subscriber reading the snapshot on them
+    /// sees it ended.
+    fn publish_dirac_slot_wait(&mut self) {
+        let can_ask = self
+            .encode_for_device(&Command::Query(QueryTarget::DiracSlot))
+            .is_ok();
+        let awaited = self.dirac_slot_awaited && !self.dirac_slot_from_list && can_ask;
+        self.snapshot.send_if_modified(|snapshot| {
+            let changed = snapshot.dirac_slot_awaited != awaited;
+            snapshot.dirac_slot_awaited = awaited;
+            changed
+        });
     }
 
     /// The state is updated before the event goes out, so a subscriber that reads the
@@ -2452,6 +2478,7 @@ impl Actor {
         self.dirac_slot_from_list = false;
         self.dirac_slot_awaited = false;
         self.dirac_slot_query_due = None;
+        self.publish_dirac_slot_wait();
         self.hdmi_reads = HdmiReads::default();
         self.synchronisation = None;
         self.device_info_retry_at = None;
