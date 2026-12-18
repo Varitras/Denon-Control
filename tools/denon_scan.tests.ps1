@@ -162,6 +162,8 @@ foreach ($default in @('Blu-ray', '>Game<', 'AUX1', 'ZONE2Setup', 'MAIN ZONE')) 
 # source names must not need it to hide a given name.
 $passThroughOnly = Protect-One '<HDMISetup><PassThroughSource display="2"><Source>7</Source><List><HDMI1>Synthetic Box</HDMI1></List></PassThroughSource></HDMISetup>' 'video' '3'
 Assert-True (-not $passThroughOnly.Contains('Synthetic') -and $passThroughOnly.Contains('<Source>7</Source>')) "a pass-through source name without the rename page is redacted: $passThroughOnly"
+$passThroughAttributes = Protect-One '<HDMISetup><PassThroughSource display="2"><List><HDMI1 display="2">Synthetic Box</HDMI1></List></PassThroughSource></HDMISetup>' 'video' '3'
+Assert-True (-not $passThroughAttributes.Contains('Synthetic') -and $passThroughAttributes.Contains('<HDMI1 display="2">')) "a pass-through entry with attributes is redacted too: $passThroughAttributes"
 $shortcutOnly = Protect-One '<Device_Info><Shortcut><Category>4</Category><DispName>Synthetic Box</DispName><FuncName>CBL/SAT</FuncName></Shortcut><Shortcut><Category>3</Category><DispName>Quick Select 1</DispName><FuncName>Quick Select1</FuncName></Shortcut></Device_Info>' 'http' '/goform/Deviceinfo.xml'
 Assert-True (-not $shortcutOnly.Contains('Synthetic') -and $shortcutOnly.Contains('Quick Select 1')) "a shortcut's given name without the rename page is redacted, its own name stays: $shortcutOnly"
 $renameCommandOnly = @(
@@ -531,6 +533,8 @@ Assert-True ($talking.Took -lt ($TelnetMaxMs + 1000) -and $talking.Count -gt 0 -
 $endless = Measure-ContinuousRead ('X' * 65536)
 Assert-True ($endless.Took -lt ($TelnetMaxMs + 1000)) "a read ends while the receiver sends without a line end: $($endless.Took) ms"
 Assert-True ($lineLimit -gt 0 -and $endless.Pending -le $lineLimit -and $endless.Longest -le $lineLimit) "text without a line end stays bounded: $($endless.Pending) pending, longest line $($endless.Longest)"
+# Lines left over when a read is cut belong to that read, not to the next query.
+Assert-True ($talking.Pending -eq 0) "a cut read leaves no lines for the next query: $($talking.Pending) characters pending"
 
 # HEOS that trickles one character at a time, or sends one endless line,
 # still ends its answer on time.
@@ -599,6 +603,37 @@ Read-HeosPart $heosReport '127.0.0.1'
 [void]$heosAnswerer.EndInvoke($heosRunning); $heosAnswerer.Dispose(); $heosListener.Stop()
 $heosAnswers = @($heosReport.entries | Where-Object { $_.status -eq 'ok' })
 Assert-True ($heosAnswers.Count -eq 3 + $HeosPlayerCommands.Count -and @($heosAnswers | Where-Object { $_.answer -match 'under process' }).Count -eq 0) "HEOS answers are read past the progress line: $(@($heosReport.entries | ForEach-Object { "$($_.request)=$($_.status)" }) -join ', ')"
+
+# Each progress line shows HEOS is still working: the time limit counts from
+# the last one, so several of them together may take longer than the limit.
+$heosTimeout = $HeosTimeoutMs
+$HeosTimeoutMs = 1000
+$heosListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+$heosListener.Start()
+$HeosPort = $heosListener.LocalEndpoint.Port
+$heosAnswerer = [PowerShell]::Create()
+[void]$heosAnswerer.AddScript({
+        param($Listener)
+        $client = $Listener.AcceptTcpClient()
+        $stream = $client.GetStream()
+        $reader = New-Object System.IO.StreamReader $stream, ([Text.Encoding]::ASCII)
+        while ($null -ne ($request = $reader.ReadLine())) {
+            $command = ($request -replace '^heos://', '') -replace '\?.*$', ''
+            $progress = [Text.Encoding]::UTF8.GetBytes("{`"heos`": {`"command`": `"$command`", `"message`": `"command under process`"}}`r`n")
+            foreach ($step in 1..3) { Start-Sleep -Milliseconds 400; $stream.Write($progress, 0, $progress.Length) }
+            Start-Sleep -Milliseconds 400
+            $answer = [Text.Encoding]::UTF8.GetBytes("{`"heos`": {`"command`": `"$command`"}, `"payload`": []}`r`n")
+            $stream.Write($answer, 0, $answer.Length)
+        }
+        $client.Close()
+    }).AddArgument($heosListener)
+$heosRunning = $heosAnswerer.BeginInvoke()
+$slowReport = New-Report
+Read-HeosPart $slowReport '127.0.0.1'
+[void]$heosAnswerer.EndInvoke($heosRunning); $heosAnswerer.Dispose(); $heosListener.Stop()
+$HeosTimeoutMs = $heosTimeout
+$slowAnswers = @($slowReport.entries | Where-Object { $_.status -eq 'ok' })
+Assert-True ($slowAnswers.Count -eq 3) "HEOS answers after several progress lines are read: $(@($slowReport.entries | ForEach-Object { "$($_.request)=$($_.status)" }) -join ', ')"
 
 # A silent query ends on the receiver's own timing.
 $TelnetQuietMs = 400
