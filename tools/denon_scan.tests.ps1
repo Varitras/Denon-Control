@@ -320,7 +320,8 @@ $FakeReceiver = {
     foreach ($listener in $listeners.Values) { $listener.Stop() }
 }
 
-function Invoke-FakeScan([hashtable]$Telnet, [hashtable]$Http, [int]$ChangeAfter = 0) {
+function Invoke-FakeScan([hashtable]$Telnet, [hashtable]$Http, [int]$ChangeAfter = 0,
+    [string]$Path = (Join-Path ([IO.Path]::GetTempPath()) ("denon_scan_test_{0}.json" -f [guid]::NewGuid()))) {
     $received = [hashtable]::Synchronized(@{ telnet = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList)); http = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList)) })
     $stop = [ref]$false
     $shell = [PowerShell]::Create()
@@ -337,7 +338,6 @@ function Invoke-FakeScan([hashtable]$Telnet, [hashtable]$Http, [int]$ChangeAfter
     $script:WebControlPort = & $closed 'http11080'
     $script:OldWebControlPort = & $closed 'http10443'
     $script:HeosPort = 9
-    $path = Join-Path ([IO.Path]::GetTempPath()) ("denon_scan_test_{0}.json" -f [guid]::NewGuid())
     try {
         $report = Invoke-Scan '127.0.0.1' $path 6>$null
         $text = [IO.File]::ReadAllText($path)
@@ -446,6 +446,26 @@ $refusedPath = Join-Path ([IO.Path]::GetTempPath()) ("denon_scan_test_{0}.json" 
 [void](Invoke-Scan '127.0.0.1' $refusedPath 6>$null)
 Assert-True (-not (Test-Path -LiteralPath $refusedPath)) 'a scan without a Telnet connection writes no file'
 Assert-True (@(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter ([IO.Path]::GetFileName($refusedPath) + '*')).Count -eq 0) 'no temporary file is left behind'
+
+# Two scans that chose the same name: the other one may write it before this
+# one's first save or replace it later. Its file stays; this scan stops.
+$foreignPath = Join-Path ([IO.Path]::GetTempPath()) ("denon_scan_test_{0}.json" -f [guid]::NewGuid())
+$saveReport = ${function:Save-Report}
+function Save-Report {
+    $script:Saves++
+    if ($script:Saves -eq $script:ForeignAtSave) { [IO.File]::WriteAllText($foreignPath, 'other capture') }
+    & $saveReport @args
+}
+foreach ($foreignAtSave in 1, 2) {
+    $script:Saves = 0
+    $script:ForeignAtSave = $foreignAtSave
+    $raced = Invoke-FakeScan $telnetAnswers @{} 0 $foreignPath
+    $racedStart = $raced.Text.Substring(0, [math]::Min(40, $raced.Text.Length))
+    Assert-True ($raced.Text -eq 'other capture') "another scan's file written before save $foreignAtSave stays: $racedStart"
+    Assert-True ([string]$raced.Report.stopped -like "*$foreignPath*") "a scan that lost its file name says so: $($raced.Report.stopped)"
+}
+${function:Save-Report} = $saveReport
+Assert-True (@(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter ([IO.Path]::GetFileName($foreignPath) + '*')).Count -eq 0) 'a scan that lost its file name leaves no temporary file'
 
 # A receiver that never stops talking still ends each read.
 $TelnetQuietMs = 400
