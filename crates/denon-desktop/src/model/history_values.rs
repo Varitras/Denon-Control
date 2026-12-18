@@ -630,8 +630,8 @@ mod tests {
         KnownSource, LibraryIds, LibraryItem, LibraryItemKind, MenuKey, MenuMode, PlaybackCommand,
         QueueCommand, QueueMode, ReceiverState, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS,
         SignalFormat, SleepTimer, Snapshot, SoundDetail, SoundMode, SoundModeCategory,
-        SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, Volume, Zone, Zone2Channel,
-        Zone2Setting, ZoneState, menu_sound_mode, waits_behind_source,
+        SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SourceInputMode, Volume, Zone,
+        Zone2Channel, Zone2Setting, ZoneState, menu_sound_mode, waits_behind_source,
     };
 
     use super::*;
@@ -769,6 +769,46 @@ mod tests {
                 value: InputValue::Level(0)
             })
         );
+    }
+
+    /// The X3600H reports IMAX high pass 70 Hz and AUX1 on its front socket; the encoder sets
+    /// neither, so taking a change back to them would only fail when sent.
+    #[test]
+    fn imax_undo_to_a_value_the_sheet_does_not_set_is_not_offered() {
+        let mut state = ReceiverState::default();
+        let read_only_details = [
+            (SoundDetail::ImaxHighPass(70), SoundDetail::ImaxHighPass(80)),
+            (SoundDetail::EffectLevel(0), SoundDetail::EffectLevel(5)),
+            (
+                SoundDetail::ContainmentAmount(0),
+                SoundDetail::ContainmentAmount(3),
+            ),
+        ];
+        for (before, _) in read_only_details {
+            state.audio.sound_details.insert(before.kind(), before);
+        }
+        let mut aux1 = SourceInfo::default();
+        aux1.connectors
+            .insert(ConnectorKind::Hdmi, Connector::FrontHdmi);
+        aux1.input_mode = Some(SourceInputMode::Other("DIGITAL".to_owned()));
+        state.sources.insert("AUX1".to_owned(), aux1);
+        let mut actions: Vec<Action> = read_only_details
+            .map(|(_, after)| Action::SetSoundDetail(after))
+            .to_vec();
+        actions.push(Action::SetSourceValue {
+            source: KnownSource::Aux1,
+            value: InputValue::Connector(ConnectorKind::Hdmi, Connector::Hdmi(2)),
+        });
+        actions.push(Action::SetSourceValue {
+            source: KnownSource::Aux1,
+            value: InputValue::InputMode(SourceInputMode::Auto),
+        });
+        for action in actions {
+            assert!(
+                matches!(restored(state.clone(), &action), Restore::NotReversible(_)),
+                "{action:?}"
+            );
+        }
     }
 
     #[test]
