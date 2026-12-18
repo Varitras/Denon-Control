@@ -2,8 +2,9 @@ use std::collections::BTreeSet;
 
 use denon_protocol::{
     Capabilities, Channel, ChannelLevel, Command, CrossoverGroup, CrossoverSetting, DistanceUnit,
-    KnownChannel, ProtocolError, QueryTarget, ReceiverState, SpeakerSetupKind, SpeakerSetupLine,
-    StateChange, TactileTransducer, encode, parse_line, parse_speaker_layout, parse_xml_tree,
+    FeetRatio, KnownChannel, ProtocolError, QueryTarget, ReceiverState, SpeakerSetupKind,
+    SpeakerSetupLine, StateChange, TactileTransducer, encode, parse_line, parse_speaker_layout,
+    parse_xml_tree,
 };
 
 fn setup_line(line: &str) -> Option<SpeakerSetupLine> {
@@ -377,28 +378,28 @@ fn layout_units() {
         parse_speaker_layout(&parse_xml_tree(&page).unwrap()).map(|layout| layout.unit)
     };
     assert_eq!(with_unit("1"), Some(DistanceUnit::Metres));
-    assert_eq!(with_unit("2"), Some(DistanceUnit::Feet));
+    assert_eq!(
+        with_unit("2"),
+        Some(DistanceUnit::Feet(FeetRatio::TrueFoot))
+    );
     assert_eq!(with_unit("9"), None);
 }
 
 #[test]
 fn distance_units_convert_like_the_web_control_app() {
-    assert_eq!(DistanceUnit::Metres.value(40), 0.4);
-    assert_eq!(DistanceUnit::Feet.value(40), 1.3);
-    assert_eq!(DistanceUnit::Milliseconds.value(40), 4.0);
-    assert_eq!(DistanceUnit::Feet.raw(1.4), Some(43));
+    let feet = DistanceUnit::Feet(FeetRatio::TrueFoot);
+    assert_eq!(DistanceUnit::Metres.value(40), Some(0.4));
+    assert_eq!(feet.value(40), Some(1.3));
+    assert_eq!(DistanceUnit::Milliseconds.value(40), Some(4.0));
+    assert_eq!(feet.raw(1.4), Some(43));
     assert_eq!(DistanceUnit::Metres.raw(-0.01), None);
     assert_eq!(
-        [
-            DistanceUnit::Metres,
-            DistanceUnit::Feet,
-            DistanceUnit::Milliseconds
-        ]
-        .map(|unit| (unit.decimals(), unit.symbol())),
+        [DistanceUnit::Metres, feet, DistanceUnit::Milliseconds]
+            .map(|unit| (unit.decimals(), unit.symbol())),
         [(2, "m"), (1, "ft"), (1, "ms")]
     );
     assert_eq!(DistanceUnit::Milliseconds.maximum_raw(50), 500);
-    assert_eq!(DistanceUnit::Feet.maximum_raw(50), 1800);
+    assert_eq!(feet.maximum_raw(50), 1800);
 }
 
 /// The X3600H's page converts with `<M2FConvertRatio>3000</M2FConvertRatio>` (3 m are 10 ft, as
@@ -413,14 +414,38 @@ fn x3600h_feet_use_the_pages_ratio() {
             .unit
     };
     let x3600h = in_feet(X3600H_LAYOUT_PAGE);
-    assert_eq!(x3600h.value(420), 14.0);
-    assert_eq!(x3600h.value(422), 14.0);
-    assert_eq!(x3600h.value(1800), 60.0);
+    assert_eq!(x3600h.value(420), Some(14.0));
+    assert_eq!(x3600h.value(422), Some(14.0));
+    assert_eq!(x3600h.value(1800), Some(60.0));
     assert_eq!(x3600h.raw(14.1), Some(423));
     let x3800h = in_feet(&X3600H_LAYOUT_PAGE.replace(">3000<", ">3048<"));
-    assert_eq!(x3800h.value(420), 13.8);
+    assert_eq!(x3800h.value(420), Some(13.8));
     assert_eq!(x3800h.raw(14.1), Some(430));
     assert_ne!(x3600h, x3800h, "the ratio belongs to the unit");
+}
+
+/// Without a ratio the page's feet cannot be told: no value, no raw value from feet, no set.
+/// The 30 cm foot was never seen in feet mode on a receiver, so it is not set either.
+#[test]
+fn feet_of_an_unknown_ratio_have_no_value_and_only_the_true_foot_is_settable() {
+    let page = X3600H_LAYOUT_PAGE
+        .replace("<Unit>1</Unit>", "<Unit>2</Unit>")
+        .replace("<M2FConvertRatio>3000</M2FConvertRatio>", "");
+    let unknown = parse_speaker_layout(&parse_xml_tree(&page).unwrap())
+        .expect("layout")
+        .unit;
+    assert_eq!(unknown, DistanceUnit::Feet(FeetRatio::Unknown));
+    assert_eq!(unknown.value(420), None);
+    assert_eq!(unknown.raw(14.0), None);
+    let settable = [
+        DistanceUnit::Metres,
+        DistanceUnit::Milliseconds,
+        DistanceUnit::Feet(FeetRatio::TrueFoot),
+        DistanceUnit::Feet(FeetRatio::ThirtyCentimetres),
+        unknown,
+    ]
+    .map(DistanceUnit::is_settable);
+    assert_eq!(settable, [true, true, true, false, false]);
 }
 
 /// The Web Control app draws a speaker only with `display` 2 (editable) or

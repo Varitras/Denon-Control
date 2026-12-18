@@ -13,7 +13,8 @@ struct SpeakerReport {
     channel: &'static str,
     level_db: Option<f32>,
     distance_raw: Option<u16>,
-    /// With the unit of the Web Control distances page; `None` without that page.
+    /// With the unit of the Web Control distances page; `None` without that page or in feet of
+    /// an unknown ratio.
     distance: Option<String>,
 }
 
@@ -69,7 +70,7 @@ impl SpeakerSetupReport {
                     distance_raw,
                     distance: distance_raw
                         .zip(layout)
-                        .map(|(raw, layout)| distance(raw, layout)),
+                        .and_then(|(raw, layout)| distance(raw, layout)),
                 }
             })
             .collect();
@@ -168,10 +169,12 @@ pub fn speaker_setup_text(line: &SpeakerSetupLine) -> String {
     }
 }
 
-fn distance(raw: u16, layout: &SpeakerLayout) -> String {
+/// `None` for feet of an unknown ratio; the report then gives the raw value only.
+fn distance(raw: u16, layout: &SpeakerLayout) -> Option<String> {
     let unit = layout.unit;
     let decimals = unit.decimals();
-    format!("{:.decimals$} {}", unit.value(raw), unit.symbol())
+    let value = unit.value(raw)?;
+    Some(format!("{value:.decimals$} {}", unit.symbol()))
 }
 
 fn crossover_text(setting: CrossoverReport) -> String {
@@ -187,7 +190,7 @@ fn hertz_text(hertz: u16) -> String {
 
 #[cfg(test)]
 mod tests {
-    use denon_core::CrossoverGroup;
+    use denon_core::{CrossoverGroup, DistanceUnit, FeetRatio, KnownChannel};
 
     use super::*;
 
@@ -209,6 +212,30 @@ mod tests {
         let mut text = Vec::new();
         write_speaker_setup(&mut text, &setup, None, false).unwrap();
         assert!(String::from_utf8(text).unwrap().contains("full_band"));
+    }
+
+    /// The X3600H converts feet with a 30 cm foot: 420 cm read 13.8 ft instead of its 14.0 ft.
+    /// Feet of an unknown ratio give the raw value only.
+    #[test]
+    fn distances_in_feet_follow_the_pages_ratio() {
+        let mut setup = SpeakerSetup::default();
+        setup
+            .distances
+            .insert(Channel::Known(KnownChannel::FrontLeft), 420);
+        let report = |ratio| {
+            let layout = SpeakerLayout {
+                unit: DistanceUnit::Feet(ratio),
+                maximum_milliseconds: 50,
+                channels: vec![KnownChannel::FrontLeft],
+            };
+            let mut json = Vec::new();
+            write_speaker_setup(&mut json, &setup, Some(&layout), true).unwrap();
+            let report: serde_json::Value = serde_json::from_slice(&json).unwrap();
+            report["speakers"][0]["distance"].clone()
+        };
+        assert_eq!(report(FeetRatio::ThirtyCentimetres), "14.0 ft");
+        assert_eq!(report(FeetRatio::TrueFoot), "13.8 ft");
+        assert_eq!(report(FeetRatio::Unknown), serde_json::Value::Null);
     }
 
     /// The X3600H's Large fronts without a subwoofer play Full Band, as its menu shows; the

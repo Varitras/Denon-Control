@@ -105,6 +105,10 @@ fn setup_sections(
     if layout.is_none() {
         ui.label(tr(language, Text::DistanceWithoutUnit));
     }
+    let feet_shown_only = layout.is_some_and(|layout| !layout.unit.is_settable());
+    if feet_shown_only {
+        ui.label(tr(language, Text::DistanceFeetShownOnly));
+    }
     for row in speaker_rows(setup, read) {
         let token = row.channel.token();
         ui.push_id(("speaker", token), |ui| {
@@ -194,7 +198,8 @@ fn not_read_stepper(ui: &mut Ui, language: Language, label: &str) {
     });
 }
 
-/// Without the distances page there is no unit: the raw value is shown only.
+/// Without the distances page there is no unit: the raw value is shown only. A unit that is not
+/// settable is shown only as well.
 fn distance_row(
     ui: &mut Ui,
     language: Language,
@@ -221,7 +226,7 @@ fn distance_row(
         || UNKNOWN_VALUE.to_owned(),
         |raw| distance_text(language, raw, layout.map(|layout| layout.unit)),
     );
-    let Some(layout) = layout else {
+    let Some(layout) = layout.filter(|layout| layout.unit.is_settable()) else {
         value_row(ui, &label, &value_text);
         return;
     };

@@ -46,7 +46,7 @@ pub use denon_protocol::{
     Command, Connector, ConnectorKind, CrossoverGroup, CrossoverSetting, DELAY_TIME_MILLISECONDS,
     DIRAC_SLOTS, DeviceDetail, DeviceDetailKind, DeviceIdentifier, DeviceServices, DeviceSettings,
     DimmerLevel, DiracChannel, DiracSlot, DiracSlotState, DistanceUnit, DynamicCompression,
-    DynamicVolumeLevel, EFFECT_LEVEL_DECIBELS, EcoMode, FrameRate, FrontSpeakers,
+    DynamicVolumeLevel, EFFECT_LEVEL_DECIBELS, EcoMode, FeetRatio, FrameRate, FrontSpeakers,
     HDMI_SETTING_SOURCES, HdcpSetting, HdmiAudioOutput, HdmiMonitor, HdmiOutput, HdmiSignal,
     HdmiSignalField, HdmiState, HdmiTelevision, HdmiTelevisionField, HeosPlayback, HeosPlayer,
     HistoryKind, IMAX_HIGH_PASS_HERTZ, IMAX_LOW_PASS_HERTZ, Identity, ImaxAudio, ImaxMode,

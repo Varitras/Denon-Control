@@ -107,9 +107,9 @@ pub use source_setup::{
 };
 pub use speaker_map::{ChannelCell, ChannelPresence, SpeakerMap, parse_speaker_map};
 pub use speaker_setup::{
-    CROSSOVER_HERTZ, CrossoverGroup, CrossoverSetting, DistanceUnit, MAXIMUM_DISTANCE_RAW,
-    SpeakerLayout, SpeakerSetup, SpeakerSetupKind, SpeakerSetupLine, TACTILE_LEVEL_DECIBELS,
-    TactileTransducer, offered_crossover_hertz, parse_speaker_layout,
+    CROSSOVER_HERTZ, CrossoverGroup, CrossoverSetting, DistanceUnit, FeetRatio,
+    MAXIMUM_DISTANCE_RAW, SpeakerLayout, SpeakerSetup, SpeakerSetupKind, SpeakerSetupLine,
+    TACTILE_LEVEL_DECIBELS, TactileTransducer, offered_crossover_hertz, parse_speaker_layout,
 };
 pub use status_lite::{StatusLite, parse_status_lite};
 pub use web_sound_mode::{

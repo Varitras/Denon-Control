@@ -5781,7 +5781,12 @@ mod tests {
         let preset = Some(denon_core::SpeakerPreset::One);
         let mut model = online_model();
         let entry = speaker_change_on(&mut model, preset, before, after);
-        read_speaker_setup(&mut model, speaker_read_in(denon_core::DistanceUnit::Feet));
+        read_speaker_setup(
+            &mut model,
+            speaker_read_in(denon_core::DistanceUnit::Feet(
+                denon_core::FeetRatio::TrueFoot,
+            )),
+        );
         assert_other_speaker_setup(&model, entry, "feet now");
 
         let mut model = online_model();

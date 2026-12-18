@@ -11,15 +11,15 @@ use denon_core::{
     AutoStandby, Availability, Capabilities, Channel, ChannelCell, ChannelLevel, ChannelPresence,
     ConnectionState, CrossoverGroup, CrossoverSetting, DeviceDetail, DeviceDetailKind, DimmerLevel,
     DiracChannel, DiracSlot, DiracSlotState, DistanceUnit, DynamicCompression, DynamicVolumeLevel,
-    EcoMode, HdmiAudioOutput, HeosPlayback, HistoryKind, Identity, Intensity, KnownAutoStandby,
-    KnownChannel, KnownDimmerLevel, KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode,
-    KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory, KnownSource, LibraryIds, LibraryItem,
-    LibraryItemKind, LibraryPage, LibrarySection, MAXIMUM_SET_DECIBELS, MediaKind, MultEqMode,
-    NowPlaying, PlayMode, PlayState, PlaybackCommand, Progress, QueueCommand, QueueEntry,
-    ReceiverState, Repeat, Snapshot, SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory,
-    SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SpeakerLayout, SpeakerMap,
-    SpeakerPreset, VideoProcessing, Volume, VolumeDisplay, Zone, Zone2Channels, Zone2HdmiAudio,
-    Zone2Setting,
+    EcoMode, FeetRatio, HdmiAudioOutput, HeosPlayback, HistoryKind, Identity, Intensity,
+    KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownDynamicCompression,
+    KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory,
+    KnownSource, LibraryIds, LibraryItem, LibraryItemKind, LibraryPage, LibrarySection,
+    MAXIMUM_SET_DECIBELS, MediaKind, MultEqMode, NowPlaying, PlayMode, PlayState, PlaybackCommand,
+    Progress, QueueCommand, QueueEntry, ReceiverState, Repeat, Snapshot, SoundDetail,
+    SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source,
+    SourceInfo, SpeakerLayout, SpeakerMap, SpeakerPreset, VideoProcessing, Volume, VolumeDisplay,
+    Zone, Zone2Channels, Zone2HdmiAudio, Zone2Setting,
 };
 use denon_core::{
     BrowseContainer, BrowseEntry, BrowseEntryKind, BrowseLocation, MusicSource, MusicSourceKind,
@@ -2465,6 +2465,27 @@ fn speaker_setup_without_layout_shows_distances_read_only() {
     // The raw value without a unit, in a row without steppers.
     assert!(harness.query_by_label("40").is_some());
     assert!(harness.query_by_label("4.0 ms").is_none());
+}
+
+/// The X3600H's feet use a 30 cm foot that no feet recording confirmed: its distances are
+/// shown in its own feet, without steppers and with a note why.
+#[test]
+fn feet_without_a_confirmed_conversion_are_shown_only() {
+    let layout = SpeakerLayout {
+        unit: DistanceUnit::Feet(FeetRatio::ThirtyCentimetres),
+        ..speaker_layout()
+    };
+    let mut harness = harness(vec![with_speaker_setup(Some(layout))], WIDE);
+    open_speaker_setup(&mut harness);
+    assert!(
+        harness
+            .query_by_label(english(Text::DistanceFeetShownOnly))
+            .is_some()
+    );
+    let label = row_label(KnownChannel::FrontLeft, Text::SpeakerDistance);
+    assert!(buttons_in_row(&harness, &label).is_empty(), "no steppers");
+    // 300 cm are 10.0 ft with a 30 cm foot, 9.8 ft with the true foot.
+    assert!(harness.query_all_by_label("10.0 ft").next().is_some());
 }
 
 /// A receiver that answers no speaker setup query gets a plain hint

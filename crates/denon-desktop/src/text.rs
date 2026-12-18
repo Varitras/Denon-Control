@@ -364,6 +364,7 @@ texts! {
     DiracCalibrationWarning => ("Dirac ist aktiv: Änderungen passen nicht mehr zur Dirac-Einmessung.", "Dirac is active: changes no longer match the Dirac calibration."),
     SpeakerSetupEmpty => ("Der Receiver meldet kein Lautsprecher-Setup.", "The receiver reports no speaker setup."),
     DistanceWithoutUnit => ("Abstand ohne Einheit (Abstandsseite von Web Control nicht lesbar) – nur Anzeige", "Distance without unit (Web Control distances page not readable) – shown only"),
+    DistanceFeetShownOnly => ("Abstand in Fuß – nur Anzeige: Die Umrechnung dieses Receivers ist nicht bestätigt, Werte ohne Einheit sind Rohwerte", "Distance in feet – shown only: this receiver's conversion is not confirmed, values without a unit are raw"),
     Amplifier => ("Verstärker", "Amplifier"),
     Television => ("Fernseher", "TV"),
     Game => ("Spiel", "Game"),
