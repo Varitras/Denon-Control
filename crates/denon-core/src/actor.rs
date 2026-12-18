@@ -281,6 +281,7 @@ impl Receiver {
             resolution_read_at: None,
             dirac_list_due: None,
             dirac_slot_from_list: false,
+            dirac_slot_awaited: false,
             requests: request_receiver,
             events: events.clone(),
             snapshot,
@@ -928,6 +929,9 @@ struct Actor {
     /// The active Dirac slot was told by the list at a source change; the receiver has not
     /// reported one since and may still report another.
     dirac_slot_from_list: bool,
+    /// The main zone changed its source and the receiver has not reported the new source's
+    /// Dirac slot since; until then a list row for the new source tells it.
+    dirac_slot_awaited: bool,
     requests: mpsc::Receiver<Request>,
     events: broadcast::Sender<Event>,
     /// The single copy of the state: the actor mutates it in place, handles clone it.
@@ -1272,8 +1276,8 @@ impl Actor {
 
     /// The receiver reports a new source's Dirac slot up to 1.6 s after the source, but its list
     /// tells it before. Until that report a changed line of the list for the current source counts
-    /// as well: the slot told at the source change was then an old one. After it none does, as the
-    /// list may be older than the report.
+    /// as well: the slot told at the source change, or the old source's when the list knew none,
+    /// was then an old one. After it none does, as the list may be older than the report.
     fn take_kept_dirac_slot(
         &mut self,
         change: &StateChange,
@@ -1285,12 +1289,14 @@ impl Actor {
         let is_news = match change {
             StateChange::DiracActiveSlot(_) => {
                 self.dirac_slot_from_list = false;
+                self.dirac_slot_awaited = false;
                 false
             }
-            StateChange::ZoneSource { .. } => source_changed,
-            StateChange::DiracSlotOfSource { .. } => {
-                self.dirac_slot_from_list && slot_before != slot
+            StateChange::ZoneSource { .. } => {
+                self.dirac_slot_awaited |= source_changed;
+                source_changed
             }
+            StateChange::DiracSlotOfSource { .. } => self.dirac_slot_awaited && slot_before != slot,
             _ => false,
         };
         if let Some(slot) = slot.filter(|_| is_news) {
@@ -2322,6 +2328,7 @@ impl Actor {
         self.resolution_read_at = None;
         self.dirac_list_due = None;
         self.dirac_slot_from_list = false;
+        self.dirac_slot_awaited = false;
         self.hdmi_reads = HdmiReads::default();
         self.synchronisation = None;
         self.device_info_retry_at = None;
