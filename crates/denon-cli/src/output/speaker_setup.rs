@@ -209,4 +209,27 @@ mod tests {
         write_speaker_setup(&mut text, &setup, None, false).unwrap();
         assert!(String::from_utf8(text).unwrap().contains("full_band"));
     }
+
+    /// The X3600H's Large fronts without a subwoofer play Full Band, as its menu shows; the
+    /// report gave the stored `040`.
+    #[test]
+    fn large_front_without_a_subwoofer_is_reported_as_full_band() {
+        let mut setup = SpeakerSetup::default();
+        for (name, value) in [("FRO", "LAR"), ("CEN", "SMA"), ("SWF", "NON")] {
+            setup
+                .configuration
+                .insert(name.to_owned(), value.to_owned());
+        }
+        setup
+            .crossovers
+            .insert(CrossoverGroup::Front, CrossoverSetting::Hertz(40));
+        setup
+            .crossovers
+            .insert(CrossoverGroup::Center, CrossoverSetting::Hertz(80));
+        let mut json = Vec::new();
+        write_speaker_setup(&mut json, &setup, None, true).unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        assert_eq!(report["crossovers"]["FRO"], "full_band");
+        assert_eq!(report["crossovers"]["CEN"], 80);
+    }
 }

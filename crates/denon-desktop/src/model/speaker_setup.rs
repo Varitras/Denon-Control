@@ -476,6 +476,38 @@ mod tests {
         );
     }
 
+    /// The X3600H with Large fronts and no subwoofer reported `SSCFRFRO 040`; its own menu shows
+    /// the front as Full Band (Denon: a Large speaker has no crossover unless a subwoofer takes
+    /// the bass of every channel), the dialog showed 40 Hz to change.
+    #[test]
+    fn large_speakers_without_a_subwoofer_play_full_band() {
+        let mut setup = configuration_of(
+            &[("FRO", "LAR"), ("CEN", "SMA"), ("SUA", "SMA"), ("SWF", "NON")],
+            None,
+        );
+        for (group, hertz) in [
+            (CrossoverGroup::Front, 40),
+            (CrossoverGroup::Center, 80),
+            (CrossoverGroup::Surround, 200),
+        ] {
+            setup.crossovers.insert(group, CrossoverSetting::Hertz(hertz));
+        }
+        let x3600h = [
+            (CrossoverGroup::Front, CrossoverSetting::FullBand),
+            (CrossoverGroup::Center, CrossoverSetting::Hertz(80)),
+            (CrossoverGroup::Surround, CrossoverSetting::Hertz(200)),
+        ];
+        assert_eq!(crossover_groups(&setup, None), x3600h);
+        // With a subwoofer, "LFE+Main" gives Large speakers a crossover too.
+        setup
+            .configuration
+            .insert("SWF".to_owned(), "1SP".to_owned());
+        assert_eq!(
+            crossover_groups(&setup, None)[0],
+            (CrossoverGroup::Front, CrossoverSetting::Hertz(40))
+        );
+    }
+
     /// 59.1 ft is 1801 cm, above the 1800 cm cap; the Web Control app
     /// clamps the step to the cap instead of refusing it.
     #[test]
