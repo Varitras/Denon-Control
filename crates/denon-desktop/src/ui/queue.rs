@@ -129,11 +129,12 @@ fn header(
 
 /// A menu belongs to the queue it was opened on: it closes once `still_holds` says the mark
 /// taken then no longer describes the queue, since its choice would hit another one. The
-/// choice goes out in the frame it is made, against the queue that frame showed.
+/// choice goes out in the frame it is made, against the queue that frame showed. `take_mark`
+/// runs only when the menu opens, as the mark can be a copy of the whole queue.
 fn show_menu<Mark: Clone + Send + Sync + 'static>(
     popup: Popup<'_>,
     ui: &Ui,
-    mark: Mark,
+    take_mark: impl FnOnce() -> Mark,
     still_holds: impl FnOnce(&Mark) -> bool,
     content: impl FnOnce(&mut Ui),
 ) {
@@ -141,15 +142,15 @@ fn show_menu<Mark: Clone + Send + Sync + 'static>(
     let opened_on_id = popup_id.with(OPENED_ON_ID);
     let was_open = Popup::is_id_open(ui.ctx(), popup_id);
     let opened_on = ui.data(|data| data.get_temp::<Mark>(opened_on_id));
-    let queue_changed = opened_on.is_some_and(|opened_on| !still_holds(&opened_on));
-    if was_open && queue_changed {
+    let queue_changed = was_open && opened_on.is_some_and(|opened_on| !still_holds(&opened_on));
+    if queue_changed {
         Popup::close_id(ui.ctx(), popup_id);
         return;
     }
     popup.show(content);
     let just_opened = !was_open && Popup::is_id_open(ui.ctx(), popup_id);
     if just_opened {
-        ui.data_mut(|data| data.insert_temp(opened_on_id, mark));
+        ui.data_mut(|data| data.insert_temp(opened_on_id, take_mark()));
     }
 }
 
@@ -157,7 +158,13 @@ fn show_menu<Mark: Clone + Send + Sync + 'static>(
 /// added elsewhere meanwhile would be cleared or saved unseen. A further page read meanwhile
 /// changes nothing (`queue_content_revision`).
 fn show_whole_queue_menu(popup: Popup<'_>, ui: &Ui, content: u64, menu: impl FnOnce(&mut Ui)) {
-    show_menu(popup, ui, content, |opened_on| *opened_on == content, menu);
+    show_menu(
+        popup,
+        ui,
+        || content,
+        |opened_on| *opened_on == content,
+        menu,
+    );
 }
 
 /// Clearing cannot be undone, so it asks first.
@@ -329,9 +336,9 @@ fn entry_menu(
     );
     let queue_id = row.queue_id;
     let shown = shown_queue(model);
-    let opened_on: Arc<[QueueEntry]> = shown.into();
+    let copy_shown = || Arc::<[QueueEntry]>::from(shown);
     let keeps_places = |opened_on: &Arc<[QueueEntry]>| keeps_order(opened_on, shown);
-    show_menu(Popup::menu(&response), ui, opened_on, keeps_places, |ui| {
+    show_menu(Popup::menu(&response), ui, copy_shown, keeps_places, |ui| {
         let mut choice = |ui: &mut Ui, text: Text, command: Option<QueueCommand>| {
             let button = eframe::egui::Button::new(tr(language, text));
             if ui.add_enabled(command.is_some(), button).clicked()
