@@ -1279,9 +1279,9 @@ impl Actor {
             self.held_volume_limit = None;
         }
         if !is_held {
-            let before = self.kept_dirac_slot_of_source();
+            let source_before = self.main_source();
             self.apply(change.clone());
-            self.take_kept_dirac_slot(&change, before);
+            self.take_kept_dirac_slot(&change, source_before);
         }
         if let Some(line) = unrecognised {
             self.publish(Event::UnrecognisedLine(line));
@@ -1291,39 +1291,41 @@ impl Actor {
         }
     }
 
-    fn kept_dirac_slot_of_source(&self) -> (Option<Source>, Option<Option<u8>>) {
-        let snapshot = self.snapshot.borrow();
-        let state = &snapshot.state;
-        (state.main.source.clone(), state.kept_dirac_slot())
+    fn main_source(&self) -> Option<Source> {
+        self.snapshot.borrow().state.main.source.clone()
     }
 
     /// The receiver reports a new source's Dirac slot up to 1.6 s after the source, but its list
-    /// tells it before. Until that report a changed line of the list for the current source counts
-    /// as well: the slot told at the source change, or the old source's when the list knew none,
-    /// was then an old one. After it none does, as the list may be older than the report.
-    fn take_kept_dirac_slot(
-        &mut self,
-        change: &StateChange,
-        before: (Option<Source>, Option<Option<u8>>),
-    ) {
-        let (source_before, slot_before) = before;
-        let (source, slot) = self.kept_dirac_slot_of_source();
-        let source_changed = source_before.is_some() && source_before != source;
-        let is_news = match change {
+    /// tells it before. Until that report the list's slot for the current source is shown
+    /// whenever it differs: the slot told at the source change, or the old source's when the
+    /// list knew none, was then an old one, and a row naming a slot without a filter counts once
+    /// the filter loads. After the report none does, as the list may be older than the report.
+    fn take_kept_dirac_slot(&mut self, change: &StateChange, source_before: Option<Source>) {
+        match change {
             StateChange::DiracActiveSlot(_) => {
                 self.dirac_slot_from_list = false;
                 self.dirac_slot_awaited = false;
-                false
+                return;
             }
             StateChange::ZoneSource { .. } => {
+                let source_changed = source_before.is_some() && source_before != self.main_source();
                 self.dirac_slot_awaited |= source_changed;
-                source_changed
             }
-            StateChange::DiracSlotOfSource { .. } => self.dirac_slot_awaited && slot_before != slot,
-            _ => false,
+            _ => {}
+        }
+        if !self.dirac_slot_awaited {
+            return;
+        }
+        let (kept, active) = {
+            let snapshot = self.snapshot.borrow();
+            let state = &snapshot.state;
+            (state.kept_dirac_slot(), state.audio.dirac_active_slot)
         };
-        if let Some(slot) = slot.filter(|_| is_news) {
-            self.dirac_slot_from_list = true;
+        let Some(slot) = kept else {
+            return;
+        };
+        self.dirac_slot_from_list = true;
+        if active != Some(slot) {
             self.apply(StateChange::DiracActiveSlot(slot));
         }
     }
