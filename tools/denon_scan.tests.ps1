@@ -275,6 +275,19 @@ Assert-True (Test-ValidJson $json) "the writer's JSON is valid: $json"
 Assert-True ($json.Contains('<xml>')) "angle brackets stay readable: $json"
 Assert-True ($json.Contains('"deepest": ["x"]')) "deep nesting is kept: $json"
 
+# The notes a scan keeps about itself, why it stopped and what the Web Control
+# did, are shared with the file: they get the same redaction as the answers.
+$noteReport = New-Report
+$noteReport.entries.Add([ordered]@{ part = 'telnet'; request = 'NSFRN ?'; lines = @('NSFRN Synthetic Lounge') })
+$noteReport.stopped = 'Synthetic Lounge at 192.168.7.21 closed the connection.'
+$noteReport.web_control = [ordered]@{ generation = 'old'; stopped = 'Synthetic Lounge did not answer'; areas = [ordered]@{ audio = [ordered]@{ problem = 'no menu script at 192.168.7.21'; read = @(2, 14); left_out = @() } } }
+$notePath = Join-Path ([IO.Path]::GetTempPath()) ("denon_scan_test_{0}.json" -f [guid]::NewGuid())
+Save-Report $noteReport @{ Path = $notePath; Written = $null; Refused = $false } ''
+$noteText = [IO.File]::ReadAllText($notePath)
+Remove-Item -LiteralPath $notePath
+Assert-True (-not $noteText.Contains('Synthetic') -and -not $noteText.Contains('192.168')) "why a scan stopped is redacted too: $noteText"
+Assert-True ((Test-ValidJson $noteText) -and $noteText.Contains("`"stopped`": `"$Redacted did not answer`", `"areas`": {`"audio`": {`"problem`": `"no menu script at $Redacted`", `"read`": [2, 14], `"left_out`": []}}")) "the Web Control notes keep their structure: $noteText"
+
 # -- whole scans against a fake receiver ------------------------------------------------
 
 # A fake receiver in its own runspace: Telnet answers from a table, HTTP
@@ -495,6 +508,20 @@ foreach ($foreignAtSave in 1, 2) {
 }
 ${function:Save-Report} = $saveReport
 Assert-True (@(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter ([IO.Path]::GetFileName($foreignPath) + '*')).Count -eq 0) 'a scan that lost its file name leaves no temporary file'
+
+# A system error about the file names its full path, and with it the account of
+# whoever scans: the path must not reach the file.
+$publishReport = ${function:Publish-Report}
+$script:Publishes = 0
+function Publish-Report {
+    $script:Publishes++
+    if ($script:Publishes -eq 2) { throw [IO.IOException]::new("The process cannot access the file 'D:\Scans of SyntheticAccount\scan.json'.") }
+    & $publishReport @args
+}
+$lockedOnce = Invoke-FakeScan $telnetAnswers @{}
+${function:Publish-Report} = $publishReport
+Assert-True (-not $lockedOnce.Text.Contains('SyntheticAccount') -and -not ([string]$lockedOnce.Report.stopped).Contains('SyntheticAccount')) "a file error leaves the path out of the file: $($lockedOnce.Report.stopped)"
+Assert-True ([string]$lockedOnce.Report.stopped -and $lockedOnce.Text.Contains('"stopped": "')) "a file error is noted as the reason to stop: $($lockedOnce.Report.stopped)"
 
 # A receiver that never stops talking still ends each read.
 $TelnetQuietMs = 400
