@@ -8100,6 +8100,27 @@ mod tests {
         }
     }
 
+    /// Without a list row for the new source the slot shown stayed the old source's after the
+    /// source window, and a level built from the shown value went to the new source's filter.
+    #[test]
+    fn a_speaker_level_waits_for_the_new_sources_dirac_slot() {
+        for [_, after, _] in speaker_setup_changes() {
+            for own_command in [true, false] {
+                let case = format!("{after:?}, own command: {own_command}");
+                let mut model = source_changed(own_command);
+                read_speaker_setup(&mut model, speaker_read());
+                let window_over = 2.0 + SOURCE_FOLLOW_UP_SECONDS;
+                model.tick(window_over, false);
+                let early = model.submit(&after, Origin::Click, window_over, CLOCK, false);
+                assert_eq!(early, Outcome::Dropped, "{case}");
+                report_dirac_slot(&mut model, Some(1));
+                assert!(model.take_speaker_setup_reread(), "{case}");
+                let later = model.submit(&after, Origin::Click, window_over + 0.1, CLOCK, false);
+                assert!(matches!(later, Outcome::Send(..)), "{case}: {later:?}");
+            }
+        }
+    }
+
     /// A speaker setup read started while the app's own Dirac slot switch was on its way may
     /// hold the slot before.
     #[test]
