@@ -124,6 +124,22 @@ $telnetEntry = [ordered]@{ part = 'telnet'; request = 'x'; lines = @('NSFRN Synt
 $telnetOut = (Protect-Entries @($telnetEntry) '')[0].lines
 Assert-True (($telnetOut -join '|') -eq "NSFRN $Redacted|SSFUNSAT/CBL $Redacted|PCDLSSL1NAMESP1 $Redacted|SSTIZ $Redacted|SSFUNBD|MV44|SSINFFRMDTS 3.90.50.82") "Telnet names are redacted, codes stay: $($telnetOut -join '|')"
 
+# Dirac slot names come in two forms, padded, and may arrive while another
+# query waits; a zone or slot name shown elsewhere goes there too, even when
+# the Dirac page did not answer.
+$padding = ' ' * 40
+$telnetNames = @(
+    [ordered]@{ part = 'telnet'; request = 'MS?'; lines = @('MSSTEREO', "OPDLSSL1NAME Qzv7$padding", 'OPDLSSL1IMP ON', 'OPDLSSL1TYP ART', 'OPDLSSL2NAMEQzv8 Room', 'OPDLSSL3NAME') },
+    [ordered]@{ part = 'telnet'; request = 'PCDLSSL1NAMESP1 ?'; lines = @("PCDLSSL1NAMESP1 Qzv7$padding", "PCDLSSL2NAMESP2 Qzv9 Hall$padding") },
+    [ordered]@{ part = 'telnet'; request = 'Z2NAME ?'; lines = @('Z2NAME Synthetic Patio', "Z3NAME Qzv6 Den$padding") },
+    [ordered]@{ part = 'http'; request = '/x'; answer = '<Info><Text>Qzv7</Text><Text>Qzv8 Room</Text><Text>Qzv9 Hall   </Text><Zone>Synthetic Patio</Zone><Zone>Qzv6 Den</Zone></Info>' },
+    [ordered]@{ part = 'dirac'; request = '/api/list-slots'; status = 'no answer'; answer = 'No connection could be made.' }
+)
+$telnetNamesOut = Protect-Entries $telnetNames ''
+$telnetNamesText = ConvertTo-JsonText $telnetNamesOut
+Assert-True (-not $telnetNamesText.Contains('Qzv') -and -not $telnetNamesText.Contains('Synthetic')) "Dirac slot and zone names from Telnet are redacted everywhere: $telnetNamesText"
+Assert-True (($telnetNamesOut[0].lines -join '|') -eq "MSSTEREO|OPDLSSL1NAME $Redacted|OPDLSSL1IMP ON|OPDLSSL1TYP ART|OPDLSSL2NAME $Redacted|OPDLSSL3NAME") "a Dirac slot keeps its number, filter state and type: $($telnetNamesOut[0].lines -join '|')"
+
 $heosPlayer = Protect-One '{"payload": [{"name": "Synthetic Lounge", "pid": 12, "model": "AVR-X9999H", "ip": "192.168.7.21", "serial": "XYZ12"}]}' 'heos' 'player/get_players'
 Assert-True (-not $heosPlayer.Contains('Synthetic') -and -not $heosPlayer.Contains('XYZ12') -and $heosPlayer.Contains('AVR-X9999H')) "HEOS player name and serial are redacted, the model stays: $heosPlayer"
 $heosSources = Protect-One '{"payload": [{"name": "Spotify", "service_username": "someone"}]}' 'heos' 'browse/get_music_sources'
@@ -421,10 +437,21 @@ $refusedRenameWeb = @{
 }
 $refusedRename8080 = @{ 'GET /goform/Deviceinfo.xml' = @(200, '<Device_Info><Shortcut><Category>4</Category><DispName>Synthetic Box</DispName><FuncName>CBL/SAT</FuncName></Shortcut></Device_Info>') }
 $refusedRename = Invoke-FakeScan $telnetAnswers @{ 8080 = $refusedRename8080; 11080 = $refusedRenameWeb }
-${function:Protect-Entries} = $protectEntries
 Assert-True ($script:Checkpoints.Count -ge 5) "a checkpoint follows every stage: $($script:Checkpoints.Count)"
 Assert-True (@($script:Checkpoints | Where-Object { $_.Contains('Synthetic') }).Count -eq 0) "no checkpoint holds a name the failed rename page would have taught: $(@($script:Checkpoints | Where-Object { $_.Contains('Synthetic') }) | Select-Object -First 1)"
 Assert-True (-not $refusedRename.Text.Contains('Synthetic')) "the file of a scan whose rename page failed holds no given name"
+# A Dirac slot name in the window of another query, copied later in Telnet and
+# on a setup page; the Dirac page itself does not answer.
+$script:Checkpoints.Clear()
+$diracTelnet = $telnetAnswers.Clone()
+$diracTelnet['MS?'] = @('MSSTEREO', "OPDLSSL1NAME Qzv7Filter$padding", 'OPDLSSL1TYP ART')
+$diracTelnet['PCDLSSL1NAMESP1 ?'] = "PCDLSSL1NAMESP1 Qzv7Filter$padding"
+$diracTelnet['SSINFINA ?'] = 'SSINFINA Qzv7Filter'
+$diracWeb = @{ 'GET /ajax/globals/get_config?type=4' = @(200, '<ZonePower/>'); 'GET /ajax/audio/get_config?type=1' = @(200, '<Info><Text>Qzv7Filter</Text></Info>') }
+$diracScan = Invoke-FakeScan $diracTelnet @{ 11080 = $diracWeb }
+${function:Protect-Entries} = $protectEntries
+Assert-True ($script:Checkpoints.Count -ge 5 -and @($script:Checkpoints | Where-Object { $_.Contains('Qzv7') }).Count -eq 0) "no checkpoint holds a Dirac slot name: $(@($script:Checkpoints | Where-Object { $_.Contains('Qzv7') }) | Select-Object -First 1)"
+Assert-True (-not $diracScan.Text.Contains('Qzv7') -and $diracScan.Text.Contains("OPDLSSL1NAME $Redacted")) "the file of a scan holds no Dirac slot name"
 
 $standby = Invoke-FakeScan @{ 'PW?' = 'PWSTANDBY'; 'ZM?' = 'ZMOFF' } @{}
 Assert-True ($standby.Report.standby -and $standby.Text.Contains('"standby": true')) 'a receiver in standby is noted'
