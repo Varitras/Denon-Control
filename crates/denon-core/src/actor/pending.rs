@@ -44,7 +44,8 @@ pub(crate) const DIRAC_DROP_WINDOW: Duration = Duration::from_secs(1);
 /// follow. Meanwhile a command for such a value is sent even when the receiver already reports
 /// the asked value, as that report may be the one before. A source switch was followed by the
 /// new source's Dirac slot 0.28-0.32 s later (X3800H, 2026-12-15), but up to 1.6 s later in later
-/// recordings; the receiver's per-source lists and the desktop's own 2.5 s wait cover that late
+/// recordings; the receiver's per-source lists and the wait for the new source's slot, which
+/// asks the receiver when nothing tells it (`Snapshot::dirac_slot_awaited`), cover that late
 /// case. A quick select recall sent its source line before the echo in every measurement.
 pub(crate) const SIDE_EFFECT_WINDOW: Duration = Duration::from_secs(1);
 /// No sent command waits longer for its echo; front ends keep their own safety nets above it.
