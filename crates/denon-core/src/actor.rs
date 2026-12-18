@@ -1356,6 +1356,7 @@ impl Actor {
             StateChange::ZoneSource { .. } => {
                 let source_changed = source_before.is_some() && source_before != self.main_source();
                 if source_changed {
+                    self.dirac_slot_from_list = false;
                     self.dirac_slot_awaited = true;
                     self.dirac_slot_query_due = Some(now + DIRAC_SLOT_SETTLE);
                 }
@@ -2304,7 +2305,7 @@ impl Actor {
         let is_reported = self.is_reported(&item.command, &rule);
         let may_still_move = matches!(&rule, ConfirmationRule::Exact(expected)
             if self.confirmations.may_move_besides(expected, now)
-                || self.is_dirac_slot_from_list(expected));
+                || self.is_dirac_slot_unreported(expected));
         if is_reported && !may_still_move {
             let confirmation = Confirmation {
                 line,
@@ -2364,8 +2365,9 @@ impl Actor {
         Ok(())
     }
 
-    fn is_dirac_slot_from_list(&self, expected: &StateChange) -> bool {
-        self.dirac_slot_from_list && matches!(expected, StateChange::DiracActiveSlot(_))
+    /// The slot shown then comes from the list or still from an earlier source.
+    fn is_dirac_slot_unreported(&self, expected: &StateChange) -> bool {
+        self.dirac_slot_awaited && matches!(expected, StateChange::DiracActiveSlot(_))
     }
 
     /// Follows a set of the value already reported, sent because that value may still move, with
