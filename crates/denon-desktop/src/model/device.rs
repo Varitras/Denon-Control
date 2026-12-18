@@ -1675,14 +1675,25 @@ impl DeviceModel {
 
     /// A source request made while the zone's quick select recall still runs waits in the core
     /// until the recall settled, and what belongs to that source waits behind it, so the answer
-    /// may come later than any other.
+    /// may come later than any other. A volume waits only behind a recall that waits itself,
+    /// which takes a source request of its zone before it; which of the two the core sent first
+    /// is not known here, so both on their way count as held.
     fn pending_timeout(&self, command: &Command) -> f64 {
         let recalls = [
-            (Zone::Main, ControlId::QuickSelect),
-            (Zone::Zone2, ControlId::Zone2QuickSelect),
+            (Zone::Main, ControlId::QuickSelect, ControlId::Source),
+            (
+                Zone::Zone2,
+                ControlId::Zone2QuickSelect,
+                ControlId::Zone2Source,
+            ),
         ];
-        let is_held = recalls.into_iter().any(|(zone, recall)| {
-            self.pending.is_pending(recall) && waits_behind_source(command, zone)
+        let is_volume = matches!(
+            command,
+            Command::SetVolume { .. } | Command::StepVolume { .. }
+        );
+        let is_held = recalls.into_iter().any(|(zone, recall, source)| {
+            let recall_holds = !is_volume || self.pending.is_pending(source);
+            self.pending.is_pending(recall) && recall_holds && waits_behind_source(command, zone)
         });
         if is_held {
             return HELD_SOURCE_PENDING_TIMEOUT_SECONDS;
