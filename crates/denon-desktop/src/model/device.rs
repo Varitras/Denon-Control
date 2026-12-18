@@ -5329,6 +5329,44 @@ mod tests {
         assert_other_speaker_setup(&model, entry, "unit unknown now");
     }
 
+    /// The receiver reports the speaker setup of the active Dirac filter: a value changed with a
+    /// filter and taken back after Dirac went off went into the setup without it, although a
+    /// fresh read showed the value after the change.
+    #[test]
+    fn undo_of_a_speaker_level_after_dirac_went_off_is_blocked() {
+        use denon_core::{DistanceUnit, SpeakerPreset, SpeakerSetupKind};
+        for [before, after, _] in speaker_setup_changes() {
+            let case = format!("{after:?}");
+            let mut model = online_model();
+            model.state.audio.dirac_active_slot = Some(Some(1));
+            let entry = speaker_change_on(&mut model, Some(SpeakerPreset::One), &before, &after);
+            let decided = model.undo_decided(entry);
+            report_dirac_slot(&mut model, None);
+            let levels = QueryTarget::SpeakerSetup(SpeakerSetupKind::Levels);
+            assert!(!model.setup_read_current(levels), "{case}: read before");
+            read_speaker_setup(&mut model, speaker_read_in(DistanceUnit::Metres));
+            hold_speaker_value(&mut model, &after);
+            assert_other_speaker_setup(&model, entry, &case);
+            // Switched while the question about the undo was open.
+            let undo = vec![before.clone()];
+            let held = model.start_undo(entry, undo, decided, 5.0, CLOCK, false);
+            assert_eq!(held, None, "{case}");
+            assert_eq!(model.take_paused_undos(), [entry], "{case}");
+        }
+    }
+
+    /// One entry holds the values of one Dirac filter.
+    #[test]
+    fn speaker_changes_with_two_dirac_slots_stay_two_entries() {
+        let [before, after, _] = &speaker_setup_changes()[0];
+        let mut model = online_model();
+        model.state.audio.dirac_active_slot = Some(Some(1));
+        speaker_change_on(&mut model, None, before, after);
+        report_dirac_slot(&mut model, None);
+        speaker_change_on(&mut model, None, after, before);
+        assert_eq!(entries(&model).len(), 2);
+    }
+
     /// A preset switch after the undo was decided and before it goes out holds it, and planned
     /// again it is refused.
     #[test]
