@@ -507,7 +507,13 @@ fn other_speaker_preset(
     key: &GroupKey,
     preset: Option<SpeakerPreset>,
 ) -> bool {
-    is_speaker_setup(key) && model.speaker_preset() != preset
+    kept_per_speaker_preset(key) && model.speaker_preset() != preset
+}
+
+/// Whether each speaker preset holds its own value of `key`: the speaker setup, and the Dirac
+/// slot the receiver keeps per source and preset.
+fn kept_per_speaker_preset(key: &GroupKey) -> bool {
+    is_speaker_setup(key) || *key == GroupKey::Control(ControlId::Dirac)
 }
 
 /// Whether `key` is a value each speaker preset holds its own of.
@@ -660,19 +666,13 @@ fn read_for(list: QueryTarget) -> UndoRead {
 }
 
 /// Whether `newer` continues `kept`: the same control, for a value kept per source the same
-/// source, and for a speaker setup value the same preset and distance unit. A switch between them
-/// would leave one entry no undo can write back.
+/// source, for a value kept per speaker preset the same preset, and for a distance the same
+/// unit. A switch between them would leave one entry no undo can write back.
 fn same_group(kept: &Change, newer: &Change) -> bool {
-    if kept.key != newer.key {
-        return false;
-    }
-    if kept_per_source(&kept.key) {
-        return kept.source == newer.source;
-    }
-    if !is_speaker_setup(&kept.key) {
-        return true;
-    }
-    kept.speaker_preset == newer.speaker_preset && kept.distance_unit == newer.distance_unit
+    let key = &kept.key;
+    let same_source = !kept_per_source(key) || kept.source == newer.source;
+    let same_preset = !kept_per_speaker_preset(key) || kept.speaker_preset == newer.speaker_preset;
+    *key == newer.key && same_source && same_preset && kept.distance_unit == newer.distance_unit
 }
 
 /// The first change's way back stays (its before is the group's before); steps add up.
