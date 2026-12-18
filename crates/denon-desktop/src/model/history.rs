@@ -284,6 +284,12 @@ impl History {
         self.entries.iter().find(|entry| entry.id == id)
     }
 
+    /// Whether entry `id` is still listed and not taken back: a cleared history or an undo
+    /// already under way leaves nothing for a later confirmation to take back.
+    pub fn is_live(&self, id: u64) -> bool {
+        self.entry(id).is_some_and(|entry| !entry.undone)
+    }
+
     /// The changes of entry `id` an undo sets back.
     pub fn reversible_changes(&self, id: u64) -> impl Iterator<Item = &Change> {
         self.entry(id)

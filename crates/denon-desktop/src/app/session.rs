@@ -12,9 +12,8 @@ use denon_core::{
 use crate::bridge::{Bridge, BridgeMessage, Delivery, RunningRead, SubmitError};
 use crate::model::action::{Outcome, Request, UndoRequest};
 use crate::model::device::{
-    DeviceModel, DiracDetails, InputSetupDetails, Notice, SpeakerSetupDetails,
+    DeviceModel, DiracDetails, InputSetupDetails, Notice, ReceiverHistory, SpeakerSetupDetails,
 };
-use crate::model::history::History;
 use crate::model::inputs::reset_history_text;
 use crate::model::library::{LibraryChange, LibraryFailure, LibraryView};
 use crate::model::pending::RequestId;
@@ -81,7 +80,7 @@ impl Session {
         &mut self,
         written: &Configuration,
         rename: Option<&Rename>,
-    ) -> Vec<(String, History)> {
+    ) -> Vec<(String, ReceiverHistory)> {
         same_receivers(&self.configuration, written, rename)
             .into_iter()
             .filter_map(|(before, after)| {
@@ -92,7 +91,7 @@ impl Session {
     }
 
     /// Continues each history, by device name, on the model of its receiver.
-    pub fn continue_histories(&mut self, histories: Vec<(String, History)>) {
+    pub fn continue_histories(&mut self, histories: Vec<(String, ReceiverHistory)>) {
         for (device, history) in histories {
             if let Some(model) = model_named(&mut self.models, &device) {
                 model.continue_history(history);

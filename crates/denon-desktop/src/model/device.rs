@@ -249,6 +249,15 @@ impl KnownIdentity {
     }
 }
 
+/// A history with the identity of the receiver it was made on, handed from one model to the one
+/// that replaces it after a restart: a new model knows no identity, and would take another
+/// receiver answering first for the one the history belongs to.
+#[derive(Debug)]
+pub struct ReceiverHistory {
+    history: History,
+    identity: KnownIdentity,
+}
+
 /// The device info and Telnet's `VIALL` block both tell the MAC address, not necessarily with the
 /// same separators or case.
 fn same_identifier(one: &str, other: &str) -> bool {
@@ -575,8 +584,10 @@ impl DeviceModel {
         if back_online && self.input_setup.is_some() {
             self.input_setup_reread = true;
         }
-        // A notice answers a request of the lost connection; the controls are live again.
-        if back_online {
+        // A notice answers a request of the lost connection; the controls are live again. The
+        // note on a cleared history tells what this connection found, so it stays.
+        let tells_cleared_history = self.notice == Some(Notice::OtherReceiver);
+        if back_online && !tells_cleared_history {
             self.notice = None;
         }
         self.connection = connection;
@@ -1237,13 +1248,16 @@ impl DeviceModel {
     /// The history, for the model that replaces this one for the same receiver after a restart.
     /// Batches still collecting are listed as they are, and what an undo under way has not set
     /// back opens its entry again: the rest leaves with this model's pending requests.
-    pub fn take_history(&mut self) -> History {
+    pub fn take_history(&mut self) -> ReceiverHistory {
         for run in std::mem::take(&mut self.undo_runs) {
             self.end_undo(run, false);
         }
         let mut history = std::mem::take(&mut self.history);
         history.close_all_batches();
-        history
+        ReceiverHistory {
+            history,
+            identity: std::mem::take(&mut self.known_identity),
+        }
     }
 
     /// What Ctrl+Z takes back now; nothing while a change that can be taken back is still
@@ -1296,9 +1310,12 @@ impl DeviceModel {
         }
     }
 
-    /// Continues the history of the model this one replaces for the same receiver.
-    pub fn continue_history(&mut self, history: History) {
-        self.history = history;
+    /// Continues the history of the model this one replaces for the same receiver; another
+    /// receiver answering at the address drops it as on a reconnect.
+    pub fn continue_history(&mut self, carried: ReceiverHistory) {
+        self.history = carried.history;
+        self.known_identity = carried.identity;
+        self.note_identity();
     }
 
     /// No further change joins the batch token; its entry is listed once the changes sent so
@@ -1423,6 +1440,9 @@ impl DeviceModel {
         clock: &str,
         loud: bool,
     ) -> Option<Outcome> {
+        if !self.history.is_live(entry) {
+            return None;
+        }
         let mut left = VecDeque::from(actions);
         let Some(first) = left.pop_front() else {
             self.history.mark_undone(entry);
@@ -8298,8 +8318,8 @@ mod tests {
         let request = start(&mut model, entry, inputs_set_to(0, &INPUTS_APPLIED));
         set_level(&mut model, INPUTS_APPLIED[0], 0);
         model.on_result(request, Ok(()));
-        let history = model.take_history();
-        let entry = history.entry(entry).expect("the apply");
+        let carried = model.take_history();
+        let entry = carried.history.entry(entry).expect("the apply");
         assert!(!entry.undone, "two of three values never went back");
         assert_eq!(entry.changes.len(), 2);
     }
