@@ -116,6 +116,9 @@ pub enum Notice {
     /// Ctrl+Z was pressed while the newest change cannot be taken back, for the reason its row in
     /// the history names; ends once it can, or with the next change.
     UndoBlocked(Text),
+    /// After connecting, another receiver than before answered at the address, so the history of
+    /// the one before was dropped.
+    OtherReceiver,
 }
 
 impl Notice {
@@ -140,6 +143,7 @@ impl Notice {
             Self::Unreachable => Text::NoticeUnreachable,
             Self::UndoWaiting => Text::HistoryUndoWaiting,
             Self::UndoBlocked(reason) => *reason,
+            Self::OtherReceiver => Text::NoticeOtherReceiver,
         }
     }
 }
@@ -4870,6 +4874,69 @@ mod tests {
         let id = confirm(model, &mute(Zone::Main), 1.0);
         model.state.main.muted = Some(true);
         id
+    }
+
+    const RECEIVER_MAC: &str = "0005CD000001";
+    const OTHER_MAC: &str = "0005CD000002";
+    const RECEIVER_SERIAL: &str = "SERIAL0001";
+    const OTHER_SERIAL: &str = "SERIAL0002";
+
+    fn identified(mac: Option<&str>, serial: Option<&str>) -> Snapshot {
+        let mut identified = snapshot(ConnectionState::Online, 2);
+        identified.state.identity = Some(denon_core::Identity {
+            model: "AVC-X3800H".to_owned(),
+            mac: mac.map(str::to_owned),
+            serial: serial.map(str::to_owned),
+            firmware: BTreeMap::new(),
+        });
+        identified
+    }
+
+    /// Two receivers that swapped their network addresses: an undo would set the values of one on
+    /// the other.
+    #[test]
+    fn another_receiver_at_the_address_drops_the_history() {
+        let mut model =
+            DeviceModel::from_snapshot("Living room", identified(Some(RECEIVER_MAC), None));
+        muted_entry(&mut model);
+        model.apply(&Event::StateReset, || snapshot(ConnectionState::Online, 2));
+        model.apply(&Event::StateReset, || identified(None, None));
+        assert_eq!(
+            entries(&model).len(),
+            1,
+            "an unknown identity is no other receiver"
+        );
+        model.apply(&Event::StateReset, || identified(Some(OTHER_MAC), None));
+        assert!(entries(&model).is_empty());
+        assert_eq!(model.notice_text(), Some(Text::NoticeOtherReceiver));
+        assert_eq!(model.newest_to_undo(), None);
+    }
+
+    #[test]
+    fn another_serial_number_is_another_receiver_too() {
+        let mut model =
+            DeviceModel::from_snapshot("Living room", identified(None, Some(RECEIVER_SERIAL)));
+        muted_entry(&mut model);
+        model.apply(&Event::StateReset, || {
+            identified(Some(OTHER_MAC), Some(OTHER_SERIAL))
+        });
+        assert!(entries(&model).is_empty());
+    }
+
+    #[test]
+    fn the_same_receiver_after_a_reconnect_keeps_the_history() {
+        let mut model =
+            DeviceModel::from_snapshot("Living room", identified(Some(RECEIVER_MAC), None));
+        muted_entry(&mut model);
+        model.apply(&Event::StateReset, || snapshot(ConnectionState::Online, 2));
+        model.apply(&Event::StateReset, || {
+            identified(Some(RECEIVER_MAC), Some(RECEIVER_SERIAL))
+        });
+        model.apply(&Event::StateReset, || {
+            identified(None, Some(RECEIVER_SERIAL))
+        });
+        assert_eq!(entries(&model).len(), 1);
+        assert_eq!(model.notice(), None);
     }
 
     fn start(model: &mut DeviceModel, entry: u64, actions: Vec<Action>) -> RequestId {
