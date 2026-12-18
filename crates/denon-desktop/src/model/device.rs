@@ -1818,8 +1818,11 @@ impl DeviceModel {
         let deferred = self.deferred_volumes.remove(&zone);
         match to_command(&action, self, loud) {
             Ok(command) => {
-                let request_id = self.pending.register(action.control(), now);
-                self.note_sent(&action, request_id, now + PENDING_TIMEOUT_SECONDS);
+                let timeout = self.pending_timeout(&command);
+                let request_id = self
+                    .pending
+                    .register_with_timeout(action.control(), now, timeout);
+                self.note_sent(&action, request_id, now + timeout);
                 // The before is read now; the history keeps the first of a drag.
                 if let Some((origin, clock)) = deferred {
                     let value_moves = self.may_still_move(&group_key(&action));
@@ -4177,9 +4180,9 @@ mod tests {
         let mut model = online_model();
         let first_recall = send(&mut model, &Action::QuickSelect(1), 1.0);
         model.on_result(first_recall, Ok(()));
-        send(&mut model, &Action::Source("TUNER".to_owned()), 1.2);
-        send(&mut model, &Action::QuickSelect(2), 1.4);
-        send(&mut model, &set_main_volume(-40.0), 1.5);
+        let source = send(&mut model, &Action::Source("TUNER".to_owned()), 1.2);
+        let second_recall = send(&mut model, &Action::QuickSelect(2), 1.4);
+        let first_volume = send(&mut model, &set_main_volume(-40.0), 1.5);
         let dragged = model.submit(&set_main_volume(-39.0), Origin::Click, 1.52, CLOCK, false);
         assert!(matches!(dragged, Outcome::Deferred));
         let flushed_at = model.next_deadline().expect("throttle deadline");
@@ -4187,6 +4190,9 @@ mod tests {
         let [(late, _)] = due[..] else {
             panic!("expected the dragged volume: {due:?}");
         };
+        for answered in [source, second_recall, first_volume] {
+            model.on_result(answered, Ok(()));
+        }
         model.tick(flushed_at + PENDING_TIMEOUT_SECONDS, false);
         assert!(model.pending().is_in_flight(late));
         assert_eq!(model.notice(), None);
