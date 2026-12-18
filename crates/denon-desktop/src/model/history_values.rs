@@ -519,7 +519,8 @@ fn set_from<T>(before: Option<T>, build: impl FnOnce(T) -> Action) -> Restore {
 }
 
 /// Receivers report some values the encoder never sends (the X3600H's front HDMI socket, IMAX
-/// 70 Hz, its `GAME` source); a restore to one would only be refused when sent. The encoder's own checks decide.
+/// 70 Hz, its `GAME` source); a restore to one would only be refused when sent. The values' own
+/// checks decide; for a source it is the app's test for a token the encoder can name.
 fn is_sendable_value(action: &Action) -> bool {
     match action {
         Action::Source(token) | Action::Zone2Source(token) => is_selectable_source(token),

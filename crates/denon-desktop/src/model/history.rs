@@ -847,8 +847,8 @@ impl Words<'_> {
     }
 
     /// The row tells what the undo's plan refuses as far as it is known before the read: the
-    /// preset and the Dirac slot are always reported, the distance unit only by the last speaker setup read still
-    /// kept.
+    /// preset and the Dirac slot are always reported, the distance unit only by the last speaker
+    /// setup read still kept.
     fn speaker_setup_blocker(&self, entry: &Entry) -> Option<Text> {
         let unit_known = self.model.distance_unit().is_some();
         let other_unit = entry

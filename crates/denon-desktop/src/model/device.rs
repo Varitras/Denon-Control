@@ -1761,8 +1761,9 @@ impl DeviceModel {
     }
 
     /// Keeps the newest absolute volume sent for `volume_intent`, and a command that moves other
-    /// values until its report; a step moves from whatever the receiver has, so after it no absolute
-    /// value is the one asked for. `ends_at` is when the request is given up on.
+    /// values or loads another speaker setup until its report; a step moves from whatever the
+    /// receiver has, so after it no absolute value is the one asked for. `ends_at` is when the
+    /// request is given up on.
     fn note_sent(&mut self, action: &Action, request_id: RequestId, ends_at: f64) {
         if moves_others(action) || SPEAKER_SETUP_SWITCHES.contains(&action.control()) {
             let switch = AwaitedReport::new(request_id, sent_value(action), ends_at);
