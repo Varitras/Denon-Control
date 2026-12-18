@@ -602,12 +602,21 @@ impl ReceiverState {
     }
 
     /// A whole list read elsewhere (the information page); a list begun over Telnet and not
-    /// ended is dropped, or it would cut this one short.
+    /// ended is dropped, or it would cut this one short. Only for an output with a TV now: the
+    /// page may have been read before the TV was unplugged.
     pub fn set_hdmi_resolutions(
         &mut self,
         output: HdmiOutput,
         entries: Vec<ResolutionEntry>,
     ) -> Option<Changed> {
+        let connected = self
+            .hdmi
+            .televisions
+            .get(&output)
+            .and_then(|television| television.connected);
+        if connected != Some(true) {
+            return None;
+        }
         self.hdmi_resolutions_incoming.remove(&output);
         self.show_resolutions(output, entries)
     }
