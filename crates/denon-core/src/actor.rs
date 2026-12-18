@@ -678,7 +678,7 @@ impl ReceiverHandle {
     /// refused off the HEOS source like `control_playback`. Answers with the queue revision
     /// the snapshot reaches once it shows the edit, or shows the queue stale when HEOS refused
     /// the read after it (0 when no session follows the queue). With `seen_revision`, an edit
-    /// by position is refused with `Error::QueueChanged` unless a session follows the queue and
+    /// is refused with `Error::QueueChanged` unless a session follows the queue and
     /// it is still that revision and not stale; `None` checks nothing.
     pub async fn control_queue(
         &self,

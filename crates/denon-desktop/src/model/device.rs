@@ -1540,12 +1540,10 @@ impl DeviceModel {
             }
             return Outcome::Library { change, request };
         }
-        let writes_by_position =
-            matches!(action, Action::Queue(command) if command.names_a_position());
-        if writes_by_position && self.queue_stale() {
-            return Outcome::Dropped;
-        }
         if let Action::Queue(command) = action {
+            if self.queue_stale() {
+                return Outcome::Dropped;
+            }
             let request =
                 self.pending
                     .register_with_timeout(ControlId::Queue, now, HEOS_TIMEOUT_SECONDS);

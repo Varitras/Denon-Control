@@ -27,7 +27,7 @@ pub struct QueueView {
     /// The qid of the entry playing now.
     pub playing: Option<i64>,
     pub can_load_more: bool,
-    /// HEOS refused the last read: the rows are an older order, so no write by position.
+    /// HEOS refused the last read: the rows are an older order, so no write to the queue.
     pub stale: bool,
     /// Nothing could be read, so the queue is unknown rather than empty.
     pub unread: bool,

@@ -531,7 +531,7 @@ texts! {
     QueueStale => ("Die Warteschlange ist eventuell veraltet – erst neu lesen.", "The queue may be out of date – read it again first."),
     QueuePageUnread => ("Weitere Titel konnten nicht gelesen werden.", "More titles could not be read."),
     QueueUnreadable => ("Die Warteschlange enthält Titel, aber keiner war lesbar.", "The queue has titles, but none could be read."),
-    QueueChanged => ("Die Warteschlange hat sich geändert – Titel neu auswählen.", "The queue has changed – choose the title again."),
+    QueueChanged => ("Die Warteschlange hat sich geändert – bitte prüfen und erneut versuchen.", "The queue has changed – check it and try again."),
     QueueReadAgain => ("Neu lesen", "Read again"),
     QueueSave => ("Speichern…", "Save…"),
     QueueSaveName => ("Name der Playlist", "Playlist name"),

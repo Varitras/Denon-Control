@@ -424,7 +424,7 @@ pub enum Refusal {
     SignedOut,
     /// The favourite's place holds another one now; the user chooses again from a fresh list.
     FavouriteMoved,
-    /// The queue changed since the one an edit by position was made on.
+    /// The queue changed since the one an edit was made on.
     QueueChanged,
     /// An undo of a zone 2 source change while zone 2 is off or unknown: the receiver would
     /// switch zone 2 on.

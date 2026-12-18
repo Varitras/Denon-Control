@@ -119,7 +119,7 @@ fn header(
     ui.horizontal(|ui| {
         ui.label(queue_titles(language, view.count));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add_enabled_ui(view.count > 0, |ui| {
+            ui.add_enabled_ui(view.count > 0 && !view.stale, |ui| {
                 clear_menu(ui, shown, language, actions);
                 save_menu(ui, shown, language, actions);
             });
