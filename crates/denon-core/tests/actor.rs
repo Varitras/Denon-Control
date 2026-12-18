@@ -3270,6 +3270,45 @@ async fn hdmi_resolutions_survive_a_slow_and_a_failed_information_page() {
     }
 }
 
+/// The X3600H page with a second TV on output 2.
+fn information_page_with_two_televisions() -> String {
+    let page = include_str!("../../denon-protocol/tests/fixtures/http/ajax_general_12_x3600h.xml");
+    let without =
+        "<HDMIMonitor2><Interface>---</Interface><HDR>---</HDR><Resolutions/></HDMIMonitor2>";
+    let second = "<HDMIMonitor2><Interface>HDMI</Interface><HDR>---</HDR><Resolutions>\
+        <Value>720p:50/60Hz</Value><Value>1080p:50/60Hz</Value></Resolutions></HDMIMonitor2>";
+    assert!(page.contains(without));
+    page.replace(without, second)
+}
+
+/// The page was read once for the first TV; a TV plugged into the second output later never got
+/// its resolutions.
+#[tokio::test(start_paused = true)]
+async fn hdmi_a_second_tv_gets_its_resolutions_from_the_page() {
+    let (area, kind) = INFORMATION_PAGE;
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_unanswered(&["SSINFMO1RES ?", "SSINFMO2RES ?"]);
+    let page = include_str!("../../denon-protocol/tests/fixtures/http/ajax_general_12_x3600h.xml");
+    receiver.replace_ajax_page(area, kind, page.to_owned());
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    wait_for_information_page(&receiver, &handle, 1).await;
+    assert_eq!(television_families(&handle).len(), 4);
+
+    receiver.replace_ajax_page(area, kind, information_page_with_two_televisions());
+    receiver.inject_line("SSINFMO2INT HDM");
+    wait_for_information_page(&receiver, &handle, 2).await;
+    assert_eq!(receiver.ajax_reads(area, kind), 2, "read for the second TV");
+    let televisions = handle.snapshot().state.hdmi.televisions;
+    let second = televisions.get(&HdmiOutput::Two).expect("second TV");
+    let families: Vec<&str> = second
+        .resolutions
+        .iter()
+        .map(|resolution| resolution.family.as_str())
+        .collect();
+    assert_eq!(families, ["720p", "1080p"]);
+}
+
 #[tokio::test(start_paused = true)]
 async fn hdmi_a_model_that_lists_the_resolutions_needs_no_page() {
     let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;

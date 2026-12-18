@@ -4,9 +4,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use denon_protocol::{
-    ChannelLevel, DeviceDetail, DeviceDetailKind, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS,
-    SETTABLE_ZONE2_SETTINGS, SOURCE_NAME_LIMIT, SoundDetailKind, SoundMode, Source,
-    SpeakerSetupLine, StateChange, Volume, Zone, Zone2Setting, parse_line,
+    ChannelLevel, DeviceDetail, DeviceDetailKind, HdmiTelevisionField, QueryTarget,
+    SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS, SETTABLE_ZONE2_SETTINGS, SOURCE_NAME_LIMIT,
+    SoundDetailKind, SoundMode, Source, SpeakerSetupLine, StateChange, Volume, Zone, Zone2Setting,
+    parse_line,
 };
 use tokio::net::TcpStream;
 use tokio::time::Instant;
@@ -475,8 +476,14 @@ impl TelnetState {
         self.apply_system_power(!standby)
     }
 
+    /// A TV plugged in or out is what the receiver answers from then on.
     pub(super) fn apply_injected(&mut self, line: &str) {
-        self.store(parse_line(line.as_bytes()));
+        let change = parse_line(line.as_bytes());
+        if let StateChange::HdmiInterface { output, .. } = change {
+            let query = QueryTarget::HdmiTelevision(output, HdmiTelevisionField::Interface);
+            self.replace_static(query.telnet().trim_end_matches(QUERY_MARK), line);
+        }
+        self.store(change);
     }
 
     fn store(&mut self, change: StateChange) {
