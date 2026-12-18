@@ -260,4 +260,48 @@ mod tests {
         assert_eq!(report["crossovers"]["FRO"], "full_band");
         assert_eq!(report["crossovers"]["CEN"], 80);
     }
+
+    /// The X3600H stores a crossover for every group (recording 2026-12-17), also for speakers it
+    /// does not have: its page shows front, center and surround only.
+    #[test]
+    fn crossovers_of_absent_speakers_are_left_out() {
+        let mut setup = SpeakerSetup::default();
+        for (name, value) in [("FRO", "LAR"), ("SBK", "NON"), ("SWF", "NON")] {
+            setup
+                .configuration
+                .insert(name.to_owned(), value.to_owned());
+        }
+        for (group, hertz) in [
+            (CrossoverGroup::Front, 40),
+            (CrossoverGroup::Center, 80),
+            (CrossoverGroup::Surround, 200),
+            (CrossoverGroup::SurroundBack, 80),
+        ] {
+            setup
+                .crossovers
+                .insert(group, CrossoverSetting::Hertz(hertz));
+        }
+        let layout = SpeakerLayout {
+            unit: DistanceUnit::Metres,
+            maximum_milliseconds: 50,
+            channels: vec![
+                KnownChannel::FrontLeft,
+                KnownChannel::FrontRight,
+                KnownChannel::Center,
+                KnownChannel::SurroundLeft,
+                KnownChannel::SurroundRight,
+            ],
+        };
+        let mut json = Vec::new();
+        write_speaker_setup(&mut json, &setup, Some(&layout), true).unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        let present = serde_json::json!({ "FRO": "full_band", "CEN": 80, "SUA": 200 });
+        assert_eq!(report["crossovers"], present);
+
+        let mut text = Vec::new();
+        write_speaker_setup(&mut text, &setup, Some(&layout), false).unwrap();
+        let text = String::from_utf8(text).unwrap();
+        assert!(text.contains("Crossover SUA"), "{text}");
+        assert!(!text.contains("Crossover SBK"), "{text}");
+    }
 }
