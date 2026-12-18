@@ -129,6 +129,8 @@ pub fn describe_event(event: &Event, show_unrecognised: bool) -> Option<WatchLin
         Event::SpeakerMapExpected(_) => None,
         // The values a round read are reported by their own changes.
         Event::HdmiRead => None,
+        // A slot that changed is reported by its own change.
+        Event::DiracSlotReported => None,
         Event::UnrecognisedLine(line) => {
             show_unrecognised.then(|| WatchLine::new(UNRECOGNISED_EVENT, None, line.as_str()))
         }

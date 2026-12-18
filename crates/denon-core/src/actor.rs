@@ -77,6 +77,9 @@ const RESOLUTION_SETTLE: Duration = Duration::from_secs(3);
 /// A source or preset change reports its source and Dirac lines over up to 2 s; one read after a
 /// pause in them is enough, and the list answered right even 0.1 s after a change (2026-12-17).
 const DIRAC_LIST_DEBOUNCE: Duration = Duration::from_millis(500);
+/// The receiver reported a new source's Dirac slot up to 1.6 s after the source (2026-12-15 to
+/// 2026-12-17); asked earlier, it could still answer the old source's.
+const DIRAC_SLOT_SETTLE: Duration = Duration::from_secs(2);
 /// A picture change within one source sends no line and changes no channel (probe 2026-11-15:
 /// none in 180 s while the player switched 4K60 and 1080p60), so the resolution is asked again.
 const RESOLUTION_POLL: Duration = Duration::from_secs(10);
@@ -118,6 +121,9 @@ pub enum Event {
     /// An HDMI read round ended, `Snapshot::hdmi_read` is updated. Published after every round:
     /// a round that finds the same values publishes no `Changed`.
     HdmiRead,
+    /// The receiver itself reported the Dirac slot after the main zone's source changed, also
+    /// one equal to the slot before, which publishes no `Changed`: the new source's slot is known.
+    DiracSlotReported,
 }
 
 /// A command the receiver carried out.
@@ -283,6 +289,7 @@ impl Receiver {
             dirac_list_due: None,
             dirac_slot_from_list: false,
             dirac_slot_awaited: false,
+            dirac_slot_query_due: None,
             requests: request_receiver,
             events: events.clone(),
             snapshot,
@@ -955,6 +962,8 @@ struct Actor {
     /// The main zone changed its source and the receiver has not reported the new source's
     /// Dirac slot since; until then a list row for the new source tells it.
     dirac_slot_awaited: bool,
+    /// When the receiver is asked for the new source's slot that neither it nor its list told.
+    dirac_slot_query_due: Option<Instant>,
     requests: mpsc::Receiver<Request>,
     events: broadcast::Sender<Event>,
     /// The single copy of the state: the actor mutates it in place, handles clone it.
@@ -1085,6 +1094,7 @@ impl Actor {
             self.web_control_patience.paused_until(),
             self.app_command_patience.paused_until(),
             self.dirac_list_due,
+            self.dirac_slot_query_due,
             self.hdmi_wait_until(),
             self.held_volume_limit
                 .as_ref()
@@ -1281,13 +1291,25 @@ impl Actor {
         if !is_held {
             let source_before = self.main_source();
             self.apply(change.clone());
-            self.take_kept_dirac_slot(&change, source_before);
+            self.take_kept_dirac_slot(&change, source_before, now);
         }
         if let Some(line) = unrecognised {
             self.publish(Event::UnrecognisedLine(line));
         }
         for resolved in self.confirmations.on_change(&change, now) {
             self.on_resolved(resolved, now);
+        }
+    }
+
+    /// A slot equal to the old source's is not always reported, and the list may have no row for
+    /// the new source; then the receiver's answer is the report. A receiver that leaves the query
+    /// unanswered keeps the wait until the next connection.
+    fn ask_for_unknown_dirac_slot(&mut self) {
+        let kept = self.snapshot.borrow().state.kept_dirac_slot();
+        let query = Command::Query(QueryTarget::DiracSlot);
+        let unknown = self.dirac_slot_awaited && kept.is_none();
+        if unknown && self.encode_for_device(&query).is_ok() {
+            self.read_unpushed(QueryTarget::DiracSlot);
         }
     }
 
@@ -1300,16 +1322,28 @@ impl Actor {
     /// whenever it differs: the slot told at the source change, or the old source's when the
     /// list knew none, was then an old one, and a row naming a slot without a filter counts once
     /// the filter loads. After the report none does, as the list may be older than the report.
-    fn take_kept_dirac_slot(&mut self, change: &StateChange, source_before: Option<Source>) {
+    fn take_kept_dirac_slot(
+        &mut self,
+        change: &StateChange,
+        source_before: Option<Source>,
+        now: Instant,
+    ) {
         match change {
             StateChange::DiracActiveSlot(_) => {
+                if self.dirac_slot_awaited {
+                    self.publish(Event::DiracSlotReported);
+                }
                 self.dirac_slot_from_list = false;
                 self.dirac_slot_awaited = false;
+                self.dirac_slot_query_due = None;
                 return;
             }
             StateChange::ZoneSource { .. } => {
                 let source_changed = source_before.is_some() && source_before != self.main_source();
-                self.dirac_slot_awaited |= source_changed;
+                if source_changed {
+                    self.dirac_slot_awaited = true;
+                    self.dirac_slot_query_due = Some(now + DIRAC_SLOT_SETTLE);
+                }
             }
             _ => {}
         }
@@ -2170,6 +2204,13 @@ impl Actor {
         if self.dirac_list_due.take_if(|due| now >= *due).is_some() {
             self.read_unpushed(QueryTarget::DiracSlotsPerSource);
         }
+        if self
+            .dirac_slot_query_due
+            .take_if(|due| now >= *due)
+            .is_some()
+        {
+            self.ask_for_unknown_dirac_slot();
+        }
         let held_is_due = self
             .held_volume_limit
             .as_ref()
@@ -2399,6 +2440,7 @@ impl Actor {
         self.dirac_list_due = None;
         self.dirac_slot_from_list = false;
         self.dirac_slot_awaited = false;
+        self.dirac_slot_query_due = None;
         self.hdmi_reads = HdmiReads::default();
         self.synchronisation = None;
         self.device_info_retry_at = None;

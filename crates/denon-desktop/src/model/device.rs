@@ -540,6 +540,7 @@ impl DeviceModel {
                 self.resync(snapshot());
                 self.hdmi_periodic.result_arrived();
             }
+            Event::DiracSlotReported => self.note_dirac_slot_reported(),
             Event::Connection(connection) => self.set_connection(*connection),
             Event::SpeakerMapExpected(expected) => self.speaker_map_expected = *expected,
             Event::UnrecognisedLine(_) => {}
@@ -618,6 +619,18 @@ impl DeviceModel {
     /// loads another speaker setup, which is read again.
     fn note_kept_dirac_slot(&mut self) {
         if self.new_dirac_slot_awaited && self.shows_kept_dirac_slot() {
+            self.new_dirac_slot_awaited = false;
+            self.note_speaker_setup_switch(true);
+        }
+    }
+
+    /// The receiver's report of a slot equal to the one shown publishes no change; the setup read
+    /// during the wait may still be the one before the source change.
+    fn note_dirac_slot_reported(&mut self) {
+        if let Some(follow_up) = &mut self.source_follow_up {
+            follow_up.dirac_reported = true;
+        }
+        if self.new_dirac_slot_awaited {
             self.new_dirac_slot_awaited = false;
             self.note_speaker_setup_switch(true);
         }
@@ -2567,7 +2580,8 @@ fn ends_connection(event: &Event) -> bool {
         Event::Changed(_)
         | Event::UnrecognisedLine(_)
         | Event::SpeakerMapExpected(_)
-        | Event::HdmiRead => false,
+        | Event::HdmiRead
+        | Event::DiracSlotReported => false,
     }
 }
 
@@ -8187,6 +8201,19 @@ mod tests {
         });
         let sent = model.submit(&level, Origin::Click, 3.0, CLOCK, false);
         assert!(matches!(sent, Outcome::Send(..)), "{sent:?}");
+    }
+
+    /// The receiver answered the core's question with the slot shown, which publishes no change;
+    /// speaker editing stayed locked until the next connection.
+    #[test]
+    fn a_reported_unchanged_dirac_slot_frees_speaker_editing() {
+        let mut model = source_changed(false);
+        read_speaker_setup(&mut model, speaker_read());
+        assert!(model.speaker_setup_switching());
+        model.apply(&Event::DiracSlotReported, no_snapshot);
+        assert!(!model.speaker_setup_switching());
+        assert!(!model.dirac_waits());
+        assert!(model.take_speaker_setup_reread());
     }
 
     /// A speaker setup read started while the app's own Dirac slot switch was on its way may

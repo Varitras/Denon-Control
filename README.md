@@ -203,7 +203,7 @@ denon watch
 | `power on\|off [-z 2]` | Switch one zone. |
 | `system-power on\|off` | Switch the whole receiver. |
 | `volume <dB> [-z 2]` | Set the volume in dB. The main zone takes steps of 0.5 dB, for example `volume -30.5`; zone 2 takes whole dB only and refuses a half step. Above 0 dB needs `--loud`. |
-| `volume up\|down [count] [-z 2]` | Step the volume (main zone 0.5 dB, zone 2 1 dB per step); `count` is 1 to 255 (default 1). Without `--loud`, stepping up stops before the step that would pass 0 dB (exit code 2), and is refused while the zone's volume is unknown. |
+| `volume up\|down [count] [-z 2]` | Step the volume (main zone 0.5 dB, zone 2 1 dB per step); `count` is 1 to 255 (default 1). Without `--loud`, stepping up stops before the step that would pass 0 dB (exit code 2), and is refused while the zone's volume is unknown or a quick select of that zone is still under way (it can bring the slot's own volume). |
 | `mute on\|off [-z 2]` | Mute or unmute a zone. |
 | `source <token>` | Select the input of the main zone, for example `bd`, `tv`, `sat/cbl` (case-insensitive). |
 | `sound-mode <token>` | Select a sound mode the receiver takes as a direct set (case-insensitive): `stereo`, `mch stereo`, `direct`, `pure direct`, `auro2dsurr`, `mono movie`, `rock arena`, `jazz club`, `matrix`, `video game`. The desktop app selects every other mode from the receiver's menu. |
