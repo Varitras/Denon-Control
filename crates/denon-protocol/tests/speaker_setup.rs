@@ -176,6 +176,7 @@ fn every_kind_is_answered_by_its_query() {
 }
 
 const LAYOUT_PAGE: &str = include_str!("fixtures/http/ajax_speakers_4_x3800h.xml");
+const X3600H_LAYOUT_PAGE: &str = include_str!("fixtures/http/ajax_speakers_4_x3600h.xml");
 
 fn setup(line: &str) -> StateChange {
     StateChange::SpeakerSetup(setup_line(line).unwrap_or_else(|| panic!("{line}")))
@@ -398,6 +399,28 @@ fn distance_units_convert_like_the_web_control_app() {
     );
     assert_eq!(DistanceUnit::Milliseconds.maximum_raw(50), 500);
     assert_eq!(DistanceUnit::Feet.maximum_raw(50), 1800);
+}
+
+/// The X3600H's page converts with `<M2FConvertRatio>3000</M2FConvertRatio>` (3 m are 10 ft, as
+/// in its manual), the X3800H's with 3048; feet were 30.48 cm for both, so the X3600H's front
+/// left at 420 cm showed 13.8 instead of the receiver's 14.0 ft.
+#[test]
+fn x3600h_feet_use_the_pages_ratio() {
+    let in_feet = |page: &str| {
+        let page = page.replace("<Unit>1</Unit>", "<Unit>2</Unit>");
+        parse_speaker_layout(&parse_xml_tree(&page).unwrap())
+            .expect("layout")
+            .unit
+    };
+    let x3600h = in_feet(X3600H_LAYOUT_PAGE);
+    assert_eq!(x3600h.value(420), 14.0);
+    assert_eq!(x3600h.value(422), 14.0);
+    assert_eq!(x3600h.value(1800), 60.0);
+    assert_eq!(x3600h.raw(14.1), Some(423));
+    let x3800h = in_feet(&X3600H_LAYOUT_PAGE.replace(">3000<", ">3048<"));
+    assert_eq!(x3800h.value(420), 13.8);
+    assert_eq!(x3800h.raw(14.1), Some(430));
+    assert_ne!(x3600h, x3800h, "the ratio belongs to the unit");
 }
 
 /// The Web Control app draws a speaker only with `display` 2 (editable) or
