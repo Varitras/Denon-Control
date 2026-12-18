@@ -80,14 +80,22 @@ pub struct Screen {
     pub work_area: Rect,
 }
 
-/// The free area a saved window opens in: that of the screen it was left on while that screen
-/// is there, else `primary`'s.
+/// The free area a saved window opens in: that of the screen its middle was on while that
+/// screen is there, else `primary`. The middle, as a window put against a screen's edge has its
+/// corner a few points beyond it.
 pub fn opening_work_area(
-    _saved: Option<SavedWindow>,
-    _screens: &[Screen],
+    saved: Option<SavedWindow>,
+    screens: &[Screen],
     primary: Option<Rect>,
 ) -> Option<Rect> {
-    primary
+    let middle = saved.and_then(|saved| {
+        let corner = Pos2::new(saved.x?, saved.y?);
+        let outer_size = Vec2::new(saved.width, saved.height) + WINDOW_FRAME;
+        Some(corner + outer_size / 2.0)
+    });
+    let screen =
+        middle.and_then(|middle| screens.iter().find(|screen| screen.area.contains(middle)));
+    screen.map(|screen| screen.work_area).or(primary)
 }
 
 /// What to remember of the window after this frame. A maximized window keeps the size it had
@@ -120,25 +128,20 @@ pub fn remembered_window(
     })
 }
 
-/// Windows reports the free area in pixels; points are pixels at this density.
+/// Windows reports screen areas in pixels; points are pixels at this density.
 #[cfg(windows)]
 const DEFAULT_DPI: f32 = 96.0;
 
-/// The free area of the primary screen in points. Asked as a per-monitor DPI-aware thread: the
-/// process only becomes DPI-aware once the window library starts, and before that Windows
-/// reports scaled values.
+/// The free area of the primary screen in points.
 #[cfg(windows)]
 pub fn primary_work_area() -> Option<Rect> {
-    use windows_sys::Win32::UI::HiDpi::{
-        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
-    };
-    // SAFETY: takes a predefined context value and returns the previous one, or null on failure.
-    let previous =
-        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let area = primary_work_area_in_points();
-    // SAFETY: restores the context returned above; a null context is rejected without effect.
-    unsafe { SetThreadDpiAwarenessContext(previous) };
-    area
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint};
+
+    let origin = POINT { x: 0, y: 0 };
+    // SAFETY: plain value arguments; with MONITOR_DEFAULTTOPRIMARY it always returns a monitor.
+    let monitor = unsafe { MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY) };
+    per_monitor_aware(|| screen_of(monitor)).map(|screen| screen.work_area)
 }
 
 #[cfg(not(windows))]
@@ -146,17 +149,73 @@ pub fn primary_work_area() -> Option<Rect> {
     None
 }
 
+/// Every screen attached now; a screen whose size or density cannot be read is left out.
 #[cfg(windows)]
-fn primary_work_area_in_points() -> Option<Rect> {
-    use windows_sys::Win32::Foundation::POINT;
-    use windows_sys::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
+pub fn screens() -> Vec<Screen> {
+    use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, HMONITOR};
+
+    let mut monitors: Vec<HMONITOR> = Vec::new();
+    let context = &raw mut monitors as isize;
+    // SAFETY: no device context and no clip rectangle list every monitor; `context` points to
+    // `monitors`, which outlives the call, and `collect_monitor` only pushes onto it.
+    unsafe {
+        EnumDisplayMonitors(
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            Some(collect_monitor),
+            context,
+        )
     };
+    per_monitor_aware(|| monitors.into_iter().filter_map(screen_of).collect())
+}
+
+#[cfg(not(windows))]
+pub fn screens() -> Vec<Screen> {
+    Vec::new()
+}
+
+/// Any non-zero value lets `EnumDisplayMonitors` go on with the next monitor.
+#[cfg(windows)]
+const CONTINUE_ENUMERATION: windows_sys::core::BOOL = 1;
+
+#[cfg(windows)]
+unsafe extern "system" fn collect_monitor(
+    monitor: windows_sys::Win32::Graphics::Gdi::HMONITOR,
+    _device_context: windows_sys::Win32::Graphics::Gdi::HDC,
+    _area: *mut windows_sys::Win32::Foundation::RECT,
+    context: windows_sys::Win32::Foundation::LPARAM,
+) -> windows_sys::core::BOOL {
+    let monitors = context as *mut Vec<windows_sys::Win32::Graphics::Gdi::HMONITOR>;
+    // SAFETY: `screens` passes the address of its live vector, and nothing else touches it
+    // during the enumeration.
+    unsafe { (*monitors).push(monitor) };
+    CONTINUE_ENUMERATION
+}
+
+/// Runs `read` as a per-monitor DPI-aware thread: the process only becomes DPI-aware once the
+/// window library starts, and before that Windows reports scaled values.
+#[cfg(windows)]
+fn per_monitor_aware<T>(read: impl FnOnce() -> T) -> T {
+    use windows_sys::Win32::UI::HiDpi::{
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
+    };
+    // SAFETY: takes a predefined context value and returns the previous one, or null on failure.
+    let previous =
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let result = read();
+    // SAFETY: restores the context returned above; a null context is rejected without effect.
+    unsafe { SetThreadDpiAwarenessContext(previous) };
+    result
+}
+
+/// Each screen in points at its own density: egui reports a window's place in points at the
+/// density of the screen it is on.
+#[cfg(windows)]
+fn screen_of(monitor: windows_sys::Win32::Graphics::Gdi::HMONITOR) -> Option<Screen> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
     use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 
-    let origin = POINT { x: 0, y: 0 };
-    // SAFETY: plain value arguments; with MONITOR_DEFAULTTOPRIMARY it always returns a monitor.
-    let monitor = unsafe { MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY) };
     let mut information = MONITORINFO {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
         ..MONITORINFO::default()
@@ -181,15 +240,20 @@ fn primary_work_area_in_points() -> Option<Rect> {
         return None;
     }
     let scale = horizontal_dpi as f32 / DEFAULT_DPI;
-    let work = information.rcWork;
-    Some(Rect::from_min_max(
-        Pos2::new(work.left as f32 / scale, work.top as f32 / scale),
-        Pos2::new(work.right as f32 / scale, work.bottom as f32 / scale),
-    ))
+    let in_points = |pixels: RECT| {
+        Rect::from_min_max(
+            Pos2::new(pixels.left as f32 / scale, pixels.top as f32 / scale),
+            Pos2::new(pixels.right as f32 / scale, pixels.bottom as f32 / scale),
+        )
+    };
+    Some(Screen {
+        area: in_points(information.rcMonitor),
+        work_area: in_points(information.rcWork),
+    })
 }
 
-/// `work_area` is the free area of the primary screen in points; without it the system places
-/// the window at its initial size. A `saved` window opens where it was left.
+/// `work_area` is the free area of the screen the window opens on, in points; without it the
+/// system places the window at its initial size. A `saved` window opens where it was left.
 pub fn native_options(work_area: Option<Rect>, saved: Option<SavedWindow>) -> NativeOptions {
     let mut setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup.instance_descriptor.backends = BACKENDS;
