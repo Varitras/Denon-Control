@@ -631,3 +631,57 @@ async fn a_recall_without_a_volume_report_frees_the_step_up_again() {
         assert!(position(&receiver, quiet.up_line).is_some());
     }
 }
+
+/// A zone switched on may take a power-on volume, which is reported after the echo: until then
+/// a step up started from the level before the zone was switched off.
+#[tokio::test(start_paused = true)]
+async fn a_step_up_is_refused_until_the_power_on_volume_is_reported() {
+    let system = |on| Command::SystemPower { on };
+    let [main, zone_2] = &QUIET_ZONES;
+    for (off, on, quiet) in [
+        (power(Zone::Main, false), power(Zone::Main, true), main),
+        (power(Zone::Zone2, false), power(Zone::Zone2, true), zone_2),
+        (
+            power(Zone::Zone2, false),
+            source(Zone::Zone2, KnownSource::Tuner),
+            zone_2,
+        ),
+        (system(false), system(true), main),
+        (system(false), system(true), zone_2),
+    ] {
+        let zone = quiet.zone;
+        let (receiver, handle) = start_quiet(quiet).await;
+        handle.send(off).await.expect("off");
+        handle.send(on.clone()).await.expect("on");
+        let early = handle.send(step(zone, true)).await;
+        assert_eq!(early, Err(UNKNOWN_VOLUME), "{on:?}");
+        tokio::time::sleep(AT_ONCE).await;
+        let late = handle.send(step(zone, true)).await;
+        assert_eq!(late, Err(UNKNOWN_VOLUME), "{on:?}");
+        assert_eq!(position(&receiver, quiet.up_line), None, "{on:?}");
+        report_volume(&receiver, &handle, quiet.zero, zone, 0.0).await;
+        let known = handle.send(step(zone, true)).await;
+        let from_zero = QuietRefusal::StepWouldPassQuiet { from_decibels: 0.0 };
+        assert_eq!(known, Err(Error::QuietLimit(from_zero)), "{on:?}");
+        let down = handle.send(step(zone, false)).await;
+        assert!(!matches!(down, Err(Error::QuietLimit(_))), "{down:?}");
+    }
+}
+
+/// With loud permission the step goes out, and a main zone source leaves the volume alone.
+#[tokio::test(start_paused = true)]
+async fn a_step_up_after_switching_on_goes_out_where_the_volume_is_settled_or_loud() {
+    let [main, zone_2] = &QUIET_ZONES;
+    let (receiver, handle) = start_quiet(zone_2).await;
+    handle.send(power(Zone::Zone2, false)).await.expect("off");
+    handle.send(power(Zone::Zone2, true)).await.expect("on");
+    let loud = handle.send_allowing_loud(step(Zone::Zone2, true)).await;
+    assert!(!matches!(loud, Err(Error::QuietLimit(_))), "{loud:?}");
+    assert!(position(&receiver, zone_2.up_line).is_some());
+
+    let (receiver, handle) = start_quiet(main).await;
+    let tuner = source(Zone::Main, KnownSource::Tuner);
+    handle.send(tuner).await.expect("source");
+    handle.send(step(Zone::Main, true)).await.expect("step");
+    assert!(position(&receiver, main.up_line).is_some());
+}
