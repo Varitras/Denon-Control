@@ -388,6 +388,95 @@ mod tests {
         assert_eq!(work_area, Some(WORK_AREA));
     }
 
+    /// A screen as Windows reports it: in pixels, with its scale.
+    #[derive(Clone, Copy)]
+    struct PixelScreen {
+        area: Rect,
+        work_area: Rect,
+        scale: f32,
+    }
+
+    const PRIMARY_PIXELS: PixelScreen = PixelScreen {
+        area: Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1920.0, 1080.0)),
+        work_area: Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1920.0, 1040.0)),
+        scale: 1.0,
+    };
+    /// Right of the primary screen at 200 %: in its own points it starts at 960, inside the
+    /// primary screen's points.
+    const DENSE_RIGHT: PixelScreen = PixelScreen {
+        area: Rect::from_min_max(Pos2::new(1920.0, 0.0), Pos2::new(5760.0, 2160.0)),
+        work_area: Rect::from_min_max(Pos2::new(1920.0, 0.0), Pos2::new(5760.0, 2080.0)),
+        scale: 2.0,
+    };
+    const SCALED_PRIMARY: PixelScreen = PixelScreen {
+        area: Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(2560.0, 1440.0)),
+        work_area: Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(2560.0, 1380.0)),
+        scale: 1.5,
+    };
+    const PLAIN_RIGHT: PixelScreen = PixelScreen {
+        area: Rect::from_min_max(Pos2::new(2560.0, 0.0), Pos2::new(4480.0, 1080.0)),
+        work_area: Rect::from_min_max(Pos2::new(2560.0, 0.0), Pos2::new(4480.0, 1040.0)),
+        scale: 1.0,
+    };
+
+    /// The window as egui reports it while its outer corner is at `corner` pixels on `screen`.
+    fn shown_at(corner: Pos2, screen: PixelScreen) -> ViewportInfo {
+        let outer_pixels = Rect::from_min_size(corner, (CONTENT + WINDOW_FRAME) * screen.scale);
+        ViewportInfo {
+            outer_rect: Some(outer_pixels / screen.scale),
+            native_pixels_per_point: Some(screen.scale),
+            maximized: Some(false),
+            minimized: Some(false),
+            ..ViewportInfo::default()
+        }
+    }
+
+    /// The pixel the outer corner of a reopened window lands on. The first screen is the
+    /// primary one: Windows creates the window there, and the window library converts the
+    /// position with that screen's scale.
+    fn opening_corner(saved: SavedWindow, screens: &[PixelScreen]) -> Pos2 {
+        let in_points: Vec<Screen> = screens
+            .iter()
+            .map(|screen| Screen {
+                area: screen.area / screen.scale,
+                work_area: screen.work_area / screen.scale,
+            })
+            .collect();
+        let work_area = opening_work_area(Some(saved), &in_points, Some(in_points[0].work_area));
+        let viewport = native_options(work_area, Some(saved)).viewport;
+        viewport.position.expect("a place") * screens[0].scale
+    }
+
+    fn reopened(corner: Pos2, screen: PixelScreen, screens: &[PixelScreen]) -> Pos2 {
+        let saved = remembered_window(&shown_at(corner, screen), CONTENT, 1.0, None);
+        opening_corner(saved.expect("a remembered window"), screens)
+    }
+
+    /// Each screen counted in its own points: the 200 % screen overlapped the primary one, and
+    /// the window came back on the primary screen.
+    #[test]
+    fn a_window_left_on_a_denser_screen_reopens_there() {
+        let corner = Pos2::new(2400.0, 200.0);
+        let screens = [PRIMARY_PIXELS, DENSE_RIGHT];
+        assert_eq!(reopened(corner, DENSE_RIGHT, &screens), corner);
+    }
+
+    /// The position was handed over in the right screen's points, then converted with the
+    /// primary screen's scale.
+    #[test]
+    fn a_window_beside_a_scaled_primary_screen_reopens_where_it_was() {
+        let corner = Pos2::new(2700.0, 100.0);
+        let screens = [SCALED_PRIMARY, PLAIN_RIGHT];
+        assert_eq!(reopened(corner, PLAIN_RIGHT, &screens), corner);
+    }
+
+    #[test]
+    fn a_window_on_a_scaled_primary_screen_reopens_where_it_was() {
+        let corner = Pos2::new(300.0, 150.0);
+        let screens = [SCALED_PRIMARY, PLAIN_RIGHT];
+        assert_eq!(reopened(corner, SCALED_PRIMARY, &screens), corner);
+    }
+
     #[test]
     fn without_a_known_screen_the_saved_window_is_used_as_it_is() {
         let placement = restored_placement(saved(100.0, 50.0, 900.0, 600.0), None);
