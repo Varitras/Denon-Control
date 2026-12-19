@@ -14865,6 +14865,16 @@ fn setup_values_are_shown_on_the_cards_they_belong_to() {
     }
 }
 
+/// Whether `label` shows the tooltip `hint` only while hovered. The hint also names the row for
+/// screen readers, so its text is there without the pointer, too.
+fn shows_on_hover(harness: &mut Harness<'_, Fixture>, label: &str, hint: &str) -> bool {
+    let count = |harness: &Harness<'_, Fixture>| harness.query_all_by_label(hint).count();
+    let before = count(harness);
+    harness.get_by_label(label).hover();
+    harness.run_steps(SETTLE_FRAMES);
+    count(harness) > before
+}
+
 #[test]
 fn the_trigger_row_names_what_switches_it_on_hover() {
     let mut state = playing_state();
@@ -14873,14 +14883,8 @@ fn the_trigger_row_names_what_switches_it_on_hover() {
         setup_list(&[("ZMA", "ON"), ("BD", "OFF")]),
     );
     let mut harness = harness_for_on(Text::TabDevice, state);
-    harness.get_by_label("1 of 2 on").hover();
-    harness.run_steps(SETTLE_FRAMES);
-    assert!(
-        harness
-            .query_all_by_label("Main zone: On\nBlu-ray: Off")
-            .next()
-            .is_some()
-    );
+    let hint = "Main zone: On\nBlu-ray: Off";
+    assert!(shows_on_hover(&mut harness, "1 of 2 on", hint));
 }
 
 /// Adds `queries` to what the model's speaker setup read answered.
@@ -14980,4 +14984,35 @@ fn the_inputs_window_shows_the_analog_video_connectors() {
     assert!(read.query_by_label("Component 1").is_none());
     let cell = field("SAT/CBL", Text::InputsAnalogVideo);
     assert!(read.query_by_label(&cell).is_some(), "not read");
+}
+
+/// The stored values of a switched-off HDMI control read as if the receiver applied them.
+#[test]
+fn a_setting_without_effect_says_why_on_hover() {
+    let mut state = playing_state();
+    state.setup_values = BTreeMap::from([
+        (SetupValueKind::HdmiControl, setup_single("OFF")),
+        (SetupValueKind::HdmiPowerOffControl, setup_single("VDO")),
+    ]);
+    let reason = english(Text::NoEffectHdmiControlOff);
+    let mut harness = harness_for_on(Text::TabSignal, state);
+    let setting = english(Text::HdmiPowerOffControl);
+    assert!(shows_on_hover(&mut harness, setting, reason));
+
+    let mut model = with_speaker_setup(Some(speaker_layout()));
+    model.state.setup_values = BTreeMap::from([
+        (SetupValueKind::SubwooferOutput, setup_single("LFE")),
+        (
+            SetupValueKind::BassExtraction,
+            setup_list(&[("FRO", "110")]),
+        ),
+    ]);
+    let answered = [SetupQuery::SubwooferOutput, SetupQuery::BassExtraction];
+    answer_speaker_queries(&mut model, &answered);
+    let mut harness = self::harness(vec![model], WIDE);
+    open_speaker_setup(&mut harness);
+    harness.get_by_label("110 Hz").scroll_to_me();
+    harness.run_steps(SETTLE_FRAMES);
+    let reason = english(Text::NoEffectSubwooferOutputLfe);
+    assert!(shows_on_hover(&mut harness, "110 Hz", reason));
 }

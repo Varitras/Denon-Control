@@ -218,6 +218,8 @@ struct Chip {
     label: RowLabel<'static>,
     value: String,
     hint: Option<String>,
+    /// Stored by the receiver without being applied now: drawn weak.
+    without_effect: bool,
 }
 
 /// Consecutive read-only values (chip items) are drawn together, one row each.
@@ -246,6 +248,7 @@ fn draw_items(
                 label,
                 value,
                 hint: chip_hint(model, view.language, item),
+                without_effect: no_effect_reason(model, item).is_some(),
             });
             continue;
         }
@@ -297,7 +300,10 @@ fn flush_chips(ui: &mut Ui, edit: &mut Edit, controllable: bool, chips: &mut Vec
     }
     let marked: Vec<(RowLabel, &str, bool)> = chips
         .iter()
-        .map(|chip| (chip.label, chip.value.as_str(), edit.fades(&chip.key)))
+        .map(|chip| {
+            let weak = chip.without_effect || edit.fades(&chip.key);
+            (chip.label, chip.value.as_str(), weak)
+        })
         .collect();
     let responses = ui
         .add_enabled_ui(controllable, |ui| value_rows_marked(ui, &marked))
@@ -380,12 +386,20 @@ fn chip(
     }
 }
 
-/// What a value that only counts stands for, shown on hover.
+fn no_effect_reason(model: &DeviceModel, item: &ItemId) -> Option<Text> {
+    let ItemId::SetupValue(kind) = item else {
+        return None;
+    };
+    setup_values::no_effect_reason(&model.state, *kind)
+}
+
+/// What a value that only counts stands for, or why a value has no effect, shown on hover.
 fn chip_hint(model: &DeviceModel, language: Language, item: &ItemId) -> Option<String> {
     let ItemId::SetupValue(kind) = item else {
         return None;
     };
-    setup_values::list_text(model, language, *kind)
+    let reason = || no_effect_reason(model, item).map(|reason| tr(language, reason).to_owned());
+    setup_values::list_text(model, language, *kind).or_else(reason)
 }
 
 /// One row or block; chips go through [`chip`].

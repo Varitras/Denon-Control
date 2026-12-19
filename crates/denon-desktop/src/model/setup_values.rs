@@ -48,6 +48,7 @@ pub(crate) const DEVICE_KINDS: [SetupValueKind; 5] = [
 
 const ON: &str = "ON";
 const OFF: &str = "OFF";
+const SUBWOOFER_OUTPUT_LFE: &str = "LFE";
 const TRIGGER_MAIN_ZONE: &str = "ZMA";
 const TRIGGER_ZONE2: &str = "Z2S";
 const TRIGGER_HDMI_OUTPUT_PREFIX: &str = "MO";
@@ -122,6 +123,30 @@ pub fn value_text(model: &DeviceModel, language: Language, kind: SetupValueKind)
         || token_text(language, kind, token),
         |source| model.source_name(source),
     ))
+}
+
+/// Why the receiver stores `kind` without applying it now. An unknown state gives no reason.
+pub fn no_effect_reason(state: &ReceiverState, kind: SetupValueKind) -> Option<Text> {
+    let is_set_to = |setting: SetupValueKind, token: &str| {
+        let value = state.setup_values.get(&setting);
+        value.and_then(SetupValue::single) == Some(token)
+    };
+    let control_off = is_set_to(SetupValueKind::HdmiControl, OFF);
+    let (stored_only, reason) = match kind {
+        SetupValueKind::TvAudioSwitching
+        | SetupValueKind::HdmiPowerOffControl
+        | SetupValueKind::HdmiPowerSaving => (control_off, Text::NoEffectHdmiControlOff),
+        SetupValueKind::HdmiPassThroughSource | SetupValueKind::RemoteSourceSelect => (
+            control_off && is_set_to(SetupValueKind::HdmiPassThrough, OFF),
+            Text::NoEffectHdmiControlAndPassThroughOff,
+        ),
+        SetupValueKind::BassExtraction => (
+            is_set_to(SetupValueKind::SubwooferOutput, SUBWOOFER_OUTPUT_LFE),
+            Text::NoEffectSubwooferOutputLfe,
+        ),
+        _ => return None,
+    };
+    stored_only.then_some(reason)
 }
 
 /// The entries behind a value that only counts them, one per line; `None` for every other value.
@@ -203,7 +228,7 @@ fn known_word(kind: SetupValueKind, token: &str) -> Option<Text> {
         (Kind::NowPlayingDisplay, "ALW") => Text::AlwaysOn,
         (Kind::NowPlayingDisplay, "30S") => Text::ThirtySeconds,
         (Kind::MenuLanguage, "DEU") => Text::MenuLanguageGerman,
-        (Kind::SubwooferOutput, "LFE") => Text::Lfe,
+        (Kind::SubwooferOutput, SUBWOOFER_OUTPUT_LFE) => Text::Lfe,
         (Kind::SubwooferOutput, "L+M") => Text::LfeAndMain,
         (Kind::SpeakerOutputs, "PRE") => Text::PreOutOnly,
         (Kind::SpeakerOutputs, "S+P") => Text::SpeakerAndPreOut,
@@ -453,6 +478,61 @@ mod tests {
             list_text(&model, Language::German, SetupValueKind::TimeZone),
             None
         );
+    }
+
+    /// The receiver's own web pages grey these settings out in the same states.
+    #[test]
+    fn a_setting_the_receiver_does_not_apply_names_the_reason() {
+        use SetupValueKind as Kind;
+        let control = [
+            Kind::TvAudioSwitching,
+            Kind::HdmiPowerOffControl,
+            Kind::HdmiPowerSaving,
+        ];
+        let either = [Kind::HdmiPassThroughSource, Kind::RemoteSourceSelect];
+        let control_off = Some(Text::NoEffectHdmiControlOff);
+        let both_off = Some(Text::NoEffectHdmiControlAndPassThroughOff);
+        for (hdmi_control, pass_through, for_control, for_either) in [
+            (Some("OFF"), Some("OFF"), control_off, both_off),
+            (Some("OFF"), Some("ON"), control_off, None),
+            (Some("OFF"), None, control_off, None),
+            (Some("ON"), Some("OFF"), None, None),
+            (None, Some("OFF"), None, None),
+            (Some("XYZ"), Some("OFF"), None, None),
+        ] {
+            let mut state = ReceiverState::default();
+            for (kind, token) in [
+                (Kind::HdmiControl, hdmi_control),
+                (Kind::HdmiPassThrough, pass_through),
+            ] {
+                state
+                    .setup_values
+                    .extend(token.map(|token| (kind, single(token))));
+            }
+            for kind in Kind::ALL {
+                let expected = match kind {
+                    _ if control.contains(&kind) => for_control,
+                    _ if either.contains(&kind) => for_either,
+                    _ => None,
+                };
+                let reason = no_effect_reason(&state, kind);
+                assert_eq!(
+                    reason, expected,
+                    "{kind:?} {hdmi_control:?} {pass_through:?}"
+                );
+            }
+        }
+        for (output, expected) in [
+            (None, None),
+            (Some("LFE"), Some(Text::NoEffectSubwooferOutputLfe)),
+            (Some("L+M"), None),
+        ] {
+            let mut state = ReceiverState::default();
+            let told = output.map(|token| (Kind::SubwooferOutput, single(token)));
+            state.setup_values.extend(told);
+            let reason = no_effect_reason(&state, Kind::BassExtraction);
+            assert_eq!(reason, expected, "{output:?}");
+        }
     }
 
     #[test]

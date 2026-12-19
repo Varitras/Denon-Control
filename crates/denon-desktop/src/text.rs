@@ -711,6 +711,9 @@ texts! {
     InputsAnalogVideo => ("Analog-Video", "Analogue video"),
     ConnectorVideo => ("Video", "Video"),
     ConnectorComponent => ("Komponente", "Component"),
+    NoEffectHdmiControlOff => ("Gespeichert, wirkt nicht, solange die HDMI-Steuerung aus ist", "Stored, has no effect while HDMI control is off"),
+    NoEffectHdmiControlAndPassThroughOff => ("Gespeichert, wirkt nicht, solange HDMI-Steuerung und HDMI Pass Through aus sind", "Stored, has no effect while HDMI control and HDMI pass-through are off"),
+    NoEffectSubwooferOutputLfe => ("Gespeichert, wirkt nicht, solange der Subwoofer-Ausgang auf LFE steht", "Stored, has no effect while the subwoofer output is set to LFE"),
 }
 
 pub fn tr(language: Language, text: Text) -> &'static str {

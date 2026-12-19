@@ -11,8 +11,8 @@ use eframe::egui::{Context, Id, Label, Modal, RichText, ScrollArea, Ui};
 
 use super::theme::Tokens;
 use super::widgets::{
-    SECTION_GAP, StepperLimits, UNKNOWN_VALUE, combo_row, dialog_notice, limited_stepper_row,
-    notice_line, section_label, value_row,
+    RowLabel, SECTION_GAP, StepperLimits, UNKNOWN_VALUE, combo_row, dialog_notice,
+    limited_stepper_row, notice_line, section_label, value_row, value_rows_marked,
 };
 use crate::model::action::{Action, ControlId};
 use crate::model::device::{DeviceModel, SpeakerSetupDetails};
@@ -161,7 +161,18 @@ fn setup_sections(
 fn section_row(ui: &mut Ui, language: Language, row: &SectionRow) {
     match &row.value {
         SectionValue::NotRead => not_read_row(ui, language, &row.label),
-        SectionValue::Text(text) => value_row(ui, &row.label, text),
+        SectionValue::Text(text) => {
+            let marked = [(
+                RowLabel::from(&row.label),
+                text.as_str(),
+                row.no_effect.is_some(),
+            )];
+            for response in value_rows_marked(ui, &marked) {
+                if let Some(reason) = row.no_effect {
+                    response.on_hover_text(tr(language, reason));
+                }
+            }
+        }
         SectionValue::Bands(bands) => {
             value_row(ui, &row.label, "dB");
             equalizer_bands(ui, bands);

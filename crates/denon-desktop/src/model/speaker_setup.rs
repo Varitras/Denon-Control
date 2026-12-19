@@ -6,7 +6,9 @@ use denon_core::{
     SetupValue, SetupValueKind, SpeakerLayout, SpeakerSetup, SpeakerSetupKind, SpeakerSetupRead,
 };
 
-use super::setup_values::{is_answered, label as setup_value_label, reported, token_text};
+use super::setup_values::{
+    is_answered, label as setup_value_label, no_effect_reason, reported, token_text,
+};
 use crate::text::{Language, Text, band_decibels as band_text, measure, tr};
 
 /// A label or value of the speaker configuration: a known token translated, or the receiver's
@@ -233,6 +235,8 @@ pub struct SpeakerSection {
 pub struct SectionRow {
     pub label: String,
     pub value: SectionValue,
+    /// Why the receiver stores the value without applying it now.
+    pub no_effect: Option<Text>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -271,6 +275,9 @@ fn section_rows(
     kind: SetupValueKind,
 ) -> Vec<SectionRow> {
     let is_read = is_answered(&read.answered, kind);
+    // The only reason for a speaker setting is the subwoofer output.
+    let reason_is_read = is_answered(&read.answered, SetupValueKind::SubwooferOutput);
+    let no_effect = no_effect_reason(state, kind).filter(|_| is_read && reason_is_read);
     let row = |label: String, token: &str| SectionRow {
         label,
         value: if is_read {
@@ -278,6 +285,7 @@ fn section_rows(
         } else {
             SectionValue::NotRead
         },
+        no_effect,
     };
     match reported(state, kind) {
         None => Vec::new(),
@@ -715,6 +723,28 @@ mod tests {
             Vec::<String>::new(),
             "a model that tells none"
         );
+    }
+
+    /// A subwoofer output the read did not answer may have changed since: it marks nothing.
+    #[test]
+    fn bass_extraction_is_marked_while_the_subwoofer_output_is_lfe() {
+        let state = told(&[
+            (SetupValueKind::SubwooferOutput, single("LFE")),
+            (SetupValueKind::BassExtraction, list(&[("FRO", "080")])),
+        ]);
+        let reason = Some(Text::NoEffectSubwooferOutputLfe);
+        for (answered, expected) in [
+            (&SetupQuery::ALL[..], reason),
+            (&[SetupQuery::BassExtraction], None),
+        ] {
+            let read = read_with(None, answered);
+            let sections = speaker_sections(Language::English, &state, &read);
+            let marks: Vec<Option<Text>> = sections
+                .iter()
+                .flat_map(|section| section.rows.iter().map(|row| row.no_effect))
+                .collect();
+            assert_eq!(marks, [None, expected], "{answered:?}");
+        }
     }
 
     #[test]
