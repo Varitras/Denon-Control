@@ -8339,6 +8339,29 @@ mod tests {
         assert!(!model.setup_read_current(levels));
     }
 
+    /// The crossover details are read with the speaker setup: looked up in the Inputs read they
+    /// were never answered, and a preset switch left them current.
+    #[test]
+    fn the_setup_values_of_the_speakers_belong_to_the_speaker_setup_read() {
+        use denon_core::SetupQuery;
+        let low_pass = QueryTarget::SetupValues(SetupQuery::LfeLowPass);
+        let analog_video = QueryTarget::SetupValues(SetupQuery::AnalogVideoInputs);
+        let mut model = online_model();
+        read_speaker_setup(
+            &mut model,
+            SpeakerSetupDetails::Read(SpeakerSetupRead {
+                layout: None,
+                answered: vec![low_pass],
+            }),
+        );
+        answer_source_setup_read(&mut model);
+        assert!(model.setup_list_answered(low_pass));
+        assert!(model.setup_list_answered(analog_video));
+        report_dirac_slot(&mut model, Some(2));
+        assert!(!model.setup_read_current(low_pass));
+        assert!(model.setup_read_current(analog_video));
+    }
+
     /// With the zone on, a switch not confirmed has nothing to do with standby.
     #[test]
     fn an_unconfirmed_switch_with_the_zone_on_does_not_name_standby() {
