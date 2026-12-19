@@ -15,7 +15,7 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
     ),
     (
         "MNZST ",
-        "zone status burst header; the lines that follow are parsed individually",
+        "All Zone Stereo state, not shown; the lines that follow are parsed individually",
     ),
     ("NSAPY ", "network setup (AirPlay)"),
     ("NSET", "network setup with addresses; never stored"),
@@ -54,7 +54,10 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
     ("SSAEQLRS", "EQ curve dump"),
     ("SSANA END", "end marker of the analog connector list"),
     ("SSAST ", "undocumented value"),
-    ("SSAUDSTS ", "audio status bitmap without documented layout"),
+    (
+        "SSAUDSTS ",
+        "which audio menu entries are offered; Web Control tells the same",
+    ),
     ("SSDIN END", "end marker of the digital connector list"),
     ("SSEACSTS ", "status bitmap without documented layout"),
     ("SSECOSTS ", "ECO meter status"),
@@ -76,7 +79,10 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
     ("SSKPI ", "undocumented value"),
     ("SSLAN ", "menu language"),
     ("SSLDS", PRESET_SWITCH_SETUP),
-    ("SSLFL ", PRESET_SWITCH_SETUP),
+    (
+        "SSLFL ",
+        "low-pass filter of the LFE channel; the settings overview shows it",
+    ),
     ("SSLOC ", "undocumented value"),
     ("SSLRSSTS ", "status bitmap without documented layout"),
     ("SSPAAHSP ", PRESET_SWITCH_SETUP),
@@ -96,7 +102,10 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
         "quick select memory setup with user-given slot names; never stored",
     ),
     ("SSSCO", PRESET_SWITCH_SETUP),
-    ("SSSDPSTS ", "status bitmap without documented layout"),
+    (
+        "SSSDPSTS ",
+        "which surround parameters are offered; only some positions are known",
+    ),
     ("SSSIM ", "undocumented value"),
     ("SSSOD END", "end marker of the source usage list"),
     ("SSIPM END", "end marker of the source input mode list"),
@@ -127,7 +136,10 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
         "SSINFINA ",
         "line sent with the HDMI information page; meaning unknown",
     ),
-    ("SSSDESTP ", "follows the distance list; meaning unknown"),
+    (
+        "SSSDESTP ",
+        "step of the distance list: 01S with the delays of a Dirac filter, 01M with distances",
+    ),
     ("SSSWO ", PRESET_SWITCH_SETUP),
     ("SSTTL", "mirror of the SSLEV setup levels, same values"),
     (
