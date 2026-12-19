@@ -97,10 +97,10 @@ unreachable). Each receiver's dashboard has these tabs:
 |---|---|
 | **Home** | The parts you use most; at first the main zone and the active speakers. |
 | **Listen** | The incoming signal, the main zone, a zone 2 line, sound mode and Dirac slot, what is playing (with cover, progress bar and playback buttons) and the HEOS queue. |
-| **Sound** | Sound mode, Dirac slot, tone, subwoofer and channel levels, Audyssey values and the sound details of the current mode. |
-| **Signal and picture** | Input format, sample rate, channels, resolutions, HDMI and video settings, input signal and active speakers, and the TV and HDMI card. |
-| **Zone 2** | Receivers with a second zone: power, volume, mute, source, quick select, sleep timer and the zone 2 settings. |
-| **Device** | Display brightness, auto standby, Bluetooth transmitter, speaker preset and read-only device settings. |
+| **Sound** | Sound mode, Dirac slot, tone, subwoofer and channel levels, Audyssey values and the sound details of the current mode, with Auto Lip Sync. |
+| **Signal and picture** | Input format, sample rate, channels, resolutions, HDMI and video settings, input signal and active speakers, the TV and HDMI card, and the receiver's HDMI control settings. |
+| **Zone 2** | Receivers with a second zone: power, volume, mute, source, quick select, sleep timer, the zone 2 settings, All Zone Stereo and the zone's volume limits. |
+| **Device** | Display brightness, auto standby, Bluetooth transmitter, speaker preset, read-only device settings, and the volume and on-screen display settings of the receiver's setup menu. |
 
 Controls that do not apply right now are left out, for example bass and treble while tone
 control is off. Values the receiver does not let you change over the network are shown without a
@@ -231,7 +231,7 @@ denon watch
 | `read dirac-slots` | Names and filter details of all Dirac slots. |
 | `read setup <area> <type> [--anyway]` | Read a Web Control setup page. Receivers with the older Web Control (HTTPS, such as the AVR-X3600H) can stop their web interface for many minutes when asked for a page type they do not offer. There, every page except the menu page (`<type>` 1) of `inputs`, `audio`, `video`, `speakers`, `network` and `general` and `globals` 2 to 7 is read only after a warning and a yes to `Read it anyway? [y/N]`; the question comes before the program connects over Telnet and before it reads the page (it only checks which Web Control the receiver has); without a terminal to answer (also when error output is redirected), add `--anyway`. |
 | `read app-command <command>...` | Read-only AppCommand queries; only `Get…` names are accepted. |
-| `read snapshot` | A selection of the state, not all of it: it includes MAC address, firmware versions, sound details, zone and quick select names, the zone 2 settings, now playing and the speaker map, but not the speaker setup (use `read speaker-setup`). It does not wait for HEOS or the speaker map: until they are read, the text leaves them out and JSON shows `null`. |
+| `read snapshot` | A selection of the state, not all of it: it includes MAC address, firmware versions, sound details, zone and quick select names, the zone 2 settings, the values of the receiver's setup menu (with the time zone), now playing and the speaker map, but not the speaker setup (use `read speaker-setup`). It does not wait for HEOS or the speaker map: until they are read, the text leaves them out and JSON shows `null`. |
 | `devices` | List the configured devices and the file they came from. |
 | `discover [host]` | Without a host, search the local network for receivers and print a `config.toml` snippet (with the MAC address when the receiver reports one). With a host, find further receivers through HEOS, starting from that receiver. |
 
