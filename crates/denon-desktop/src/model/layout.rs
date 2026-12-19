@@ -800,6 +800,7 @@ fn device_section(model: &DeviceModel, scope: LayoutScope) -> Section {
     let now: Vec<ItemId> = [ItemId::Dimmer, ItemId::AutoStandby]
         .into_iter()
         .chain(settable)
+        .chain(setup_value_items(model, &[SetupValueKind::MenuLanguage]))
         .chain([ItemId::EcoChip])
         .chain(read_only)
         .chain(setup_value_items(model, &setup_values::DEVICE_KINDS))
@@ -837,15 +838,12 @@ fn split_by_control(rows: Vec<DetailRow>) -> (Vec<ItemId>, Vec<ItemId>) {
     (items(settable), items(read_only))
 }
 
-/// Read-only values are status chips: the signal values, the ECO mode, the Dirac filter, the
-/// receiver's setup menu settings and the detail rows the receiver takes no set for.
+/// Read-only values are status chips: the signal values, the ECO mode, the Dirac filter, and the
+/// setup menu settings and detail rows the receiver takes no set for.
 pub fn is_chip(model: &DeviceModel, item: &ItemId) -> bool {
     match item {
-        ItemId::SignalChip(_)
-        | ItemId::EcoChip
-        | ItemId::DiracFilter
-        | ItemId::Service(_)
-        | ItemId::SetupValue(_) => true,
+        ItemId::SignalChip(_) | ItemId::EcoChip | ItemId::DiracFilter | ItemId::Service(_) => true,
+        ItemId::SetupValue(kind) => setup_values::setup_choices(model, *kind).is_empty(),
         ItemId::DeviceDetail(_) => detail_row(model, item).is_some_and(|row| row.control.is_none()),
         _ => false,
     }
@@ -994,6 +992,7 @@ fn dashboard_setup_values() -> impl Iterator<Item = SetupValueKind> {
         SetupValueKind::AutoLipSync,
         SetupValueKind::EqualizerSpeakers,
         SetupValueKind::VideoSelect,
+        SetupValueKind::MenuLanguage,
     ]
     .into_iter()
     .chain(setup_values::ZONE2_KINDS)
@@ -1939,6 +1938,69 @@ mod tests {
             zone2[zone2.len() - setup_values::ZONE2_KINDS.len()..],
             setup_values::ZONE2_KINDS.map(ItemId::SetupValue)
         );
+    }
+
+    /// What can be changed stands before what is only shown, as for the other settings.
+    #[test]
+    fn settable_setup_values_stand_before_the_shown_ones() {
+        let model = model_with(2, true, state_with_every_setup_value());
+        for (tab, section) in [
+            (DashboardTab::Zone2, SectionId::Zone2),
+            (DashboardTab::Device, SectionId::Device),
+            (DashboardTab::Device, SectionId::VolumeSettings),
+            (DashboardTab::Device, SectionId::OnScreenDisplay),
+        ] {
+            let items = card(&model, tab, section).items;
+            let is_shown_only = |item: &&ItemId| is_chip(&model, item);
+            let rows = items.iter().take_while(|item| !is_shown_only(item)).count();
+            let (rows, chips) = items.split_at(rows);
+            let settable = rows
+                .iter()
+                .any(|item| matches!(item, ItemId::SetupValue(_)));
+            assert!(settable, "{section:?}: {rows:?}");
+            assert!(chips.iter().all(|item| is_chip(&model, item)), "{chips:?}");
+        }
+        let device = card(&model, DashboardTab::Device, SectionId::Device).items;
+        assert_eq!(
+            device[..3],
+            [
+                ItemId::Dimmer,
+                ItemId::AutoStandby,
+                ItemId::SetupValue(SetupValueKind::MenuLanguage)
+            ]
+        );
+    }
+
+    /// Arranged while these settings were only shown; their keys are the same.
+    #[test]
+    fn a_saved_order_of_the_setup_values_is_kept() {
+        use SetupValueKind as Kind;
+        let saved = [
+            Kind::VolumeScale,
+            Kind::VolumeLimit,
+            Kind::PowerOnVolume,
+            Kind::MuteLevel,
+        ]
+        .map(ItemId::SetupValue);
+        let mut customisation = crate::model::customisation::Customisation::default();
+        customisation.order.insert(
+            CustomKey::Section(SectionId::VolumeSettings).key(),
+            saved
+                .iter()
+                .map(|item| CustomKey::Item(item.clone()).key())
+                .collect(),
+        );
+        let shown = crate::model::customisation::shown_layout(
+            dashboard_layout(&model_with(2, true, state_with_every_setup_value())),
+            Some(&customisation),
+            false,
+        );
+        let volume = shown
+            .iter()
+            .flat_map(|tab| tab.columns.iter().flatten())
+            .find(|section| section.id == SectionId::VolumeSettings)
+            .expect("volume card");
+        assert_eq!(volume.items, saved);
     }
 
     /// A layout arranged before these settings existed keeps its order; they stand at their

@@ -1470,6 +1470,11 @@ fn pick_in_row(harness: &mut Harness<'_, Fixture>, row_label: &str, choice: &str
         .unwrap_or_else(|| panic!("no drop-down in the {row_label:?} row"));
     let combo_rect = combo.rect();
     combo.click();
+    pick_below(harness, combo_rect, choice);
+}
+
+/// Picks `choice` from the list that opens below the drop-down at `combo_rect`.
+fn pick_below(harness: &mut Harness<'_, Fixture>, combo_rect: Rect, choice: &str) {
     harness.run_steps(SETTLE_FRAMES);
     harness
         .get_all_by_label(choice)
@@ -1477,9 +1482,18 @@ fn pick_in_row(harness: &mut Harness<'_, Fixture>, row_label: &str, choice: &str
             let center = node.rect().center();
             center.y > combo_rect.bottom() && combo_rect.x_range().contains(center.x)
         })
-        .unwrap_or_else(|| panic!("no {choice:?} below the {row_label:?} drop-down"))
+        .unwrap_or_else(|| panic!("no {choice:?} below the drop-down"))
         .click();
     harness.run_steps(SETTLE_FRAMES);
+}
+
+/// Like [`pick_in_row`], with the drop-down found by its own name: on a tab with cards side by
+/// side another one can stand at the same height.
+fn pick_in_named_combo(harness: &mut Harness<'_, Fixture>, label: &str, choice: &str) {
+    let combo = harness.get_by_role_and_label(Role::ComboBox, label);
+    let combo_rect = combo.rect();
+    combo.click();
+    pick_below(harness, combo_rect, choice);
 }
 
 /// What the drop-down in the row labelled `row_label` shows.
@@ -14827,23 +14841,24 @@ fn setup_list(entries: &[(&str, &str)]) -> SetupValue {
     SetupValue::List(entries.iter().map(entry).collect())
 }
 
-/// The receiver's setup menu settings are read only: a name and a value, nothing to press.
+/// These settings of the receiver's setup menu are only shown: a name and a value, nothing to
+/// press.
 #[test]
 fn setup_values_are_shown_on_the_cards_they_belong_to() {
     let mut state = playing_state();
     state.setup_values = BTreeMap::from([
         (SetupValueKind::VolumeLimit, setup_single("070")),
-        (SetupValueKind::ScreenSaver, setup_single("OFF")),
+        (SetupValueKind::TelevisionFormat, setup_single("PAL")),
         (SetupValueKind::NetworkControl, setup_single("XYZ")),
         (SetupValueKind::HdmiPassThroughSource, setup_single("HD6")),
-        (SetupValueKind::Zone2MuteLevel, setup_single("MUT")),
+        (SetupValueKind::AllZoneStereo, setup_single("OFF")),
     ]);
     for (tab, shown) in [
         (
             Text::TabDevice,
             vec![
                 (Text::VolumeLimitSetting, "70"),
-                (Text::ScreenSaver, "Off"),
+                (Text::TelevisionFormat, "PAL"),
                 (Text::NetworkControl, "XYZ"),
             ],
         ),
@@ -14851,7 +14866,7 @@ fn setup_values_are_shown_on_the_cards_they_belong_to() {
             Text::TabSignal,
             vec![(Text::HdmiPassThroughSource, "HDMI 6")],
         ),
-        (Text::TabZone2, vec![(Text::MuteLevel, "Full mute")]),
+        (Text::TabZone2, vec![(Text::AllZoneStereo, "Off")]),
     ] {
         let harness = harness_for_on(tab, state.clone());
         for (label, value) in shown {
@@ -14861,8 +14876,80 @@ fn setup_values_are_shown_on_the_cards_they_belong_to() {
                 .any(|node| (node.rect().center().y - row.center().y).abs() < SAME_LINE);
             assert!(beside, "{label:?} {value}");
             assert!(buttons_in_row(&harness, english(label)).is_empty());
+            let combo = harness.query_by_role_and_label(Role::ComboBox, english(label));
+            assert!(combo.is_none(), "{label:?}");
         }
     }
+}
+
+#[test]
+fn a_settable_setup_value_is_a_drop_down_that_sends_its_token() {
+    use SetupValueKind as Kind;
+    let cases = [
+        (Text::TabZone2, Kind::Zone2MuteLevel, "MUT", "−40 dB", "040"),
+        (
+            Text::TabDevice,
+            Kind::PowerOnVolume,
+            "47",
+            "Last used",
+            "LAS",
+        ),
+        (Text::TabDevice, Kind::ScreenSaver, "OFF", "On", "ON"),
+        (Text::TabDevice, Kind::MenuLanguage, "DEU", "English", "ENG"),
+        (Text::TabSound, Kind::AutoLipSync, "ON", "Off", "OFF"),
+    ];
+    for (tab, kind, current, choice, sent) in cases {
+        let label = english(denon_desktop::model::setup_values::label(kind));
+        let mut state = playing_state();
+        state.setup_values.insert(kind, setup_single(current));
+        let mut harness = harness_for_on(tab, state);
+        pick_in_named_combo(&mut harness, label, choice);
+        let action = Action::SetSetupValue {
+            kind,
+            value: sent.to_owned(),
+        };
+        assert_eq!(
+            harness.state().actions,
+            vec![(LIVING_ROOM.to_owned(), action)],
+            "{kind:?}"
+        );
+    }
+}
+
+/// Nothing is sent by picking the value the receiver has, offered or not.
+#[test]
+fn the_drop_down_of_a_setup_value_shows_the_current_one() {
+    let mut state = playing_state();
+    let kind = SetupValueKind::PowerOnVolume;
+    state.setup_values.insert(kind, setup_single("47"));
+    let mut harness = harness_for_on(Text::TabDevice, state);
+    let label = english(Text::PowerOnVolume);
+    let combo = harness.get_by_role_and_label(Role::ComboBox, label);
+    assert_eq!(combo.accesskit_node().value().as_deref(), Some("47"));
+    pick_in_named_combo(&mut harness, label, "47");
+    assert!(harness.state().actions.is_empty());
+}
+
+#[test]
+fn a_setup_value_awaiting_its_echo_cannot_be_changed() {
+    let mut state = playing_state();
+    let kind = SetupValueKind::ScreenSaver;
+    state.setup_values.insert(kind, setup_single("OFF"));
+    let mut model = device(LIVING_ROOM, 2, true, state);
+    let set = Action::SetSetupValue {
+        kind,
+        value: "ON".to_owned(),
+    };
+    let outcome = model.submit(&set, Origin::Click, 0.0, CLOCK, false);
+    assert!(outcome.request().is_some(), "{outcome:?}");
+    let harness = harness_on(Text::TabDevice, vec![model], WIDE);
+    let combo = harness.get_by_role_and_label(Role::ComboBox, english(Text::ScreenSaver));
+    assert!(combo.accesskit_node().is_disabled());
+    assert_eq!(
+        combo.accesskit_node().value().as_deref(),
+        Some(english(Text::Off)),
+        "the value reported last"
+    );
 }
 
 /// Whether `label` shows the tooltip `hint` only while hovered. The hint also names the row for

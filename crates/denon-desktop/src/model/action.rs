@@ -8,10 +8,10 @@ use denon_core::{
     KnownSoundMode, KnownSoundModeCategory, KnownSource, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS,
     LibraryItem, MAXIMUM_DISTANCE_RAW, MenuKey, PlaybackCommand, ProtocolError, QueueCommand,
     QueueMode, QuietRefusal, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS,
-    SETTABLE_ZONE2_SETTINGS, SignalFormat, SoundDetail, SoundDetailKind, SoundMode, Source,
-    SourceName, TACTILE_LEVEL_DECIBELS, Volume, ZONE2_BASS_TREBLE_DECIBELS,
+    SETTABLE_ZONE2_SETTINGS, SetupValueKind, SignalFormat, SoundDetail, SoundDetailKind, SoundMode,
+    Source, SourceName, TACTILE_LEVEL_DECIBELS, Volume, ZONE2_BASS_TREBLE_DECIBELS,
     ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2Channel, Zone2Setting, Zone2SettingKind, check_step,
-    check_volume, offered_crossover_hertz,
+    check_volume, is_settable_setup_value, offered_crossover_hertz,
 };
 
 use super::device::DeviceModel;
@@ -104,6 +104,11 @@ pub enum Action {
     SetSoundDetail(SoundDetail),
     SetZone2Setting(Zone2Setting),
     SetDeviceDetail(DeviceDetail),
+    /// A setting of the receiver's setup menu, as the receiver's own token.
+    SetSetupValue {
+        kind: SetupValueKind,
+        value: String,
+    },
     /// Controls the HEOS source; the core sends it over HEOS, never as a Telnet command.
     Playback(PlaybackCommand),
     /// Plays a library entry; with `switch_to_net` the main zone switches to NET first, which
@@ -189,6 +194,7 @@ pub enum ControlId {
     SoundDetail(SoundDetailKind),
     Zone2Setting(Zone2SettingKind),
     DeviceDetail(DeviceDetailKind),
+    SetupValue(SetupValueKind),
     /// The whole playback row: one HEOS command at a time.
     Playback,
     /// The library dialog and the save-as-favourite button: one library request at a time.
@@ -272,6 +278,7 @@ impl Action {
             Self::SetSoundDetail(detail) => ControlId::SoundDetail(detail.kind()),
             Self::SetZone2Setting(setting) => ControlId::Zone2Setting(setting.kind()),
             Self::SetDeviceDetail(detail) => ControlId::DeviceDetail(detail.kind()),
+            Self::SetSetupValue { kind, .. } => ControlId::SetupValue(*kind),
             Self::Playback(_) => ControlId::Playback,
             Self::PlayLibraryItem { .. }
             | Self::PlayBrowseEntry { .. }
@@ -655,6 +662,14 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
         Action::SetDeviceDetail(detail) => {
             require_settable(SETTABLE_DEVICE_DETAILS.contains(&detail.kind()))?;
             Command::SetDeviceDetail(*detail)
+        }
+        Action::SetSetupValue { kind, value } => {
+            let receiver = model.capabilities.as_ref();
+            require_settable(is_settable_setup_value(*kind, value, receiver))?;
+            Command::SetSetupValue {
+                kind: *kind,
+                value: value.clone(),
+            }
         }
         Action::OnScreenMenu { open } => Command::OnScreenMenu { open: *open },
         Action::MenuKey(key) => Command::MenuKey(*key),
@@ -1132,6 +1147,37 @@ mod tests {
             device.control(),
             ControlId::DeviceDetail(DeviceDetailKind::Upscaler)
         );
+    }
+
+    #[test]
+    fn only_a_setup_value_the_receiver_takes_becomes_a_command() {
+        let set = |kind, value: &str| Action::SetSetupValue {
+            kind,
+            value: value.to_owned(),
+        };
+        let scale = set(SetupValueKind::VolumeScale, "REL");
+        assert_eq!(
+            command(&scale, false),
+            Ok(Command::SetSetupValue {
+                kind: SetupValueKind::VolumeScale,
+                value: "REL".to_owned()
+            })
+        );
+        assert_eq!(
+            scale.control(),
+            ControlId::SetupValue(SetupValueKind::VolumeScale)
+        );
+        for refused in [
+            set(SetupValueKind::VolumeLimit, "080"),
+            set(SetupValueKind::PowerOnVolume, "75"),
+            set(SetupValueKind::AutoLipSync, "ON"),
+        ] {
+            assert_eq!(
+                command(&refused, false),
+                Err(Refusal::Unsupported),
+                "{refused:?}"
+            );
+        }
     }
 
     #[test]

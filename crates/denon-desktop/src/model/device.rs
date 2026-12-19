@@ -10,7 +10,7 @@ use denon_core::{
     DiracSlot, DistanceUnit, Error, Event, HEOS_REPLY_DEADLINE, HdmiOffered, HdmiRead, Identity,
     InputSetupRead, KnownSoundMode, KnownSoundModeCategory, KnownSource, LibrarySection,
     MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, PlayState, Progress, QUICK_SELECT_SLOTS,
-    QueryTarget, QuietRefusal, ReceiverState, Snapshot, SoundMode, SoundModeCategory,
+    QueryTarget, QuietRefusal, ReceiverState, SetupValue, Snapshot, SoundMode, SoundModeCategory,
     SoundModeMenu, Source, SpeakerPreset, SpeakerSetupRead, Volume, Zone, Zone2Channel,
     Zone2Setting, Zone2Settings, is_asked_about, is_directly_settable, menu_sound_mode,
     selection_deadline, waits_behind_source,
@@ -1799,6 +1799,10 @@ impl DeviceModel {
             Action::SetDeviceDetail(detail) => {
                 self.state.device.details.get(&detail.kind()) == Some(detail)
             }
+            Action::SetSetupValue { kind, value } => {
+                let held = self.state.setup_values.get(kind);
+                held.and_then(SetupValue::single) == Some(value)
+            }
             Action::SetZone2Setting(setting) => is_reported(&self.state.zone2_settings, *setting),
             _ => false,
         }
@@ -2623,8 +2627,8 @@ mod tests {
     use denon_core::{
         Capabilities, Changed, ConnectionState, Error, Event, HeosPlayback, KnownSoundMode,
         KnownSoundModeCategory, MAXIMUM_SET_DECIBELS, MenuKey, PlayState, PlaybackCommand,
-        QueueCommand, QuietRefusal, ReceiverState, Snapshot, SoundMode, SoundModeCategory,
-        SoundModeMenu, SoundModeMenuEntry, SourceInfo, Volume, Zone,
+        QueueCommand, QuietRefusal, ReceiverState, SetupValueKind, Snapshot, SoundMode,
+        SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, SourceInfo, Volume, Zone,
     };
     use denon_core::{LibraryIds, LibraryItem, LibraryItemKind, LibraryPage};
     use tokio::time::Instant;
@@ -3473,7 +3477,14 @@ mod tests {
         let delay = SoundDetail::AudioDelay(40);
         model.state.audio.sound_details.insert(delay.kind(), delay);
         model.state.zone2_settings.channels = Some(Zone2Channels::Mono);
+        let language = SetupValue::Single("ENG".to_owned());
+        let kind = SetupValueKind::MenuLanguage;
+        model.state.setup_values.insert(kind, language);
         for action in [
+            Action::SetSetupValue {
+                kind,
+                value: "ENG".to_owned(),
+            },
             Action::SetDeviceDetail(preset),
             Action::SetSoundDetail(delay),
             Action::SetZone2Setting(Zone2Setting::Channels(Zone2Channels::Mono)),
@@ -6203,10 +6214,14 @@ mod tests {
     }
 
     /// For each value the receiver keeps per source, a change from one value to another.
-    fn changes_kept_per_source() -> [(Action, Action); 5] {
+    fn changes_kept_per_source() -> [(Action, Action); 6] {
         use denon_core::SoundDetail;
         let upscaler = |on| Action::SetDeviceDetail(DeviceDetail::Upscaler(on));
         let bass_sync = |value| Action::SetSoundDetail(SoundDetail::BassSync(value));
+        let lip_sync = |value: &str| Action::SetSetupValue {
+            kind: SetupValueKind::AutoLipSync,
+            value: value.to_owned(),
+        };
         [
             (
                 Action::SoundMode(KnownSoundMode::Stereo),
@@ -6216,6 +6231,7 @@ mod tests {
             (Action::Dirac(Some(2)), Action::Dirac(Some(1))),
             (bass_sync(0), bass_sync(3)),
             (upscaler(false), upscaler(true)),
+            (lip_sync("OFF"), lip_sync("ON")),
         ]
     }
 
@@ -6235,6 +6251,10 @@ mod tests {
             }
             Action::SetDeviceDetail(detail) => {
                 model.state.device.details.insert(detail.kind(), *detail);
+            }
+            Action::SetSetupValue { kind, value } => {
+                let value = SetupValue::Single(value.clone());
+                model.state.setup_values.insert(*kind, value);
             }
             other => panic!("not kept per source: {other:?}"),
         }
