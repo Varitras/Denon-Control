@@ -5,7 +5,7 @@
 //! to `submit` and collects what happened with `drain`; the waker tells the window that there
 //! is something to collect.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
@@ -14,7 +14,8 @@ use std::time::Duration;
 use denon_core::{
     Command, Configuration, Confirmation, Devices, DiracSlot, Error, Event, InputDefaults,
     InputSetupRead, KnownSoundModeCategory, LibraryPage, LibrarySection, OverviewPage,
-    PlaybackCommand, QueryTarget, QueueCommand, ReceiverHandle, Snapshot, SpeakerSetupRead,
+    PlaybackCommand, QueryTarget, QueueCommand, ReceiverHandle, SetupQuery, Snapshot,
+    SpeakerSetupRead,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -144,6 +145,8 @@ enum Work {
     ReadDiracSlots,
     /// Answered by no message: the values arrive as events.
     RefreshHdmi,
+    /// Answered by no message, as `RefreshHdmi`.
+    RefreshSetupValues(BTreeSet<SetupQuery>),
     ReadSpeakerSetup(u64),
     ReadInputSetup(u64),
     SetInputDefaults(InputDefaults, u64),
@@ -339,6 +342,15 @@ impl Bridge {
     /// Asks the core for a read of the TVs and the HDMI signal; the values arrive as events.
     pub fn refresh_hdmi(&self, device: &str) -> Result<(), SubmitError> {
         self.queue(device, Work::RefreshHdmi)
+    }
+
+    /// Asks the core for setup menu values again; a changed value arrives as an event.
+    pub fn refresh_setup_values(
+        &self,
+        device: &str,
+        queries: BTreeSet<SetupQuery>,
+    ) -> Result<(), SubmitError> {
+        self.queue(device, Work::RefreshSetupValues(queries))
     }
 
     /// Reads the Dirac slots with their channel gains and delays; the answer arrives as
@@ -575,6 +587,12 @@ async fn run_job(job: Job, outbox: Outbox) {
         Work::RefreshHdmi => {
             if let Err(error) = job.handle.refresh_hdmi_information().await {
                 tracing::warn!(device = %job.device, %error, "HDMI read refused");
+            }
+            return;
+        }
+        Work::RefreshSetupValues(queries) => {
+            if let Err(error) = job.handle.refresh_setup_values(queries).await {
+                tracing::warn!(device = %job.device, %error, "setup value read refused");
             }
             return;
         }

@@ -148,6 +148,8 @@ pub enum Action {
     /// The TV and HDMI card was drawn; the dashboard takes it and the app asks the core for a
     /// read when one is due. It never reaches a device as a command.
     RefreshHdmi,
+    /// A setup menu value was drawn; handled as `RefreshHdmi`.
+    RefreshSetupValue(SetupValueKind),
     /// Opens or closes the receiver's on-screen setup menu.
     OnScreenMenu {
         open: bool,
@@ -278,7 +280,9 @@ impl Action {
             Self::SetSoundDetail(detail) => ControlId::SoundDetail(detail.kind()),
             Self::SetZone2Setting(setting) => ControlId::Zone2Setting(setting.kind()),
             Self::SetDeviceDetail(detail) => ControlId::DeviceDetail(detail.kind()),
-            Self::SetSetupValue { kind, .. } => ControlId::SetupValue(*kind),
+            Self::SetSetupValue { kind, .. } | Self::RefreshSetupValue(kind) => {
+                ControlId::SetupValue(*kind)
+            }
             Self::Playback(_) => ControlId::Playback,
             Self::PlayLibraryItem { .. }
             | Self::PlayBrowseEntry { .. }
@@ -552,6 +556,7 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
         | Action::RemoveFavourite(_)
         | Action::OpenLibrary
         | Action::RefreshHdmi
+        | Action::RefreshSetupValue(_)
         | Action::Queue(_)
         | Action::ExtendQueue => return Err(Refusal::Unsupported),
         Action::SetHdcp { source, setting } => Command::SetSourceHdcp {

@@ -1,12 +1,12 @@
 //! The running window's link to the receivers: applies what the bridge reports to the device
 //! models and turns the user's actions into commands. It knows nothing about egui.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use denon_core::{
     Command, Configuration, Error, InputDefaults, KnownSoundModeCategory, LibrarySection,
-    PlaybackCommand,
+    PlaybackCommand, SetupValueKind,
 };
 
 use crate::bridge::{Bridge, BridgeMessage, Delivery, RunningRead, SubmitError};
@@ -417,6 +417,20 @@ impl Session {
         }
         if let Err(error) = self.bridge.refresh_hdmi(device) {
             tracing::warn!(%device, ?error, "HDMI read not handed to the bridge");
+        }
+    }
+
+    /// The setup menu values `kinds` of the device were drawn: due reads go to the core.
+    pub fn setup_values_drawn(&mut self, device: &str, kinds: &BTreeSet<SetupValueKind>, now: f64) {
+        let Some(model) = model_named(&mut self.models, device) else {
+            return;
+        };
+        let due = model.due_setup_queries(kinds, now);
+        if due.is_empty() {
+            return;
+        }
+        if let Err(error) = self.bridge.refresh_setup_values(device, due) {
+            tracing::warn!(%device, ?error, "setup value read not handed to the bridge");
         }
     }
 

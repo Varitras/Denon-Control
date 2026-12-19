@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 
 use denon_protocol::{
-    Capabilities, ChangeFamily, Changed, Command, QueryTarget, ReceiverState,
+    Capabilities, ChangeFamily, Changed, Command, KnownSource, QueryTarget, ReceiverState,
     SETTABLE_SETUP_VALUES, SetupEntry, SetupLine, SetupQuery, SetupValue, SetupValueKind,
-    SpeakerSetupLine, StateChange, encode, is_settable_setup_value, parse_line,
+    SoundMode, Source, SpeakerSetupLine, StateChange, encode, is_settable_setup_value, parse_line,
     settable_setup_tokens, setup_volume, unread_value_query,
 };
 
@@ -590,4 +590,50 @@ fn an_unknown_lip_sync_is_read_in_the_spelling_it_is_set_in() {
     );
     let known = state_after(&["OPALSSET OFF"]);
     assert_eq!(unread_value_query(&known, &lip_sync), None);
+}
+
+/// What an X3800H sent when All Zone Stereo was started and stopped at the receiver (2026-12-19),
+/// with zone 2 off on SAT/CBL before.
+const ALL_ZONE_STEREO_LINES: &str = include_str!("fixtures/telnet/x3800h_all_zone_stereo.txt");
+const FIRST_LINE_OF_THE_STOP: &str = "Z2OFF";
+
+#[test]
+fn all_zone_stereo_started_and_stopped_at_the_receiver_is_followed() {
+    let before = state_after(&["SIMPLAY", "MSSTEREO", "Z2SAT/CBL", "Z2OFF", "MNZST OFF"]);
+    let lines: Vec<&str> = ALL_ZONE_STEREO_LINES.lines().collect();
+    let stop = lines
+        .iter()
+        .position(|line| *line == FIRST_LINE_OF_THE_STOP)
+        .expect("the stop");
+    let mut state = before.clone();
+    for line in &lines[..stop] {
+        state.apply(parsed(line));
+    }
+    assert_eq!(value(&state, SetupValueKind::AllZoneStereo), Some("ON"));
+    assert_eq!(
+        state.audio.sound_mode,
+        Some(SoundMode::from_token("ALL ZONE STEREO"))
+    );
+    assert_eq!(state.zone2.power, Some(true));
+    assert_eq!(
+        state.zone2.source,
+        Some(Source::Known(KnownSource::MediaPlayer))
+    );
+
+    for line in &lines[stop..] {
+        state.apply(parsed(line));
+    }
+    assert_eq!(state, before);
+}
+
+#[test]
+fn a_line_names_the_query_of_its_receiver_generation() {
+    for (line, query) in [
+        ("OPALSSET ON", Some(SetupQuery::AutoLipSync)),
+        ("SSALSSET OFF", Some(SetupQuery::AutoLipSyncX3600h)),
+        ("SSHOS END", Some(SetupQuery::HdmiControl)),
+        ("MV50", None),
+    ] {
+        assert_eq!(SetupQuery::answered_by(line.as_bytes()), query, "{line}");
+    }
 }

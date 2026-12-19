@@ -2160,6 +2160,104 @@ fn sound_mode_shows_the_active_menu_name() {
     );
 }
 
+/// All Zone Stereo is no entry of the menu, which may still mark the mode before it.
+#[test]
+fn all_zone_stereo_is_shown_by_its_name_and_never_offered() {
+    let name = english(Text::AllZoneStereo);
+    let running = |mut device: DeviceModel| {
+        device.state.audio.sound_mode = Some(SoundMode::from_token("ALL ZONE STEREO"));
+        device
+    };
+    let without_menu = device(LIVING_ROOM, 2, true, playing_state());
+    for (device, offered) in [(with_sound_mode_menu(), "Stereo"), (without_menu, "STEREO")] {
+        let mut harness = harness(vec![running(device)], WIDE);
+        let label = english(Text::SoundMode);
+        let shown = harness
+            .get_all_by_role(Role::ComboBox)
+            .find(|node| {
+                node.accesskit_node()
+                    .label()
+                    .is_some_and(|text| text == label)
+            })
+            .and_then(|node| node.accesskit_node().value());
+        assert_eq!(shown.as_deref(), Some(name));
+        open_sound_mode_picker(&mut harness);
+        assert!(
+            harness.query_by_label(offered).is_some(),
+            "the picker is open"
+        );
+        assert!(harness.query_by_label(name).is_none());
+    }
+}
+
+/// The menu the receiver sends while All Zone Stereo runs marks "Multi Ch Stereo".
+fn with_the_menu_of_all_zone_stereo(reported: &str) -> DeviceModel {
+    let mut device = with_sound_mode_menu();
+    let audio = &mut device.state.audio;
+    audio.sound_mode = Some(SoundMode::from_token(reported));
+    let menu = audio.sound_mode_menu.as_mut().expect("a menu");
+    let movie = SoundModeCategory::Known(KnownSoundModeCategory::Movie);
+    for entry in &mut menu.entries {
+        entry.active = entry.category == movie && entry.name == "Multi Ch Stereo";
+    }
+    device
+}
+
+fn shown_sound_mode(harness: &Harness<'_, Fixture>) -> Option<String> {
+    let label = english(Text::SoundMode);
+    let rows = harness.get_all_by_role(Role::ComboBox);
+    rows.map(|node| node.accesskit_node())
+        .find(|node| node.label().is_some_and(|text| text == label))
+        .and_then(|node| node.value())
+}
+
+/// The new menu ends about 1.5 s after the line with the new mode.
+#[test]
+fn a_menu_older_than_the_sound_mode_does_not_name_it() {
+    let stopped = harness(vec![with_the_menu_of_all_zone_stereo("STEREO")], WIDE);
+    assert_eq!(shown_sound_mode(&stopped).as_deref(), Some("STEREO"));
+    let chosen = harness(vec![with_the_menu_of_all_zone_stereo("MCH STEREO")], WIDE);
+    assert_eq!(
+        shown_sound_mode(&chosen).as_deref(),
+        Some("Multi Ch Stereo")
+    );
+
+    let mut unmapped = with_the_menu_of_all_zone_stereo("STEREO");
+    let menu = unmapped.state.audio.sound_mode_menu.as_mut().unwrap();
+    let active = menu.entries.iter_mut().find(|entry| entry.active).unwrap();
+    active.name = "Mehrkanal Stereo".to_owned();
+    let unmapped = harness(vec![unmapped], WIDE);
+    assert_eq!(
+        shown_sound_mode(&unmapped).as_deref(),
+        Some("Mehrkanal Stereo")
+    );
+}
+
+#[test]
+fn every_entry_can_be_chosen_while_all_zone_stereo_runs() {
+    let entry = Action::SoundModeEntry {
+        category: KnownSoundModeCategory::Movie,
+        name: "Multi In + DSurr".to_owned(),
+    };
+    let marked = Action::SoundMode(KnownSoundMode::MultiChannelStereo);
+    for (name, expected) in [("Multi Ch Stereo", marked), ("Multi In + DSurr", entry)] {
+        let mut harness = harness(
+            vec![with_the_menu_of_all_zone_stereo("ALL ZONE STEREO")],
+            WIDE,
+        );
+        open_sound_mode_picker(&mut harness);
+        let listed = harness.get_by_label(name);
+        assert_ne!(listed.accesskit_node().toggled(), Some(Toggled::True));
+        listed.click();
+        harness.run_steps(SETTLE_FRAMES);
+        let sent = harness.state().actions.clone();
+        assert_eq!(sent, [(LIVING_ROOM.to_owned(), expected)]);
+        let outcome =
+            harness.state_mut().devices[0].submit(&sent[0].1, Origin::Click, 0.0, CLOCK, false);
+        assert!(outcome.request().is_some(), "{outcome:?}");
+    }
+}
+
 /// The menu shown is the old source's until the new one's arrived. The fixed list names modes
 /// every source takes, so it stays usable.
 #[test]
@@ -14880,6 +14978,54 @@ fn setup_values_are_shown_on_the_cards_they_belong_to() {
             assert!(combo.is_none(), "{label:?}");
         }
     }
+}
+
+/// The app reads again only what is drawn: shown-only values and drop-downs, on their own card or
+/// copied to Home, and nothing of a hidden row or another tab.
+#[test]
+fn drawn_setup_values_are_reported() {
+    use SetupValueKind as Kind;
+    let mut state = playing_state();
+    state.setup_values = BTreeMap::from([
+        (Kind::VolumeLimit, setup_single("070")),
+        (Kind::ScreenSaver, setup_single("ON")),
+        (Kind::EqualizerSpeakers, setup_single("LRS")),
+        (Kind::Zone2MuteLevel, setup_single("MUT")),
+        (Kind::HdmiControl, setup_single("OFF")),
+    ]);
+    let drawn = |harness: &mut Harness<'_, Fixture>| {
+        harness.state_mut().dashboard.take_setup_values_drawn();
+        harness.run_steps(SETTLE_FRAMES);
+        let taken = harness.state_mut().dashboard.take_setup_values_drawn();
+        taken.map(|(device, kinds)| {
+            assert_eq!(device, LIVING_ROOM);
+            kinds.into_iter().collect::<Vec<_>>()
+        })
+    };
+    for (tab, expected) in [
+        (Text::TabDevice, vec![Kind::VolumeLimit, Kind::ScreenSaver]),
+        (Text::TabZone2, vec![Kind::Zone2MuteLevel]),
+        (Text::TabSignal, vec![Kind::HdmiControl]),
+        (Text::TabSound, vec![Kind::EqualizerSpeakers]),
+    ] {
+        let mut harness = harness_for_on(tab, state.clone());
+        assert_eq!(drawn(&mut harness), Some(expected), "{tab:?}");
+        assert!(harness.state().requests.is_empty(), "no command");
+    }
+    let mut listening = harness_for_on(Text::TabListen, state.clone());
+    assert_eq!(drawn(&mut listening), None);
+
+    let mut harness = harness_for_on(Text::TabDevice, state.clone());
+    hide(
+        &mut harness,
+        &CustomKey::Item(ItemId::SetupValue(Kind::ScreenSaver)),
+    );
+    assert_eq!(drawn(&mut harness), Some(vec![Kind::VolumeLimit]));
+
+    let home = "start_tab = \"home\"\n\n[customisations.Test]\ncollected = [\"section.volume_settings\"]\n";
+    let devices = vec![device(LIVING_ROOM, 2, true, state)];
+    let mut on_home = harness_with_state_for(devices, home);
+    assert_eq!(drawn(&mut on_home), Some(vec![Kind::VolumeLimit]));
 }
 
 #[test]

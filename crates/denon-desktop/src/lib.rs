@@ -17,10 +17,10 @@ pub mod window;
 
 pub use app::DenonApp;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use denon_core::{InputDefaults, KnownSource, LibrarySection};
+use denon_core::{InputDefaults, KnownSource, LibrarySection, SetupValueKind};
 use eframe::egui::{Context, Key, KeyboardShortcut, Modifiers, Popup, Theme, Ui};
 
 use crate::appearance::{ThemeChoice, clamped_zoom, percent_of};
@@ -95,6 +95,8 @@ pub struct Dashboard {
     confirming: Option<HeldAction>,
     /// The device whose TV and HDMI card was drawn this frame; the app answers it.
     hdmi_card_drawn: Option<String>,
+    /// The setup menu values drawn this frame and their device; the app answers it.
+    setup_values_drawn: Option<(String, BTreeSet<SetupValueKind>)>,
     /// The device whose info dialog is open.
     showing_info: Option<String>,
     /// The settings dialog is open.
@@ -302,6 +304,7 @@ impl Dashboard {
             confirming_power_off: None,
             confirming: None,
             hdmi_card_drawn: None,
+            setup_values_drawn: None,
             showing_info: None,
             showing_settings: false,
             showing_dirac: None,
@@ -412,6 +415,17 @@ impl Dashboard {
             self.hdmi_card_drawn = Some(model.name.clone());
         }
         actions.retain(|action| *action != Action::RefreshHdmi);
+        let setup_values: BTreeSet<SetupValueKind> = actions
+            .iter()
+            .filter_map(|action| match action {
+                Action::RefreshSetupValue(kind) => Some(*kind),
+                _ => None,
+            })
+            .collect();
+        actions.retain(|action| !matches!(action, Action::RefreshSetupValue(_)));
+        if !setup_values.is_empty() {
+            self.setup_values_drawn = Some((model.name.clone(), setup_values));
+        }
         let (held, actions): (Vec<Action>, Vec<Action>) =
             actions.into_iter().partition(Action::needs_confirmation);
         if let Some(action) = held.into_iter().last() {
@@ -943,6 +957,11 @@ impl Dashboard {
     /// The device whose TV and HDMI card was drawn since the last call.
     pub fn take_hdmi_card_drawn(&mut self) -> Option<String> {
         self.hdmi_card_drawn.take()
+    }
+
+    /// The setup menu values drawn since the last call and their device.
+    pub fn take_setup_values_drawn(&mut self) -> Option<(String, BTreeSet<SetupValueKind>)> {
+        self.setup_values_drawn.take()
     }
 
     /// The device whose Dirac slots were asked to be read since the last call.

@@ -10,10 +10,10 @@ use denon_core::{
     DiracSlot, DistanceUnit, Error, Event, HEOS_REPLY_DEADLINE, HdmiOffered, HdmiRead, Identity,
     InputSetupRead, KnownSoundMode, KnownSoundModeCategory, KnownSource, LibrarySection,
     MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, PlayState, Progress, QUICK_SELECT_SLOTS,
-    QueryTarget, QuietRefusal, ReceiverState, SetupValue, Snapshot, SoundMode, SoundModeCategory,
-    SoundModeMenu, Source, SpeakerPreset, SpeakerSetupRead, Volume, Zone, Zone2Channel,
-    Zone2Setting, Zone2Settings, is_asked_about, is_directly_settable, menu_sound_mode,
-    selection_deadline, waits_behind_source,
+    QueryTarget, QuietRefusal, ReceiverState, SetupQuery, SetupValue, SetupValueKind, Snapshot,
+    SoundMode, SoundModeCategory, SoundModeMenu, Source, SpeakerPreset, SpeakerSetupRead, Volume,
+    Zone, Zone2Channel, Zone2Setting, Zone2Settings, is_asked_about, is_directly_settable,
+    menu_sound_mode, selection_deadline, waits_behind_source,
 };
 
 use super::action::{
@@ -387,6 +387,8 @@ pub struct DeviceModel {
     /// How the core's HDMI reads of this connection went.
     pub hdmi_read: HdmiRead,
     hdmi_periodic: PeriodicRead,
+    /// One per query of the setup menu values, so a value shown later is read at once.
+    setup_periodic: BTreeMap<SetupQuery, PeriodicRead>,
     pending: PendingRequests,
     throttles: BTreeMap<Zone, VolumeThrottle>,
     /// The newest absolute volume sent per zone until the receiver reports it; see
@@ -458,6 +460,9 @@ impl DeviceModel {
             speaker_map_expected: false,
             hdmi_read: HdmiRead::default(),
             hdmi_periodic: PeriodicRead::default(),
+            setup_periodic: SetupQuery::ALL
+                .map(|query| (query, PeriodicRead::default()))
+                .into(),
             pending: PendingRequests::default(),
             throttles: BTreeMap::new(),
             sent_volumes: BTreeMap::new(),
@@ -579,6 +584,12 @@ impl DeviceModel {
         }
         let was_offline = self.connection != ConnectionState::Online;
         let back_online = was_offline && connection == ConnectionState::Online;
+        if back_online {
+            // The core reads them all by itself then.
+            for read in self.setup_periodic.values_mut() {
+                read.result_arrived();
+            }
+        }
         if back_online && self.speaker_setup_details.is_some() {
             self.speaker_setup_reread = true;
         }
@@ -1100,7 +1111,10 @@ impl DeviceModel {
     /// the volumes whose throttle interval is over; the caller sends them and reports each
     /// result under the returned request id.
     pub fn tick(&mut self, now: f64, loud: bool) -> Vec<(RequestId, Command)> {
-        self.hdmi_periodic.tick();
+        self.hdmi_periodic.tick(now);
+        for read in self.setup_periodic.values_mut() {
+            read.tick(now);
+        }
         self.expire_stale(now);
         self.sent_volumes.retain(|_, sent| !sent.given_up(now));
         self.own_switches.retain(|_, switch| !switch.given_up(now));
@@ -1134,6 +1148,11 @@ impl DeviceModel {
             .chain(flushes)
             .chain(progress_step)
             .chain(self.hdmi_periodic.next_deadline())
+            .chain(
+                self.setup_periodic
+                    .values()
+                    .filter_map(PeriodicRead::next_deadline),
+            )
             .chain(self.awaited_moves.iter().map(|awaited| {
                 // A wait not yet started needs a tick at once to start it.
                 awaited
@@ -1163,6 +1182,23 @@ impl DeviceModel {
         let online = self.connection == ConnectionState::Online;
         let allowed = online && self.hdmi_read.offered == HdmiOffered::Offered;
         self.hdmi_periodic.wants(now, allowed)
+    }
+
+    /// Called for a frame that drew the setup menu values `drawn`: the queries behind them whose
+    /// last read is `HDMI_PERIODIC` ago. None in standby, where the receiver may leave them
+    /// unanswered.
+    pub fn due_setup_queries(
+        &mut self,
+        drawn: &BTreeSet<SetupValueKind>,
+        now: f64,
+    ) -> BTreeSet<SetupQuery> {
+        let online = self.connection == ConnectionState::Online;
+        let allowed = online && self.state.main.power == Some(true);
+        self.setup_periodic
+            .iter_mut()
+            .filter(|(query, _)| drawn.iter().any(|kind| query.reads(*kind)))
+            .filter_map(|(query, read)| read.wants(now, allowed).then_some(*query))
+            .collect()
     }
 
     /// When the values shown were last read, while the last read could not renew them.
@@ -2517,6 +2553,41 @@ const SOUND_MODE_GROUPS: &[SoundModeGroup] = &[
     (Text::SoundGroupOther, OTHER_MODES),
 ];
 
+/// The sound mode the receiver reports while All Zone Stereo runs. Its menu does not list it and
+/// no set of it was tried, so it stays out of the known modes.
+const ALL_ZONE_STEREO_MODE: &str = "ALL ZONE STEREO";
+
+pub fn is_all_zone_stereo(mode: &SoundMode) -> bool {
+    matches!(mode, SoundMode::Unknown(token) if token == ALL_ZONE_STEREO_MODE)
+}
+
+pub fn sound_mode_text(language: Language, mode: &SoundMode) -> String {
+    if is_all_zone_stereo(mode) {
+        return tr(language, Text::AllZoneStereo).to_owned();
+    }
+    mode.to_string()
+}
+
+/// The current sound mode in the menu's words. The menu arrives about 1.5 s after the mode, and
+/// the one sent while All Zone Stereo runs marks another mode: an active entry known to mean
+/// another mode than the reported one does not name it.
+pub fn menu_sound_mode_text(
+    language: Language,
+    menu: &SoundModeMenu,
+    reported: Option<&SoundMode>,
+) -> Option<String> {
+    let names_reported = |name: &str| match reported {
+        Some(SoundMode::Known(mode)) => menu_sound_mode(name).is_none_or(|it| it.mode == *mode),
+        Some(other) => !is_all_zone_stereo(other),
+        None => true,
+    };
+    let active = menu.entries.iter().find(|entry| entry.active);
+    active
+        .filter(|entry| names_reported(&entry.name))
+        .map(|entry| entry.name.clone())
+        .or_else(|| reported.map(|mode| sound_mode_text(language, mode)))
+}
+
 /// One entry of the receiver's sound mode menu as the picker lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuChoice {
@@ -2627,8 +2698,8 @@ mod tests {
     use denon_core::{
         Capabilities, Changed, ConnectionState, Error, Event, HeosPlayback, KnownSoundMode,
         KnownSoundModeCategory, MAXIMUM_SET_DECIBELS, MenuKey, PlayState, PlaybackCommand,
-        QueueCommand, QuietRefusal, ReceiverState, SetupValueKind, Snapshot, SoundMode,
-        SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, SourceInfo, Volume, Zone,
+        QueueCommand, QuietRefusal, ReceiverState, Snapshot, SoundMode, SoundModeCategory,
+        SoundModeMenu, SoundModeMenuEntry, SourceInfo, Volume, Zone,
     };
     use denon_core::{LibraryIds, LibraryItem, LibraryItemKind, LibraryPage};
     use tokio::time::Instant;
@@ -6211,6 +6282,110 @@ mod tests {
         let unknown = Some(Source::from_token("XYZ"));
         let entry = dirac_change_on(&mut model, unknown, None, Some(1), 1.0);
         assert_undo_blocked(&model, entry, "unknown source when filed");
+    }
+
+    fn with_main_zone_on() -> DeviceModel {
+        let mut model = online_model();
+        model.state.main.power = Some(true);
+        model.tick(0.0, false);
+        model
+    }
+
+    #[test]
+    fn shown_setup_values_are_due_thirty_seconds_after_their_own_last_read() {
+        use SetupValueKind::{AutoLipSync, MenuLanguage, OnScreenVolume, ScreenSaver};
+        let lip_sync = BTreeSet::from([SetupQuery::AutoLipSync, SetupQuery::AutoLipSyncX3600h]);
+        let on_screen = BTreeSet::from([SetupQuery::OnScreenDisplay]);
+        let language = BTreeSet::from([SetupQuery::MenuLanguage]);
+        let mut model = with_main_zone_on();
+        let mut due = |kinds: &[SetupValueKind], now: f64| {
+            model.tick(now, false);
+            model.due_setup_queries(&kinds.iter().copied().collect(), now)
+        };
+        assert!(due(&[AutoLipSync], 29.9).is_empty(), "read on going online");
+        assert_eq!(due(&[AutoLipSync], 30.0), lip_sync);
+        assert!(due(&[AutoLipSync], 31.0).is_empty());
+        // Another tab: what it shows was last read on going online.
+        assert_eq!(due(&[ScreenSaver, OnScreenVolume], 32.0), on_screen);
+        assert!(due(&[AutoLipSync, ScreenSaver], 33.0).is_empty());
+        assert_eq!(due(&[MenuLanguage], 5000.0), language);
+    }
+
+    #[test]
+    fn setup_values_are_due_only_online_with_the_main_zone_on() {
+        let drawn = BTreeSet::from([SetupValueKind::ScreenSaver]);
+        let mut model = with_main_zone_on();
+        for power in [Some(false), None] {
+            model.state.main.power = power;
+            assert!(model.due_setup_queries(&drawn, 100.0).is_empty());
+            model.tick(101.0, false);
+            assert_eq!(model.next_deadline(), None, "{power:?}");
+        }
+        model.state.main.power = Some(true);
+        assert_eq!(model.due_setup_queries(&drawn, 102.0).len(), 1);
+
+        let online = Snapshot {
+            state: model.state.clone(),
+            ..snapshot(ConnectionState::Online, 2)
+        };
+        let lost = Event::Connection(ConnectionState::Disconnected);
+        model.apply(&lost, || unreachable!("the connection is in the event"));
+        assert!(model.due_setup_queries(&drawn, 200.0).is_empty());
+        model.resync(online);
+        model.tick(201.0, false);
+        assert!(
+            model.due_setup_queries(&drawn, 201.0).is_empty(),
+            "the core reads them on going online"
+        );
+        assert_eq!(model.due_setup_queries(&drawn, 231.0).len(), 1);
+    }
+
+    #[test]
+    fn shown_setup_values_wake_the_window_for_their_next_read() {
+        let drawn = BTreeSet::from([SetupValueKind::ScreenSaver]);
+        let mut model = with_main_zone_on();
+        assert!(model.due_setup_queries(&drawn, 1.0).is_empty());
+        model.tick(2.0, false);
+        assert_eq!(model.next_deadline(), Some(30.0));
+        model.tick(3.0, false);
+        assert_eq!(model.next_deadline(), None, "not drawn since");
+    }
+
+    /// The value changed in the receiver's own menu; only the read again tells the app.
+    #[test]
+    fn a_setup_value_read_again_is_no_history_entry_and_the_undo_sees_it() {
+        let kind = SetupValueKind::PowerOnVolume;
+        let report = |model: &mut DeviceModel, token: &str| {
+            let value = SetupValue::Single(token.to_owned());
+            let mut now = snapshot(ConnectionState::Online, 2);
+            now.state = model.state.clone();
+            now.state.setup_values.insert(kind, value.clone());
+            model.apply(&Event::Changed(Changed::SetupValue(kind, value)), || now);
+        };
+        let mut model = with_main_zone_on();
+        report(&mut model, "40");
+        let change = Action::SetSetupValue {
+            kind,
+            value: "45".to_owned(),
+        };
+        let request = request_of(&mut model, &change, 1.0);
+        report(&mut model, "45");
+        model.on_result(request, Ok(()));
+        let id = entries(&model)[0].id;
+        let back = vec![Action::SetSetupValue {
+            kind,
+            value: "40".to_owned(),
+        }];
+        assert_eq!(plan(&model, id, true), UndoPlan::Send(back.clone()));
+
+        report(&mut model, "50");
+        assert_eq!(entries(&model).len(), 1);
+        assert_eq!(model.notice(), None);
+        let UndoPlan::Ask { lines, actions } = plan(&model, id, true) else {
+            panic!("the value changed since");
+        };
+        assert_eq!(actions, back);
+        assert!(lines[0].contains("50"), "{lines:?}");
     }
 
     /// For each value the receiver keeps per source, a change from one value to another.

@@ -76,6 +76,7 @@ fn recorded_key(action: &Action) -> Option<GroupKey> {
             Some(GroupKey::Hdmi(HdmiSettingKind::SignalFormat, *source))
         }
         Action::RefreshHdmi
+        | Action::RefreshSetupValue(_)
         | Action::ExtendQueue
         | Action::OpenLibrary
         | Action::OnScreenMenu { .. }
@@ -277,6 +278,7 @@ pub fn restore_for(model: &DeviceModel, action: &Action) -> Restore {
         Action::OpenLibrary
         | Action::ExtendQueue
         | Action::RefreshHdmi
+        | Action::RefreshSetupValue(_)
         | Action::OnScreenMenu { .. }
         | Action::MenuKey(_) => Restore::NotReversible(Text::HistoryReasonNothingChanged),
     }
@@ -420,6 +422,7 @@ pub fn sent_value(action: &Action) -> Option<Reported> {
         | Action::Queue(_)
         | Action::ExtendQueue
         | Action::RefreshHdmi
+        | Action::RefreshSetupValue(_)
         | Action::OnScreenMenu { .. }
         | Action::MenuKey(_) => return None,
     };
@@ -1085,6 +1088,7 @@ mod tests {
         }
         for action in [
             Action::RefreshHdmi,
+            Action::RefreshSetupValue(SetupValueKind::ScreenSaver),
             Action::ExtendQueue,
             Action::OpenLibrary,
         ] {
@@ -1337,6 +1341,7 @@ mod tests {
             | Action::Queue(_)
             | Action::ExtendQueue
             | Action::RefreshHdmi
+            | Action::RefreshSetupValue(_)
             | Action::MenuKey(_)
             | Action::OnScreenMenu { .. } => {}
         }
@@ -1569,6 +1574,10 @@ mod tests {
                 Set,
             ),
             (Action::RefreshHdmi, Unrecorded),
+            (
+                Action::RefreshSetupValue(SetupValueKind::ScreenSaver),
+                Unrecorded,
+            ),
             (Action::MenuKey(MenuKey::Enter), Unrecorded),
             (Action::OnScreenMenu { open: true }, Unrecorded),
         ]

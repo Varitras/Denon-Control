@@ -9,7 +9,7 @@ use denon_core::{
 };
 
 use super::action::{Action, CHANNEL_STEP_DECIBELS, ControlId};
-use super::device::DeviceModel;
+use super::device::{DeviceModel, sound_mode_text};
 use super::device_details::{self, auto_standby_text, dimmer_text};
 use super::hdmi::{self, HdmiSettingKind};
 use super::history_values::{GroupKey, Reported, Restore, group_key, kept_per_source, reported};
@@ -1011,7 +1011,7 @@ impl Words<'_> {
             Reported::Dirac(None) => self.tr(Text::DiracOff),
             Reported::Dirac(Some(slot)) => self.model.dirac_slot_name(*slot),
             Reported::Source(source) => self.model.source_name(&source.to_string()),
-            Reported::SoundMode(mode) => mode.to_string(),
+            Reported::SoundMode(mode) => sound_mode_text(language, mode),
             Reported::Dimmer(DimmerLevel::Known(level)) => dimmer_text(language, *level),
             Reported::Dimmer(DimmerLevel::Unknown(raw)) => raw.clone(),
             Reported::AutoStandby(AutoStandby::Known(setting)) => {
