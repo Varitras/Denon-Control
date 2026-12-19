@@ -170,7 +170,7 @@ pub enum ItemId {
     HdmiTelevision,
     HdmiSignal(HdmiSignalRow),
     HdmiSetting(HdmiSettingKind),
-    /// A setting of the receiver's own setup menu, shown only.
+    /// A setting of the receiver's own setup menu.
     SetupValue(SetupValueKind),
 }
 

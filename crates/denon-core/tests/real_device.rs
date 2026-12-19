@@ -1,6 +1,6 @@
 //! Checks against a physical receiver. They run only with `DENON_TEST_HOST=<address>` and
 //! `--ignored`; the address never enters the repository. The checks that write (zone 2, speaker
-//! setup, set values, upmixer selection, HEOS playback and library) also need
+//! setup, set values, setup menu values, upmixer selection, HEOS playback and library) also need
 //! `DENON_TEST_ALLOW_WRITES=1`;
 //! each returns every value it changes to the value it read at the start.
 
@@ -14,7 +14,8 @@ use denon_core::{
 use denon_core::{
     BrowseEntryKind, Changed, Command, ConnectionState, DeviceConfiguration, Event, HeosPlayback,
     HistoryKind, LibraryItem, LibraryPage, LibrarySection, PlayState, PlaybackCommand, QueryTarget,
-    QueueMode, Receiver, ReceiverHandle, Repeat, SetupValueKind, Zone, Zone2Channel,
+    QueueMode, Receiver, ReceiverHandle, Repeat, SETTABLE_SETUP_VALUES, SetupValue, SetupValueKind,
+    Zone, Zone2Channel, is_settable_setup_value,
 };
 use tokio::sync::broadcast;
 
@@ -387,6 +388,85 @@ async fn real_receiver_sets_and_restores_read_values() {
         end.device.details.get(&DeviceDetailKind::Upscaler),
         Some(&DeviceDetail::Upscaler(upscaler))
     );
+}
+
+/// The values tried per setting; a setting not named here gets one offered value it does not have.
+/// These were derived from other sets, not measured.
+const SETUP_VALUES_TRIED: [(SetupValueKind, &[&str]); 3] = [
+    (SetupValueKind::PowerOnVolume, &["10", "45", "60"]),
+    (SetupValueKind::Zone2PowerOnVolume, &["60"]),
+    (SetupValueKind::Zone2MuteLevel, &["060"]),
+];
+
+/// Every settable value of the receiver's setup menu, each returned to its start, also after a
+/// failed step. None of them changes the volume now; switching a zone on meanwhile would.
+#[tokio::test]
+#[ignore = "writes to a physical receiver: set DENON_TEST_HOST, DENON_TEST_ALLOW_WRITES and pass --ignored"]
+async fn real_receiver_sets_and_restores_setup_values() {
+    let Some(host) = host() else { return };
+    if !writes_allowed() {
+        return;
+    }
+    let (handle, mut events) = connect(host).await;
+    online_for_writes(&handle, &mut events).await;
+    handle.read_device_details().await.expect("setup values");
+    let start = handle.snapshot();
+    let receiver = start.capabilities.as_ref();
+    // Read and checked before the first write: a value that cannot be set cannot be restored.
+    let plan: Vec<(SetupValueKind, String, Vec<&str>)> = SETTABLE_SETUP_VALUES
+        .iter()
+        .map(|(kind, offered)| {
+            let told = start.state.setup_values.get(kind);
+            let before = told
+                .and_then(SetupValue::single)
+                .unwrap_or_else(|| panic!("{kind:?} was not told"));
+            assert!(
+                is_settable_setup_value(*kind, before, receiver),
+                "{kind:?} {before} could not be restored"
+            );
+            let tried = SETUP_VALUES_TRIED
+                .iter()
+                .find(|(named, _)| named == kind)
+                .map_or_else(
+                    || {
+                        let other = offered.iter().find(|value| **value != before);
+                        other.copied().into_iter().collect()
+                    },
+                    |(_, values)| values.to_vec(),
+                );
+            (*kind, before.to_owned(), tried)
+        })
+        .collect();
+    let set = |kind, value: &str| Command::SetSetupValue {
+        kind,
+        value: value.to_owned(),
+    };
+    let mut failures = Vec::new();
+    for (kind, before, tried) in &plan {
+        for value in tried {
+            match handle.send(set(*kind, value)).await {
+                Ok(confirmed) => println!("{}: {}", kind.slug(), confirmed.line),
+                Err(error) => {
+                    failures.push(format!("{kind:?} {value}: {error}"));
+                    // As in the zone 2 check: the restore must not be skipped as already current.
+                    let _ = handle.read_device_details().await;
+                }
+            }
+        }
+        if let Err(error) = handle.send(set(*kind, before)).await {
+            failures.push(format!("{kind:?} back to {before}: {error}"));
+        }
+    }
+    let read = handle.read_device_details().await;
+    let end = handle.snapshot().state;
+    handle.shutdown().await;
+    assert!(failures.is_empty(), "{failures:?}");
+    read.expect("setup values");
+    for (kind, before, _) in &plan {
+        let after = end.setup_values.get(kind).and_then(SetupValue::single);
+        assert_eq!(after, Some(before.as_str()), "{kind:?}");
+    }
+    assert_eq!(end.maximum_volume, start.state.maximum_volume);
 }
 
 async fn read_values(handle: &ReceiverHandle) {
