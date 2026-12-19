@@ -6,7 +6,7 @@ use std::time::Duration;
 use denon_core::{
     Confirmation, ConnectionState, DeviceConfiguration, EVENT_CHANNEL_CAPACITY, Error, Event,
     HdmiOffered, HdmiRead, OverviewArea, Receiver, ReceiverHandle, SOURCE_SETUP_LISTS,
-    SimulatedReceiver, SimulatorProfile, Startup,
+    SimulatedReceiver, SimulatorProfile, Snapshot, Startup,
 };
 use denon_protocol::{
     AutoStandby, Availability, BluetoothOutput, Changed, Channel, ChannelLevel, ColourSpace,
@@ -16,10 +16,10 @@ use denon_protocol::{
     InputDefaults, Intensity, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
     KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
     KnownSoundMode, KnownSoundModeCategory, KnownSource, MenuKey, MultEqMode, QueryTarget,
-    ReceiverState, SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu,
-    Source, SourceInputMode, SpeakerPreset, SpeakerSetupKind, Volume, VolumeDisplay, Zone,
-    Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind,
-    Zone2Settings,
+    ReceiverState, SetupQuery, SetupValueKind, SoundDetail, SoundDetailKind, SoundMode,
+    SoundModeCategory, SoundModeMenu, Source, SourceInputMode, SpeakerPreset, SpeakerSetupKind,
+    Volume, VolumeDisplay, Zone, Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio,
+    Zone2Setting, Zone2SettingKind, Zone2Settings,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -27,7 +27,9 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 /// The last query sent after going online.
-const LAST_ONLINE_READ: &str = "Z2STBY?";
+const LAST_ONLINE_READ: &str = "MNZST?";
+/// Sent every 10 s, so it can fall between the lines a test counts.
+const RESOLUTION_POLL_QUERY: &str = "SSINFSIGRES ?";
 /// Simulated time; generous because synchronisation alone takes a few seconds of it.
 const EVENT_DEADLINE: Duration = Duration::from_secs(60);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -1343,6 +1345,7 @@ async fn quick_select_recall_is_sent_even_when_current() {
         .split_off(before)
         .into_iter()
         .map(|(_, line)| line)
+        .filter(|line| line != RESOLUTION_POLL_QUERY)
         .collect();
     assert_eq!(sent, ["MSQUICK1"], "{result:?}");
 }
@@ -2276,6 +2279,149 @@ async fn receiver_without_device_details_still_goes_online() {
     assert_eq!(handle.snapshot().connection, ConnectionState::Online);
 }
 
+fn setup_value(snapshot: &Snapshot, kind: SetupValueKind) -> Option<&str> {
+    snapshot.state.setup_values.get(&kind)?.single()
+}
+
+/// Read only when the Speaker setup or Inputs window asks for them.
+const READ_ON_DEMAND: [SetupValueKind; 9] = [
+    SetupValueKind::EqualizerCurves,
+    SetupValueKind::LfeLowPass,
+    SetupValueKind::SubwooferOutput,
+    SetupValueKind::LfeDistribution,
+    SetupValueKind::BassExtraction,
+    SetupValueKind::SpeakerOutputs,
+    SetupValueKind::AmplifierAssignment,
+    SetupValueKind::DolbySpeakerDistance,
+    SetupValueKind::AnalogVideoInputs,
+];
+
+#[tokio::test(start_paused = true)]
+async fn setup_values_are_read_after_going_online() {
+    let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let expected: Vec<SetupValueKind> = SetupValueKind::ALL
+        .into_iter()
+        .filter(|kind| !READ_ON_DEMAND.contains(kind))
+        .collect();
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.setup_values.len() >= expected.len()
+    })
+    .await;
+    let snapshot = handle.snapshot();
+    let read: Vec<SetupValueKind> = snapshot.state.setup_values.keys().copied().collect();
+    assert_eq!(read, expected);
+    assert_eq!(
+        setup_value(&snapshot, SetupValueKind::VideoSelect),
+        Some("OFF")
+    );
+    let trigger = &snapshot.state.setup_values[&SetupValueKind::TriggerAssignments];
+    assert_eq!(trigger.entries().len(), 7);
+}
+
+/// The X3600H leaves some queries unanswered and has spellings of its own for others.
+#[tokio::test(start_paused = true)]
+async fn the_older_receiver_tells_its_setup_values_too() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3600h).await;
+    handle.read_speaker_setup().await.expect("read");
+    let snapshot = handle.snapshot();
+    for (kind, expected) in [
+        (SetupValueKind::AllZoneStereo, Some("OFF")),
+        (SetupValueKind::AutoLipSync, Some("OFF")),
+        (SetupValueKind::SubwooferOutput, Some("LFE")),
+        (SetupValueKind::PowerOnVolume, Some("47")),
+        (SetupValueKind::ScreenSaver, None),
+        (SetupValueKind::VideoSelectSource, None),
+    ] {
+        assert_eq!(setup_value(&snapshot, kind), expected, "{kind:?}");
+    }
+    assert_eq!(snapshot.connection, ConnectionState::Online);
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_setup_query_is_sent_at_most_once_after_going_online() {
+    let (receiver, _handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let lines = sent(&receiver);
+    for query in SetupQuery::ALL {
+        let count = lines.iter().filter(|line| *line == query.query()).count();
+        let on_demand = READ_ON_DEMAND.iter().any(|kind| query.reads(*kind));
+        assert_eq!(count, usize::from(!on_demand), "{query:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_speaker_and_input_reads_ask_for_their_setup_values() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let speakers = handle.read_speaker_setup().await.expect("read").answered;
+    let inputs = handle.read_input_setup().await.expect("read").answered;
+    for kind in READ_ON_DEMAND {
+        let read = if kind == SetupValueKind::AnalogVideoInputs {
+            &inputs
+        } else {
+            &speakers
+        };
+        let answered = read
+            .iter()
+            .any(|target| matches!(target, QueryTarget::SetupValues(query) if query.reads(kind)));
+        assert!(answered, "{kind:?}");
+    }
+    let held = handle.snapshot().state.setup_values;
+    assert_eq!(held.len(), SetupValueKind::ALL.len());
+}
+
+/// The one-shot mode of the command-line tool reads nothing by itself.
+#[tokio::test(start_paused = true)]
+async fn the_device_detail_read_covers_the_setup_values() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (handle, mut events) = spawn_quick(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    handle.read_device_details().await.expect("read");
+    let snapshot = handle.snapshot();
+    assert_eq!(
+        setup_value(&snapshot, SetupValueKind::TimeZone),
+        Some("Europe/Example")
+    );
+    assert_eq!(
+        setup_value(&snapshot, SetupValueKind::AllZoneStereo),
+        Some("OFF")
+    );
+}
+
+/// `MNZST?` is answered with the current sound lines behind it; they hold the value before a
+/// change of the user that is still on its way.
+#[tokio::test(start_paused = true)]
+async fn the_sound_lines_after_all_zone_stereo_confirm_no_pending_set() {
+    let (receiver, handle, mut events) = start_online_settled(SimulatorProfile::X3800h).await;
+    receiver.set_unanswered(&["PSBAS 53", "PSLFE 05", "MSDIRECT"]);
+    let pending = [
+        Command::Bass(3),
+        Command::Lfe(-5),
+        Command::SelectSoundMode(SoundMode::Known(KnownSoundMode::Direct)),
+    ]
+    .map(|command| spawn_send(&handle, command));
+    receiver.inject_line("PSBAS 51");
+    wait_for(&mut events, |event| {
+        *event == Event::Changed(Changed::Bass(1))
+    })
+    .await;
+    handle
+        .send(Command::Query(QueryTarget::SetupValues(
+            SetupQuery::AllZoneStereo,
+        )))
+        .await
+        .expect("answered");
+    wait_for(&mut events, |event| {
+        *event == Event::Changed(Changed::Bass(0))
+    })
+    .await;
+    for set in pending {
+        let result = set.await.expect("task");
+        assert!(
+            matches!(result, Err(Error::Unconfirmed { .. })),
+            "{result:?}"
+        );
+    }
+}
+
 fn is_zone2_setting_query(line: &str) -> bool {
     Zone2SettingKind::ALL
         .iter()
@@ -2392,6 +2538,26 @@ async fn reading_zone2_settings_on_a_single_zone_model_is_no_error() {
         "{:?}",
         sent(&receiver)
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_single_zone_model_is_not_asked_for_zone_2_setup_values() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let one_zone = receiver.device_info().replace(
+        "<DeviceZones>2</DeviceZones>",
+        "<DeviceZones>1</DeviceZones>",
+    );
+    receiver.replace_device_info(one_zone);
+    let (handle, _events) = spawn(&receiver);
+    wait_for_snapshot(&handle, |snapshot| {
+        setup_value(snapshot, SetupValueKind::NetworkControl).is_some()
+    })
+    .await;
+    handle.read_device_details().await.expect("no error");
+    let lines = sent(&receiver);
+    for query in [SetupQuery::AllZoneStereo, SetupQuery::Zone2Volume] {
+        assert!(!lines.iter().any(|line| line == query.query()), "{query:?}");
+    }
 }
 
 /// Channels in the probe's `SSSDE ?` answer.
@@ -3003,7 +3169,7 @@ fn resolution_queries(receiver: &SimulatedReceiver) -> usize {
     receiver
         .sent_lines()
         .iter()
-        .filter(|(_, line)| line == "SSINFSIGRES ?")
+        .filter(|(_, line)| line == RESOLUTION_POLL_QUERY)
         .count()
 }
 

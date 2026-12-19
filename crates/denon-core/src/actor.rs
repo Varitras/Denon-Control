@@ -22,9 +22,10 @@ use denon_protocol::{
     InputDefaults, InputSetupPage, KnownSoundModeCategory, KnownSource, LibraryItem, LibraryPage,
     LibraryRequest, LibrarySection, MAXIMUM_SET_VOLUME, MusicSource, NowPlaying, OverviewArea,
     OverviewPage, PlaybackCommand, QueryTarget, QueueCommand, QueueEntry, QueueMode, ReceiverNames,
-    ReceiverState, ResolutionEntry, SearchCriterion, SoundDetailKind, Source, SpeakerLayout,
-    SpeakerMap, SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind,
-    encode, encode_with_maximum_volume, parse_line, parse_speaker_layout, unread_value_query,
+    ReceiverState, ResolutionEntry, SearchCriterion, SetupQuery, SoundDetailKind, Source,
+    SpeakerLayout, SpeakerMap, SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement, Zone,
+    Zone2SettingKind, encode, encode_with_maximum_volume, parse_line, parse_speaker_layout,
+    unread_value_query,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -139,7 +140,7 @@ pub struct Confirmation {
 }
 
 /// The Telnet lists `read_input_setup` asks for.
-pub const SOURCE_SETUP_LISTS: [QueryTarget; 7] = [
+pub const SOURCE_SETUP_LISTS: [QueryTarget; 8] = [
     QueryTarget::SourceNames,
     QueryTarget::SourceUsage,
     QueryTarget::SourceConnectors(ConnectorKind::Hdmi),
@@ -147,6 +148,39 @@ pub const SOURCE_SETUP_LISTS: [QueryTarget; 7] = [
     QueryTarget::SourceConnectors(ConnectorKind::Analog),
     QueryTarget::SourceInputModes,
     QueryTarget::SourceLevels,
+    QueryTarget::SetupValues(SetupQuery::AnalogVideoInputs),
+];
+
+/// Read after going online. All Zone Stereo comes last, because its answer repeats the sound mode
+/// and the tone values.
+const ONLINE_SETUP_VALUES: [SetupQuery; 14] = [
+    SetupQuery::Zone2Volume,
+    SetupQuery::MainVolume,
+    SetupQuery::AutoLipSync,
+    SetupQuery::AutoLipSyncX3600h,
+    SetupQuery::EqualizerSpeakers,
+    SetupQuery::VideoSelect,
+    SetupQuery::HdmiControl,
+    SetupQuery::OnScreenDisplay,
+    SetupQuery::TriggerOutput,
+    SetupQuery::TriggerAssignments,
+    SetupQuery::MenuLanguage,
+    SetupQuery::TimeZone,
+    SetupQuery::NetworkControl,
+    SetupQuery::AllZoneStereo,
+];
+
+/// Read with the speaker setup only.
+const SPEAKER_SETUP_VALUES: [SetupQuery; 9] = [
+    SetupQuery::LfeLowPass,
+    SetupQuery::SubwooferOutput,
+    SetupQuery::SubwooferOutputX3600h,
+    SetupQuery::LfeDistribution,
+    SetupQuery::BassExtraction,
+    SetupQuery::SpeakerOutputs,
+    SetupQuery::AmplifierAssignment,
+    SetupQuery::DolbySpeakerDistance,
+    SetupQuery::EqualizerCurves,
 ];
 
 /// The answer to `read_input_setup`; the values themselves are in the snapshot.
@@ -578,13 +612,16 @@ impl ReceiverHandle {
         self.auxiliary.read_overview(area).await
     }
 
-    /// Queries every device detail; a detail the model does not answer is no error. The
-    /// Bluetooth output has no query of its own: `BTTX ?` answers it too.
+    /// Queries every device detail and the setup values read after going online; one the model
+    /// does not answer is no error. The Bluetooth output has no query of its own: `BTTX ?`
+    /// answers it too.
     pub async fn read_device_details(&self) -> Result<(), Error> {
         let kinds = DeviceDetailKind::ALL
             .into_iter()
             .filter(|kind| kind.query().is_some());
-        self.query_all(kinds.map(QueryTarget::DeviceDetail)).await?;
+        let setup_values = ONLINE_SETUP_VALUES.map(QueryTarget::SetupValues);
+        self.query_all(kinds.map(QueryTarget::DeviceDetail).chain(setup_values))
+            .await?;
         Ok(())
     }
 
@@ -600,8 +637,10 @@ impl ReceiverHandle {
     /// present speakers; no layout when that page cannot be read (unreachable, older model),
     /// the Telnet values arrive either way.
     pub async fn read_speaker_setup(&self) -> Result<SpeakerSetupRead, Error> {
+        let lists = SpeakerSetupKind::ALL.map(QueryTarget::SpeakerSetup);
+        let setup_values = SPEAKER_SETUP_VALUES.map(QueryTarget::SetupValues);
         let answered = self
-            .query_all(SpeakerSetupKind::ALL.map(QueryTarget::SpeakerSetup))
+            .query_all(lists.into_iter().chain(setup_values))
             .await?;
         let layout = match self
             .read_setup(SPEAKER_SETUP_AREA, SPEAKER_DISTANCES_KIND)
@@ -1595,9 +1634,9 @@ impl Actor {
         }
     }
 
-    /// The sound detail, device detail and zone 2 setting queries, after going online rather
-    /// than in the round: several dozen more queries at the send spacing would delay every
-    /// connection by seconds, and pushed lines keep the values current anyway.
+    /// The sound detail, device detail, zone 2 setting and setup value queries, after going
+    /// online rather than in the round: several dozen more queries at the send spacing would
+    /// delay every connection by seconds, and pushed lines keep most values current anyway.
     fn read_details_after_online(&mut self) {
         if self.startup == Startup::Commands {
             return;
@@ -1626,6 +1665,12 @@ impl Actor {
         }
         for target in [QueryTarget::SourceHdcp, QueryTarget::SourceSignalFormats] {
             self.enqueue(Command::Query(target), Priority::Internal, Vec::new());
+        }
+        for query in ONLINE_SETUP_VALUES {
+            let command = Command::Query(QueryTarget::SetupValues(query));
+            if self.encode_for_device(&command).is_ok() {
+                self.enqueue(command, Priority::Internal, Vec::new());
+            }
         }
         self.request_hdmi_round(Instant::now());
     }

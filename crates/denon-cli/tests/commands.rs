@@ -25,7 +25,7 @@ struct Run {
 
 /// A full synchronisation, the menu query, the detail queries and the HDMI read round pipelined,
 /// with headroom.
-const SNAPSHOT_WITHOUT_DETAILS: std::time::Duration = std::time::Duration::from_secs(17);
+const SNAPSHOT_WITHOUT_DETAILS: std::time::Duration = std::time::Duration::from_secs(21);
 
 async fn run_in(environment: Environment, arguments_after_name: &[&str]) -> Run {
     let mut all: Vec<OsString> = vec!["denon".into()];
@@ -1242,6 +1242,43 @@ async fn read_snapshot_text_lists_zone2_settings() {
             result.stdout
         );
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn read_snapshot_reports_setup_values() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["--json", "read", "snapshot"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    let snapshot: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
+    let values = snapshot["setup_values"].as_array().expect("setup values");
+    let value = |name: &str| {
+        values
+            .iter()
+            .find(|value| value["name"] == name)
+            .unwrap_or_else(|| panic!("{name} listed"))["value"]
+            .clone()
+    };
+    assert_eq!(value("zone2_volume_limit"), "70");
+    assert_eq!(value("hdmi_arc"), "on");
+    assert_eq!(value("all_zone_stereo"), "off");
+    assert_eq!(
+        value("trigger_assignments"),
+        "ZMA on, Z2S on, MO1 off, MO2 off, SAT/CBL on, BD on, GAME1 on"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn read_snapshot_text_lists_setup_values() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["read", "snapshot"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert!(
+        result.stdout.contains("Setup value now_playing_display"),
+        "{}",
+        result.stdout
+    );
 }
 
 #[tokio::test(start_paused = true)]

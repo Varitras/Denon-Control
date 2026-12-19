@@ -71,6 +71,8 @@ struct Fixtures {
     zone2_settings: Option<&'static str>,
     /// Speaker distances and the `SSTTL` mirror the Telnet capture lacks.
     speaker_setup: Option<&'static str>,
+    /// Answers to the setup value queries the Telnet capture lacks.
+    setup_values: &'static str,
     device_info: &'static str,
     status_lite: &'static str,
     ajax: &'static [AjaxFixture],
@@ -89,6 +91,7 @@ impl SimulatorProfile {
                 device_details: Some(fixture!("telnet/x3800h_device_details.txt")),
                 zone2_settings: Some(fixture!("telnet/x3800h_zone2_settings.txt")),
                 speaker_setup: Some(fixture!("telnet/x3800h_speaker_setup.txt")),
+                setup_values: fixture!("telnet/x3800h_setup_values.txt"),
                 device_info: fixture!("http/deviceinfo_x3800h.xml"),
                 status_lite: fixture!("http/statuslite_x3800h.xml"),
                 ajax: &[
@@ -183,6 +186,7 @@ impl SimulatorProfile {
                 device_details: None,
                 zone2_settings: None,
                 speaker_setup: None,
+                setup_values: fixture!("telnet/x3600h_setup_values.txt"),
                 device_info: fixture!("http/deviceinfo_x3600h.xml"),
                 status_lite: fixture!("http/statuslite_x3600h.xml"),
                 ajax: &[
@@ -237,6 +241,7 @@ impl SimulatedReceiver {
             fixtures.device_details,
             fixtures.zone2_settings,
             fixtures.speaker_setup,
+            fixtures.setup_values,
         ));
         let heos = Arc::new(heos::HeosSide::new(
             fixtures.heos_player_address,
