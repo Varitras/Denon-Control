@@ -391,7 +391,7 @@ async fn real_receiver_sets_and_restores_read_values() {
 }
 
 /// The values tried per setting; a setting not named here gets one offered value it does not have.
-/// These were derived from other sets, not measured.
+/// These cover both ends of the offered volumes and zone 2's second mute level.
 const SETUP_VALUES_TRIED: [(SetupValueKind, &[&str]); 3] = [
     (SetupValueKind::PowerOnVolume, &["10", "45", "60"]),
     (SetupValueKind::Zone2PowerOnVolume, &["60"]),

@@ -367,8 +367,8 @@ pub(crate) const SETUP_RULES: &[(&str, SetupRule)] = {
 };
 
 /// The settings the receiver takes a set for and the tokens offered for each, in the order shown.
-/// Measured on the X3800H (2026-12-19); the power-on numbers besides 40 and zone 2's mute level
-/// `060` are derived. The main zone's limit `080` and `SSOSDPBS OFF` got no echo.
+/// Set on the X3800H (2026-12-19), of the power-on numbers 10, 40, 45 and 60. The main zone's limit
+/// `080` and `SSOSDPBS OFF` got no echo.
 #[rustfmt::skip]
 pub const SETTABLE_SETUP_VALUES: &[(SetupValueKind, &[&str])] = {
     use SetupValueKind as Kind;
