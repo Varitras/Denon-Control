@@ -150,7 +150,9 @@ $HeosPlayerCommands = @('get_player_info', 'get_play_state', 'get_volume', 'get_
 
 # -- timing ----------------------------------------------------------------------
 
-$TelnetQuietMs = 400
+# An AVC-X3800H pauses up to 0.52 s inside its speaker preset lists; a shorter
+# wait files the rest of a list under the next query.
+$TelnetQuietMs = 700
 $TelnetSilentMs = 1500
 $TelnetGapMs = 100
 # A receiver that keeps talking still ends each read; the stop check follows it.
