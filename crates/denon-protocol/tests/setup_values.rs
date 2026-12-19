@@ -77,7 +77,7 @@ fn parses_every_single_value() {
         ("SSHOSCON OFF", Kind::HdmiControl, "OFF"),
         ("SSHOSCONARC ON", Kind::HdmiArc, "ON"),
         ("SSHOSPAS OFF", Kind::HdmiPassThrough, "OFF"),
-        ("SSHOSCONSTS HD6", Kind::HdmiStandbySource, "HD6"),
+        ("SSHOSCONSTS HD6", Kind::HdmiPassThroughSource, "HD6"),
         ("SSHOSTAS ON", Kind::TvAudioSwitching, "ON"),
         ("SSHOSCONPOF ALL", Kind::HdmiPowerOffControl, "ALL"),
         ("SSHOSCONPSV OFF", Kind::HdmiPowerSaving, "OFF"),

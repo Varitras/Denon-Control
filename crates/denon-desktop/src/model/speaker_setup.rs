@@ -702,7 +702,7 @@ mod tests {
                 "# LFE distribution",
                 "Front Off",
                 "Surround On",
-                "# Bass extraction",
+                "# Bass extraction (low-pass)",
                 "Surround 80 Hz",
                 "# Speaker outputs",
                 "Amp assignment Preamplifier",

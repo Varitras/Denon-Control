@@ -26,7 +26,7 @@ pub(crate) const HDMI_CONTROL_KINDS: [SetupValueKind; 8] = [
     SetupValueKind::TvAudioSwitching,
     SetupValueKind::HdmiPowerOffControl,
     SetupValueKind::HdmiPassThrough,
-    SetupValueKind::HdmiStandbySource,
+    SetupValueKind::HdmiPassThroughSource,
     SetupValueKind::HdmiPowerSaving,
     SetupValueKind::RemoteSourceSelect,
 ];
@@ -69,7 +69,7 @@ pub fn label(kind: SetupValueKind) -> Text {
         SetupValueKind::HdmiControl => Text::HdmiControl,
         SetupValueKind::HdmiArc => Text::Arc,
         SetupValueKind::HdmiPassThrough => Text::HdmiPassThrough,
-        SetupValueKind::HdmiStandbySource => Text::HdmiStandbySource,
+        SetupValueKind::HdmiPassThroughSource => Text::HdmiPassThroughSource,
         SetupValueKind::TvAudioSwitching => Text::TvAudioSwitching,
         SetupValueKind::HdmiPowerOffControl => Text::HdmiPowerOffControl,
         SetupValueKind::HdmiPowerSaving => Text::HdmiPowerSaving,
@@ -186,7 +186,7 @@ fn known_word(kind: SetupValueKind, token: &str) -> Option<Text> {
         (_, ON) => Text::On,
         (_, OFF) => Text::Off,
         (Kind::Zone2VolumeLevel, "VAR") => Text::VolumeVariable,
-        (Kind::PowerOnVolume | Kind::Zone2PowerOnVolume | Kind::HdmiStandbySource, "LAS") => {
+        (Kind::PowerOnVolume | Kind::Zone2PowerOnVolume | Kind::HdmiPassThroughSource, "LAS") => {
             Text::LastUsed
         }
         (Kind::PowerOnVolume | Kind::Zone2PowerOnVolume, "MUT") => Text::Mute,
@@ -196,7 +196,7 @@ fn known_word(kind: SetupValueKind, token: &str) -> Option<Text> {
         (Kind::EqualizerSpeakers, "LRS") => Text::LeftRight,
         (Kind::HdmiPowerOffControl, "ALL") => Text::PowerOffControlAll,
         (Kind::HdmiPowerOffControl, "VDO") => Text::ConnectorVideo,
-        (Kind::HdmiStandbySource, "FRO") => Text::InputsHdmiFront,
+        (Kind::HdmiPassThroughSource, "FRO") => Text::InputsHdmiFront,
         (Kind::RemoteSourceSelect, "POS") => Text::PowerOnAndSource,
         (Kind::OnScreenVolume, "BOT") => Text::OnScreenBottom,
         (Kind::OnScreenVolume, "TOP") => Text::OnScreenTop,
@@ -226,7 +226,7 @@ fn amount_text(language: Language, kind: SetupValueKind, token: &str) -> Option<
             let metres = digits(token)? / CENTIMETRES_PER_METRE;
             Some(measure(language, metres, 2, "m"))
         }
-        SetupValueKind::HdmiStandbySource => {
+        SetupValueKind::HdmiPassThroughSource => {
             numbered(language, token, HDMI_INPUT_PREFIX, Text::Hdmi)
         }
         SetupValueKind::AnalogVideoInputs => numbered(language, token, "VD", Text::ConnectorVideo)
@@ -303,13 +303,18 @@ mod tests {
             (Kind::HdmiPowerOffControl, "ALL", "Alle", "All"),
             (Kind::HdmiPowerOffControl, "VDO", "Video", "Video"),
             (
-                Kind::HdmiStandbySource,
+                Kind::HdmiPassThroughSource,
                 "LAS",
                 "Zuletzt verwendet",
                 "Last used",
             ),
-            (Kind::HdmiStandbySource, "HD6", "HDMI 6", "HDMI 6"),
-            (Kind::HdmiStandbySource, "FRO", "HDMI vorn", "HDMI front"),
+            (Kind::HdmiPassThroughSource, "HD6", "HDMI 6", "HDMI 6"),
+            (
+                Kind::HdmiPassThroughSource,
+                "FRO",
+                "HDMI vorn",
+                "HDMI front",
+            ),
             (
                 Kind::RemoteSourceSelect,
                 "POS",
@@ -374,7 +379,7 @@ mod tests {
             (SetupValueKind::MuteLevel, "040"),
             (SetupValueKind::VolumeLimit, "99"),
             (SetupValueKind::VolumeLimit, "MUT"),
-            (SetupValueKind::HdmiStandbySource, "VD1"),
+            (SetupValueKind::HdmiPassThroughSource, "VD1"),
             (SetupValueKind::MenuLanguage, "ENG"),
             (SetupValueKind::TelevisionFormat, "PAL"),
             (SetupValueKind::TimeZone, "Europe/Example"),

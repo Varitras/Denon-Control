@@ -179,7 +179,7 @@ pub fn for_text(text: Text) -> Option<char> {
         Text::DiracFilter | Text::HighPassFilter | Text::ImaxHighPass | Text::ImaxLowPass => FILTER,
         Text::EcoMode | Text::HdmiPowerSaving => ECO,
         Text::Dimmer => DIMMER,
-        Text::AutoStandby | Text::HdmiStandbySource => STANDBY,
+        Text::AutoStandby => STANDBY,
         Text::InputFormat | Text::TelevisionDataRate | Text::SignalDataRate => SIGNAL,
         Text::InputResolution
         | Text::OutputResolution
@@ -205,6 +205,7 @@ pub fn for_text(text: Text) -> Option<char> {
         | Text::HdmiAudioOutput
         | Text::HdmiControl
         | Text::HdmiPassThrough
+        | Text::HdmiPassThroughSource
         | Text::Arc
         | Text::TriggerOutput
         | Text::TriggerAssignments => PLUG,

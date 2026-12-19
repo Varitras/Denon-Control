@@ -14835,7 +14835,7 @@ fn setup_values_are_shown_on_the_cards_they_belong_to() {
         (SetupValueKind::VolumeLimit, setup_single("070")),
         (SetupValueKind::ScreenSaver, setup_single("OFF")),
         (SetupValueKind::NetworkControl, setup_single("XYZ")),
-        (SetupValueKind::HdmiStandbySource, setup_single("HD6")),
+        (SetupValueKind::HdmiPassThroughSource, setup_single("HD6")),
         (SetupValueKind::Zone2MuteLevel, setup_single("MUT")),
     ]);
     for (tab, shown) in [
@@ -14847,7 +14847,10 @@ fn setup_values_are_shown_on_the_cards_they_belong_to() {
                 (Text::NetworkControl, "XYZ"),
             ],
         ),
-        (Text::TabSignal, vec![(Text::HdmiStandbySource, "HDMI 6")]),
+        (
+            Text::TabSignal,
+            vec![(Text::HdmiPassThroughSource, "HDMI 6")],
+        ),
         (Text::TabZone2, vec![(Text::MuteLevel, "Full mute")]),
     ] {
         let harness = harness_for_on(tab, state.clone());
