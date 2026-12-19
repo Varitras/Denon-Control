@@ -435,7 +435,9 @@ function Invoke-FakeScan([hashtable]$Telnet, [hashtable]$Http, [int]$ChangeAfter
     return @{ Report = $report; Text = $text; Telnet = @($received['telnet']); Http = $requests }
 }
 
-# Fast timing for the fakes; the receiver's own is tested above in real time.
+# Fast timing for the fakes; the receiver's own is kept for the tests in real time.
+$receiverQuietMs = $TelnetQuietMs
+$receiverSilentMs = $TelnetSilentMs
 $TelnetQuietMs = 30
 $TelnetSilentMs = 60
 $TelnetGapMs = 0
@@ -577,8 +579,8 @@ Assert-True (-not $lockedOnce.Text.Contains('SyntheticAccount') -and -not ([stri
 Assert-True ([string]$lockedOnce.Report.stopped -and $lockedOnce.Text.Contains('"stopped": "')) "a file error is noted as the reason to stop: $($lockedOnce.Report.stopped)"
 
 # A receiver that never stops talking still ends each read.
-$TelnetQuietMs = 400
-$TelnetSilentMs = 1500
+$TelnetQuietMs = $receiverQuietMs
+$TelnetSilentMs = $receiverSilentMs
 $chatty = Invoke-Command {
     $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
     $listener.Start()
@@ -603,6 +605,33 @@ $chatty = Invoke-Command {
 }
 $readLimit = if (Get-Variable TelnetMaxMs -ErrorAction SilentlyContinue) { $TelnetMaxMs } else { 0 }
 Assert-True ($readLimit -gt 0 -and $chatty.Took -lt ($readLimit + 1000) -and $chatty.Count -gt 0) "a read ends while the receiver keeps talking: $($chatty.Took) ms, $($chatty.Count) lines"
+
+# A long list pauses in the middle: up to 0.52 s on an AVC-X3800H.
+$paused = Invoke-Command {
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $script:TelnetPort = $listener.LocalEndpoint.Port
+    try {
+        $telnet = Open-Telnet '127.0.0.1'
+        $server = $listener.AcceptTcpClient()
+        $talk = [PowerShell]::Create()
+        [void]$talk.AddScript({
+                param($Client)
+                $stream = $Client.GetStream()
+                foreach ($line in "PSFIRST`r", "PSLAST`r") {
+                    $bytes = [Text.Encoding]::ASCII.GetBytes($line)
+                    $stream.Write($bytes, 0, $bytes.Length)
+                    Start-Sleep -Milliseconds 520
+                }
+            }).AddArgument($server)
+        $running = $talk.BeginInvoke()
+        $lines = Read-TelnetLines $telnet $TelnetQuietMs $TelnetSilentMs
+        [void]$talk.EndInvoke($running); $talk.Dispose()
+        $server.Close(); $telnet.Client.Close()
+        , $lines
+    } finally { $listener.Stop() }
+}
+Assert-True (($paused -join ',') -eq 'PSFIRST,PSLAST') "a list that pauses in the middle stays one answer: $($paused -join ',')"
 
 # A receiver that sends without a pause, with or without line ends, still
 # ends each read on time and with bounded text. The sender stops on its own
@@ -743,8 +772,8 @@ $slowAnswers = @($slowReport.entries | Where-Object { $_.status -eq 'ok' })
 Assert-True ($slowAnswers.Count -eq 3) "HEOS answers after several progress lines are read: $(@($slowReport.entries | ForEach-Object { "$($_.request)=$($_.status)" }) -join ', ')"
 
 # A silent query ends on the receiver's own timing.
-$TelnetQuietMs = 400
-$TelnetSilentMs = 1500
+$TelnetQuietMs = $receiverQuietMs
+$TelnetSilentMs = $receiverSilentMs
 $silent = Invoke-Command {
     $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
     $listener.Start()
