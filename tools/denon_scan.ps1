@@ -60,18 +60,16 @@ $Redacted = '[redacted]'
 # Every query the project knows, each answered without changing anything.
 $TelnetQueries = @(
     'ZM?', 'Z2?', 'Z3?', 'SI?', 'SPPR ?', 'MV?', 'MS?', 'PSDIRAC ?', 'SSPRS ?', 'PSBSC ?', 'OPDLS ?', 'PCDIRAC ?',
-    'PCBSC ?', 'PCVPM ?', 'PCSCH ?', 'VSVPM ?', 'VSSCH ?', 'MNZST ?', 'SSIPM ?', 'SSHDC ?', 'SS48K ?', 'MNMEN ?',
+    'PCBSC ?', 'PCVPM ?', 'PCSCH ?', 'VSVPM ?', 'VSSCH ?', 'MNZST?', 'SSIPM ?', 'SSHDC ?', 'SS48K ?', 'MNMEN ?',
     'OPALS ?', 'SSALS ?', 'SV?', 'OPVSE ?', 'SSOSD ?', 'SSHOS ?', 'SSPTSLST ?', 'SSTO1 ?', 'SSTO2 ?', 'TR?',
-    'SSVDO ?', 'SSVCTZ ?', 'SSBEL ?', 'SSSCO ?', 'SSLDS ?', 'SSDSS ?', 'SSAUSCHS ?', 'SSLFL ?', 'SSSWO ?',
-    'SSPAA ?', 'CVTTR ?', 'SSAEQLRS ?', 'SSGEQSPS ?', 'SSLAN ?', 'SSTIZ ?', 'SYMODTUN ?', 'NSARA ?', 'NSNST ?',
+    'SSVDO ?', 'SSVCTZMA ?', 'SSVCTZ2S ?', 'SSBEL ?', 'SSSCO ?', 'SSLDS ?', 'SSDSS ?', 'SSAUSCHS ?', 'SSLFL ?',
+    'SSSWO ?', 'SSPAA ?', 'CVTTR ?', 'SSAEQLRS ?', 'SSGEQSPS ?', 'SSLAN ?', 'SSTIZ ?', 'SYMODTUN ?', 'NSARA ?', 'NSNST ?',
     'NSSPO ?', 'NSHEA ?', 'NSAPY ?', 'SD?', 'BTTX ?', 'SYCIM ?', 'SSSUD ?', 'SSLOC ?', 'SSSIM ?', 'SSAST ?',
     'OPSTS ?', 'OPCLA ?', 'OPTXM ?', 'PSINF1 ?', 'SSAUDSTS ?', 'SSEACSTS ?', 'SSLRSSTS ?', 'SSSDPSTS ?',
     'SSINFAISSTS ?', 'SSINFAISSIG ?', 'SSINFSIGGMS ?', 'SSKPI ?', 'SSPAAMOD ?', 'SSSDESTP ?', 'SSINFINA ?',
     'SSINS ?', 'SSECOSTS ?', 'SSFRSD ?', 'SYHDDEDI ?', 'PSRSZ ?', 'PSDIM ?', 'PSCEN ?', 'PSCLV ?', 'PSSURLEV ?',
-    'SYHDD ?', 'SYHDMIDIA ?', 'SYIPT ?', 'SYDT ?', 'PCDLS ?', 'PCDLSSL ?', 'PCDLSSL1 ?', 'PCDLSSL1NAME ?',
-    'PCDLSSL1NAMESP1 ?', 'PCDLSSL1NAMESP2 ?', 'PCDLSSL1IMPSP2 ?', 'PCDLSSL1TYPSP2 ?', 'OPDLSSP2 ?', 'OPDLS SP2 ?',
-    'PCSDESP2SL1 ?', 'PCSDESP2 ?', 'VSASP ?', 'VSSC ?', 'VSVST ?', 'PV?', 'PVCN ?', 'PVBR ?', 'PVDNR ?', 'DC?',
-    'PSLFE ?', 'PSLFL ?', 'PSCEI ?', 'PSPAN ?', 'Z2CV?', 'TFAN?', 'TPAN?', 'TMAN?', 'NSET ?', 'SSTO ?',
+    'SYHDD ?', 'SYHDMIDIAG ?', 'SYIPT ?', 'SYDT ?', 'PCDLS ?', 'VSASP ?', 'VSSC ?', 'VSVST ?', 'PV?',
+    'PVCN ?', 'PVBR ?', 'PVDNR ?', 'DC?', 'PSLFE ?', 'PSLFL ?', 'PSCEI ?', 'PSPAN ?', 'Z2CV?', 'TFAN?', 'TPAN?', 'TMAN?', 'NSET ?', 'SSTO ?',
     'SSINFSIG ?', 'SYSDV ?', 'SYSMI ?', 'SSINFMO ?', 'VSMONI ?', 'VSAUDIO ?', 'PSSP: ?', 'PSFRONT?', 'PSDEH ?',
     'PSDELAY ?', 'PSGEQ ?', 'PSHEQ ?', 'PSRSTR ?', 'PSLFC ?', 'PSCNTAMT ?', 'PSCES ?', 'PSSPV ?', 'PSNEURAL ?',
     'PSDIC ?', 'PSIMAX ?', 'PSIMAXAUD ?', 'PSIMAXHPF ?', 'PSIMAXLPF ?', 'PSIMAXSWO ?', 'PSEFF ?', 'PSDEL ?',
@@ -83,8 +81,19 @@ $TelnetQueries = @(
     'DIM ?', 'STBY?', 'MNMEN?', 'Z2QUICK ?', 'OPSMLALL ?', 'SSSMG ?', 'SSINFMO1INT ?', 'SSINFMO1HDR ?',
     'SSINFMO1RES ?', 'SSINFMO1FEA ?', 'SSINFMO1MFR ?', 'SSINFMO2INT ?', 'SSINFMO2HDR ?', 'SSINFMO2RES ?',
     'SSINFMO2FEA ?', 'SSINFMO2MFR ?', 'SSINFSIGHDR ?', 'SSINFSIGCOS ?', 'SSINFSIGPIX ?', 'SSINFSIGECI ?',
-    'SSINFSIGFRL ?', 'NSFRN ?', 'Z2NAME ?', 'Z3NAME ?', 'Z3MU?', 'Z3CV?', 'Z3SLP?', 'Z3PSBAS ?', 'Z3PSTRE ?'
+    'SSINFSIGFRL ?', 'NSFRN ?', 'Z2NAME ?', 'Z3NAME ?', 'Z3MU?', 'Z3CV?', 'Z3SLP?', 'Z3PSBAS ?', 'Z3PSTRE ?',
+    'OPINFINS ?', 'OPINFASP ?', 'SYSDA ?', 'SSINFAISOFF ?', 'PVST ?', 'PVENH ?', 'SS4SF ?', 'SSSWM ?', 'SSCNV ?',
+    'PSIMAXSWM ?', 'PCPAA ?', 'PCSPC ?', 'PCSCO ?', 'PCPAAHSP ?', 'PCPAALAY ?', 'PCSWO ?', 'PCBEL ?', 'PCLFL ?',
+    'PCLDS ?', 'PCFRS ?'
 )
+# Levels, crossovers and distances of both speaker presets, without a Dirac
+# filter and with each of the three. An unused filter place answers too, with
+# old values: only PCDLS tells which are in use.
+foreach ($family in 'PCLEV', 'PCCFR', 'PCSDE') {
+    foreach ($preset in 'SP1', 'SP2') {
+        foreach ($filter in '', 'SL1', 'SL2', 'SL3') { $TelnetQueries += "$family$preset$filter ?" }
+    }
+}
 # Quick select contents, memory, reset, reboot and the locks: some of these
 # act on an older model even as a query, so none of them is ever sent.
 $ForbiddenPrefixes = @('SSQS', 'MEMORY', 'CVZRL', 'formi', 'NSRBT', 'SYRST', 'RCKSK', 'SYPANEL', 'SYREMOTE', 'SYMNLOCK')
@@ -937,7 +946,7 @@ function Invoke-Scan([string]$Target, [string]$Path) {
         Write-Host 'Reading HTTP ...'
         Read-HttpPart $report $urlHost
         Save-Report $report $output $Target
-        Write-Host "Reading $($TelnetQueries.Count) Telnet values (about four minutes) ..."
+        Write-Host "Reading $($TelnetQueries.Count) Telnet values (about six minutes) ..."
         Read-TelnetPart $telnet $report $baseline
         Save-Report $report $output $Target
         Write-Host 'Reading the setup pages ...'

@@ -481,7 +481,7 @@ Assert-True ([regex]::Matches($old.Text, '"status": "no answer"').Count -ge 3) '
 # The scan above asked every query; the others need the answered ones and
 # enough more to notice a stop in between.
 $TelnetQueries = @($TelnetQueries | Select-Object -First 40) + @('SSFUN ?', 'NSFRN ?', 'Z2NAME ?', 'Z3NAME ?',
-    'PCDLSSL1NAMESP1 ?', 'SSINFINA ?')
+    'PCDLS ?', 'SSINFINA ?')
 $newWeb = @{ 'GET /ajax/globals/get_config?type=4' = @(200, '<ZonePower/>') }
 $newScan = Invoke-FakeScan $telnetAnswers @{ 11080 = $newWeb }
 $newPages = @($newScan.Http | Where-Object { $_ -like '11080 GET /ajax/*' }).Count
@@ -513,7 +513,7 @@ Assert-True (-not $refusedRename.Text.Contains('Synthetic')) "the file of a scan
 $script:Checkpoints.Clear()
 $diracTelnet = $telnetAnswers.Clone()
 $diracTelnet['MS?'] = @('MSSTEREO', "OPDLSSL1NAME Qzv7Filter$padding", 'OPDLSSL1TYP ART')
-$diracTelnet['PCDLSSL1NAMESP1 ?'] = "PCDLSSL1NAMESP1 Qzv7Filter$padding"
+$diracTelnet['PCDLS ?'] = "PCDLSSL1NAMESP1 Qzv7Filter$padding"
 $diracTelnet['SSINFINA ?'] = 'SSINFINA Qzv7Filter'
 $diracWeb = @{ 'GET /ajax/globals/get_config?type=4' = @(200, '<ZonePower/>'); 'GET /ajax/audio/get_config?type=1' = @(200, '<Info><Text>Qzv7Filter</Text></Info>') }
 $diracScan = Invoke-FakeScan $diracTelnet @{ 11080 = $diracWeb }
