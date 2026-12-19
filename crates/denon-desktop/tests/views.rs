@@ -2190,6 +2190,74 @@ fn all_zone_stereo_is_shown_by_its_name_and_never_offered() {
     }
 }
 
+/// The menu the receiver sends while All Zone Stereo runs marks "Multi Ch Stereo".
+fn with_the_menu_of_all_zone_stereo(reported: &str) -> DeviceModel {
+    let mut device = with_sound_mode_menu();
+    let audio = &mut device.state.audio;
+    audio.sound_mode = Some(SoundMode::from_token(reported));
+    let menu = audio.sound_mode_menu.as_mut().expect("a menu");
+    let movie = SoundModeCategory::Known(KnownSoundModeCategory::Movie);
+    for entry in &mut menu.entries {
+        entry.active = entry.category == movie && entry.name == "Multi Ch Stereo";
+    }
+    device
+}
+
+fn shown_sound_mode(harness: &Harness<'_, Fixture>) -> Option<String> {
+    let label = english(Text::SoundMode);
+    let rows = harness.get_all_by_role(Role::ComboBox);
+    rows.map(|node| node.accesskit_node())
+        .find(|node| node.label().is_some_and(|text| text == label))
+        .and_then(|node| node.value())
+}
+
+/// The new menu ends about 1.5 s after the line with the new mode.
+#[test]
+fn a_menu_older_than_the_sound_mode_does_not_name_it() {
+    let stopped = harness(vec![with_the_menu_of_all_zone_stereo("STEREO")], WIDE);
+    assert_eq!(shown_sound_mode(&stopped).as_deref(), Some("STEREO"));
+    let chosen = harness(vec![with_the_menu_of_all_zone_stereo("MCH STEREO")], WIDE);
+    assert_eq!(
+        shown_sound_mode(&chosen).as_deref(),
+        Some("Multi Ch Stereo")
+    );
+
+    let mut unmapped = with_the_menu_of_all_zone_stereo("STEREO");
+    let menu = unmapped.state.audio.sound_mode_menu.as_mut().unwrap();
+    let active = menu.entries.iter_mut().find(|entry| entry.active).unwrap();
+    active.name = "Mehrkanal Stereo".to_owned();
+    let unmapped = harness(vec![unmapped], WIDE);
+    assert_eq!(
+        shown_sound_mode(&unmapped).as_deref(),
+        Some("Mehrkanal Stereo")
+    );
+}
+
+#[test]
+fn every_entry_can_be_chosen_while_all_zone_stereo_runs() {
+    let entry = Action::SoundModeEntry {
+        category: KnownSoundModeCategory::Movie,
+        name: "Multi In + DSurr".to_owned(),
+    };
+    let marked = Action::SoundMode(KnownSoundMode::MultiChannelStereo);
+    for (name, expected) in [("Multi Ch Stereo", marked), ("Multi In + DSurr", entry)] {
+        let mut harness = harness(
+            vec![with_the_menu_of_all_zone_stereo("ALL ZONE STEREO")],
+            WIDE,
+        );
+        open_sound_mode_picker(&mut harness);
+        let listed = harness.get_by_label(name);
+        assert_ne!(listed.accesskit_node().toggled(), Some(Toggled::True));
+        listed.click();
+        harness.run_steps(SETTLE_FRAMES);
+        let sent = harness.state().actions.clone();
+        assert_eq!(sent, [(LIVING_ROOM.to_owned(), expected)]);
+        let outcome =
+            harness.state_mut().devices[0].submit(&sent[0].1, Origin::Click, 0.0, CLOCK, false);
+        assert!(outcome.request().is_some(), "{outcome:?}");
+    }
+}
+
 /// The menu shown is the old source's until the new one's arrived. The fixed list names modes
 /// every source takes, so it stays usable.
 #[test]
