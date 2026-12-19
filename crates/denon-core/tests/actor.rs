@@ -2708,6 +2708,43 @@ async fn a_setup_value_set_without_echo_keeps_the_old_value() {
     assert_eq!(setup_value(&handle.snapshot(), kind), Some("DEU"));
 }
 
+/// Changes a value as the receiver's own menu does: no client is told.
+async fn change_at_the_receiver(receiver: &SimulatedReceiver, line: &str) {
+    use tokio::io::AsyncWriteExt;
+    receiver.set_silently_taken(&[line]);
+    let mut other_client = tokio::net::TcpStream::connect(receiver.telnet_address())
+        .await
+        .expect("connect");
+    other_client
+        .write_all(format!("{line}\r").as_bytes())
+        .await
+        .expect("send");
+    tokio::time::sleep(SIMULATOR_INTERVAL).await;
+}
+
+/// The receiver sends no echo for a value it already has, and the app did not know it has it.
+#[tokio::test(start_paused = true)]
+async fn a_setup_value_changed_at_the_receiver_is_confirmed_when_it_is_set() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let kind = SetupValueKind::MenuLanguage;
+    change_at_the_receiver(&receiver, "SSLAN ENG").await;
+    assert_eq!(setup_value(&handle.snapshot(), kind), Some("DEU"), "stale");
+    let set = handle.send(setup_set(kind, "ENG")).await;
+    assert!(set.is_ok(), "{set:?}");
+    assert_eq!(setup_value(&handle.snapshot(), kind), Some("ENG"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_setup_value_set_ends_with_the_receivers_own_value() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let kind = SetupValueKind::OnScreenVolume;
+    change_at_the_receiver(&receiver, "SSOSDVOL TOP").await;
+    receiver.set_unanswered(&["SSOSDVOL OFF"]);
+    let set = handle.send(setup_set(kind, "OFF")).await;
+    assert!(matches!(set, Err(Error::Unconfirmed { .. })), "{set:?}");
+    assert_eq!(setup_value(&handle.snapshot(), kind), Some("TOP"));
+}
+
 /// The receiver sends no echo for a value it already has.
 #[tokio::test(start_paused = true)]
 async fn a_setup_value_the_receiver_already_has_is_not_sent() {

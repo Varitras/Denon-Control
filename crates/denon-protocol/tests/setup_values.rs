@@ -1,9 +1,10 @@
 use std::collections::BTreeSet;
 
 use denon_protocol::{
-    Capabilities, ChangeFamily, Changed, Command, QueryTarget, ReceiverState, SetupEntry,
-    SetupLine, SetupQuery, SetupValue, SetupValueKind, SpeakerSetupLine, StateChange, encode,
-    is_settable_setup_value, parse_line, settable_setup_tokens, setup_volume, unread_value_query,
+    Capabilities, ChangeFamily, Changed, Command, QueryTarget, ReceiverState,
+    SETTABLE_SETUP_VALUES, SetupEntry, SetupLine, SetupQuery, SetupValue, SetupValueKind,
+    SpeakerSetupLine, StateChange, encode, is_settable_setup_value, parse_line,
+    settable_setup_tokens, setup_volume, unread_value_query,
 };
 
 fn parsed(line: &str) -> StateChange {
@@ -392,7 +393,20 @@ fn volume_settings_are_whole_numbers() {
     }
 }
 
-/// The digits of a mute level say by how much it lowers the volume: `040` is -40 dB.
+/// The receiver answers a set of a value it already has with nothing, and the value known may be
+/// an old one: it does not tell a change made in its own menu.
+#[test]
+fn a_setup_value_set_is_followed_by_the_query_that_reads_it() {
+    for (kind, tokens) in SETTABLE_SETUP_VALUES {
+        let Some(QueryTarget::SetupValues(query)) = set(*kind, tokens[0]).query_after() else {
+            panic!("{kind:?} is not followed by a query");
+        };
+        assert!(query.reads(*kind), "{kind:?}");
+        assert_ne!(query, SetupQuery::AutoLipSyncX3600h);
+    }
+}
+
+/// The number of a mute level is not the attenuation itself: `040` is -40 dB, `060` is -20 dB.
 #[test]
 fn a_mute_level_is_no_volume() {
     use SetupValueKind as Kind;
