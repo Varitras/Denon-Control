@@ -242,6 +242,10 @@ fn draw_items(
     };
     for item in rows {
         let key = CustomKey::Item(item.clone());
+        // Here rather than in `draw_item`, which the values only shown do not pass.
+        if let ItemId::SetupValue(kind) = item {
+            actions.push(Action::RefreshSetupValue(*kind));
+        }
         if let Some((label, value)) = chip(model, view.language, item) {
             chips.push(Chip {
                 key,

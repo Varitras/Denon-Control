@@ -320,6 +320,9 @@ impl DenonApp {
                 if let Some(device) = dashboard.take_hdmi_card_drawn() {
                     session.hdmi_card_drawn(&device, now);
                 }
+                if let Some((device, kinds)) = dashboard.take_setup_values_drawn() {
+                    session.setup_values_drawn(&device, &kinds, now);
+                }
                 if let Some(device) = dashboard.take_dirac_read_request() {
                     session.read_dirac_slots(&device);
                 }

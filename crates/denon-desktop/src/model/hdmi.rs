@@ -338,13 +338,14 @@ pub fn setting_rows(model: &DeviceModel) -> Vec<HdmiSettingRow> {
     hdcp.into_iter().chain(format).collect()
 }
 
-/// When the card asks for a read: every `HDMI_PERIODIC` seconds after the later of the last ask
-/// and the last result, and only for a frame that drew some part of it.
+/// When shown values are asked for again: every `HDMI_PERIODIC` seconds after the later of the
+/// last ask and the last result, and only for a frame that drew them. Used for the TV and HDMI
+/// card and for each query of the setup menu values.
 #[derive(Debug, Clone, Default)]
 pub struct PeriodicRead {
     last_ask: Option<f64>,
     last_result: Option<f64>,
-    /// A result arrived since the last call; it takes that call's time, `apply` has no clock.
+    /// A result arrived since the last tick or call; it takes that time, `apply` has no clock.
     result_unmarked: bool,
     drawn: bool,
     was_drawn: bool,
@@ -358,16 +359,21 @@ impl PeriodicRead {
     /// Called for a frame that drew the card; `allowed` is false offline or when the model does
     /// not answer the reads.
     pub fn wants(&mut self, now: f64, allowed: bool) -> bool {
-        self.drawn = true;
-        if std::mem::take(&mut self.result_unmarked) {
-            self.last_result = Some(now);
-        }
+        // Without permission the deadline stays in the past and would repaint without a pause.
+        self.drawn = allowed;
+        self.mark_result(now);
         let due = self.last().is_none_or(|last| now >= last + HDMI_PERIODIC);
         let asks = allowed && due;
         if asks {
             self.last_ask = Some(now);
         }
         asks
+    }
+
+    fn mark_result(&mut self, now: f64) {
+        if std::mem::take(&mut self.result_unmarked) {
+            self.last_result = Some(now);
+        }
     }
 
     fn last(&self) -> Option<f64> {
@@ -379,7 +385,8 @@ impl PeriodicRead {
 
     /// Without a drawn frame the deadline goes: a minimised window or another tab would
     /// otherwise repaint for it forever.
-    pub fn tick(&mut self) {
+    pub fn tick(&mut self, now: f64) {
+        self.mark_result(now);
         self.was_drawn = std::mem::take(&mut self.drawn);
     }
 
@@ -926,6 +933,17 @@ mod tests {
         model.tick(1.0, false);
         assert_eq!(model.next_deadline(), Some(HDMI_PERIODIC));
         model.tick(2.0, false);
+        assert_eq!(model.next_deadline(), None);
+    }
+
+    #[test]
+    fn a_drawn_card_of_a_lost_connection_sets_no_deadline() {
+        let mut model = model(playing("BD"), offered());
+        assert!(model.wants_hdmi_refresh(0.0));
+        let lost = Event::Connection(ConnectionState::Disconnected);
+        model.apply(&lost, || unreachable!("the connection is in the event"));
+        assert!(!model.wants_hdmi_refresh(100.0));
+        model.tick(101.0, false);
         assert_eq!(model.next_deadline(), None);
     }
 

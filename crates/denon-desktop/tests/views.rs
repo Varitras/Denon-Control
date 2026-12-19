@@ -14912,6 +14912,54 @@ fn setup_values_are_shown_on_the_cards_they_belong_to() {
     }
 }
 
+/// The app reads again only what is drawn: shown-only values and drop-downs, on their own card or
+/// copied to Home, and nothing of a hidden row or another tab.
+#[test]
+fn drawn_setup_values_are_reported() {
+    use SetupValueKind as Kind;
+    let mut state = playing_state();
+    state.setup_values = BTreeMap::from([
+        (Kind::VolumeLimit, setup_single("070")),
+        (Kind::ScreenSaver, setup_single("ON")),
+        (Kind::EqualizerSpeakers, setup_single("LRS")),
+        (Kind::Zone2MuteLevel, setup_single("MUT")),
+        (Kind::HdmiControl, setup_single("OFF")),
+    ]);
+    let drawn = |harness: &mut Harness<'_, Fixture>| {
+        harness.state_mut().dashboard.take_setup_values_drawn();
+        harness.run_steps(SETTLE_FRAMES);
+        let taken = harness.state_mut().dashboard.take_setup_values_drawn();
+        taken.map(|(device, kinds)| {
+            assert_eq!(device, LIVING_ROOM);
+            kinds.into_iter().collect::<Vec<_>>()
+        })
+    };
+    for (tab, expected) in [
+        (Text::TabDevice, vec![Kind::VolumeLimit, Kind::ScreenSaver]),
+        (Text::TabZone2, vec![Kind::Zone2MuteLevel]),
+        (Text::TabSignal, vec![Kind::HdmiControl]),
+        (Text::TabSound, vec![Kind::EqualizerSpeakers]),
+    ] {
+        let mut harness = harness_for_on(tab, state.clone());
+        assert_eq!(drawn(&mut harness), Some(expected), "{tab:?}");
+        assert!(harness.state().requests.is_empty(), "no command");
+    }
+    let mut listening = harness_for_on(Text::TabListen, state.clone());
+    assert_eq!(drawn(&mut listening), None);
+
+    let mut harness = harness_for_on(Text::TabDevice, state.clone());
+    hide(
+        &mut harness,
+        &CustomKey::Item(ItemId::SetupValue(Kind::ScreenSaver)),
+    );
+    assert_eq!(drawn(&mut harness), Some(vec![Kind::VolumeLimit]));
+
+    let home = "start_tab = \"home\"\n\n[customisations.Test]\ncollected = [\"section.volume_settings\"]\n";
+    let devices = vec![device(LIVING_ROOM, 2, true, state)];
+    let mut on_home = harness_with_state_for(devices, home);
+    assert_eq!(drawn(&mut on_home), Some(vec![Kind::VolumeLimit]));
+}
+
 #[test]
 fn a_settable_setup_value_is_a_drop_down_that_sends_its_token() {
     use SetupValueKind as Kind;
