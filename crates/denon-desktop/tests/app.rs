@@ -320,6 +320,35 @@ async fn opening_the_dirac_details_asks_again_whether_the_filters_are_at_risk() 
     running.step_until(|harness| !warns(harness)).await;
 }
 
+/// Each frame moves the window's clock on by a fixed time, so the 30 s pass within a few seconds.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shown_value_changed_in_the_receivers_menu_is_read_again() {
+    let label = english(Text::ScreenSaver);
+    let screen_saver = |harness: &Harness<'_, DenonApp>| {
+        let rows = harness.get_all_by_role(Role::ComboBox);
+        rows.map(|node| node.accesskit_node())
+            .find(|node| node.label().is_some_and(|text| text == label))
+            .and_then(|node| node.value())
+    };
+    let mut running = Running::online().await;
+    running.step_until_quiet().await;
+    running
+        .harness
+        .get_by_label(english(Text::TabDevice))
+        .click();
+    running
+        .step_until(|harness| screen_saver(harness).is_some())
+        .await;
+    let (token, changed) = match screen_saver(&running.harness).as_deref() {
+        Some("On") => ("OFF", "Off"),
+        _ => ("ON", "On"),
+    };
+    running.simulator.change_in_setup_menu("SSOSDSCR", token);
+    running
+        .step_until(|harness| screen_saver(harness).as_deref() == Some(changed))
+        .await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn no_repaint_requested_when_idle() {
     let mut running = Running::online().await;
