@@ -18,7 +18,10 @@ use super::widgets::{
     limited_stepper_row, section_label, step_row, stepper_row, toggle_row, value_row,
 };
 use crate::model::action::{Action, ControlId};
-use crate::model::device::{DeviceModel, settable_sound_mode_groups, sound_mode_menu_view};
+use crate::model::device::{
+    DeviceModel, is_all_zone_stereo, settable_sound_mode_groups, sound_mode_menu_view,
+    sound_mode_text,
+};
 use crate::model::layout::{ChannelKey, CustomKey, ItemId};
 use crate::model::sound_details::{
     SoundDetailRow, SoundDetailText, label as detail_label, sound_detail_rows as detail_rows,
@@ -81,20 +84,15 @@ fn sound_mode_menu_row(
     language: Language,
     actions: &mut Vec<Action>,
 ) {
+    let current = model.state.audio.sound_mode.as_ref();
+    let menu_names_mode = !current.is_some_and(is_all_zone_stereo);
     let active_name = menu
         .entries
         .iter()
-        .find(|entry| entry.active)
+        .find(|entry| entry.active && menu_names_mode)
         .map(|entry| entry.name.clone());
     let current_text = active_name
-        .or_else(|| {
-            model
-                .state
-                .audio
-                .sound_mode
-                .as_ref()
-                .map(ToString::to_string)
-        })
+        .or_else(|| current.map(|mode| sound_mode_text(language, mode)))
         .unwrap_or_else(|| UNKNOWN_VALUE.to_owned());
     let receiver = match &menu.category {
         Some(SoundModeCategory::Known(known)) => Some(*known),
@@ -203,7 +201,10 @@ fn fixed_sound_mode_row(
     actions: &mut Vec<Action>,
 ) {
     let current = model.state.audio.sound_mode.as_ref();
-    let current_text = current.map_or_else(|| UNKNOWN_VALUE.to_owned(), ToString::to_string);
+    let current_text = current.map_or_else(
+        || UNKNOWN_VALUE.to_owned(),
+        |mode| sound_mode_text(language, mode),
+    );
     let chosen = combo_row(
         ui,
         RowLabel::of(language, Text::SoundMode),

@@ -33,6 +33,10 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
     ("OPSTS ", "status bitmap without documented layout"),
     ("OPTXM ", "undocumented list"),
     ("OPVSE", "video select setup per source"),
+    (
+        "OPZST",
+        "zones taking part in All Zone Stereo; MNZST and the zone 2 lines carry the state",
+    ),
     ("PSINF1 ", "undocumented bitmap"),
     (
         "PSSURLEV ",

@@ -2517,6 +2517,21 @@ const SOUND_MODE_GROUPS: &[SoundModeGroup] = &[
     (Text::SoundGroupOther, OTHER_MODES),
 ];
 
+/// The sound mode the receiver reports while All Zone Stereo runs. It is in no menu and takes no
+/// set, so it stays out of the known modes.
+const ALL_ZONE_STEREO_MODE: &str = "ALL ZONE STEREO";
+
+pub fn is_all_zone_stereo(mode: &SoundMode) -> bool {
+    matches!(mode, SoundMode::Unknown(token) if token == ALL_ZONE_STEREO_MODE)
+}
+
+pub fn sound_mode_text(language: Language, mode: &SoundMode) -> String {
+    if is_all_zone_stereo(mode) {
+        return tr(language, Text::AllZoneStereo).to_owned();
+    }
+    mode.to_string()
+}
+
 /// One entry of the receiver's sound mode menu as the picker lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuChoice {
