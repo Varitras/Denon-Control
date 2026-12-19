@@ -22,9 +22,9 @@ use denon_protocol::{
     InputDefaults, InputSetupPage, KnownSoundModeCategory, KnownSource, LibraryItem, LibraryPage,
     LibraryRequest, LibrarySection, MAXIMUM_SET_VOLUME, MusicSource, NowPlaying, OverviewArea,
     OverviewPage, PlaybackCommand, QueryTarget, QueueCommand, QueueEntry, QueueMode, ReceiverNames,
-    ReceiverState, ResolutionEntry, SearchCriterion, SetupQuery, SoundDetailKind, Source,
-    SpeakerLayout, SpeakerMap, SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement, Zone,
-    Zone2SettingKind, encode, encode_with_maximum_volume, parse_line, parse_speaker_layout,
+    ReceiverState, ResolutionEntry, SearchCriterion, SetupQuery, SetupValueKind, SoundDetailKind,
+    Source, SpeakerLayout, SpeakerMap, SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement,
+    Zone, Zone2SettingKind, encode, encode_with_maximum_volume, parse_line, parse_speaker_layout,
     unread_value_query,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
@@ -182,6 +182,11 @@ const SPEAKER_SETUP_VALUES: [SetupQuery; 9] = [
     SetupQuery::DolbySpeakerDistance,
     SetupQuery::EqualizerCurves,
 ];
+
+/// Whether `kind` belongs to the speaker setup read.
+pub fn is_speaker_setup_value(kind: SetupValueKind) -> bool {
+    SPEAKER_SETUP_VALUES.iter().any(|query| query.reads(kind))
+}
 
 /// The answer to `read_input_setup`; the values themselves are in the snapshot.
 #[derive(Debug, Clone, PartialEq, Eq)]

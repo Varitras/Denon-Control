@@ -3,7 +3,7 @@ use std::io::{self, Write};
 
 use denon_core::{
     AudioState, DeviceDetailKind, DeviceSettings, Identity, Snapshot, SoundDetailKind,
-    SoundModeMenu, Volume, VolumeDisplay, menu_sound_mode,
+    SoundModeMenu, Volume, VolumeDisplay, is_speaker_setup_value, menu_sound_mode,
 };
 use serde::Serialize;
 
@@ -64,9 +64,9 @@ struct DeviceSettingsReport {
 /// One reported value by its stable name; used for the device details, zone 2
 /// settings and setup values.
 #[derive(Debug, Serialize)]
-struct NamedValueReport {
-    name: &'static str,
-    value: String,
+pub(super) struct NamedValueReport {
+    pub(super) name: &'static str,
+    pub(super) value: String,
 }
 
 /// `None` while unknown.
@@ -384,6 +384,7 @@ impl SnapshotReport {
             setup_values: state
                 .setup_values
                 .iter()
+                .filter(|(kind, _)| !is_speaker_setup_value(**kind))
                 .map(|(kind, value)| NamedValueReport {
                     name: kind.slug(),
                     value: setup_value_text(*kind, value),
