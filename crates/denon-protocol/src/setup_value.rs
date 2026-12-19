@@ -1,6 +1,6 @@
 //! Values of the receiver's own setup menu that it tells over Telnet. Read only: no set was ever
-//! tried for any of them. None is in the protocol sheet; the forms come from reads of an X3800H
-//! and an X3600H (2026-12-18/19).
+//! tried for any of them. The protocol sheet has `SV`, `MNZST` and `TR` only; the forms come from
+//! reads of an X3800H and an X3600H (2026-12-18/19).
 
 use crate::change::{Source, StateChange};
 use crate::telnet::switch;
@@ -104,6 +104,19 @@ impl SetupValueKind {
         Self::DolbySpeakerDistance,
         Self::AnalogVideoInputs,
     ];
+
+    /// Whether a number of this setting is a volume (`setup_volume`). The mute levels are not
+    /// among them: only their word for full mute was ever seen.
+    pub fn is_volume(self) -> bool {
+        matches!(
+            self,
+            Self::Zone2VolumeLevel
+                | Self::Zone2VolumeLimit
+                | Self::Zone2PowerOnVolume
+                | Self::VolumeLimit
+                | Self::PowerOnVolume
+        )
+    }
 
     /// Stable machine name for the CLI.
     pub fn slug(self) -> &'static str {

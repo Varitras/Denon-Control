@@ -18,15 +18,9 @@ pub fn setup_value_text(kind: SetupValueKind, value: &SetupValue) -> String {
 }
 
 fn token_text(kind: SetupValueKind, token: &str) -> String {
-    let is_volume = matches!(
-        kind,
-        SetupValueKind::Zone2VolumeLevel
-            | SetupValueKind::Zone2VolumeLimit
-            | SetupValueKind::Zone2PowerOnVolume
-            | SetupValueKind::VolumeLimit
-            | SetupValueKind::PowerOnVolume
-    );
-    if is_volume && let Some(volume) = setup_volume(token) {
+    if kind.is_volume()
+        && let Some(volume) = setup_volume(token)
+    {
         return volume.to_string();
     }
     match token {

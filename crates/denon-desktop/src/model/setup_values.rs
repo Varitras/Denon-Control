@@ -214,14 +214,11 @@ fn known_word(kind: SetupValueKind, token: &str) -> Option<Text> {
     Some(word)
 }
 
-/// A mute level other than full was never seen, so its digits stay as received.
 fn amount_text(language: Language, kind: SetupValueKind, token: &str) -> Option<String> {
+    if kind.is_volume() {
+        return setup_volume(token).map(|volume| volume.to_string());
+    }
     match kind {
-        SetupValueKind::Zone2VolumeLevel
-        | SetupValueKind::Zone2VolumeLimit
-        | SetupValueKind::Zone2PowerOnVolume
-        | SetupValueKind::VolumeLimit
-        | SetupValueKind::PowerOnVolume => setup_volume(token).map(|volume| volume.to_string()),
         SetupValueKind::LfeLowPass | SetupValueKind::BassExtraction => {
             Some(measure(language, digits(token)?, 0, "Hz"))
         }

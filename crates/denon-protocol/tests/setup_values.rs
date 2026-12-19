@@ -391,3 +391,23 @@ fn volume_settings_are_whole_numbers() {
         assert_eq!(setup_volume(value), expected, "{value:?}");
     }
 }
+
+/// The digits of a mute level are no volume: `040` was never explained by a capture.
+#[test]
+fn a_mute_level_is_no_volume() {
+    use SetupValueKind as Kind;
+    let volumes: Vec<Kind> = Kind::ALL
+        .into_iter()
+        .filter(|kind| kind.is_volume())
+        .collect();
+    assert_eq!(
+        volumes,
+        [
+            Kind::Zone2VolumeLevel,
+            Kind::Zone2VolumeLimit,
+            Kind::Zone2PowerOnVolume,
+            Kind::VolumeLimit,
+            Kind::PowerOnVolume,
+        ]
+    );
+}
