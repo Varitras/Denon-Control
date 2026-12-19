@@ -1,0 +1,452 @@
+//! Values of the receiver's own setup menu that it tells over Telnet. Read only: no set was ever
+//! tried for any of them. None is in the protocol sheet; the forms come from reads of an X3800H
+//! and an X3600H (2026-12-18/19).
+
+use crate::change::{Source, StateChange};
+use crate::telnet::switch;
+
+/// One setting; a list holds one value per speaker group, source or zone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SetupValueKind {
+    AllZoneStereo,
+    Zone2VolumeLevel,
+    Zone2VolumeLimit,
+    Zone2PowerOnVolume,
+    Zone2MuteLevel,
+    VolumeScale,
+    VolumeLimit,
+    PowerOnVolume,
+    MuteLevel,
+    AutoLipSync,
+    EqualizerSpeakers,
+    /// List by speaker group: nine bands in tenths, 500 = 0 dB.
+    EqualizerCurves,
+    /// Whether Video Select is on; its source is `VideoSelectSource`.
+    VideoSelect,
+    /// The stored source, reported while Video Select is off too.
+    VideoSelectSource,
+    HdmiControl,
+    HdmiArc,
+    HdmiPassThrough,
+    HdmiStandbySource,
+    TvAudioSwitching,
+    HdmiPowerOffControl,
+    HdmiPowerSaving,
+    RemoteSourceSelect,
+    OnScreenVolume,
+    OnScreenInformation,
+    TelevisionFormat,
+    ScreenSaver,
+    NowPlayingDisplay,
+    WideScreenDisplay,
+    TriggerOutput,
+    /// List by zone, HDMI output and source.
+    TriggerAssignments,
+    MenuLanguage,
+    TimeZone,
+    NetworkControl,
+    LfeLowPass,
+    SubwooferOutput,
+    /// List by speaker group.
+    LfeDistribution,
+    /// List by speaker group.
+    BassExtraction,
+    /// List by speaker group.
+    SpeakerOutputs,
+    AmplifierAssignment,
+    /// List by speaker group, centimetres.
+    DolbySpeakerDistance,
+    /// List by source.
+    AnalogVideoInputs,
+}
+
+impl SetupValueKind {
+    pub const ALL: [Self; 41] = [
+        Self::AllZoneStereo,
+        Self::Zone2VolumeLevel,
+        Self::Zone2VolumeLimit,
+        Self::Zone2PowerOnVolume,
+        Self::Zone2MuteLevel,
+        Self::VolumeScale,
+        Self::VolumeLimit,
+        Self::PowerOnVolume,
+        Self::MuteLevel,
+        Self::AutoLipSync,
+        Self::EqualizerSpeakers,
+        Self::EqualizerCurves,
+        Self::VideoSelect,
+        Self::VideoSelectSource,
+        Self::HdmiControl,
+        Self::HdmiArc,
+        Self::HdmiPassThrough,
+        Self::HdmiStandbySource,
+        Self::TvAudioSwitching,
+        Self::HdmiPowerOffControl,
+        Self::HdmiPowerSaving,
+        Self::RemoteSourceSelect,
+        Self::OnScreenVolume,
+        Self::OnScreenInformation,
+        Self::TelevisionFormat,
+        Self::ScreenSaver,
+        Self::NowPlayingDisplay,
+        Self::WideScreenDisplay,
+        Self::TriggerOutput,
+        Self::TriggerAssignments,
+        Self::MenuLanguage,
+        Self::TimeZone,
+        Self::NetworkControl,
+        Self::LfeLowPass,
+        Self::SubwooferOutput,
+        Self::LfeDistribution,
+        Self::BassExtraction,
+        Self::SpeakerOutputs,
+        Self::AmplifierAssignment,
+        Self::DolbySpeakerDistance,
+        Self::AnalogVideoInputs,
+    ];
+
+    /// Stable machine name for the CLI.
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::AllZoneStereo => "all_zone_stereo",
+            Self::Zone2VolumeLevel => "zone2_volume_level",
+            Self::Zone2VolumeLimit => "zone2_volume_limit",
+            Self::Zone2PowerOnVolume => "zone2_power_on_volume",
+            Self::Zone2MuteLevel => "zone2_mute_level",
+            Self::VolumeScale => "volume_scale",
+            Self::VolumeLimit => "volume_limit",
+            Self::PowerOnVolume => "power_on_volume",
+            Self::MuteLevel => "mute_level",
+            Self::AutoLipSync => "auto_lip_sync",
+            Self::EqualizerSpeakers => "equalizer_speakers",
+            Self::EqualizerCurves => "equalizer_curves",
+            Self::VideoSelect => "video_select",
+            Self::VideoSelectSource => "video_select_source",
+            Self::HdmiControl => "hdmi_control",
+            Self::HdmiArc => "hdmi_arc",
+            Self::HdmiPassThrough => "hdmi_pass_through",
+            Self::HdmiStandbySource => "hdmi_standby_source",
+            Self::TvAudioSwitching => "tv_audio_switching",
+            Self::HdmiPowerOffControl => "hdmi_power_off_control",
+            Self::HdmiPowerSaving => "hdmi_power_saving",
+            Self::RemoteSourceSelect => "remote_source_select",
+            Self::OnScreenVolume => "on_screen_volume",
+            Self::OnScreenInformation => "on_screen_information",
+            Self::TelevisionFormat => "television_format",
+            Self::ScreenSaver => "screen_saver",
+            Self::NowPlayingDisplay => "now_playing_display",
+            Self::WideScreenDisplay => "wide_screen_display",
+            Self::TriggerOutput => "trigger_output",
+            Self::TriggerAssignments => "trigger_assignments",
+            Self::MenuLanguage => "menu_language",
+            Self::TimeZone => "time_zone",
+            Self::NetworkControl => "network_control",
+            Self::LfeLowPass => "lfe_low_pass",
+            Self::SubwooferOutput => "subwoofer_output",
+            Self::LfeDistribution => "lfe_distribution",
+            Self::BassExtraction => "bass_extraction",
+            Self::SpeakerOutputs => "speaker_outputs",
+            Self::AmplifierAssignment => "amplifier_assignment",
+            Self::DolbySpeakerDistance => "dolby_speaker_distance",
+            Self::AnalogVideoInputs => "analog_video_inputs",
+        }
+    }
+}
+
+/// One query; some answer several kinds. Two kinds are asked for in two spellings, one per
+/// receiver generation, and each receiver answers only its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SetupQuery {
+    AllZoneStereo,
+    Zone2Volume,
+    MainVolume,
+    AutoLipSync,
+    /// The X3600H's spelling of `AutoLipSync`.
+    AutoLipSyncX3600h,
+    EqualizerSpeakers,
+    EqualizerCurves,
+    VideoSelect,
+    HdmiControl,
+    OnScreenDisplay,
+    TriggerOutput,
+    TriggerAssignments,
+    MenuLanguage,
+    TimeZone,
+    NetworkControl,
+    LfeLowPass,
+    SubwooferOutput,
+    /// The X3600H's spelling of `SubwooferOutput`.
+    SubwooferOutputX3600h,
+    LfeDistribution,
+    BassExtraction,
+    SpeakerOutputs,
+    AmplifierAssignment,
+    DolbySpeakerDistance,
+    AnalogVideoInputs,
+}
+
+impl SetupQuery {
+    pub const ALL: [Self; 24] = [
+        Self::AllZoneStereo,
+        Self::Zone2Volume,
+        Self::MainVolume,
+        Self::AutoLipSync,
+        Self::AutoLipSyncX3600h,
+        Self::EqualizerSpeakers,
+        Self::EqualizerCurves,
+        Self::VideoSelect,
+        Self::HdmiControl,
+        Self::OnScreenDisplay,
+        Self::TriggerOutput,
+        Self::TriggerAssignments,
+        Self::MenuLanguage,
+        Self::TimeZone,
+        Self::NetworkControl,
+        Self::LfeLowPass,
+        Self::SubwooferOutput,
+        Self::SubwooferOutputX3600h,
+        Self::LfeDistribution,
+        Self::BassExtraction,
+        Self::SpeakerOutputs,
+        Self::AmplifierAssignment,
+        Self::DolbySpeakerDistance,
+        Self::AnalogVideoInputs,
+    ];
+
+    pub fn query(self) -> &'static str {
+        match self {
+            Self::AllZoneStereo => "MNZST?",
+            Self::Zone2Volume => "SSVCTZ2S ?",
+            Self::MainVolume => "SSVCTZMA ?",
+            Self::AutoLipSync => "OPALS ?",
+            Self::AutoLipSyncX3600h => "SSALS ?",
+            Self::EqualizerSpeakers => "SSGEQSPS ?",
+            Self::EqualizerCurves => "SSAEQLRS ?",
+            Self::VideoSelect => "SV?",
+            Self::HdmiControl => "SSHOS ?",
+            Self::OnScreenDisplay => "SSOSD ?",
+            Self::TriggerOutput => "TR?",
+            Self::TriggerAssignments => "SSTO1 ?",
+            Self::MenuLanguage => "SSLAN ?",
+            Self::TimeZone => "SSTIZ ?",
+            Self::NetworkControl => "NSNST ?",
+            Self::LfeLowPass => "SSLFL ?",
+            Self::SubwooferOutput => "SSSWO ?",
+            Self::SubwooferOutputX3600h => "SSSWM ?",
+            Self::LfeDistribution => "SSLDS ?",
+            Self::BassExtraction => "SSBEL ?",
+            Self::SpeakerOutputs => "SSSCO ?",
+            Self::AmplifierAssignment => "SSPAA ?",
+            Self::DolbySpeakerDistance => "SSDSS ?",
+            Self::AnalogVideoInputs => "SSVDO ?",
+        }
+    }
+
+    /// Whether the answer to this query carries `kind`.
+    pub fn reads(self, kind: SetupValueKind) -> bool {
+        SETUP_RULES
+            .iter()
+            .any(|(_, (query, form))| *query == self && form.carries(kind))
+    }
+
+    /// Whether the answer is complete only with its `END` line.
+    pub fn has_end_marker(self) -> bool {
+        SETUP_RULES
+            .iter()
+            .any(|(_, (query, form))| *query == self && *form == SetupForm::End)
+    }
+
+    pub(crate) fn needs_zone2(self) -> bool {
+        matches!(self, Self::AllZoneStereo | Self::Zone2Volume)
+    }
+}
+
+/// What follows the prefix of a setup line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SetupForm {
+    Single(SetupValueKind),
+    /// `<entry> <value>`, one line of a list.
+    Entry(SetupValueKind),
+    /// The whole line marks the end of the query's answer.
+    End,
+    /// `ON`, `OFF` or a source, each without a separator.
+    VideoSelect,
+}
+
+impl SetupForm {
+    fn carries(self, kind: SetupValueKind) -> bool {
+        match self {
+            Self::Single(carried) | Self::Entry(carried) => carried == kind,
+            Self::End => false,
+            Self::VideoSelect => matches!(
+                kind,
+                SetupValueKind::VideoSelect | SetupValueKind::VideoSelectSource
+            ),
+        }
+    }
+}
+
+pub(crate) type SetupRule = (SetupQuery, SetupForm);
+
+/// Line prefix → the query it answers and the form of the rest. The longest prefix wins, so an
+/// `END` line never becomes a list entry.
+#[rustfmt::skip]
+pub(crate) const SETUP_RULES: &[(&str, SetupRule)] = {
+    use SetupForm::{End, Entry, Single};
+    use SetupQuery as Query;
+    use SetupValueKind as Kind;
+    &[
+        ("MNZST ", (Query::AllZoneStereo, Single(Kind::AllZoneStereo))),
+        ("SSVCTZ2SLEV ", (Query::Zone2Volume, Single(Kind::Zone2VolumeLevel))),
+        ("SSVCTZ2SLIM ", (Query::Zone2Volume, Single(Kind::Zone2VolumeLimit))),
+        ("SSVCTZ2SPON ", (Query::Zone2Volume, Single(Kind::Zone2PowerOnVolume))),
+        ("SSVCTZ2SMLV ", (Query::Zone2Volume, Single(Kind::Zone2MuteLevel))),
+        ("SSVCTZMADIS ", (Query::MainVolume, Single(Kind::VolumeScale))),
+        ("SSVCTZMALIM ", (Query::MainVolume, Single(Kind::VolumeLimit))),
+        ("SSVCTZMAPON ", (Query::MainVolume, Single(Kind::PowerOnVolume))),
+        ("SSVCTZMAMLV ", (Query::MainVolume, Single(Kind::MuteLevel))),
+        ("OPALSSET ", (Query::AutoLipSync, Single(Kind::AutoLipSync))),
+        ("SSALSSET ", (Query::AutoLipSyncX3600h, Single(Kind::AutoLipSync))),
+        ("SSGEQSPS ", (Query::EqualizerSpeakers, Single(Kind::EqualizerSpeakers))),
+        ("SSAEQLRS", (Query::EqualizerCurves, Entry(Kind::EqualizerCurves))),
+        ("SSAEQLRSEND", (Query::EqualizerCurves, End)),
+        ("SV", (Query::VideoSelect, SetupForm::VideoSelect)),
+        ("SSHOSCON ", (Query::HdmiControl, Single(Kind::HdmiControl))),
+        ("SSHOSCONARC ", (Query::HdmiControl, Single(Kind::HdmiArc))),
+        ("SSHOSPAS ", (Query::HdmiControl, Single(Kind::HdmiPassThrough))),
+        ("SSHOSCONSTS ", (Query::HdmiControl, Single(Kind::HdmiStandbySource))),
+        ("SSHOSTAS ", (Query::HdmiControl, Single(Kind::TvAudioSwitching))),
+        ("SSHOSCONPOF ", (Query::HdmiControl, Single(Kind::HdmiPowerOffControl))),
+        ("SSHOSCONPSV ", (Query::HdmiControl, Single(Kind::HdmiPowerSaving))),
+        ("SSHOSRSS ", (Query::HdmiControl, Single(Kind::RemoteSourceSelect))),
+        ("SSHOS END", (Query::HdmiControl, End)),
+        ("SSOSDVOL ", (Query::OnScreenDisplay, Single(Kind::OnScreenVolume))),
+        ("SSOSDTXT ", (Query::OnScreenDisplay, Single(Kind::OnScreenInformation))),
+        ("SSOSDFMT ", (Query::OnScreenDisplay, Single(Kind::TelevisionFormat))),
+        ("SSOSDSCR ", (Query::OnScreenDisplay, Single(Kind::ScreenSaver))),
+        ("SSOSDPBS ", (Query::OnScreenDisplay, Single(Kind::NowPlayingDisplay))),
+        ("SSOSD219 ", (Query::OnScreenDisplay, Single(Kind::WideScreenDisplay))),
+        ("TR1 ", (Query::TriggerOutput, Single(Kind::TriggerOutput))),
+        ("SSTO1", (Query::TriggerAssignments, Entry(Kind::TriggerAssignments))),
+        ("SSTO1 END", (Query::TriggerAssignments, End)),
+        ("SSLAN ", (Query::MenuLanguage, Single(Kind::MenuLanguage))),
+        ("SSTIZ ", (Query::TimeZone, Single(Kind::TimeZone))),
+        ("NSNST ", (Query::NetworkControl, Single(Kind::NetworkControl))),
+        ("SSLFL ", (Query::LfeLowPass, Single(Kind::LfeLowPass))),
+        ("SSSWO ", (Query::SubwooferOutput, Single(Kind::SubwooferOutput))),
+        ("SSSWM ", (Query::SubwooferOutputX3600h, Single(Kind::SubwooferOutput))),
+        ("SSLDS", (Query::LfeDistribution, Entry(Kind::LfeDistribution))),
+        ("SSLDS END", (Query::LfeDistribution, End)),
+        ("SSBEL", (Query::BassExtraction, Entry(Kind::BassExtraction))),
+        ("SSBEL END", (Query::BassExtraction, End)),
+        ("SSSCO", (Query::SpeakerOutputs, Entry(Kind::SpeakerOutputs))),
+        ("SSSCO END", (Query::SpeakerOutputs, End)),
+        ("SSPAAMOD ", (Query::AmplifierAssignment, Single(Kind::AmplifierAssignment))),
+        ("SSDSS", (Query::DolbySpeakerDistance, Entry(Kind::DolbySpeakerDistance))),
+        ("SSDSS END", (Query::DolbySpeakerDistance, End)),
+        ("SSVDO", (Query::AnalogVideoInputs, Entry(Kind::AnalogVideoInputs))),
+        ("SSVDO END", (Query::AnalogVideoInputs, End)),
+    ]
+};
+
+/// One line as the receiver sent it; `entry` only in a list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupLine {
+    pub kind: SetupValueKind,
+    pub entry: Option<String>,
+    pub value: String,
+}
+
+/// One value of a list, both as the receiver sent them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupEntry {
+    pub name: String,
+    pub value: String,
+}
+
+/// The receiver's own tokens (`ON`, `LAS`, `070`): some meanings are unknown, so none is dropped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SetupValue {
+    Single(String),
+    /// In the order received.
+    List(Vec<SetupEntry>),
+}
+
+impl SetupValue {
+    /// `None` for a list.
+    pub fn single(&self) -> Option<&str> {
+        match self {
+            Self::Single(value) => Some(value),
+            Self::List(_) => None,
+        }
+    }
+
+    /// Empty for a single value.
+    pub fn entries(&self) -> &[SetupEntry] {
+        match self {
+            Self::Single(_) => &[],
+            Self::List(entries) => entries,
+        }
+    }
+}
+
+const MAXIMUM_SETUP_VOLUME: u8 = 98;
+
+/// The number of a volume setting (`070` = 70, `47` = 47) on the 0–98 scale; `None` for a word
+/// (`OFF`, `LAS`, `MUT`, `VAR`). Unlike `Volume`, three digits are no half step here.
+pub fn setup_volume(value: &str) -> Option<u8> {
+    let is_number = value.bytes().all(|byte| byte.is_ascii_digit());
+    if !is_number {
+        return None;
+    }
+    value
+        .parse()
+        .ok()
+        .filter(|volume| *volume <= MAXIMUM_SETUP_VOLUME)
+}
+
+/// The X3600H's sources that the X3800H does not have, so `KnownSource` lacks them.
+const X3600H_ONLY_SOURCES: [&str; 2] = ["DVD", "GAME"];
+
+/// `None` when the rest of the line does not have the form.
+pub(crate) fn setup_change((query, form): SetupRule, rest: &str) -> Option<StateChange> {
+    let line = match form {
+        SetupForm::End => {
+            return rest.is_empty().then_some(StateChange::SetupListEnd(query));
+        }
+        SetupForm::Single(kind) => single(kind, rest)?,
+        SetupForm::Entry(kind) => {
+            let (name, value) = rest.split_once(' ')?;
+            if name.is_empty() {
+                return None;
+            }
+            SetupLine {
+                entry: Some(name.to_owned()),
+                ..single(kind, value)?
+            }
+        }
+        SetupForm::VideoSelect => video_select(rest)?,
+    };
+    Some(StateChange::SetupValue(line))
+}
+
+fn single(kind: SetupValueKind, value: &str) -> Option<SetupLine> {
+    (!value.is_empty()).then(|| SetupLine {
+        kind,
+        entry: None,
+        value: value.to_owned(),
+    })
+}
+
+/// `SV` has no separator, so only words known to belong to it count.
+fn video_select(word: &str) -> Option<SetupLine> {
+    if switch(word).is_some() {
+        return single(SetupValueKind::VideoSelect, word);
+    }
+    let is_source =
+        matches!(Source::from_token(word), Source::Known(_)) || X3600H_ONLY_SOURCES.contains(&word);
+    if !is_source {
+        return None;
+    }
+    single(SetupValueKind::VideoSelectSource, word)
+}

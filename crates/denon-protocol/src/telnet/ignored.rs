@@ -2,6 +2,10 @@
 const PRESET_SWITCH_SETUP: &str =
     "speaker setup value sent after a speaker preset switch; meaning undocumented, not modelled";
 
+const AUTO_LIP_SYNC_DETAIL: &str = "sent with the Auto Lip Sync setting; meaning unknown";
+const HDMI_SETUP_DETAIL: &str = "sent with the HDMI setup by the X3600H; meaning unknown";
+const AMPLIFIER_DETAIL: &str = "sent with the amplifier assignment by the X3600H; meaning unknown";
+
 /// Telnet line families that carry no part of the state model: exact family token (with the
 /// separator where the device sends one) and the reason. Matching lines parse to
 /// `StateChange::Ignored` without their payload, because several of these families carry
@@ -13,16 +17,13 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
         "DC",
         "digital input mode (DCAUTO; the device sends no separator)",
     ),
-    (
-        "MNZST ",
-        "All Zone Stereo state, not shown; the lines that follow are parsed individually",
-    ),
     ("NSAPY ", "network setup (AirPlay)"),
     ("NSET", "network setup with addresses; never stored"),
     ("NSFRN ", "network friendly name, user-given; never stored"),
     ("NSHEA ", "network setup"),
     ("NSSPO ", "network setup"),
-    ("OPALS", "ALS video setting"),
+    ("OPALSDSP", AUTO_LIP_SYNC_DETAIL),
+    ("OPALSVAL", AUTO_LIP_SYNC_DETAIL),
     ("OPCLA ", "undocumented bitmap"),
     ("OPDLS END", "end marker of the Dirac slot list"),
     (
@@ -43,15 +44,14 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
     ),
     ("R2", "zone 2 name, user-given (no separator); never stored"),
     ("SSAUSCHS", PRESET_SWITCH_SETUP),
-    ("SSBEL", PRESET_SWITCH_SETUP),
-    ("SSDSS", PRESET_SWITCH_SETUP),
     ("SSDYNEQ ", PRESET_SWITCH_SETUP),
     ("SSDYNVOL ", PRESET_SWITCH_SETUP),
     (
         "SSFRSDST ",
         "front speaker status sent with PSFRONT; PSFRONT carries the value",
     ),
-    ("SSAEQLRS", "EQ curve dump"),
+    ("SSALSDSP", AUTO_LIP_SYNC_DETAIL),
+    ("SSALSVAL", AUTO_LIP_SYNC_DETAIL),
     ("SSANA END", "end marker of the analog connector list"),
     ("SSAST ", "undocumented value"),
     (
@@ -67,9 +67,11 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
         "SSFUNGDN",
         "factory default source names, not the current names",
     ),
-    ("SSGEQSPS ", "graphic EQ speaker selection setup"),
     ("SSHDM END", "end marker of the HDMI connector list"),
-    ("SSHOS", "HDMI control setup"),
+    ("SSHOSIPM", HDMI_SETUP_DETAIL),
+    ("SSHOSIPS", HDMI_SETUP_DETAIL),
+    ("SSHOSSHP", HDMI_SETUP_DETAIL),
+    ("SSHOSSMN", HDMI_SETUP_DETAIL),
     (
         "SSINFAISSIG ",
         "numeric signal code without documented mapping; input format comes from SYSDA",
@@ -77,17 +79,13 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
     ("SSINFFRM END", "end marker of the firmware list"),
     ("SSINS ", "input signal notification without a value"),
     ("SSKPI ", "undocumented value"),
-    ("SSLAN ", "menu language"),
-    ("SSLDS", PRESET_SWITCH_SETUP),
-    (
-        "SSLFL ",
-        "low-pass filter of the LFE channel; the settings overview shows it",
-    ),
     ("SSLOC ", "undocumented value"),
     ("SSLRSSTS ", "status bitmap without documented layout"),
     ("SSPAAHSP ", PRESET_SWITCH_SETUP),
     ("SSPAALAY ", PRESET_SWITCH_SETUP),
-    ("SSPAAMOD ", "undocumented value"),
+    ("SSPAAFSL", AMPLIFIER_DETAIL),
+    ("SSPAAHDS", AMPLIFIER_DETAIL),
+    ("SSPAAHEL", AMPLIFIER_DETAIL),
     ("SSPAATER", PRESET_SWITCH_SETUP),
     (
         "PCDIRAC END",
@@ -101,7 +99,6 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
         "SSQS",
         "quick select memory setup with user-given slot names; never stored",
     ),
-    ("SSSCO", PRESET_SWITCH_SETUP),
     (
         "SSSDPSTS ",
         "which surround parameters are offered; only some positions are known",
@@ -140,20 +137,13 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
         "SSSDESTP ",
         "step of the distance list: 01S with the delays of a Dirac filter, 01M with distances",
     ),
-    ("SSSWO ", PRESET_SWITCH_SETUP),
     ("SSTTL", "mirror of the SSLEV setup levels, same values"),
-    (
-        "SSVCTZ",
-        "volume setup per zone (limits, power-on level), read on demand via /ajax",
-    ),
-    ("SV", "video select (SVOFF, SVSAT/CBL; no separator)"),
     ("SYMNLOCK ", "menu lock"),
     ("SYMODTUN ", "tuner region"),
     (
         "SYSMI ",
         "display text of the sound mode; the sound mode comes from MS",
     ),
-    ("TR1 ", "trigger output 1"),
 ];
 
 #[cfg(test)]

@@ -5,9 +5,10 @@ use denon_protocol::{
     Connector, ConnectorKind, CrossoverGroup, DeviceDetail, DeviceDetailKind, HdcpSetting,
     HdmiOutput, HdmiSignalField, HdmiTelevisionField, KnownAutoStandby, KnownChannel,
     KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource, MENU_NAMES, MenuKey,
-    ProtocolError, QueryTarget, ReceiverState, SignalFormat, SoundDetail, SoundDetailKind,
-    SoundMode, Source, SourceInputMode, SourceName, SpeakerSetupKind, StateChange, Volume, Zone,
-    Zone2Channel, Zone2Setting, Zone2SettingKind, encode, parse_line, unread_value_query,
+    ProtocolError, QueryTarget, ReceiverState, SetupQuery, SignalFormat, SoundDetail,
+    SoundDetailKind, SoundMode, Source, SourceInputMode, SourceName, SpeakerSetupKind, StateChange,
+    Volume, Zone, Zone2Channel, Zone2Setting, Zone2SettingKind, encode, parse_line,
+    unread_value_query,
 };
 
 const NOT_YET_KNOWN: &str = "capabilities not yet known";
@@ -731,6 +732,84 @@ fn queries_use_measured_syntax() {
             QueryTarget::SpeakerSetup(SpeakerSetupKind::TactileTransducer),
             "SSTTR ?",
         ),
+        (
+            QueryTarget::SetupValues(SetupQuery::AllZoneStereo),
+            "MNZST?",
+        ),
+        (
+            QueryTarget::SetupValues(SetupQuery::Zone2Volume),
+            "SSVCTZ2S ?",
+        ),
+        (
+            QueryTarget::SetupValues(SetupQuery::MainVolume),
+            "SSVCTZMA ?",
+        ),
+        (QueryTarget::SetupValues(SetupQuery::AutoLipSync), "OPALS ?"),
+        (
+            QueryTarget::SetupValues(SetupQuery::AutoLipSyncX3600h),
+            "SSALS ?",
+        ),
+        (
+            QueryTarget::SetupValues(SetupQuery::EqualizerSpeakers),
+            "SSGEQSPS ?",
+        ),
+        (
+            QueryTarget::SetupValues(SetupQuery::EqualizerCurves),
+            "SSAEQLRS ?",
+        ),
+        (QueryTarget::SetupValues(SetupQuery::VideoSelect), "SV?"),
+        (QueryTarget::SetupValues(SetupQuery::HdmiControl), "SSHOS ?"),
+        (
+            QueryTarget::SetupValues(SetupQuery::OnScreenDisplay),
+            "SSOSD ?",
+        ),
+        (QueryTarget::SetupValues(SetupQuery::TriggerOutput), "TR?"),
+        (
+            QueryTarget::SetupValues(SetupQuery::TriggerAssignments),
+            "SSTO1 ?",
+        ),
+        (
+            QueryTarget::SetupValues(SetupQuery::MenuLanguage),
+            "SSLAN ?",
+        ),
+        (QueryTarget::SetupValues(SetupQuery::TimeZone), "SSTIZ ?"),
+        (
+            QueryTarget::SetupValues(SetupQuery::NetworkControl),
+            "NSNST ?",
+        ),
+        (QueryTarget::SetupValues(SetupQuery::LfeLowPass), "SSLFL ?"),
+        (
+            QueryTarget::SetupValues(SetupQuery::SubwooferOutput),
+            "SSSWO ?",
+        ),
+        (
+            QueryTarget::SetupValues(SetupQuery::SubwooferOutputX3600h),
+            "SSSWM ?",
+        ),
+        (
+            QueryTarget::SetupValues(SetupQuery::LfeDistribution),
+            "SSLDS ?",
+        ),
+        (
+            QueryTarget::SetupValues(SetupQuery::BassExtraction),
+            "SSBEL ?",
+        ),
+        (
+            QueryTarget::SetupValues(SetupQuery::SpeakerOutputs),
+            "SSSCO ?",
+        ),
+        (
+            QueryTarget::SetupValues(SetupQuery::AmplifierAssignment),
+            "SSPAA ?",
+        ),
+        (
+            QueryTarget::SetupValues(SetupQuery::DolbySpeakerDistance),
+            "SSDSS ?",
+        ),
+        (
+            QueryTarget::SetupValues(SetupQuery::AnalogVideoInputs),
+            "SSVDO ?",
+        ),
         (QueryTarget::SourceHdcp, "SSHDC ?"),
         (QueryTarget::SourceSignalFormats, "SS48K ?"),
         (
@@ -846,6 +925,7 @@ const QUERY_PROTOTYPES: &[QueryTarget] = &[
     QueryTarget::DeviceDetail(DeviceDetailKind::HdmiMonitor),
     QueryTarget::Zone2Setting(Zone2SettingKind::Bass),
     QueryTarget::SpeakerSetup(SpeakerSetupKind::Levels),
+    QueryTarget::SetupValues(SetupQuery::TimeZone),
     QueryTarget::SourceConnectors(ConnectorKind::Hdmi),
     QueryTarget::SourceInputModes,
     QueryTarget::SourceLevels,
@@ -871,6 +951,10 @@ fn query_samples(prototype: QueryTarget) -> Vec<QueryTarget> {
         QueryTarget::SpeakerSetup(_) => SpeakerSetupKind::ALL
             .into_iter()
             .map(QueryTarget::SpeakerSetup)
+            .collect(),
+        QueryTarget::SetupValues(_) => SetupQuery::ALL
+            .into_iter()
+            .map(QueryTarget::SetupValues)
             .collect(),
         QueryTarget::Zone2Setting(_) => Zone2SettingKind::ALL
             .into_iter()
@@ -1662,6 +1746,30 @@ fn every_query_is_confirmed_by_a_line_it_asks_for() {
         "SSINFSIGPIX 01",
         "SSINFSIGECI 00",
         "SSINFSIGFRL O---",
+        "MNZST OFF",
+        "SSVCTZ2SLEV VAR",
+        "SSVCTZMADIS ABS",
+        "OPALSSET ON",
+        "SSALSSET ON",
+        "SSGEQSPS LRS",
+        "SSAEQLRSEND",
+        "SVOFF",
+        "SSHOS END",
+        "SSOSDVOL BOT",
+        "TR1 ON",
+        "SSTO1 END",
+        "SSLAN DEU",
+        "SSTIZ Europe/Example",
+        "NSNST ON",
+        "SSLFL 120",
+        "SSSWO LFE",
+        "SSSWM LFE",
+        "SSLDS END",
+        "SSBEL END",
+        "SSSCO END",
+        "SSPAAMOD PRE",
+        "SSDSS END",
+        "SSVDO END",
     ];
     for target in all_query_targets() {
         let query = Command::Query(target);

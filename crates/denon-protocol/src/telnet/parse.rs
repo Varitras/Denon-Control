@@ -12,6 +12,7 @@ use crate::hdmi_info::{
     split_resolution,
 };
 use crate::level::{LEVEL_DIGITS, LEVEL_ZERO};
+use crate::setup_value::{SETUP_RULES, setup_change};
 use crate::sound_detail::SoundDetailKind;
 use crate::source_setup::{
     Connector, ConnectorKind, HdcpSetting, SignalFormat, SourceInputMode, level_from_raw,
@@ -351,7 +352,7 @@ fn sound_detail(kind: SoundDetailKind, value: &str) -> Option<StateChange> {
 pub fn parse_line(line: &[u8]) -> StateChange {
     let decoded = String::from_utf8_lossy(line);
     let text = decoded.trim_end();
-    let rule_prefix_length = longest_match(RULES, text).map_or(0, |(prefix, _)| prefix.len());
+    let rule_prefix_length = prefix_length(RULES, text).max(prefix_length(SETUP_RULES, text));
     let ignored = longest_match(IGNORED_FAMILIES, text)
         .filter(|(family, _)| family.len() > rule_prefix_length);
     if let Some((family, _)) = ignored {
@@ -362,13 +363,25 @@ pub fn parse_line(line: &[u8]) -> StateChange {
 
 /// The parser without the ignored-family table; `None` when no rule accepts the line.
 pub(super) fn apply_rules(text: &str) -> Option<StateChange> {
+    if prefix_length(SETUP_RULES, text) > prefix_length(RULES, text) {
+        let (prefix, rule) = longest_match(SETUP_RULES, text)?;
+        return setup_change(*rule, &text[prefix.len()..]);
+    }
     let (prefix, rule) = longest_match(RULES, text)?;
     rule(&text[prefix.len()..])
 }
 
 #[cfg(test)]
 pub(super) fn rule_prefixes() -> impl Iterator<Item = &'static str> {
-    RULES.iter().map(|(prefix, _)| *prefix)
+    let setup_prefixes = SETUP_RULES.iter().map(|(prefix, _)| *prefix);
+    RULES
+        .iter()
+        .map(|(prefix, _)| *prefix)
+        .chain(setup_prefixes)
+}
+
+fn prefix_length<T>(table: &'static [(&'static str, T)], text: &str) -> usize {
+    longest_match(table, text).map_or(0, |(prefix, _)| prefix.len())
 }
 
 fn longest_match<T>(

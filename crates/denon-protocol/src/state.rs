@@ -12,6 +12,7 @@ use crate::hdmi_info::{
     HdmiOutput, HdmiSignal, HdmiState, HdmiTelevision, InOut, ResolutionEntry, SignalSide,
 };
 use crate::receiver_names::ReceiverNames;
+use crate::setup_value::{SetupEntry, SetupLine, SetupQuery, SetupValue, SetupValueKind};
 use crate::sound_detail::{SoundDetail, SoundDetailKind};
 use crate::sound_detail_availability::{Availability, center_spread_availability};
 use crate::source_setup::{Connector, ConnectorKind, HdcpSetting, SignalFormat, SourceInputMode};
@@ -200,6 +201,9 @@ pub struct ReceiverState {
     /// Queried on demand only; until then it holds what the receiver pushed on its own (setup
     /// levels on a source switch, other clients' setup changes).
     pub speaker_setup: SpeakerSetup,
+    /// Values of the receiver's own setup menu; one it never told is missing. Those of the
+    /// speakers and the analog video inputs are queried on demand only.
+    pub setup_values: BTreeMap<SetupValueKind, SetupValue>,
     pub device: DeviceSettings,
     pub signal: SignalState,
     /// Whether the on-screen setup menu is open; `None` until read. It also closes by timeout
@@ -226,6 +230,9 @@ pub struct ReceiverState {
     /// one only at its `END`.
     #[doc(hidden)]
     pub hdmi_resolutions_incoming: BTreeMap<HdmiOutput, Vec<ResolutionEntry>>,
+    /// Entries of setup lists still arriving; a list replaces the stored one only at its `END`.
+    #[doc(hidden)]
+    pub setup_lists_incoming: BTreeMap<SetupValueKind, Vec<SetupEntry>>,
 }
 
 impl ReceiverState {
@@ -535,6 +542,14 @@ impl ReceiverState {
                 .speaker_setup
                 .store(&line)
                 .then_some(Changed::SpeakerSetup(line)),
+            StateChange::SetupValue(SetupLine { kind, entry, value }) => {
+                let Some(name) = entry else {
+                    return self.store_setup_value(kind, SetupValue::Single(value));
+                };
+                self.stage_setup_entry(kind, SetupEntry { name, value });
+                None
+            }
+            StateChange::SetupListEnd(query) => self.publish_setup_list(query),
             StateChange::SpeakerSetupEnd(_) | StateChange::Ignored { .. } => None,
             StateChange::Unrecognised(line) => {
                 self.remember_unrecognised(line);
@@ -670,6 +685,31 @@ impl ReceiverState {
             staged.clear();
         }
         staged.push(entry);
+    }
+
+    /// An entry sent again moves to the end: the staged one is left over from a single pushed
+    /// line or from a list without its end, as `SSDSS` after a speaker preset switch.
+    fn stage_setup_entry(&mut self, kind: SetupValueKind, entry: SetupEntry) {
+        let staged = self.setup_lists_incoming.entry(kind).or_default();
+        staged.retain(|known| known.name != entry.name);
+        staged.push(entry);
+    }
+
+    /// Without staged entries the stored list stays: two clients asking at once get two ends,
+    /// and the second must not empty what the first completed.
+    fn publish_setup_list(&mut self, query: SetupQuery) -> Option<Changed> {
+        let kind = self
+            .setup_lists_incoming
+            .keys()
+            .copied()
+            .find(|kind| query.reads(*kind))?;
+        let entries = self.setup_lists_incoming.remove(&kind)?;
+        self.store_setup_value(kind, SetupValue::List(entries))
+    }
+
+    fn store_setup_value(&mut self, kind: SetupValueKind, value: SetupValue) -> Option<Changed> {
+        update_entry(&mut self.setup_values, kind, value.clone())
+            .then_some(Changed::SetupValue(kind, value))
     }
 
     /// A number not above the last staged one starts a new list: the previous one never ended.
