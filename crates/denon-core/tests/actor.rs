@@ -2299,9 +2299,11 @@ const READ_ON_DEMAND: [SetupValueKind; 9] = [
 #[tokio::test(start_paused = true)]
 async fn setup_values_are_read_after_going_online() {
     let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    // The X3800H sends the curves along with the equaliser's speakers.
+    let comes_along = |kind: &SetupValueKind| *kind == SetupValueKind::EqualizerCurves;
     let expected: Vec<SetupValueKind> = SetupValueKind::ALL
         .into_iter()
-        .filter(|kind| !READ_ON_DEMAND.contains(kind))
+        .filter(|kind| !READ_ON_DEMAND.contains(kind) || comes_along(kind))
         .collect();
     wait_for_snapshot(&handle, |snapshot| {
         snapshot.state.setup_values.len() >= expected.len()

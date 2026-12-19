@@ -846,6 +846,47 @@ async fn read_speaker_setup_text_lists_crossovers() {
     }
 }
 
+/// The read asked for nine more settings and printed none of them.
+#[tokio::test(start_paused = true)]
+async fn read_speaker_setup_reports_its_setup_values() {
+    for (profile, lfe_distribution) in [
+        (
+            SimulatorProfile::X3800h,
+            Some("FRO off, CEN off, SUR on, SBK off"),
+        ),
+        (SimulatorProfile::X3600h, None),
+    ] {
+        let (_receivers, environment, _workspace) = simulated(&[("Receiver", profile)]).await;
+        let result = run_in(environment, &["--json", "read", "speaker-setup"]).await;
+        assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+        let report: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
+        let values = report["setup_values"].as_array().expect("setup values");
+        let value = |name: &str| {
+            let found = values.iter().find(|value| value["name"] == name)?;
+            found["value"].as_str().map(str::to_owned)
+        };
+        assert_eq!(value("subwoofer_output").as_deref(), Some("LFE"));
+        assert!(value("equalizer_curves").is_some());
+        assert_eq!(value("lfe_distribution").as_deref(), lfe_distribution);
+        assert_eq!(value("time_zone"), None, "part of the snapshot");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn read_speaker_setup_text_lists_its_setup_values() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["read", "speaker-setup"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    for expected in ["Setup value lfe_low_pass", "Setup value speaker_outputs"] {
+        assert!(
+            result.stdout.contains(expected),
+            "{expected}: {}",
+            result.stdout
+        );
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn read_app_command_renders_each_answer() {
     let (_receivers, environment, _workspace) =
@@ -1259,6 +1300,11 @@ async fn read_snapshot_reports_setup_values() {
             .unwrap_or_else(|| panic!("{name} listed"))["value"]
             .clone()
     };
+    // The X3800H sends the curves along with the equaliser's speakers.
+    let curves = values
+        .iter()
+        .find(|value| value["name"] == "equalizer_curves");
+    assert_eq!(curves, None, "part of `read speaker-setup`");
     assert_eq!(value("zone2_volume_limit"), "70");
     assert_eq!(value("hdmi_arc"), "on");
     assert_eq!(value("all_zone_stereo"), "off");

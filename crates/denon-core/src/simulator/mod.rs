@@ -234,7 +234,7 @@ impl SimulatedReceiver {
     pub async fn start(profile: SimulatorProfile) -> Self {
         let real_clock = runtime_clock_is_real();
         let fixtures = profile.fixtures();
-        let telnet = Arc::new(telnet::TelnetSide::new(
+        let mut telnet = telnet::TelnetSide::new(
             fixtures.telnet,
             fixtures.sound_mode_menu,
             fixtures.sound_details,
@@ -242,7 +242,11 @@ impl SimulatedReceiver {
             fixtures.zone2_settings,
             fixtures.speaker_setup,
             fixtures.setup_values,
-        ));
+        );
+        if profile == SimulatorProfile::X3800h {
+            telnet.send_curves_after_equalizer_speakers();
+        }
+        let telnet = Arc::new(telnet);
         let heos = Arc::new(heos::HeosSide::new(
             fixtures.heos_player_address,
             SIMULATOR_HOST,
