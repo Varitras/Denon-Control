@@ -486,7 +486,10 @@ pub fn draw_item(
         }
         ItemId::Dimmer => device_settings::dimmer_row(ui, model, language, actions),
         ItemId::AutoStandby => device_settings::auto_standby_row(ui, model, language, actions),
-        ItemId::DiracFilter | ItemId::SignalChip(_) | ItemId::EcoChip | ItemId::SetupValue(_) => {}
+        ItemId::SetupValue(kind) => {
+            detail_rows::setup_value(ui, model, language, *kind, actions);
+        }
+        ItemId::DiracFilter | ItemId::SignalChip(_) | ItemId::EcoChip => {}
         // Each part of the card reports itself drawn, so the app can ask for a due read.
         ItemId::HdmiTelevision => {
             hdmi::television(ui, model, language);

@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 
 use denon_protocol::{
-    CoalescingKey, Command, DeviceDetail, DeviceDetailKind, SoundDetailKind, StateChange, Zone,
+    CoalescingKey, Command, DeviceDetail, DeviceDetailKind, SetupValueKind, SoundDetailKind,
+    StateChange, Zone,
 };
 use tokio::time::Instant;
 
@@ -48,6 +49,10 @@ fn place(command: &Command) -> (&'static [Zone], Order) {
         Command::SetDeviceDetail(detail) if is_kept_per_source(detail.kind()) => {
             (MAIN, Order::PerSource)
         }
+        Command::SetSetupValue {
+            kind: SetupValueKind::AutoLipSync,
+            ..
+        } => (MAIN, Order::PerSource),
         Command::SetVolume { zone, .. }
         | Command::StepVolume { zone, .. }
         | Command::Mute { zone, .. }
@@ -72,6 +77,7 @@ fn place(command: &Command) -> (&'static [Zone], Order) {
         | Command::TactileTransducerLevel(_)
         | Command::TactileTransducerLowPass(_)
         | Command::SetDeviceDetail(_)
+        | Command::SetSetupValue { .. }
         | Command::SetSourceName { .. }
         | Command::SetSourceUsage { .. }
         | Command::SetSourceConnector { .. }
@@ -96,7 +102,7 @@ fn power(on: bool) -> Order {
     if on { Order::PowerOn } else { Order::PowerOff }
 }
 
-/// Bass Sync (`PCBSC`) is the third such value besides the Dirac slot.
+/// Besides these, the Dirac slot, Bass Sync (`PCBSC`) and, by the owner's manual, Auto Lip Sync.
 fn is_kept_per_source(kind: DeviceDetailKind) -> bool {
     matches!(
         kind,
@@ -277,6 +283,7 @@ fn is_per_source_value(change: &StateChange) -> bool {
         StateChange::SoundMode(_) | StateChange::DiracActiveSlot(_) => true,
         StateChange::SoundDetail(detail) => detail.kind() == SoundDetailKind::BassSync,
         StateChange::DeviceDetail(detail) => is_kept_per_source(detail.kind()),
+        StateChange::SetupValue(line) => line.kind == SetupValueKind::AutoLipSync,
         _ => false,
     }
 }
@@ -351,6 +358,10 @@ mod tests {
             Command::DiracSlot(Some(1)),
             Command::SetSoundDetail(SoundDetail::BassSync(1)),
             Command::SetDeviceDetail(DeviceDetail::Upscaler(true)),
+            Command::SetSetupValue {
+                kind: SetupValueKind::AutoLipSync,
+                value: "ON".to_owned(),
+            },
         ]
     }
 
@@ -439,6 +450,10 @@ mod tests {
             Command::TactileTransducerLevel(1),
             Command::TactileTransducerLowPass(80),
             Command::SetDeviceDetail(DeviceDetail::SpeakerPreset(SpeakerPreset::Two)),
+            Command::SetSetupValue {
+                kind: SetupValueKind::Zone2PowerOnVolume,
+                value: "40".to_owned(),
+            },
             Command::SetSourceName {
                 source: source.clone(),
                 name: SourceName::new("Radio").unwrap(),

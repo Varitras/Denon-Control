@@ -5,9 +5,10 @@
 use denon_core::{
     AutoStandby, Channel, ChannelLevel, CrossoverSetting, DeviceDetail, DeviceDetailKind,
     DimmerLevel, HdcpSetting, InputField, KnownAutoStandby, KnownDimmerLevel, KnownSource,
-    ReceiverState, SignalFormat, SleepTimer, SoundDetail, SoundDetailKind, SoundMode,
-    SoundModeCategory, Source, Volume, Zone, Zone2Channel, Zone2Setting, Zone2SettingKind,
-    Zone2Settings, ZoneState, is_directly_settable, menu_sound_mode,
+    ReceiverState, SetupValue, SetupValueKind, SignalFormat, SleepTimer, SoundDetail,
+    SoundDetailKind, SoundMode, SoundModeCategory, Source, Volume, Zone, Zone2Channel,
+    Zone2Setting, Zone2SettingKind, Zone2Settings, ZoneState, is_directly_settable,
+    is_settable_setup_value, menu_sound_mode,
 };
 
 use super::action::{Action, ControlId, is_selectable_source};
@@ -61,6 +62,7 @@ pub enum Reported {
     SoundDetail(SoundDetail),
     Zone2Setting(Zone2Setting),
     DeviceDetail(DeviceDetail),
+    SetupValue(SetupValueKind, String),
     SourceValue(InputValue),
     Hdcp(HdcpSetting),
     SignalFormat(SignalFormat),
@@ -111,6 +113,7 @@ fn recorded_key(action: &Action) -> Option<GroupKey> {
         | Action::SetSoundDetail(_)
         | Action::SetZone2Setting(_)
         | Action::SetDeviceDetail(_)
+        | Action::SetSetupValue { .. }
         | Action::Playback(_)
         | Action::PlayLibraryItem { .. }
         | Action::PlayBrowseEntry { .. }
@@ -243,6 +246,7 @@ pub fn restore_for(model: &DeviceModel, action: &Action) -> Restore {
                 Action::SetDeviceDetail(*before)
             })
         }
+        Action::SetSetupValue { kind, .. } => setup_value_restore(model, *kind),
         Action::SetSourceValue { source, value } => {
             source_restore(*source, source_value(state, *source, value.field()))
         }
@@ -297,7 +301,8 @@ pub fn moved_by(key: &GroupKey) -> &'static [ControlId] {
         ControlId::Source
         | ControlId::SoundMode
         | ControlId::SoundDetail(SoundDetailKind::BassSync)
-        | ControlId::DeviceDetail(DeviceDetailKind::Upscaler) => &[
+        | ControlId::DeviceDetail(DeviceDetailKind::Upscaler)
+        | ControlId::SetupValue(SetupValueKind::AutoLipSync) => &[
             ControlId::Source,
             ControlId::QuickSelect,
             ControlId::Library,
@@ -393,6 +398,7 @@ pub fn sent_value(action: &Action) -> Option<Reported> {
         Action::SetZone2Setting(Zone2Setting::ChannelLevel { .. }) => return None,
         Action::SetZone2Setting(setting) => Reported::Zone2Setting(*setting),
         Action::SetDeviceDetail(detail) => Reported::DeviceDetail(*detail),
+        Action::SetSetupValue { kind, value } => Reported::SetupValue(*kind, value.clone()),
         Action::SetSourceValue {
             value: InputValue::Name(_),
             ..
@@ -490,6 +496,9 @@ fn control_reported(state: &ReceiverState, control: ControlId) -> Option<Reporte
             .get(&kind)
             .copied()
             .map(Reported::DeviceDetail),
+        ControlId::SetupValue(kind) => {
+            setup_token(state, kind).map(|value| Reported::SetupValue(kind, value.to_owned()))
+        }
         ControlId::SourceSetup(source, field) => {
             source_value(state, source, field).map(Reported::SourceValue)
         }
@@ -557,6 +566,20 @@ fn timer_runs(timer: SleepTimer) -> bool {
     }
 }
 
+/// Whether the value before can be sent depends on the model, too.
+fn setup_value_restore(model: &DeviceModel, kind: SetupValueKind) -> Restore {
+    let Some(before) = setup_token(&model.state, kind) else {
+        return Restore::Unknown;
+    };
+    if !is_settable_setup_value(kind, before, model.capabilities.as_ref()) {
+        return Restore::Blocked(Text::HistoryReasonReadOnlyValue);
+    }
+    Restore::Set(vec![Action::SetSetupValue {
+        kind,
+        value: before.to_owned(),
+    }])
+}
+
 /// Only "off" can be set back: the minutes then left keep counting down, so a restore would
 /// start the timer again with the wrong time.
 fn sleep_restore(zone: Zone, values: &ZoneState) -> Restore {
@@ -598,6 +621,10 @@ fn active_menu_entry(state: &ReceiverState, mode: &SoundMode) -> Option<Action> 
         category,
         name: entry.name.clone(),
     })
+}
+
+fn setup_token(state: &ReceiverState, kind: SetupValueKind) -> Option<&str> {
+    state.setup_values.get(&kind).and_then(SetupValue::single)
 }
 
 fn known_dimmer(state: &ReceiverState) -> Option<KnownDimmerLevel> {
@@ -653,14 +680,14 @@ fn signal_format_of(state: &ReceiverState, source: KnownSource) -> Option<&Signa
 #[cfg(test)]
 mod tests {
     use denon_core::{
-        BrowseEntry, BrowseEntryKind, Channel, ChannelLevel, Command, ConnectionState, Connector,
-        ConnectorKind, CrossoverGroup, CrossoverSetting, DeviceDetail, HdcpSetting,
-        KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory,
-        KnownSource, LibraryIds, LibraryItem, LibraryItemKind, MenuKey, MenuMode, PlaybackCommand,
-        QueueCommand, QueueMode, ReceiverState, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS,
-        SignalFormat, SleepTimer, Snapshot, SoundDetail, SoundMode, SoundModeCategory,
-        SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SourceInputMode, Volume, Zone,
-        Zone2Channel, Zone2Setting, ZoneState, menu_sound_mode, waits_behind_source,
+        BrowseEntry, BrowseEntryKind, Capabilities, Channel, ChannelLevel, Command,
+        ConnectionState, Connector, ConnectorKind, CrossoverGroup, CrossoverSetting, DeviceDetail,
+        HdcpSetting, KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode,
+        KnownSoundModeCategory, KnownSource, LibraryIds, LibraryItem, LibraryItemKind, MenuKey,
+        MenuMode, PlaybackCommand, QueueCommand, QueueMode, ReceiverState, SETTABLE_DEVICE_DETAILS,
+        SETTABLE_SOUND_DETAILS, SignalFormat, SleepTimer, Snapshot, SoundDetail, SoundMode,
+        SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SourceInputMode,
+        Volume, Zone, Zone2Channel, Zone2Setting, ZoneState, menu_sound_mode, waits_behind_source,
     };
 
     use super::*;
@@ -675,7 +702,17 @@ mod tests {
             Snapshot {
                 connection: ConnectionState::Online,
                 state,
-                capabilities: None,
+                capabilities: Some(Capabilities {
+                    model: "AVC-TEST".to_owned(),
+                    mac: None,
+                    zones: 2,
+                    has_dirac: true,
+                    has_audyssey: false,
+                    maximum_volume: None,
+                    supported_commands: Default::default(),
+                    sources: Vec::new(),
+                    quick_select_slots: None,
+                }),
                 speaker_map_expected: false,
                 hdmi_read: Default::default(),
                 dirac_slot_awaited: false,
@@ -1141,6 +1178,13 @@ mod tests {
         setup.tactile_transducer.low_pass = Some(80);
         state.device.dimmer = Some(denon_core::DimmerLevel::Known(KnownDimmerLevel::Bright));
         state.device.auto_standby = Some(denon_core::AutoStandby::Known(KnownAutoStandby::Off));
+        for (kind, value) in [
+            (SetupValueKind::PowerOnVolume, "47"),
+            (SetupValueKind::AutoLipSync, "OFF"),
+        ] {
+            let value = SetupValue::Single(value.to_owned());
+            state.setup_values.insert(kind, value);
+        }
         state.device.details.insert(
             DeviceDetail::Upscaler(false).kind(),
             DeviceDetail::Upscaler(false),
@@ -1260,6 +1304,10 @@ mod tests {
             Action::SetDeviceDetail(detail) => {
                 state.device.details.insert(detail.kind(), *detail);
             }
+            Action::SetSetupValue { kind, value } => {
+                let value = SetupValue::Single(value.clone());
+                state.setup_values.insert(*kind, value);
+            }
             Action::SetSourceValue { source, value } => {
                 let info = state.sources.get_mut(source.token()).unwrap();
                 match value {
@@ -1316,6 +1364,33 @@ mod tests {
         Steps,
         NotReversible,
         Unrecorded,
+    }
+
+    fn setup_set(kind: SetupValueKind, value: &str) -> Action {
+        Action::SetSetupValue {
+            kind,
+            value: value.to_owned(),
+        }
+    }
+
+    /// The power-on volume steps by one at the receiver; what the app never sends stays.
+    #[test]
+    fn a_setup_value_goes_back_only_to_what_can_be_sent() {
+        let kind = SetupValueKind::PowerOnVolume;
+        for (before, can_go_back) in [("47", true), ("75", false), ("XYZ", false)] {
+            let mut state = baseline();
+            apply(&mut state, &setup_set(kind, before));
+            let expected = if can_go_back {
+                Restore::Set(vec![setup_set(kind, before)])
+            } else {
+                Restore::Blocked(Text::HistoryReasonReadOnlyValue)
+            };
+            let restore = restore_for(&model_with(state), &setup_set(kind, "LAS"));
+            assert_eq!(restore, expected, "{before}");
+        }
+        let never_told = setup_set(SetupValueKind::ScreenSaver, "ON");
+        let restore = restore_for(&model_with(baseline()), &never_told);
+        assert_eq!(restore, Restore::Unknown);
     }
 
     /// One sample per `Action` variant, each changing a value of `baseline`.
@@ -1428,6 +1503,8 @@ mod tests {
             (Action::SetSoundDetail(SoundDetail::AudioDelay(40)), Set),
             (Action::SetZone2Setting(Zone2Setting::HighPass(true)), Set),
             (Action::SetDeviceDetail(DeviceDetail::Upscaler(true)), Set),
+            (setup_set(SetupValueKind::PowerOnVolume, "LAS"), Set),
+            (setup_set(SetupValueKind::AutoLipSync, "ON"), Set),
             (Action::Playback(PlaybackCommand::Next), NotReversible),
             (
                 Action::PlayLibraryItem {
@@ -1584,7 +1661,7 @@ mod tests {
                 kept.push(group_key(&action));
             }
         }
-        assert_eq!(kept.len(), 4, "{kept:?}");
+        assert_eq!(kept.len(), 5, "{kept:?}");
         let entry = Action::SoundModeEntry {
             category: KnownSoundModeCategory::Movie,
             name: "Dolby Surround".to_owned(),

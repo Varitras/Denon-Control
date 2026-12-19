@@ -14,6 +14,7 @@ use super::device_details::{self, auto_standby_text, dimmer_text};
 use super::hdmi::{self, HdmiSettingKind};
 use super::history_values::{GroupKey, Reported, Restore, group_key, kept_per_source, reported};
 use super::inputs::{InputValue, column_text, connector_text, field_list};
+use super::setup_values;
 use super::sound_details::{self, sound_detail_text};
 use super::speaker_setup::{distance_text, is_speaker_list};
 use super::zone2_settings::{self, auto_standby_text as zone2_standby_text};
@@ -974,6 +975,10 @@ impl Words<'_> {
             ControlId::SoundDetail(kind) => self.tr(sound_details::label(kind)),
             ControlId::Zone2Setting(kind) => self.zone(zone2_label(kind), Zone::Zone2),
             ControlId::DeviceDetail(kind) => self.tr(device_details::label(kind)),
+            ControlId::SetupValue(kind) if setup_values::ZONE2_KINDS.contains(&kind) => {
+                self.zone(setup_values::label(kind), Zone::Zone2)
+            }
+            ControlId::SetupValue(kind) => self.tr(setup_values::label(kind)),
             ControlId::SourceSetup(source, field) => self.of_source(input_label(field), source),
             ControlId::Playback => self.tr(Text::Playback),
             ControlId::Library => self.tr(Text::Library),
@@ -1018,6 +1023,7 @@ impl Words<'_> {
             }
             Reported::Zone2Setting(setting) => self.zone2_setting(*setting),
             Reported::DeviceDetail(detail) => self.device_detail(detail),
+            Reported::SetupValue(kind, token) => setup_values::token_text(language, *kind, token),
             Reported::SourceValue(value) => self.input_value(value),
             Reported::Hdcp(setting) => {
                 hdmi::value_text(language, HdmiSettingKind::Hdcp, setting.token())
@@ -1177,6 +1183,45 @@ mod tests {
 
     fn file(history: &mut History, at: f64, change: Change) -> u64 {
         history.file(at, "12:00:00".to_owned(), EntryKind::Change, change, None)
+    }
+
+    #[test]
+    fn a_setup_value_names_its_zone_and_its_meaning() {
+        use denon_core::SetupValueKind as Kind;
+        let model = model();
+        for (kind, token, label, value) in [
+            (Kind::MuteLevel, "060", "Mute level", "-20 dB"),
+            (
+                Kind::Zone2MuteLevel,
+                "MUT",
+                "Mute level Zone 2",
+                "Full mute",
+            ),
+            (
+                Kind::Zone2VolumeLimit,
+                "070",
+                "Volume limit (setting) Zone 2",
+                "70",
+            ),
+            (
+                Kind::Zone2PowerOnVolume,
+                "40",
+                "Power-on volume Zone 2",
+                "40",
+            ),
+            (Kind::MenuLanguage, "ENG", "Menu language", "English"),
+        ] {
+            let mut change = mute_change(true);
+            change.key = GroupKey::Control(ControlId::SetupValue(kind));
+            let words = Words {
+                model: &model,
+                language: Language::English,
+                scale: VolumeScale::default(),
+            };
+            assert_eq!(words.label(&change.key), label);
+            let reported = Reported::SetupValue(kind, token.to_owned());
+            assert_eq!(words.value(&change, &reported), value, "{kind:?}");
+        }
     }
 
     /// An entry the undo takes back only in part names the change it leaves, with the reason,

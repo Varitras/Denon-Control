@@ -1,6 +1,6 @@
 //! Checks against a physical receiver. They run only with `DENON_TEST_HOST=<address>` and
 //! `--ignored`; the address never enters the repository. The checks that write (zone 2, speaker
-//! setup, set values, upmixer selection, HEOS playback and library) also need
+//! setup, set values, setup menu values, upmixer selection, HEOS playback and library) also need
 //! `DENON_TEST_ALLOW_WRITES=1`;
 //! each returns every value it changes to the value it read at the start.
 
@@ -14,7 +14,8 @@ use denon_core::{
 use denon_core::{
     BrowseEntryKind, Changed, Command, ConnectionState, DeviceConfiguration, Event, HeosPlayback,
     HistoryKind, LibraryItem, LibraryPage, LibrarySection, PlayState, PlaybackCommand, QueryTarget,
-    QueueMode, Receiver, ReceiverHandle, Repeat, SetupValueKind, Zone, Zone2Channel,
+    QueueMode, Receiver, ReceiverHandle, Repeat, SETTABLE_SETUP_VALUES, SetupValue, SetupValueKind,
+    Zone, Zone2Channel, is_settable_setup_value,
 };
 use tokio::sync::broadcast;
 
@@ -387,6 +388,133 @@ async fn real_receiver_sets_and_restores_read_values() {
         end.device.details.get(&DeviceDetailKind::Upscaler),
         Some(&DeviceDetail::Upscaler(upscaler))
     );
+}
+
+/// The values tried per setting; a setting not named here gets one offered value it does not have.
+/// These cover both ends of the offered volumes and zone 2's second mute level.
+const SETUP_VALUES_TRIED: [(SetupValueKind, &[&str]); 3] = [
+    (SetupValueKind::PowerOnVolume, &["10", "45", "60"]),
+    (SetupValueKind::Zone2PowerOnVolume, &["60"]),
+    (SetupValueKind::Zone2MuteLevel, &["060"]),
+];
+
+const RESTORE_ATTEMPTS: usize = 3;
+/// Longer than the pauses between the connection attempts.
+const RECONNECT_DEADLINE: Duration = Duration::from_secs(60);
+const ONLINE_POLL: Duration = Duration::from_millis(200);
+
+/// Every settable value of the receiver's setup menu, each returned to its start, also after a
+/// failed step. None of them changes the volume now; switching a zone on meanwhile would.
+#[tokio::test]
+#[ignore = "writes to a physical receiver: set DENON_TEST_HOST, DENON_TEST_ALLOW_WRITES and pass --ignored"]
+async fn real_receiver_sets_and_restores_setup_values() {
+    let Some(host) = host() else { return };
+    if !writes_allowed() {
+        return;
+    }
+    let (handle, mut events) = connect(host).await;
+    online_for_writes(&handle, &mut events).await;
+    handle.read_device_details().await.expect("setup values");
+    let start = handle.snapshot();
+    let receiver = start.capabilities.as_ref();
+    // Read and checked before the first write: a value that cannot be set cannot be restored.
+    let plan: Vec<(SetupValueKind, String, Vec<&str>)> = SETTABLE_SETUP_VALUES
+        .iter()
+        .map(|(kind, offered)| {
+            let told = start.state.setup_values.get(kind);
+            let before = told
+                .and_then(SetupValue::single)
+                .unwrap_or_else(|| panic!("{kind:?} was not told"));
+            assert!(
+                is_settable_setup_value(*kind, before, receiver),
+                "{kind:?} {before} could not be restored"
+            );
+            let tried = SETUP_VALUES_TRIED
+                .iter()
+                .find(|(named, _)| named == kind)
+                .map_or_else(
+                    || {
+                        let other = offered.iter().find(|value| **value != before);
+                        other.copied().into_iter().collect()
+                    },
+                    |(_, values)| values.to_vec(),
+                );
+            (*kind, before.to_owned(), tried)
+        })
+        .collect();
+    let set = |kind, value: &str| Command::SetSetupValue {
+        kind,
+        value: value.to_owned(),
+    };
+    // For putting a value back by hand should the test not manage to.
+    for (kind, before, _) in &plan {
+        println!("start {}: {before}", kind.slug());
+    }
+    let mut failures = Vec::new();
+    for (kind, before, tried) in &plan {
+        for value in tried {
+            match handle.send(set(*kind, value)).await {
+                Ok(confirmed) => println!("{}: {}", kind.slug(), confirmed.line),
+                Err(error) => {
+                    failures.push(format!("{kind:?} {value}: {error}"));
+                    // As in the zone 2 check: the restore must not be skipped as already current.
+                    if let Err(error) = handle.read_device_details().await {
+                        failures.push(format!("read after {kind:?} {value}: {error}"));
+                    }
+                }
+            }
+        }
+        if let Err(error) = handle.send(set(*kind, before)).await {
+            failures.push(format!("{kind:?} back to {before}: {error}"));
+            break;
+        }
+    }
+    let differing = || -> Vec<(SetupValueKind, String)> {
+        let state = handle.snapshot().state;
+        plan.iter()
+            .filter(|(kind, before, _)| {
+                let now = state.setup_values.get(kind).and_then(SetupValue::single);
+                now != Some(before.as_str())
+            })
+            .map(|(kind, before, _)| (*kind, before.clone()))
+            .collect()
+    };
+    let mut last_read = read_once_online(&handle).await;
+    for _ in 0..RESTORE_ATTEMPTS {
+        let changed = differing();
+        if last_read.is_ok() && changed.is_empty() {
+            break;
+        }
+        for (kind, before) in changed {
+            if let Err(error) = handle.send(set(kind, &before)).await {
+                failures.push(format!("{kind:?} again to {before}: {error}"));
+            }
+        }
+        last_read = read_once_online(&handle).await;
+    }
+    let left = differing();
+    let maximum_volume = handle.snapshot().state.maximum_volume;
+    handle.shutdown().await;
+    assert!(left.is_empty(), "not restored: {left:?}; {failures:?}");
+    assert!(last_read.is_ok(), "{last_read:?}; {failures:?}");
+    assert!(failures.is_empty(), "{failures:?}");
+    assert_eq!(maximum_volume, start.state.maximum_volume);
+}
+
+/// Reads the setup values, after a reconnect if the connection was lost.
+async fn read_once_online(handle: &ReceiverHandle) -> Result<(), String> {
+    let online = async {
+        while handle.snapshot().connection != ConnectionState::Online {
+            tokio::time::sleep(ONLINE_POLL).await;
+        }
+    };
+    tokio::time::timeout(RECONNECT_DEADLINE, online)
+        .await
+        .map_err(|_| "not online again".to_owned())?;
+    handle
+        .read_device_details()
+        .await
+        .map_err(|error| error.to_string())
 }
 
 async fn read_values(handle: &ReceiverHandle) {

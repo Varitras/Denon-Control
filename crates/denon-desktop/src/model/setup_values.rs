@@ -1,23 +1,28 @@
 //! Names and values of the settings of the receiver's own setup menu, and the card each is shown
-//! on. Shown only: no set of any of them was ever tried on a receiver.
+//! on. Those a receiver was seen to take a set for offer choices; the others are shown only.
 
-use denon_core::{QueryTarget, ReceiverState, SetupValue, SetupValueKind, setup_volume};
+use denon_core::{
+    QueryTarget, ReceiverState, SetupValue, SetupValueKind, settable_setup_tokens, setup_volume,
+};
 
+use super::action::Action;
 use super::device::DeviceModel;
+use super::setting_control::{Choice, choices};
 use crate::text::{Language, Text, measure, on_count, tr};
 
+/// Here and below, what can be changed stands before what is only shown.
 pub(crate) const ZONE2_KINDS: [SetupValueKind; 5] = [
-    SetupValueKind::AllZoneStereo,
-    SetupValueKind::Zone2VolumeLevel,
     SetupValueKind::Zone2VolumeLimit,
     SetupValueKind::Zone2PowerOnVolume,
     SetupValueKind::Zone2MuteLevel,
+    SetupValueKind::AllZoneStereo,
+    SetupValueKind::Zone2VolumeLevel,
 ];
 pub(crate) const VOLUME_KINDS: [SetupValueKind; 4] = [
     SetupValueKind::VolumeScale,
-    SetupValueKind::VolumeLimit,
     SetupValueKind::PowerOnVolume,
     SetupValueKind::MuteLevel,
+    SetupValueKind::VolumeLimit,
 ];
 /// In the order of the receiver's menu.
 pub(crate) const HDMI_CONTROL_KINDS: [SetupValueKind; 8] = [
@@ -38,10 +43,10 @@ pub(crate) const ON_SCREEN_KINDS: [SetupValueKind; 6] = [
     SetupValueKind::WideScreenDisplay,
     SetupValueKind::TelevisionFormat,
 ];
-pub(crate) const DEVICE_KINDS: [SetupValueKind; 5] = [
+/// The menu language stands with the Device card's other settings instead.
+pub(crate) const DEVICE_KINDS: [SetupValueKind; 4] = [
     SetupValueKind::TriggerOutput,
     SetupValueKind::TriggerAssignments,
-    SetupValueKind::MenuLanguage,
     SetupValueKind::TimeZone,
     SetupValueKind::NetworkControl,
 ];
@@ -149,6 +154,28 @@ pub fn no_effect_reason(state: &ReceiverState, kind: SetupValueKind) -> Option<T
     stored_only.then_some(reason)
 }
 
+/// The choices of a setting the receiver takes a set for, each named by its token; empty for a
+/// value that is only shown or was never told.
+pub fn setup_choices(model: &DeviceModel, kind: SetupValueKind) -> Vec<Choice<String>> {
+    let mut tokens = settable_setup_tokens(kind, model.capabilities.as_ref()).to_vec();
+    let told = reported(&model.state, kind).and_then(SetupValue::single);
+    let Some(current) = told.filter(|_| !tokens.is_empty()) else {
+        return Vec::new();
+    };
+    // Set at the receiver to a value the app does not offer: between its neighbours.
+    if !tokens.contains(&current) {
+        let volume = setup_volume(current);
+        let place = tokens.iter().position(|token| setup_volume(token) > volume);
+        tokens.insert(place.unwrap_or(tokens.len()), current);
+    }
+    choices(tokens, current, str::to_owned, |token| {
+        Action::SetSetupValue {
+            kind,
+            value: token.to_owned(),
+        }
+    })
+}
+
 /// The entries behind a value that only counts them, one per line; `None` for every other value.
 pub fn list_text(model: &DeviceModel, language: Language, kind: SetupValueKind) -> Option<String> {
     let entries = reported(&model.state, kind)?.entries();
@@ -216,6 +243,8 @@ fn known_word(kind: SetupValueKind, token: &str) -> Option<Text> {
         }
         (Kind::PowerOnVolume | Kind::Zone2PowerOnVolume, "MUT") => Text::Mute,
         (Kind::MuteLevel | Kind::Zone2MuteLevel, "MUT") => Text::FullMute,
+        (Kind::MuteLevel | Kind::Zone2MuteLevel, "040") => Text::MuteLevelMinus40,
+        (Kind::MuteLevel | Kind::Zone2MuteLevel, "060") => Text::MuteLevelMinus20,
         (Kind::VolumeScale, "ABS") => Text::VolumeDisplayAbsolute,
         (Kind::VolumeScale, "REL") => Text::VolumeDisplayRelative,
         (Kind::EqualizerSpeakers, "LRS") => Text::LeftRight,
@@ -228,6 +257,7 @@ fn known_word(kind: SetupValueKind, token: &str) -> Option<Text> {
         (Kind::NowPlayingDisplay, "ALW") => Text::AlwaysOn,
         (Kind::NowPlayingDisplay, "30S") => Text::ThirtySeconds,
         (Kind::MenuLanguage, "DEU") => Text::MenuLanguageGerman,
+        (Kind::MenuLanguage, "ENG") => Text::MenuLanguageEnglish,
         (Kind::SubwooferOutput, SUBWOOFER_OUTPUT_LFE) => Text::Lfe,
         (Kind::SubwooferOutput, "L+M") => Text::LfeAndMain,
         (Kind::SpeakerOutputs, "PRE") => Text::PreOutOnly,
@@ -273,7 +303,10 @@ fn digits(token: &str) -> Option<f32> {
 
 #[cfg(test)]
 mod tests {
-    use denon_core::{ConnectionState, SetupEntry, SetupQuery, Snapshot, SourceInfo};
+    use denon_core::{
+        Capabilities, ConnectionState, SETTABLE_SETUP_VALUES, SetupEntry, SetupQuery, Snapshot,
+        SourceInfo,
+    };
 
     use super::*;
 
@@ -350,7 +383,10 @@ mod tests {
             (Kind::OnScreenVolume, "TOP", "Oben", "Top"),
             (Kind::NowPlayingDisplay, "ALW", "Immer ein", "Always on"),
             (Kind::NowPlayingDisplay, "30S", "30 s", "30 s"),
+            (Kind::MuteLevel, "040", "-40 dB", "-40 dB"),
+            (Kind::Zone2MuteLevel, "060", "-20 dB", "-20 dB"),
             (Kind::MenuLanguage, "DEU", "Deutsch", "German"),
+            (Kind::MenuLanguage, "ENG", "Englisch", "English"),
             (Kind::LfeLowPass, "080", "80 Hz", "80 Hz"),
             (Kind::BassExtraction, "120", "120 Hz", "120 Hz"),
             (Kind::SubwooferOutput, "LFE", "LFE", "LFE"),
@@ -401,11 +437,11 @@ mod tests {
             }
         }
         for (kind, token) in [
-            (SetupValueKind::MuteLevel, "040"),
+            (SetupValueKind::MuteLevel, "020"),
             (SetupValueKind::VolumeLimit, "99"),
             (SetupValueKind::VolumeLimit, "MUT"),
             (SetupValueKind::HdmiPassThroughSource, "VD1"),
-            (SetupValueKind::MenuLanguage, "ENG"),
+            (SetupValueKind::MenuLanguage, "FRA"),
             (SetupValueKind::TelevisionFormat, "PAL"),
             (SetupValueKind::TimeZone, "Europe/Example"),
         ] {
@@ -415,6 +451,81 @@ mod tests {
                 "{kind:?}"
             );
         }
+    }
+
+    fn receiver(name: &str, kind: SetupValueKind, value: SetupValue) -> DeviceModel {
+        let mut state = ReceiverState::default();
+        state.setup_values.insert(kind, value);
+        let mut model = model(state);
+        model.capabilities = Some(Capabilities {
+            model: name.to_owned(),
+            mac: None,
+            zones: 2,
+            has_dirac: true,
+            has_audyssey: false,
+            maximum_volume: None,
+            supported_commands: Default::default(),
+            sources: Vec::new(),
+            quick_select_slots: None,
+        });
+        model
+    }
+
+    fn offered(model: &DeviceModel, kind: SetupValueKind) -> Vec<String> {
+        let choices = setup_choices(model, kind);
+        choices.into_iter().map(|choice| choice.text).collect()
+    }
+
+    #[test]
+    fn a_settable_value_offers_what_the_receiver_takes() {
+        for kind in SetupValueKind::ALL {
+            let tokens = SETTABLE_SETUP_VALUES
+                .iter()
+                .find(|(settable, _)| *settable == kind)
+                .map_or(&[][..], |(_, tokens)| tokens);
+            let current = tokens.first().copied().unwrap_or("ON");
+            let model = receiver("AVC-TEST", kind, single(current));
+            assert_eq!(offered(&model, kind), tokens, "{kind:?}");
+            for choice in setup_choices(&model, kind) {
+                let value = choice.text.clone();
+                assert_eq!(choice.current, choice.text == current, "{kind:?}");
+                assert_eq!(choice.action, Action::SetSetupValue { kind, value });
+            }
+        }
+    }
+
+    /// Set at the receiver, it stays visible as the selected one, between its neighbours.
+    #[test]
+    fn a_value_that_is_not_offered_is_a_choice_while_it_is_current() {
+        use SetupValueKind as Kind;
+        for (kind, current, before, after) in [
+            (Kind::PowerOnVolume, "47", Some("45"), Some("50")),
+            (Kind::PowerOnVolume, "75", Some("60"), None),
+            (Kind::PowerOnVolume, "05", Some("MUT"), Some("10")),
+            (Kind::Zone2VolumeLimit, "OFF", None, Some("070")),
+            (Kind::OnScreenVolume, "XYZ", Some("OFF"), None),
+        ] {
+            let model = receiver("AVC-TEST", kind, single(current));
+            let choices = setup_choices(&model, kind);
+            let place = choices.iter().position(|choice| choice.current);
+            let place = place.expect("the current value");
+            let at = |index: Option<usize>| Some(choices.get(index?)?.text.as_str());
+            assert_eq!(at(Some(place)), Some(current), "{kind:?}");
+            assert_eq!(at(place.checked_sub(1)), before, "{kind:?} {current}");
+            assert_eq!(at(Some(place + 1)), after, "{kind:?} {current}");
+        }
+    }
+
+    #[test]
+    fn a_value_never_told_or_never_tried_on_this_receiver_offers_nothing() {
+        let lip_sync = SetupValueKind::AutoLipSync;
+        let mut older = receiver("AVR-X3600H", lip_sync, single("ON"));
+        assert_eq!(offered(&older, lip_sync), [""; 0]);
+        older.capabilities = None;
+        assert_eq!(offered(&older, lip_sync), [""; 0]);
+        let newer = receiver("AVC-X3800H", lip_sync, single("ON"));
+        assert_eq!(offered(&newer, lip_sync), ["ON", "OFF"]);
+        assert_eq!(offered(&newer, SetupValueKind::ScreenSaver), [""; 0]);
     }
 
     /// `SVOFF` and the stored source are two lines, in any order: a stored source alone says

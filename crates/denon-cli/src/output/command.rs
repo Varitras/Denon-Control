@@ -1,11 +1,12 @@
 use std::io::{self, Write};
 use std::time::Duration;
 
-use denon_core::{Command, Confirmation, Zone};
+use denon_core::{Command, Confirmation, SetupValue, Zone};
 use serde::Serialize;
 
 use super::device_detail::device_detail_text;
 use super::layout::{decibels, on_off, on_standby, write_json};
+use super::setup_value::setup_value_text;
 use super::sound_detail::sound_detail_text;
 use super::zone2_setting::zone2_setting_text;
 
@@ -191,6 +192,10 @@ pub fn describe(command: &Command) -> (String, String) {
             format!("Device detail {}", detail.kind().slug()),
             device_detail_text(detail),
         ),
+        Command::SetSetupValue { kind, value } => (
+            format!("Setup value {}", kind.slug()),
+            setup_value_text(*kind, &SetupValue::Single(value.clone())),
+        ),
         Command::SetSourceName { source, name } => {
             (format!("Source {source} name"), name.as_str().to_owned())
         }
@@ -256,6 +261,17 @@ mod tests {
         assert_eq!(
             describe(&Command::MenuKey(denon_core::MenuKey::CursorUp)),
             ("Menu key".to_owned(), "CursorUp".to_owned())
+        );
+    }
+
+    #[test]
+    fn describes_a_setup_value_as_the_snapshot_prints_it() {
+        assert_eq!(
+            describe(&Command::SetSetupValue {
+                kind: denon_core::SetupValueKind::ScreenSaver,
+                value: "ON".to_owned(),
+            }),
+            ("Setup value screen_saver".to_owned(), "on".to_owned())
         );
     }
 
