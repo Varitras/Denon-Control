@@ -428,6 +428,12 @@ impl SimulatedReceiver {
         self.telnet.inject_line(line);
     }
 
+    /// Changes what the query of a setup value answers without sending it: the receiver does not
+    /// tell a change made in its own setup menu (X3800H, 2026-12-19).
+    pub fn change_in_setup_menu(&self, name: &str, value: &str) {
+        self.telnet.change_in_setup_menu(name, value);
+    }
+
     /// Changes what `SSINFAISFOR ?` answers without sending it: the receiver reports a new
     /// layout only when asked (413 answers, 1 unsolicited line in 66 captures, 2026-11-14).
     pub fn set_channel_layout(&self, layout: &str) {

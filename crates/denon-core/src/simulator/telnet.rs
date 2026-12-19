@@ -361,6 +361,12 @@ impl TelnetSide {
         self.clients.broadcast(&encode(&[line.to_owned()]));
     }
 
+    pub(super) fn change_in_setup_menu(&self, name: &str, value: &str) {
+        lock(&self.inner)
+            .state
+            .replace_static(&format!("{name} "), &format!("{name} {value}"));
+    }
+
     pub(super) fn set_channel_layout(&self, layout: &str) {
         let line = format!("{CHANNEL_LAYOUT_PREFIX}{layout}");
         lock(&self.inner)

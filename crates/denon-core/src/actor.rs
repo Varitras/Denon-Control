@@ -5,6 +5,7 @@ mod hdmi_round;
 mod overtaking;
 mod patience;
 mod pending;
+mod setup_rereads;
 mod sound_mode_selection;
 mod sync;
 
@@ -40,6 +41,7 @@ use self::pending::{Confirmations, Reply, Resolved, answer};
 pub use self::pending::{
     HELD_SOURCE_ANSWER_DEADLINE, LONGEST_CONFIRM_DEADLINE, SWITCH_ANSWER_DEADLINE, is_asked_about,
 };
+use self::setup_rereads::SetupRereads;
 pub use self::sound_mode_selection::selection_deadline;
 use self::sound_mode_selection::{
     Next, Target, needs_web_or_steps, next_command, step_limit, wait_for_active, wait_for_menu,
@@ -368,6 +370,7 @@ impl Receiver {
             speaker_map_outdated: false,
             speaker_map_unsupported: false,
             hdmi_reads: HdmiReads::default(),
+            setup_rereads: SetupRereads::default(),
             switched_off: SwitchedOff::default(),
         };
         tokio::spawn(actor.run().instrument(span));
@@ -939,6 +942,17 @@ impl ReceiverHandle {
             .map_err(|_| Error::Shutdown)
     }
 
+    /// Asks for setup menu values again, behind every command of a user; a change arrives as an
+    /// event, and a query left unanswered keeps its values. Only queries the receiver answered
+    /// on this connection are sent, never the one for All Zone Stereo. Ignored unless online with
+    /// the main zone on, and in `Startup::Commands`. A request while a round runs is sent after it.
+    pub async fn refresh_setup_values(&self, queries: BTreeSet<SetupQuery>) -> Result<(), Error> {
+        self.requests
+            .send(Request::RefreshSetupValues(queries))
+            .await
+            .map_err(|_| Error::Shutdown)
+    }
+
     /// Stops the actor of every clone of this handle; waiting callers get `Error::Shutdown`.
     pub async fn shutdown(self) {
         let (done, finished) = oneshot::channel();
@@ -960,6 +974,7 @@ enum Request {
         reply: Reply,
     },
     RefreshHdmi,
+    RefreshSetupValues(BTreeSet<SetupQuery>),
     Shutdown(oneshot::Sender<()>),
 }
 
@@ -1065,6 +1080,7 @@ struct Actor {
     /// The model does not offer the info page; reset with each connection.
     speaker_map_unsupported: bool,
     hdmi_reads: HdmiReads,
+    setup_rereads: SetupRereads,
     switched_off: SwitchedOff,
 }
 
@@ -1080,6 +1096,10 @@ impl Actor {
                             self.submit(command, asked_at, loud, reply);
                         }
                         Some(Request::RefreshHdmi) => self.request_hdmi_round(Instant::now()),
+                        Some(Request::RefreshSetupValues(queries)) => {
+                            self.setup_rereads.request(queries);
+                            self.reread_setup_values();
+                        }
                         Some(Request::Shutdown(done)) => {
                             self.stop();
                             // The caller may have stopped waiting; the actor ends either way.
@@ -1196,6 +1216,7 @@ impl Actor {
     fn forget_previous_connection(&mut self) {
         self.speaker_map_unsupported = false;
         self.hdmi_reads = HdmiReads::default();
+        self.setup_rereads = SetupRereads::default();
         let expects_speaker_map = self.startup != Startup::Commands;
         self.set_capabilities(None);
         self.clear_heos();
@@ -1336,6 +1357,13 @@ impl Actor {
             StateChange::Unrecognised(line) => Some(line.clone()),
             _ => None,
         };
+        let tells_setup_value = matches!(
+            change,
+            StateChange::SetupValue(_) | StateChange::SetupListEnd(_)
+        );
+        if tells_setup_value && let Some(query) = SetupQuery::answered_by(&bytes) {
+            self.setup_rereads.note_answer(query);
+        }
         let is_held = is_wrong_volume_limit(&change);
         let is_other_limit = !is_held && matches!(change, StateChange::MaximumVolume(_));
         if is_held {
@@ -1691,9 +1719,7 @@ impl Actor {
     /// while the main zone is off: a round left unanswered in standby would mark the model as
     /// lacking these reads until the next try ten minutes later.
     fn request_hdmi_round(&mut self, now: Instant) {
-        let online = self.machine.state() == ConnectionState::Online;
-        let main_zone_on = self.snapshot.borrow().state.main.power == Some(true);
-        if self.startup == Startup::Commands || !online || !main_zone_on {
+        if !self.may_reread() {
             return;
         }
         match &mut self.hdmi_reads {
@@ -1703,6 +1729,25 @@ impl Actor {
                 Some(until) if now < until => self.hdmi_reads = HdmiReads::Waiting { until },
                 _ => self.start_hdmi_round(),
             },
+        }
+    }
+
+    fn may_reread(&self) -> bool {
+        let online = self.machine.state() == ConnectionState::Online;
+        let main_zone_on = self.snapshot.borrow().state.main.power == Some(true);
+        self.startup == Startup::Full && online && main_zone_on
+    }
+
+    /// A round that may not start now is dropped: whoever still looks at the values asks again.
+    fn reread_setup_values(&mut self) {
+        let queries = self.setup_rereads.take_round();
+        if !self.may_reread() {
+            return;
+        }
+        for query in queries {
+            let command = Command::Query(QueryTarget::SetupValues(query));
+            let ticket = self.enqueue(command, Priority::Internal, Vec::new());
+            self.setup_rereads.track(ticket);
         }
     }
 
@@ -2455,6 +2500,9 @@ impl Actor {
 
     fn on_resolved(&mut self, resolved: Resolved, now: Instant) {
         self.on_hdmi_resolved(resolved.ticket, resolved.confirmed, now);
+        if self.setup_rereads.ends_round(resolved.ticket) {
+            self.reread_setup_values();
+        }
         let Some(SynchronisationPhase::Querying(round)) = &mut self.synchronisation else {
             return;
         };

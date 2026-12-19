@@ -2424,6 +2424,140 @@ async fn the_sound_lines_after_all_zone_stereo_confirm_no_pending_set() {
     }
 }
 
+/// Past the longest wait for an answer.
+const REREAD_QUIET: Duration = Duration::from_secs(10);
+
+async fn refresh_setup_values(
+    handle: &ReceiverHandle,
+    queries: impl IntoIterator<Item = SetupQuery>,
+) {
+    let queries = queries.into_iter().collect();
+    handle.refresh_setup_values(queries).await.expect("running");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_change_in_the_receivers_menu_shows_once_the_value_is_read_again() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    tokio::time::sleep(REREAD_QUIET).await;
+    let screen_saver =
+        || setup_value(&handle.snapshot(), SetupValueKind::ScreenSaver).map(str::to_owned);
+    let before = screen_saver().expect("told after going online");
+    let changed = if before == "ON" { "OFF" } else { "ON" };
+    receiver.change_in_setup_menu("SSOSDSCR", changed);
+    tokio::time::sleep(REREAD_QUIET).await;
+    assert_eq!(screen_saver().as_deref(), Some(before.as_str()), "not told");
+
+    let sent_before = receiver.sent_lines().len();
+    refresh_setup_values(&handle, [SetupQuery::OnScreenDisplay]).await;
+    tokio::time::sleep(REREAD_QUIET).await;
+    assert_eq!(screen_saver().as_deref(), Some(changed));
+    let asked: Vec<String> = lines_sent_since(&receiver, sent_before)
+        .into_iter()
+        .filter(|line| SetupQuery::ALL.iter().any(|query| query.query() == line))
+        .collect();
+    assert_eq!(asked, [SetupQuery::OnScreenDisplay.query()]);
+}
+
+/// The X3600H answers its own spelling of the lip sync query only, and the receiver tells All
+/// Zone Stereo by itself.
+#[tokio::test(start_paused = true)]
+async fn only_queries_the_receiver_answered_are_asked_again() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3600h).await;
+    tokio::time::sleep(REREAD_QUIET).await;
+    let sent_before = receiver.sent_lines().len();
+    let asked = [
+        SetupQuery::AutoLipSync,
+        SetupQuery::AutoLipSyncX3600h,
+        SetupQuery::AllZoneStereo,
+    ];
+    refresh_setup_values(&handle, asked).await;
+    tokio::time::sleep(REREAD_QUIET).await;
+    let sent: Vec<String> = lines_sent_since(&receiver, sent_before)
+        .into_iter()
+        .filter(|line| asked.iter().any(|query| query.query() == line))
+        .collect();
+    assert_eq!(sent, [SetupQuery::AutoLipSyncX3600h.query()]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_the_last_connection_answered_does_not_count_for_the_next() {
+    let (receiver, handle, mut events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let query = SetupQuery::MenuLanguage;
+    receiver.set_unanswered(&[query.query()]);
+    receiver.drop_connections();
+    wait_until_waiting(&mut events).await;
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    tokio::time::sleep(REREAD_QUIET).await;
+    let still_answered = SetupQuery::TimeZone;
+    let count = |query: SetupQuery| sent_count(&receiver, query.query());
+    let before = [count(query), count(still_answered)];
+    refresh_setup_values(&handle, [query, still_answered]).await;
+    tokio::time::sleep(REREAD_QUIET).await;
+    assert_eq!(
+        [count(query), count(still_answered)],
+        [before[0], before[1] + 1]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unanswered_setup_reread_keeps_the_value_and_overlaps_no_other() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    tokio::time::sleep(REREAD_QUIET).await;
+    let query = SetupQuery::OnScreenDisplay;
+    let before = handle.snapshot().state.setup_values;
+    let baseline = sent_count(&receiver, query.query());
+    receiver.set_unanswered(&[query.query()]);
+    refresh_setup_values(&handle, [query]).await;
+    tokio::time::sleep(CONFIRM_DEADLINE / 2).await;
+    for _ in 0..10 {
+        refresh_setup_values(&handle, [query]).await;
+    }
+    tokio::time::sleep(CONFIRM_DEADLINE / 2).await;
+    assert_eq!(sent_count(&receiver, query.query()), baseline + 1);
+    tokio::time::sleep(REREAD_QUIET).await;
+    assert_eq!(sent_count(&receiver, query.query()), baseline + 2);
+    assert_eq!(handle.snapshot().state.setup_values, before);
+}
+
+#[tokio::test(start_paused = true)]
+async fn setup_values_are_not_read_again_while_the_main_zone_is_off() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    tokio::time::sleep(REREAD_QUIET).await;
+    let query = SetupQuery::MainVolume;
+    let before = sent_count(&receiver, query.query());
+    for (on, expected) in [(false, before), (true, before + 1)] {
+        let zone = Zone::Main;
+        let switch = Command::ZonePower { zone, on };
+        handle.send(switch).await.expect("switched");
+        refresh_setup_values(&handle, [query]).await;
+        tokio::time::sleep(REREAD_QUIET).await;
+        assert_eq!(sent_count(&receiver, query.query()), expected, "{on}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_user_command_goes_before_the_setup_values_read_again() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    tokio::time::sleep(REREAD_QUIET).await;
+    let sent_before = receiver.sent_lines().len();
+    let queries = [
+        SetupQuery::MainVolume,
+        SetupQuery::HdmiControl,
+        SetupQuery::OnScreenDisplay,
+        SetupQuery::TimeZone,
+    ];
+    refresh_setup_values(&handle, queries).await;
+    let mute = Command::Mute {
+        zone: Zone::Main,
+        muted: true,
+    };
+    handle.send(mute).await.expect("confirmed");
+    tokio::time::sleep(REREAD_QUIET).await;
+    let lines = lines_sent_since(&receiver, sent_before);
+    let place = |wanted: &str| lines.iter().position(|line| line == wanted).expect(wanted);
+    assert!(place("MUON") < place(queries[1].query()), "{lines:?}");
+}
+
 fn is_zone2_setting_query(line: &str) -> bool {
     Zone2SettingKind::ALL
         .iter()

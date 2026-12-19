@@ -625,3 +625,15 @@ fn all_zone_stereo_started_and_stopped_at_the_receiver_is_followed() {
     }
     assert_eq!(state, before);
 }
+
+#[test]
+fn a_line_names_the_query_of_its_receiver_generation() {
+    for (line, query) in [
+        ("OPALSSET ON", Some(SetupQuery::AutoLipSync)),
+        ("SSALSSET OFF", Some(SetupQuery::AutoLipSyncX3600h)),
+        ("SSHOS END", Some(SetupQuery::HdmiControl)),
+        ("MV50", None),
+    ] {
+        assert_eq!(SetupQuery::answered_by(line.as_bytes()), query, "{line}");
+    }
+}

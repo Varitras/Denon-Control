@@ -259,6 +259,17 @@ impl SetupQuery {
         }
     }
 
+    /// The query a setup value line or list end answers. Two queries may carry the same kind, one
+    /// per receiver generation; only the line tells which of them the receiver knows.
+    pub fn answered_by(line: &[u8]) -> Option<Self> {
+        let text = String::from_utf8_lossy(line);
+        SETUP_RULES
+            .iter()
+            .filter(|(prefix, _)| text.starts_with(prefix))
+            .max_by_key(|(prefix, _)| prefix.len())
+            .map(|(_, (query, _))| *query)
+    }
+
     /// Whether the answer to this query carries `kind`.
     pub fn reads(self, kind: SetupValueKind) -> bool {
         SETUP_RULES
