@@ -15,6 +15,7 @@ use super::layout::{
     write_json, yes_no,
 };
 use super::receiver_names::receiver_names_text;
+use super::setup_value::setup_value_text;
 use super::sound_detail::{availability_name, sound_detail_text};
 use super::speaker_setup::speaker_setup_text;
 use super::status::{StatusReport, connection_name};
@@ -331,6 +332,11 @@ pub fn describe_change(change: &Changed) -> WatchLine {
             None,
             format!("{} {}", setting.slug(), zone2_setting_text(setting)),
         ),
+        Changed::SetupValue(kind, value) => WatchLine::new(
+            "setup_value",
+            None,
+            format!("{} {}", kind.slug(), setup_value_text(*kind, value)),
+        ),
         Changed::DeviceDetail(detail) => WatchLine::new(
             "device_detail",
             None,
@@ -488,9 +494,10 @@ mod tests {
     use denon_core::{
         Availability, ChannelLevel, Colorimetry, ColourSpace, ConnectionState, Connector,
         ConnectorKind, CrossoverGroup, DeviceDetail, DeviceServices, HdmiSignal, InOut,
-        KnownSoundModeCategory, PixelDepth, PlayMode, PlayState, Progress, Repeat, SoundDetail,
-        SoundDetailKind, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source,
-        SpeakerPreset, SpeakerSetupLine, Volume, Zone2Channel, Zone2HdmiAudio, Zone2Setting,
+        KnownSoundModeCategory, PixelDepth, PlayMode, PlayState, Progress, Repeat, SetupValue,
+        SetupValueKind, SoundDetail, SoundDetailKind, SoundModeCategory, SoundModeMenu,
+        SoundModeMenuEntry, Source, SpeakerPreset, SpeakerSetupLine, Volume, Zone2Channel,
+        Zone2HdmiAudio, Zone2Setting,
     };
 
     #[test]
@@ -623,6 +630,16 @@ mod tests {
         )));
         assert_eq!(line.event, "device_detail");
         assert_eq!(line.value, "speaker_preset 2");
+    }
+
+    #[test]
+    fn describe_change_setup_value() {
+        let line = describe_change(&Changed::SetupValue(
+            SetupValueKind::Zone2VolumeLimit,
+            SetupValue::Single("070".to_owned()),
+        ));
+        assert_eq!(line.event, "setup_value");
+        assert_eq!(line.value, "zone2_volume_limit 70");
     }
 
     /// The receiver and Denon's control protocol call the setting Auto.

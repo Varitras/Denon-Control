@@ -672,6 +672,7 @@ mod tests {
             fixtures.device_details,
             fixtures.zone2_settings,
             fixtures.speaker_setup,
+            fixtures.setup_values,
         ));
         HttpSide::new(fixtures, telnet)
     }

@@ -41,6 +41,7 @@ use super::queue::queue_content_revision;
 use super::remote::{RemoteAvailability, availability, sends_to_the_menu};
 use super::setup_overview::{OverviewSection, SetupOverview};
 use super::sources::SourcesView;
+use super::speaker_setup::is_speaker_list;
 use super::throttle::VolumeThrottle;
 use crate::appearance::VolumeScale;
 use crate::text::{Language, Text, tr};
@@ -801,13 +802,15 @@ impl DeviceModel {
         if !self.setup_read_current(list) {
             return false;
         }
-        let speaker_list = matches!(list, QueryTarget::SpeakerSetup(_));
-        let answered: &[QueryTarget] =
-            match (speaker_list, &self.speaker_setup_details, &self.input_setup) {
-                (true, Some(SpeakerSetupDetails::Read(read)), _) => &read.answered,
-                (false, _, Some(InputSetupDetails::Read(read))) => &read.answered,
-                _ => &[],
-            };
+        let answered: &[QueryTarget] = match (
+            is_speaker_list(list),
+            &self.speaker_setup_details,
+            &self.input_setup,
+        ) {
+            (true, Some(SpeakerSetupDetails::Read(read)), _) => &read.answered,
+            (false, _, Some(InputSetupDetails::Read(read))) => &read.answered,
+            _ => &[],
+        };
         answered.contains(&list)
     }
 
@@ -815,7 +818,7 @@ impl DeviceModel {
     /// a speaker setup read started before a preset or Dirac slot switch was confirmed may hold
     /// the setup before. A source setup read always can.
     pub fn setup_read_current(&self, list: QueryTarget) -> bool {
-        if !matches!(list, QueryTarget::SpeakerSetup(_)) {
+        if !is_speaker_list(list) {
             return true;
         }
         let switched_since = self.speaker_read_switches != self.speaker_setup_switches;
@@ -8337,6 +8340,30 @@ mod tests {
         read_speaker_setup(&mut model, speaker_read());
         let levels = QueryTarget::SpeakerSetup(SpeakerSetupKind::Levels);
         assert!(!model.setup_read_current(levels));
+    }
+
+    /// The crossover details are read with the speaker setup: looked up in the Inputs read they
+    /// were never answered, and a preset switch left them current.
+    #[test]
+    fn the_setup_values_of_the_speakers_belong_to_the_speaker_setup_read() {
+        use denon_core::SetupQuery;
+        let low_pass = QueryTarget::SetupValues(SetupQuery::LfeLowPass);
+        let analog_video = QueryTarget::SetupValues(SetupQuery::AnalogVideoInputs);
+        let mut model = online_model();
+        model.state.audio.dirac_active_slot = Some(Some(1));
+        read_speaker_setup(
+            &mut model,
+            SpeakerSetupDetails::Read(SpeakerSetupRead {
+                layout: None,
+                answered: vec![low_pass],
+            }),
+        );
+        answer_source_setup_read(&mut model);
+        assert!(model.setup_list_answered(low_pass));
+        assert!(model.setup_list_answered(analog_video));
+        report_dirac_slot(&mut model, Some(2));
+        assert!(!model.setup_read_current(low_pass));
+        assert!(model.setup_read_current(analog_video));
     }
 
     /// With the zone on, a switch not confirmed has nothing to do with standby.

@@ -21,11 +21,19 @@ const QUERY_MARK: char = '?';
 const SYSTEM_POWER: &str = "PW";
 const SOUND_MODE: &str = "MS";
 const MAXIMUM_VOLUME: &str = "MVMAX ";
+const ALL_ZONE_STEREO: &str = "MNZST";
+/// Measured 2026-12-19 on both receivers: `MNZST?` answers with the sound mode and these lines
+/// behind its own.
+const ALL_ZONE_STEREO_BURST: &[&str] = &["PSDRC", "PSLFE", "PSBAS", "PSTRE", "PSTONE CTRL"];
 const ON: &str = "ON";
 const OFF: &str = "OFF";
 const STANDBY: &str = "STANDBY";
 const VOLUME_UP: &str = "MVUP";
 const VOLUME_DOWN: &str = "MVDOWN";
+const EQUALIZER_SPEAKERS: &str = "SSGEQSPS";
+/// Measured 2026-12-19 on the X3800H only: `SSGEQSPS ?` answers with the whole list of curves
+/// behind its own line.
+const EQUALIZER_CURVES: &str = "SSAEQLRS";
 /// Audio Delay and Bass Sync sets are not followed by the `MVMAX` pair (measured 2026-10-25).
 const LIMIT_REPORTING_SOUND_DETAILS: [SoundDetailKind; 7] = [
     SoundDetailKind::DialogueEnhancer,
@@ -186,6 +194,7 @@ impl TelnetSide {
         device_details: Option<&str>,
         zone2_settings: Option<&str>,
         speaker_setup: Option<&str>,
+        setup_values: &str,
     ) -> Self {
         let lines_of = |fixture: Option<&str>| -> Vec<String> {
             fixture
@@ -197,6 +206,7 @@ impl TelnetSide {
         state.device_details = lines_of(device_details);
         state.static_lines.extend(lines_of(zone2_settings));
         state.static_lines.extend(lines_of(speaker_setup));
+        state.static_lines.extend(lines_of(Some(setup_values)));
         state.sound_mode_menu = sound_mode_menu.and_then(MenuModel::from_fixture);
         Self {
             inner: Mutex::new(TelnetInner {
@@ -213,6 +223,11 @@ impl TelnetSide {
             hdmi_answering: AtomicBool::new(true),
             dirac_filters_valid: AtomicBool::new(false),
         }
+    }
+
+    pub(super) fn send_curves_after_equalizer_speakers(&mut self) {
+        let inner = self.inner.get_mut().expect("not shared yet");
+        inner.state.curves_follow_equalizer_speakers = true;
     }
 
     /// The device loses a command that follows the previous one of the same connection too
@@ -422,6 +437,7 @@ pub(super) struct TelnetState {
     device_details: Vec<String>,
     /// Lines the simulator only replays as query answers, in fixture order.
     static_lines: Vec<String>,
+    curves_follow_equalizer_speakers: bool,
 }
 
 impl TelnetState {
@@ -441,6 +457,7 @@ impl TelnetState {
             sound_details: Vec::new(),
             device_details: Vec::new(),
             static_lines: Vec::new(),
+            curves_follow_equalizer_speakers: false,
         };
         let lines: Vec<&str> = fixture.lines().filter(|line| !line.is_empty()).collect();
         let mut seen_families: HashSet<&str> = HashSet::new();
@@ -550,6 +567,22 @@ impl TelnetState {
                 .map(Some);
             std::iter::once(self.sound_mode_line())
                 .chain(burst)
+                .collect()
+        } else if stem == ALL_ZONE_STEREO {
+            let burst = ALL_ZONE_STEREO_BURST
+                .iter()
+                .flat_map(|family| self.static_answer(family));
+            self.static_answer(stem)
+                .into_iter()
+                .chain(self.sound_mode_line())
+                .chain(burst)
+                .map(Some)
+                .collect()
+        } else if stem == EQUALIZER_SPEAKERS && self.curves_follow_equalizer_speakers {
+            self.static_answer(stem)
+                .into_iter()
+                .chain(self.static_answer(EQUALIZER_CURVES))
+                .map(Some)
                 .collect()
         } else if stem == ZONE_2.power {
             vec![

@@ -3,7 +3,7 @@ use std::io::{self, Write};
 
 use denon_core::{
     AudioState, DeviceDetailKind, DeviceSettings, Identity, Snapshot, SoundDetailKind,
-    SoundModeMenu, Volume, VolumeDisplay, menu_sound_mode,
+    SoundModeMenu, Volume, VolumeDisplay, is_speaker_setup_value, menu_sound_mode,
 };
 use serde::Serialize;
 
@@ -13,6 +13,7 @@ use super::layout::{
 };
 use super::media::NowPlayingReport;
 use super::receiver_names::ReceiverNamesReport;
+use super::setup_value::setup_value_text;
 use super::sound_detail::{availability_name, sound_detail_text};
 use super::speaker::SpeakerMapReport;
 use super::status::StatusReport;
@@ -60,11 +61,12 @@ struct DeviceSettingsReport {
     names: ReceiverNamesReport,
 }
 
-/// One reported value by its stable name; used for the device details and zone 2 settings.
+/// One reported value by its stable name; used for the device details, zone 2
+/// settings and setup values.
 #[derive(Debug, Serialize)]
-struct NamedValueReport {
-    name: &'static str,
-    value: String,
+pub(super) struct NamedValueReport {
+    pub(super) name: &'static str,
+    pub(super) value: String,
 }
 
 /// `None` while unknown.
@@ -344,6 +346,7 @@ pub struct SnapshotReport {
     audio: AudioReport,
     device_settings: DeviceSettingsReport,
     zone2_settings: Vec<NamedValueReport>,
+    setup_values: Vec<NamedValueReport>,
     sources: BTreeMap<String, SourceReport>,
     media: Option<NowPlayingReport>,
     speaker_map: Option<SpeakerMapReport>,
@@ -377,6 +380,15 @@ impl SnapshotReport {
             zone2_settings: zone2_setting_list(&state.zone2_settings)
                 .into_iter()
                 .map(|(name, value)| NamedValueReport { name, value })
+                .collect(),
+            setup_values: state
+                .setup_values
+                .iter()
+                .filter(|(kind, _)| !is_speaker_setup_value(**kind))
+                .map(|(kind, value)| NamedValueReport {
+                    name: kind.slug(),
+                    value: setup_value_text(*kind, value),
+                })
                 .collect(),
             sources: state
                 .sources
@@ -504,6 +516,11 @@ impl SnapshotReport {
             self.zone2_settings
                 .iter()
                 .map(|setting| row(format!("Zone 2 setting {}", setting.name), &setting.value)),
+        );
+        rows.extend(
+            self.setup_values
+                .iter()
+                .map(|setup| row(format!("Setup value {}", setup.name), &setup.value)),
         );
         for (token, source) in &self.sources {
             let used = source.used.map(|used| if used { "used" } else { "unused" });

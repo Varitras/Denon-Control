@@ -643,12 +643,91 @@ texts! {
     OverviewGeneral => ("Allgemein", "General"),
     OverviewControlInterface => ("CI-Menü", "CI menu"),
     HistorySetupWindowOpen => ("Erst das Fenster Eingänge oder Lautsprecher-Setup schließen", "Close the Inputs or speaker setup window first"),
+    AllZoneStereo => ("All Zone Stereo", "All Zone Stereo"),
+    Zone2VolumeLevel => ("Pegel Zone 2", "Zone 2 level"),
+    VolumeVariable => ("Variabel", "Variable"),
+    VolumeLimitSetting => ("Lautstärke-Grenze (Einstellung)", "Volume limit (setting)"),
+    PowerOnVolume => ("Einschaltlautstärke", "Power-on volume"),
+    LastUsed => ("Zuletzt verwendet", "Last used"),
+    MuteLevel => ("Muting-Pegel", "Mute level"),
+    FullMute => ("Ganz stumm", "Full mute"),
+    AutoLipSync => ("Auto Lip Sync", "Auto Lip Sync"),
+    EqualizerSpeakers => ("Grafik-EQ: Lautsprecher", "Graphic EQ speakers"),
+    EqualizerCurves => ("Grafik-EQ-Kurven", "Graphic EQ curves"),
+    VideoSelect => ("Video-Quelle", "Video select"),
+    HdmiControl => ("HDMI-Steuerung", "HDMI control"),
+    TvAudioSwitching => ("TV-Ton-Umschaltung", "TV audio switching"),
+    HdmiPowerOffControl => ("Ausschaltkontrolle", "Power-off control"),
+    PowerOffControlAll => ("Alle", "All"),
+    HdmiPassThrough => ("HDMI Pass Through", "HDMI pass-through"),
+    HdmiPassThroughSource => ("Pass-Through-Quelle", "Pass-through source"),
+    HdmiPowerSaving => ("Stromsparfunktion", "Power saving"),
+    RemoteSourceSelect => ("Quellenwahl per Fernbedienung", "Remote source select"),
+    PowerOnAndSource => ("Ein + Quellenwahl", "Power on + source"),
+    OnScreenDisplay => ("Bildschirmanzeige", "On-screen display"),
+    OnScreenVolume => ("Lautstärke im Bild", "Volume on screen"),
+    OnScreenTop => ("Oben", "Top"),
+    OnScreenBottom => ("Unten", "Bottom"),
+    OnScreenInformation => ("Informationen im Bild", "Information on screen"),
+    TelevisionFormat => ("TV-Format", "TV format"),
+    ScreenSaver => ("Bildschirmschoner", "Screen saver"),
+    NowPlayingDisplay => ("Wiedergabe im Bild", "Now playing on screen"),
+    AlwaysOn => ("Immer ein", "Always on"),
+    ThirtySeconds => ("30 s", "30 s"),
+    WideScreenDisplay => ("21:9-Modus", "21:9 mode"),
+    TriggerOutput => ("Trigger-Ausgang 1", "Trigger out 1"),
+    TriggerAssignments => ("Trigger 1 schaltet bei", "Trigger 1 switches with"),
+    MenuLanguage => ("Menüsprache", "Menu language"),
+    MenuLanguageGerman => ("Deutsch", "German"),
+    TimeZone => ("Zeitzone", "Time zone"),
+    NetworkControl => ("Netzwerksteuerung im Standby", "Network control in standby"),
+    SubwooferAndLfe => ("Subwoofer und LFE", "Subwoofer and LFE"),
+    LfeLowPass => ("LFE-Tiefpass", "LFE low-pass"),
+    SubwooferOutput => ("Subwoofer-Ausgang", "Subwoofer output"),
+    LfeDistribution => ("LFE-Verteilung", "LFE distribution"),
+    BassExtraction => ("Bassextraktion (Tiefpass)", "Bass extraction (low-pass)"),
+    SpeakerOutputs => ("Lautsprecher-Ausgänge", "Speaker outputs"),
+    PreOutOnly => ("Nur Pre-Out", "Pre-out only"),
+    SpeakerAndPreOut => ("Lautsprecher + Pre-Out", "Speaker + pre-out"),
+    AmplifierAssignment => ("Endstufen-Zuweisung", "Amp assignment"),
+    Preamplifier => ("Vorverstärker", "Preamplifier"),
+    AmplifierNormal => ("Normal", "Normal"),
+    DolbySpeakerDistance => ("Dolby-Lautsprecher: Abstand zur Decke", "Dolby speakers: distance to the ceiling"),
+    SpeakerFrontHeight => ("Front Height", "Front height"),
+    SpeakerTopFront => ("Top Front", "Top front"),
+    SpeakerTopMiddle => ("Top Middle", "Top middle"),
+    SpeakerFrontDolby => ("Front Dolby", "Front Dolby"),
+    SpeakerSurroundDolby => ("Surround Dolby", "Surround Dolby"),
+    SpeakerTopRear => ("Top Rear", "Top rear"),
+    SpeakerRearHeight => ("Rear Height", "Rear height"),
+    SpeakerBackDolby => ("Back Dolby", "Back Dolby"),
+    SpeakerSurroundHeight => ("Surround Height", "Surround height"),
+    SpeakerTopSurround => ("Top Surround", "Top surround"),
+    SpeakerCenterHeight => ("Center Height", "Center height"),
+    SpeakerHeightsFront => ("Höhe vorne", "Front heights"),
+    SpeakerHeightsMiddle => ("Höhe Mitte", "Middle heights"),
+    SpeakerHeightsRear => ("Höhe hinten", "Rear heights"),
+    SpeakerTopAndCenterHeight => ("Top Surround / Center Height", "Top surround / center height"),
+    InputsAnalogVideo => ("Analog-Video", "Analogue video"),
+    ConnectorVideo => ("Video", "Video"),
+    ConnectorComponent => ("Komponente", "Component"),
+    NoEffectHdmiControlOff => ("Gespeichert, wirkt nicht, solange die HDMI-Steuerung aus ist", "Stored, has no effect while HDMI control is off"),
+    NoEffectHdmiControlAndPassThroughOff => ("Gespeichert, wirkt nicht, solange HDMI-Steuerung und HDMI Pass Through aus sind", "Stored, has no effect while HDMI control and HDMI pass-through are off"),
+    NoEffectSubwooferOutputLfe => ("Gespeichert, wirkt nicht, solange der Subwoofer-Ausgang auf LFE steht", "Stored, has no effect while the subwoofer output is set to LFE"),
 }
 
 pub fn tr(language: Language, text: Text) -> &'static str {
     match language {
         Language::German => german(text),
         Language::English => english(text),
+    }
+}
+
+/// How many entries of a list of switches are on.
+pub fn on_count(language: Language, on: usize, all: usize) -> String {
+    match language {
+        Language::German => format!("{on} von {all} an"),
+        Language::English => format!("{on} of {all} on"),
     }
 }
 
@@ -704,6 +783,15 @@ pub fn measure(language: Language, value: f32, decimals: usize, unit: &str) -> S
         Language::German => format!("{} {unit}", formatted.replace('.', ",")),
         Language::English => format!("{formatted} {unit}"),
     }
+}
+
+/// Decibels of an equaliser band: signed, one decimal place, without the unit.
+pub fn band_decibels(language: Language, value: f32) -> String {
+    if value == 0.0 {
+        return one_decimal(language, value);
+    }
+    let sign = if value > 0.0 { "+" } else { "" };
+    format!("{sign}{}", one_decimal(language, value))
 }
 
 /// Two decimal places with the language's separator, like [`decibels`].

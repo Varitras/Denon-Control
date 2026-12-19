@@ -24,6 +24,7 @@ pub mod queue;
 pub mod remote;
 pub mod setting_control;
 pub mod setup_overview;
+pub mod setup_values;
 pub mod sound_details;
 pub mod sources;
 pub mod speaker_setup;

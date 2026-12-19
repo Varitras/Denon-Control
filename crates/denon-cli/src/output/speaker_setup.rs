@@ -3,10 +3,15 @@
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 
-use denon_core::{Channel, CrossoverSetting, SpeakerLayout, SpeakerSetup, SpeakerSetupLine};
+use denon_core::{
+    Channel, CrossoverSetting, QueryTarget, SetupValue, SetupValueKind, SpeakerLayout,
+    SpeakerSetup, SpeakerSetupLine, SpeakerSetupRead, is_speaker_setup_value,
+};
 use serde::Serialize;
 
 use super::layout::{Rows, decibels, on_off, or_unknown, row, write_json, write_rows};
+use super::setup_value::setup_value_text;
+use super::snapshot::NamedValueReport;
 
 #[derive(Debug, Serialize)]
 struct SpeakerReport {
@@ -54,10 +59,17 @@ struct SpeakerSetupReport {
     /// As the speakers play them (`SpeakerSetup::present_crossovers`), not as stored.
     crossovers: BTreeMap<&'static str, CrossoverReport>,
     tactile_transducer: TactileTransducerReport,
+    /// What the read answered; the groups of every speaker the receiver knows, present or not.
+    setup_values: Vec<NamedValueReport>,
 }
 
 impl SpeakerSetupReport {
-    fn new(setup: &SpeakerSetup, layout: Option<&SpeakerLayout>) -> Self {
+    fn new(
+        setup: &SpeakerSetup,
+        setup_values: &BTreeMap<SetupValueKind, SetupValue>,
+        read: &SpeakerSetupRead,
+    ) -> Self {
+        let layout = read.layout.as_ref();
         let speakers = setup
             .present_channels(layout)
             .into_iter()
@@ -90,6 +102,14 @@ impl SpeakerSetupReport {
                 level_db: tactile.level,
                 low_pass_hz: tactile.low_pass,
             },
+            setup_values: setup_values
+                .iter()
+                .filter(|(kind, _)| is_speaker_setup_value(**kind) && is_answered(read, **kind))
+                .map(|(kind, value)| NamedValueReport {
+                    name: kind.slug(),
+                    value: setup_value_text(*kind, value),
+                })
+                .collect(),
         }
     }
 
@@ -129,17 +149,29 @@ impl SpeakerSetupReport {
             "Tactile transducer low-pass",
             or_unknown(tactile.low_pass_hz.map(hertz_text)),
         ));
+        rows.extend(
+            self.setup_values
+                .iter()
+                .map(|setup| row(format!("Setup value {}", setup.name), &setup.value)),
+        );
         rows
     }
+}
+
+fn is_answered(read: &SpeakerSetupRead, kind: SetupValueKind) -> bool {
+    read.answered
+        .iter()
+        .any(|target| matches!(target, QueryTarget::SetupValues(query) if query.reads(kind)))
 }
 
 pub fn write_speaker_setup(
     stdout: &mut impl Write,
     setup: &SpeakerSetup,
-    layout: Option<&SpeakerLayout>,
+    setup_values: &BTreeMap<SetupValueKind, SetupValue>,
+    read: &SpeakerSetupRead,
     json: bool,
 ) -> io::Result<()> {
-    let report = SpeakerSetupReport::new(setup, layout);
+    let report = SpeakerSetupReport::new(setup, setup_values, read);
     if json {
         return write_json(stdout, &report);
     }
@@ -190,9 +222,36 @@ fn hertz_text(hertz: u16) -> String {
 
 #[cfg(test)]
 mod tests {
-    use denon_core::{CrossoverGroup, DistanceUnit, FeetRatio, KnownChannel};
+    use denon_core::{CrossoverGroup, DistanceUnit, FeetRatio, KnownChannel, SetupQuery};
 
     use super::*;
+
+    fn read(layout: Option<SpeakerLayout>) -> SpeakerSetupRead {
+        SpeakerSetupRead {
+            layout,
+            answered: Vec::new(),
+        }
+    }
+
+    /// A value the last read did not answer may be out of date.
+    #[test]
+    fn a_setup_value_the_read_did_not_answer_is_left_out() {
+        let single = |token: &str| SetupValue::Single(token.to_owned());
+        let held = BTreeMap::from([
+            (SetupValueKind::LfeLowPass, single("120")),
+            (SetupValueKind::SubwooferOutput, single("LFE")),
+            (SetupValueKind::TimeZone, single("Europe/Example")),
+        ]);
+        let mut read = read(None);
+        read.answered = [SetupQuery::SubwooferOutputX3600h, SetupQuery::TimeZone]
+            .map(QueryTarget::SetupValues)
+            .to_vec();
+        let mut json = Vec::new();
+        write_speaker_setup(&mut json, &SpeakerSetup::default(), &held, &read, true).unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        let only_output = serde_json::json!([{ "name": "subwoofer_output", "value": "LFE" }]);
+        assert_eq!(report["setup_values"], only_output);
+    }
 
     /// Full Band is a value of its own, not a frequency.
     #[test]
@@ -205,12 +264,12 @@ mod tests {
             .crossovers
             .insert(CrossoverGroup::Center, CrossoverSetting::Hertz(80));
         let mut json = Vec::new();
-        write_speaker_setup(&mut json, &setup, None, true).unwrap();
+        write_speaker_setup(&mut json, &setup, &BTreeMap::new(), &read(None), true).unwrap();
         let report: serde_json::Value = serde_json::from_slice(&json).unwrap();
         assert_eq!(report["crossovers"]["FRO"], "full_band");
         assert_eq!(report["crossovers"]["CEN"], 80);
         let mut text = Vec::new();
-        write_speaker_setup(&mut text, &setup, None, false).unwrap();
+        write_speaker_setup(&mut text, &setup, &BTreeMap::new(), &read(None), false).unwrap();
         assert!(String::from_utf8(text).unwrap().contains("full_band"));
     }
 
@@ -229,7 +288,14 @@ mod tests {
                 channels: vec![KnownChannel::FrontLeft],
             };
             let mut json = Vec::new();
-            write_speaker_setup(&mut json, &setup, Some(&layout), true).unwrap();
+            write_speaker_setup(
+                &mut json,
+                &setup,
+                &BTreeMap::new(),
+                &read(Some(layout.clone())),
+                true,
+            )
+            .unwrap();
             let report: serde_json::Value = serde_json::from_slice(&json).unwrap();
             report["speakers"][0]["distance"].clone()
         };
@@ -255,7 +321,7 @@ mod tests {
             .crossovers
             .insert(CrossoverGroup::Center, CrossoverSetting::Hertz(80));
         let mut json = Vec::new();
-        write_speaker_setup(&mut json, &setup, None, true).unwrap();
+        write_speaker_setup(&mut json, &setup, &BTreeMap::new(), &read(None), true).unwrap();
         let report: serde_json::Value = serde_json::from_slice(&json).unwrap();
         assert_eq!(report["crossovers"]["FRO"], "full_band");
         assert_eq!(report["crossovers"]["CEN"], 80);
@@ -293,13 +359,27 @@ mod tests {
             ],
         };
         let mut json = Vec::new();
-        write_speaker_setup(&mut json, &setup, Some(&layout), true).unwrap();
+        write_speaker_setup(
+            &mut json,
+            &setup,
+            &BTreeMap::new(),
+            &read(Some(layout.clone())),
+            true,
+        )
+        .unwrap();
         let report: serde_json::Value = serde_json::from_slice(&json).unwrap();
         let present = serde_json::json!({ "FRO": "full_band", "CEN": 80, "SUA": 200 });
         assert_eq!(report["crossovers"], present);
 
         let mut text = Vec::new();
-        write_speaker_setup(&mut text, &setup, Some(&layout), false).unwrap();
+        write_speaker_setup(
+            &mut text,
+            &setup,
+            &BTreeMap::new(),
+            &read(Some(layout.clone())),
+            false,
+        )
+        .unwrap();
         let text = String::from_utf8(text).unwrap();
         assert!(text.contains("Crossover SUA"), "{text}");
         assert!(!text.contains("Crossover SBK"), "{text}");

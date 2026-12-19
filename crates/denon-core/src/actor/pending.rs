@@ -146,7 +146,11 @@ pub(crate) fn confirm_deadline(command: &Command) -> Duration {
         command,
         Command::Query(QueryTarget::SpeakerSetup(kind)) if kind.has_end_marker()
     );
-    if is_speaker_setup_list {
+    let is_setup_value_list = matches!(
+        command,
+        Command::Query(QueryTarget::SetupValues(query)) if query.has_end_marker()
+    );
+    if is_speaker_setup_list || is_setup_value_list {
         return SPEAKER_SETUP_LIST_CONFIRM_DEADLINE;
     }
     let is_speaker_preset = matches!(
@@ -540,6 +544,15 @@ mod tests {
                 COMMAND_CONFIRM_DEADLINE
             };
             assert_eq!(confirm_deadline(&command), expected, "{kind:?}");
+        }
+        for query in denon_protocol::SetupQuery::ALL {
+            let command = Command::Query(QueryTarget::SetupValues(query));
+            let expected = if query.has_end_marker() {
+                SPEAKER_SETUP_LIST_CONFIRM_DEADLINE
+            } else {
+                COMMAND_CONFIRM_DEADLINE
+            };
+            assert_eq!(confirm_deadline(&command), expected, "{query:?}");
         }
         assert!(SPEAKER_SETUP_LIST_CONFIRM_DEADLINE <= LONGEST_CONFIRM_DEADLINE);
     }

@@ -18,6 +18,7 @@ mod input_setup;
 mod level;
 mod receiver_names;
 mod setup_overview;
+mod setup_value;
 mod sound_detail;
 mod sound_detail_availability;
 mod sound_mode_menu;
@@ -89,6 +90,9 @@ pub use receiver_names::{
 };
 pub use setup_overview::{
     OverviewArea, OverviewEntry, OverviewGroup, OverviewPage, parse_overview_page,
+};
+pub use setup_value::{
+    SetupEntry, SetupLine, SetupQuery, SetupValue, SetupValueKind, setup_volume,
 };
 pub use sound_detail::{
     AUDIO_DELAY_MILLISECONDS, AuroMaticMode, AuroMaticPreset, BASS_SYNC_LEVELS,

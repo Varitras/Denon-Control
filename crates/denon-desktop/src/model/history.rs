@@ -15,7 +15,7 @@ use super::hdmi::{self, HdmiSettingKind};
 use super::history_values::{GroupKey, Reported, Restore, group_key, kept_per_source, reported};
 use super::inputs::{InputValue, column_text, connector_text, field_list};
 use super::sound_details::{self, sound_detail_text};
-use super::speaker_setup::distance_text;
+use super::speaker_setup::{distance_text, is_speaker_list};
 use super::zone2_settings::{self, auto_standby_text as zone2_standby_text};
 use crate::appearance::VolumeScale;
 use crate::text::{self, Language, Text, tr};
@@ -711,10 +711,10 @@ fn read_list(key: &GroupKey) -> Option<QueryTarget> {
 
 /// The read that brings `list`.
 fn read_for(list: QueryTarget) -> UndoRead {
-    match list {
-        QueryTarget::SpeakerSetup(_) => UndoRead::SpeakerSetup,
-        _ => UndoRead::SourceSetup,
+    if is_speaker_list(list) {
+        return UndoRead::SpeakerSetup;
     }
+    UndoRead::SourceSetup
 }
 
 /// Whether `newer` continues `kept`: the same control, for a value kept per source the same

@@ -144,6 +144,9 @@ fn requirement(command: &Command) -> Option<Requirement> {
         | Command::Query(
             QueryTarget::Zone2 | QueryTarget::Zone2QuickSelect | QueryTarget::Zone2Setting(_),
         ) => Some(Requirement::Zone2),
+        Command::Query(QueryTarget::SetupValues(query)) => {
+            query.needs_zone2().then_some(Requirement::Zone2)
+        }
         Command::DiracSlot(_)
         | Command::Query(
             QueryTarget::DiracSlot
@@ -339,6 +342,7 @@ impl QueryTarget {
             Self::DeviceDetail(kind) => kind.answering_query(),
             Self::Zone2Setting(kind) => kind.query(),
             Self::SpeakerSetup(kind) => kind.query(),
+            Self::SetupValues(query) => query.query(),
             Self::Zone2QuickSelect => "Z2QUICK ?",
             Self::SoundModeMenu => "OPSMLALL ?",
             Self::SoundModeCategory => "SSSMG ?",

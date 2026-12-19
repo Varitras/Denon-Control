@@ -8,6 +8,7 @@ use crate::hdmi_info::{
     ResolutionEntry, SignalSide,
 };
 use crate::receiver_names::ReceiverNames;
+use crate::setup_value::{SetupLine, SetupQuery, SetupValue, SetupValueKind};
 use crate::sound_detail::{SoundDetail, SoundDetailKind};
 use crate::sound_detail_availability::Availability;
 use crate::source_setup::{Connector, ConnectorKind, HdcpSetting, SignalFormat, SourceInputMode};
@@ -403,6 +404,9 @@ pub enum StateChange {
     SpeakerSetup(SpeakerSetupLine),
     /// `SSLEV END`, `SSSDE END`, `SSCFR END`, `SSTTR END`: the list of a query is complete.
     SpeakerSetupEnd(SpeakerSetupKind),
+    SetupValue(SetupLine),
+    /// The answer to the query is complete; its list counts only now.
+    SetupListEnd(SetupQuery),
     Eco(EcoMode),
     Dimmer(DimmerLevel),
     AutoStandby(AutoStandby),
@@ -598,6 +602,8 @@ pub enum Changed {
     SetupOverviewOffered(bool),
     Zone2Setting(Zone2Setting),
     SpeakerSetup(SpeakerSetupLine),
+    /// The whole new value, with every entry of a list.
+    SetupValue(SetupValueKind, SetupValue),
     /// The whole new map; a kind missing from it is unknown.
     SoundDetailAvailability(BTreeMap<SoundDetailKind, Availability>),
     Eco(EcoMode),

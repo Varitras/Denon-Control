@@ -7,17 +7,18 @@ use denon_core::{
     ChannelLevel, CrossoverSetting, SpeakerLayout, SpeakerSetup, SpeakerSetupKind,
     SpeakerSetupRead, offered_crossover_hertz,
 };
-use eframe::egui::{Context, Id, Label, Modal, ScrollArea, Ui};
+use eframe::egui::{Context, Id, Label, Modal, RichText, ScrollArea, Ui};
 
+use super::theme::Tokens;
 use super::widgets::{
-    SECTION_GAP, StepperLimits, UNKNOWN_VALUE, combo_row, dialog_notice, limited_stepper_row,
-    notice_line, section_label, value_row,
+    RowLabel, SECTION_GAP, StepperLimits, UNKNOWN_VALUE, combo_row, dialog_notice,
+    limited_stepper_row, notice_line, section_label, value_row, value_rows_marked,
 };
 use crate::model::action::{Action, ControlId};
 use crate::model::device::{DeviceModel, SpeakerSetupDetails};
 use crate::model::speaker_setup::{
-    SpeakerRow, configuration_rows, crossover_name, dirac_warning, distance_step, distance_text,
-    is_read, speaker_rows,
+    EQUALIZER_BANDS, SectionRow, SectionValue, SpeakerRow, configuration_rows, crossover_name,
+    dirac_warning, distance_step, distance_text, is_read, speaker_rows, speaker_sections,
 };
 use crate::model::steps;
 use crate::text::{Language, Text, decibels, tr};
@@ -87,7 +88,9 @@ fn setup_sections(
     }
     let setup = &model.state.speaker_setup;
     // A model that answers none of the setup queries (and no distances page) has nothing to show.
-    let reported_nothing = *setup == SpeakerSetup::default() && layout.is_none();
+    let sections = speaker_sections(language, &model.state, read);
+    let reported_nothing =
+        *setup == SpeakerSetup::default() && layout.is_none() && sections.is_empty();
     if reported_nothing {
         ui.label(tr(language, Text::SpeakerSetupEmpty));
         return;
@@ -140,12 +143,52 @@ fn setup_sections(
         }
     }
     ui.add_space(SECTION_GAP);
+    for section in &sections {
+        section_label(ui, tr(language, section.title));
+        for row in &section.rows {
+            section_row(ui, language, row);
+        }
+        ui.add_space(SECTION_GAP);
+    }
     if !is_read(read, SpeakerSetupKind::TactileTransducer) {
         section_label(ui, tr(language, Text::TactileTransducer));
         not_read_row(ui, language, tr(language, Text::TactileTransducer));
         return;
     }
     tactile_transducer(ui, language, model, actions);
+}
+
+fn section_row(ui: &mut Ui, language: Language, row: &SectionRow) {
+    match &row.value {
+        SectionValue::NotRead => not_read_row(ui, language, &row.label),
+        SectionValue::Text(text) => {
+            let marked = [(
+                RowLabel::from(&row.label),
+                text.as_str(),
+                row.no_effect.is_some(),
+            )];
+            for response in value_rows_marked(ui, &marked) {
+                if let Some(reason) = row.no_effect {
+                    response.on_hover_text(tr(language, reason));
+                }
+            }
+        }
+        SectionValue::Bands(bands) => {
+            value_row(ui, &row.label, "dB");
+            equalizer_bands(ui, bands);
+        }
+    }
+}
+
+/// The bands under their frequencies, over the whole width of the window.
+fn equalizer_bands(ui: &mut Ui, bands: &[String; EQUALIZER_BANDS.len()]) {
+    let dim = Tokens::get(ui.ctx()).text_dim;
+    ui.columns(EQUALIZER_BANDS.len(), |columns| {
+        for ((column, frequency), decibels) in columns.iter_mut().zip(EQUALIZER_BANDS).zip(bands) {
+            column.label(RichText::new(frequency).small().color(dim));
+            column.label(RichText::new(decibels).monospace());
+        }
+    });
 }
 
 fn not_read_label(ui: &mut Ui, language: Language) {

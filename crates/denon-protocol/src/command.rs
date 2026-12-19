@@ -4,6 +4,7 @@ use crate::change::{
 };
 use crate::device_detail::{DeviceDetail, DeviceDetailKind};
 use crate::hdmi_info::{HdmiOutput, HdmiSignalField, HdmiTelevisionField};
+use crate::setup_value::SetupQuery;
 use crate::sound_detail::{SoundDetail, SoundDetailKind};
 use crate::source_setup::{
     Connector, ConnectorKind, HdcpSetting, SignalFormat, SourceInputMode, SourceName,
@@ -254,6 +255,7 @@ pub enum QueryTarget {
     DeviceDetail(DeviceDetailKind),
     Zone2Setting(Zone2SettingKind),
     SpeakerSetup(SpeakerSetupKind),
+    SetupValues(SetupQuery),
     Eco,
     Dimmer,
     AutoStandby,
@@ -317,6 +319,7 @@ pub enum ChangeFamily {
     DeviceDetail(DeviceDetailKind),
     Zone2Setting(Zone2SettingKind),
     SpeakerSetup(SpeakerSetupKind),
+    SetupValues(SetupQuery),
     /// The level of one channel, as listed after a channel step.
     ChannelLevel(KnownChannel),
     /// Completed by `OPSMLALL END`, so the whole list has arrived.
@@ -406,6 +409,10 @@ impl ChangeFamily {
             (Self::SpeakerSetup(kind), StateChange::SpeakerSetupEnd(ended)) => *ended == kind,
             (Self::SpeakerSetup(kind), StateChange::SpeakerSetup(line)) => {
                 !kind.has_end_marker() && line.kind() == kind
+            }
+            (Self::SetupValues(query), StateChange::SetupListEnd(ended)) => *ended == query,
+            (Self::SetupValues(query), StateChange::SetupValue(line)) => {
+                !query.has_end_marker() && query.reads(line.kind)
             }
             (Self::SoundModeMenu, StateChange::SoundModeMenuEnd)
             | (Self::SoundModeCategory, StateChange::SoundModeCategory(_))
@@ -523,6 +530,7 @@ impl QueryTarget {
             Self::DeviceDetail(kind) => ChangeFamily::DeviceDetail(kind),
             Self::Zone2Setting(kind) => ChangeFamily::Zone2Setting(kind),
             Self::SpeakerSetup(kind) => ChangeFamily::SpeakerSetup(kind),
+            Self::SetupValues(query) => ChangeFamily::SetupValues(query),
             Self::Zone2QuickSelect => ChangeFamily::QuickSelect(Zone::Zone2),
             Self::SoundModeMenu => ChangeFamily::SoundModeMenu,
             Self::SoundModeCategory => ChangeFamily::SoundModeCategory,

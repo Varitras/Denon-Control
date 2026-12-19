@@ -456,12 +456,13 @@ async fn read_from(
             output::write_speaker_map(stdout, &map, json)?;
         }
         ReadAction::SpeakerSetup => {
-            let layout = handle.read_speaker_setup().await?.layout;
+            let read = handle.read_speaker_setup().await?;
             let snapshot = handle.snapshot();
             output::write_speaker_setup(
                 stdout,
                 &snapshot.state.speaker_setup,
-                layout.as_ref(),
+                &snapshot.state.setup_values,
+                &read,
                 json,
             )?;
         }

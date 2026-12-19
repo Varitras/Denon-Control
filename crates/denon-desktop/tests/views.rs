@@ -16,10 +16,11 @@ use denon_core::{
     KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory,
     KnownSource, LibraryIds, LibraryItem, LibraryItemKind, LibraryPage, LibrarySection,
     MAXIMUM_SET_DECIBELS, MediaKind, MultEqMode, NowPlaying, PlayMode, PlayState, PlaybackCommand,
-    Progress, QueueCommand, QueueEntry, ReceiverState, Repeat, Snapshot, SoundDetail,
-    SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source,
-    SourceInfo, SpeakerLayout, SpeakerMap, SpeakerPreset, VideoProcessing, Volume, VolumeDisplay,
-    Zone, Zone2Channels, Zone2HdmiAudio, Zone2Setting,
+    Progress, QueueCommand, QueueEntry, ReceiverState, Repeat, SetupEntry, SetupQuery, SetupValue,
+    SetupValueKind, Snapshot, SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory,
+    SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SpeakerLayout, SpeakerMap,
+    SpeakerPreset, VideoProcessing, Volume, VolumeDisplay, Zone, Zone2Channels, Zone2HdmiAudio,
+    Zone2Setting,
 };
 use denon_core::{
     BrowseContainer, BrowseEntry, BrowseEntryKind, BrowseLocation, MusicSource, MusicSourceKind,
@@ -14812,4 +14813,206 @@ fn only_the_overview_moves_into_the_menu_when_one_button_does_not_fit() {
     }
     assert!(counts.contains(&SETUP_WINDOWS.len()), "{counts:?}");
     assert!(counts.contains(&(SETUP_WINDOWS.len() - 1)), "{counts:?}");
+}
+
+fn setup_single(token: &str) -> SetupValue {
+    SetupValue::Single(token.to_owned())
+}
+
+fn setup_list(entries: &[(&str, &str)]) -> SetupValue {
+    let entry = |(name, value): &(&str, &str)| SetupEntry {
+        name: (*name).to_owned(),
+        value: (*value).to_owned(),
+    };
+    SetupValue::List(entries.iter().map(entry).collect())
+}
+
+/// The receiver's setup menu settings are read only: a name and a value, nothing to press.
+#[test]
+fn setup_values_are_shown_on_the_cards_they_belong_to() {
+    let mut state = playing_state();
+    state.setup_values = BTreeMap::from([
+        (SetupValueKind::VolumeLimit, setup_single("070")),
+        (SetupValueKind::ScreenSaver, setup_single("OFF")),
+        (SetupValueKind::NetworkControl, setup_single("XYZ")),
+        (SetupValueKind::HdmiPassThroughSource, setup_single("HD6")),
+        (SetupValueKind::Zone2MuteLevel, setup_single("MUT")),
+    ]);
+    for (tab, shown) in [
+        (
+            Text::TabDevice,
+            vec![
+                (Text::VolumeLimitSetting, "70"),
+                (Text::ScreenSaver, "Off"),
+                (Text::NetworkControl, "XYZ"),
+            ],
+        ),
+        (
+            Text::TabSignal,
+            vec![(Text::HdmiPassThroughSource, "HDMI 6")],
+        ),
+        (Text::TabZone2, vec![(Text::MuteLevel, "Full mute")]),
+    ] {
+        let harness = harness_for_on(tab, state.clone());
+        for (label, value) in shown {
+            let row = harness.get_by_label(english(label)).rect();
+            let beside = harness
+                .query_all_by_label(value)
+                .any(|node| (node.rect().center().y - row.center().y).abs() < SAME_LINE);
+            assert!(beside, "{label:?} {value}");
+            assert!(buttons_in_row(&harness, english(label)).is_empty());
+        }
+    }
+}
+
+/// Whether `label` shows the tooltip `hint` only while hovered. The hint also names the row for
+/// screen readers, so its text is there without the pointer, too.
+fn shows_on_hover(harness: &mut Harness<'_, Fixture>, label: &str, hint: &str) -> bool {
+    let count = |harness: &Harness<'_, Fixture>| harness.query_all_by_label(hint).count();
+    let before = count(harness);
+    harness.get_by_label(label).hover();
+    harness.run_steps(SETTLE_FRAMES);
+    count(harness) > before
+}
+
+#[test]
+fn the_trigger_row_names_what_switches_it_on_hover() {
+    let mut state = playing_state();
+    state.setup_values.insert(
+        SetupValueKind::TriggerAssignments,
+        setup_list(&[("ZMA", "ON"), ("BD", "OFF")]),
+    );
+    let mut harness = harness_for_on(Text::TabDevice, state);
+    let hint = "Main zone: On\nBlu-ray: Off";
+    assert!(shows_on_hover(&mut harness, "1 of 2 on", hint));
+}
+
+/// Adds `queries` to what the model's speaker setup read answered.
+fn answer_speaker_queries(model: &mut DeviceModel, queries: &[SetupQuery]) {
+    let Some(SpeakerSetupDetails::Read(read)) = &mut model.speaker_setup_details else {
+        panic!("a test model with a read");
+    };
+    let queries = queries.iter().copied().map(QueryTarget::SetupValues);
+    read.answered.extend(queries);
+}
+
+#[test]
+fn the_speaker_setup_window_shows_the_setup_values_of_the_speakers() {
+    let mut model = with_speaker_setup(Some(speaker_layout()));
+    model.state.setup_values = BTreeMap::from([
+        (SetupValueKind::LfeLowPass, setup_single("120")),
+        (SetupValueKind::AmplifierAssignment, setup_single("PRE")),
+        (
+            SetupValueKind::EqualizerCurves,
+            setup_list(&[
+                ("FRO", "515:500:500:500:500:500:500:500:464"),
+                ("CEN", "400:500:500:500:500:500:500:500:500"),
+            ]),
+        ),
+    ]);
+    let answered = [SetupQuery::LfeLowPass, SetupQuery::EqualizerCurves];
+    answer_speaker_queries(&mut model, &answered);
+    let mut harness = harness(vec![model], WIDE);
+    open_speaker_setup(&mut harness);
+    for shown in [
+        english(Text::LfeLowPass),
+        "120 Hz",
+        english(Text::AmplifierAssignment),
+        english(Text::SetupNotRead),
+        english(Text::EqualizerCurves),
+        "63 Hz",
+        "16 kHz",
+        "+1.5",
+        "-3.6",
+    ] {
+        assert!(
+            harness.query_all_by_label(shown).next().is_some(),
+            "{shown}"
+        );
+    }
+    assert!(harness.query_by_label("Preamplifier").is_none(), "not read");
+    assert!(harness.query_by_label("-10.0").is_none(), "no center");
+    assert!(
+        harness
+            .query_by_label(english(Text::LfeDistribution))
+            .is_none(),
+        "never told"
+    );
+}
+
+/// The receiver's answer to a setup value query alone is a speaker setup worth showing.
+#[test]
+fn a_receiver_that_tells_only_setup_values_of_the_speakers_shows_them() {
+    let mut model = living_room();
+    model.speaker_setup_details = Some(SpeakerSetupDetails::Read(SpeakerSetupRead {
+        layout: None,
+        answered: vec![QueryTarget::SetupValues(SetupQuery::LfeLowPass)],
+    }));
+    model
+        .state
+        .setup_values
+        .insert(SetupValueKind::LfeLowPass, setup_single("250"));
+    let mut harness = harness(vec![model], WIDE);
+    open_speaker_setup(&mut harness);
+    assert!(harness.query_by_label("250 Hz").is_some());
+    let nothing = english(Text::SpeakerSetupEmpty);
+    assert!(harness.query_by_label(nothing).is_none());
+}
+
+#[test]
+fn the_inputs_window_shows_the_analog_video_connectors() {
+    let mut model = with_inputs(true);
+    let heading = english(Text::InputsAnalogVideo);
+    let mut without = harness(vec![model.clone()], WIDE);
+    open_inputs(&mut without);
+    assert!(without.query_by_label(heading).is_none(), "never told");
+
+    let kind = SetupValueKind::AnalogVideoInputs;
+    let told = setup_list(&[("SAT/CBL", "CO1"), ("CD", "OFF")]);
+    model.state.setup_values.insert(kind, told);
+    let mut read = harness(vec![model.clone()], WIDE);
+    open_inputs(&mut read);
+    assert!(read.query_by_label(heading).is_some());
+    let sources = read.get_by_label("Component 1").rect();
+    let name = read
+        .get_by_label(&field("SAT/CBL", Text::InputsName))
+        .rect();
+    assert!((sources.center().y - name.center().y).abs() < SAME_LINE);
+
+    let unread = [QueryTarget::SetupValues(SetupQuery::AnalogVideoInputs)];
+    answer_inputs_without(&mut read, &unread);
+    assert!(read.query_by_label("Component 1").is_none());
+    let cell = field("SAT/CBL", Text::InputsAnalogVideo);
+    assert!(read.query_by_label(&cell).is_some(), "not read");
+}
+
+/// The stored values of a switched-off HDMI control read as if the receiver applied them.
+#[test]
+fn a_setting_without_effect_says_why_on_hover() {
+    let mut state = playing_state();
+    state.setup_values = BTreeMap::from([
+        (SetupValueKind::HdmiControl, setup_single("OFF")),
+        (SetupValueKind::HdmiPowerOffControl, setup_single("VDO")),
+    ]);
+    let reason = english(Text::NoEffectHdmiControlOff);
+    let mut harness = harness_for_on(Text::TabSignal, state);
+    let setting = english(Text::HdmiPowerOffControl);
+    assert!(shows_on_hover(&mut harness, setting, reason));
+
+    let mut model = with_speaker_setup(Some(speaker_layout()));
+    model.state.setup_values = BTreeMap::from([
+        (SetupValueKind::SubwooferOutput, setup_single("LFE")),
+        (
+            SetupValueKind::BassExtraction,
+            setup_list(&[("FRO", "110")]),
+        ),
+    ]);
+    let answered = [SetupQuery::SubwooferOutput, SetupQuery::BassExtraction];
+    answer_speaker_queries(&mut model, &answered);
+    let mut harness = self::harness(vec![model], WIDE);
+    open_speaker_setup(&mut harness);
+    harness.get_by_label("110 Hz").scroll_to_me();
+    harness.run_steps(SETTLE_FRAMES);
+    let reason = english(Text::NoEffectSubwooferOutputLfe);
+    assert!(shows_on_hover(&mut harness, "110 Hz", reason));
 }

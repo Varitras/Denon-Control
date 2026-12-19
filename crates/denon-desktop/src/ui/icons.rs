@@ -150,19 +150,24 @@ pub fn without_symbols(text: &str) -> String {
 /// (a channel, a speaker) get none.
 pub fn for_text(text: Text) -> Option<char> {
     let symbol = match text {
-        Text::Power => POWER,
-        Text::Volume => VOLUME,
-        Text::Mute => MUTE,
+        Text::Power | Text::PowerOnVolume | Text::HdmiPowerOffControl => POWER,
+        Text::Volume
+        | Text::VolumeDisplay
+        | Text::VolumeLimitSetting
+        | Text::OnScreenVolume
+        | Text::Zone2VolumeLevel => VOLUME,
+        Text::Mute | Text::MuteLevel => MUTE,
         Text::Source => SOURCE,
         Text::QuickSelect => QUICK_SELECT,
         Text::SleepTimer => SLEEP,
-        Text::SoundMode | Text::MusicSource => MUSIC,
+        Text::SoundMode | Text::MusicSource | Text::NowPlayingDisplay => MUSIC,
         Text::DiracSlot | Text::ContainmentAmount | Text::AudysseyLfc => ROOM,
         Text::ToneControl => SOUND,
         Text::Bass => BASS,
         Text::Treble => TREBLE,
         Text::Lfe => LOW_FREQUENCY,
         Text::Zone2
+        | Text::AllZoneStereo
         | Text::Zone2Channels
         | Text::SpeakerSelection
         | Text::FrontSpeakers
@@ -172,17 +177,22 @@ pub fn for_text(text: Text) -> Option<char> {
         | Text::FrontLeft
         | Text::FrontRight => SPEAKER,
         Text::DiracFilter | Text::HighPassFilter | Text::ImaxHighPass | Text::ImaxLowPass => FILTER,
-        Text::EcoMode => ECO,
+        Text::EcoMode | Text::HdmiPowerSaving => ECO,
         Text::Dimmer => DIMMER,
         Text::AutoStandby => STANDBY,
         Text::InputFormat | Text::TelevisionDataRate | Text::SignalDataRate => SIGNAL,
         Text::InputResolution
         | Text::OutputResolution
         | Text::HdmiMonitor
+        | Text::ScreenSaver
+        | Text::WideScreenDisplay
         | Text::TelevisionHdr
         | Text::SignalHdr => PICTURE,
-        Text::Television | Text::TelevisionFeatures => TV,
-        Text::ColourSpace | Text::Colorimetry => VIDEO,
+        Text::Television
+        | Text::TelevisionFeatures
+        | Text::TelevisionFormat
+        | Text::TvAudioSwitching => TV,
+        Text::ColourSpace | Text::Colorimetry | Text::VideoSelect => VIDEO,
         Text::ColourDepth => LEVEL,
         Text::HdcpLabel => LOCK,
         Text::SignalFormatLabel => UPSCALE,
@@ -190,19 +200,31 @@ pub fn for_text(text: Text) -> Option<char> {
         Text::VideoProcessing => VIDEO,
         Text::Upscaler => UPSCALE,
         Text::SpeakerPreset => PRESET,
-        Text::InputMode => SOURCE,
-        Text::HdmiAudio | Text::HdmiAudioOutput => PLUG,
+        Text::InputMode | Text::RemoteSourceSelect => SOURCE,
+        Text::HdmiAudio
+        | Text::HdmiAudioOutput
+        | Text::HdmiControl
+        | Text::HdmiPassThrough
+        | Text::HdmiPassThroughSource
+        | Text::Arc
+        | Text::TriggerOutput
+        | Text::TriggerAssignments => PLUG,
+        Text::NetworkControl => NETWORK,
         Text::AirPlay => CAST,
         Text::SpotifyConnect => SPOTIFY,
         Text::BluetoothOutput | Text::BluetoothTransmitter => BLUETOOTH,
         Text::MenuLock | Text::SetupLock => LOCK,
         Text::DialogueEnhancer | Text::DialogControl => DIALOGUE,
-        Text::AudioDelay | Text::BassSync | Text::DelayTime => DELAY,
+        Text::AudioDelay
+        | Text::AutoLipSync
+        | Text::BassSync
+        | Text::DelayTime
+        | Text::TimeZone => DELAY,
         Text::HeadphoneEq => LISTEN,
         Text::Restorer => RESTORER,
         Text::DynamicEq => CURVE,
         Text::DynamicVolume | Text::LoudnessManagement => LOUDNESS,
-        Text::MultEq | Text::GraphicEq => EQUALISER,
+        Text::MultEq | Text::GraphicEq | Text::EqualizerSpeakers => EQUALISER,
         Text::ReferenceLevel | Text::EffectLevel => LEVEL,
         Text::CinemaEq | Text::Imax | Text::ImaxAudio | Text::ImaxSubwooferOutput => MOVIE,
         Text::DynamicCompression => COMPRESSION,

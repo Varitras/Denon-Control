@@ -14,7 +14,7 @@ use denon_core::{
 use denon_core::{
     BrowseEntryKind, Changed, Command, ConnectionState, DeviceConfiguration, Event, HeosPlayback,
     HistoryKind, LibraryItem, LibraryPage, LibrarySection, PlayState, PlaybackCommand, QueryTarget,
-    QueueMode, Receiver, ReceiverHandle, Repeat, Zone, Zone2Channel,
+    QueueMode, Receiver, ReceiverHandle, Repeat, SetupValueKind, Zone, Zone2Channel,
 };
 use tokio::sync::broadcast;
 
@@ -30,6 +30,8 @@ const ONLINE_DEADLINE: Duration = Duration::from_secs(10);
 /// The only model the write checks may change. Checked against the model the receiver reports,
 /// so a wrong `DENON_TEST_HOST` cannot point the write checks at another receiver.
 const WRITABLE_MODEL: &str = "AVC-X3800H";
+/// The setup values are asked for after going online, one query every 0.12 s.
+const SETUP_VALUES_SETTLE: Duration = Duration::from_secs(12);
 /// Every Telnet query ends with it; a set command never does.
 const QUERY_MARK: char = '?';
 /// HEOS answers in milliseconds; the state events follow within a second (probe 2026-10-28).
@@ -108,6 +110,36 @@ async fn real_receiver_synchronises() {
     let snapshot = handle.snapshot();
     assert!(snapshot.state.main.power.is_some());
     assert!(snapshot.state.main.volume.is_some());
+    handle.shutdown().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a physical receiver: set DENON_TEST_HOST and pass --ignored"]
+async fn real_receiver_tells_its_setup_values() {
+    let Some(host) = host() else { return };
+    let (handle, mut events) = connect(host).await;
+    wait_until_online(&mut events).await;
+    tokio::time::sleep(SETUP_VALUES_SETTLE).await;
+    handle.read_speaker_setup().await.expect("speaker setup");
+    handle.read_input_setup().await.expect("input setup");
+
+    let told = handle.snapshot().state.setup_values;
+    for (kind, value) in &told {
+        // The time zone is private; that it was told is enough.
+        if *kind == SetupValueKind::TimeZone {
+            println!("{}: told", kind.slug());
+        } else {
+            println!("{}: {value:?}", kind.slug());
+        }
+    }
+    let silent: Vec<&str> = SetupValueKind::ALL
+        .into_iter()
+        .filter(|kind| !told.contains_key(kind))
+        .map(SetupValueKind::slug)
+        .collect();
+    println!("not told: {silent:?}");
+    assert!(told.contains_key(&SetupValueKind::VolumeLimit));
+    assert!(told.contains_key(&SetupValueKind::LfeLowPass));
     handle.shutdown().await;
 }
 

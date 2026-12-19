@@ -71,6 +71,8 @@ struct Fixtures {
     zone2_settings: Option<&'static str>,
     /// Speaker distances and the `SSTTL` mirror the Telnet capture lacks.
     speaker_setup: Option<&'static str>,
+    /// Answers to the setup value queries the Telnet capture lacks.
+    setup_values: &'static str,
     device_info: &'static str,
     status_lite: &'static str,
     ajax: &'static [AjaxFixture],
@@ -89,6 +91,7 @@ impl SimulatorProfile {
                 device_details: Some(fixture!("telnet/x3800h_device_details.txt")),
                 zone2_settings: Some(fixture!("telnet/x3800h_zone2_settings.txt")),
                 speaker_setup: Some(fixture!("telnet/x3800h_speaker_setup.txt")),
+                setup_values: fixture!("telnet/x3800h_setup_values.txt"),
                 device_info: fixture!("http/deviceinfo_x3800h.xml"),
                 status_lite: fixture!("http/statuslite_x3800h.xml"),
                 ajax: &[
@@ -183,6 +186,7 @@ impl SimulatorProfile {
                 device_details: None,
                 zone2_settings: None,
                 speaker_setup: None,
+                setup_values: fixture!("telnet/x3600h_setup_values.txt"),
                 device_info: fixture!("http/deviceinfo_x3600h.xml"),
                 status_lite: fixture!("http/statuslite_x3600h.xml"),
                 ajax: &[
@@ -230,14 +234,19 @@ impl SimulatedReceiver {
     pub async fn start(profile: SimulatorProfile) -> Self {
         let real_clock = runtime_clock_is_real();
         let fixtures = profile.fixtures();
-        let telnet = Arc::new(telnet::TelnetSide::new(
+        let mut telnet = telnet::TelnetSide::new(
             fixtures.telnet,
             fixtures.sound_mode_menu,
             fixtures.sound_details,
             fixtures.device_details,
             fixtures.zone2_settings,
             fixtures.speaker_setup,
-        ));
+            fixtures.setup_values,
+        );
+        if profile == SimulatorProfile::X3800h {
+            telnet.send_curves_after_equalizer_speakers();
+        }
+        let telnet = Arc::new(telnet);
         let heos = Arc::new(heos::HeosSide::new(
             fixtures.heos_player_address,
             SIMULATOR_HOST,

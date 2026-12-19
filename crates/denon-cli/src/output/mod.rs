@@ -14,6 +14,7 @@ mod players;
 mod printable;
 mod queue;
 mod receiver_names;
+mod setup_value;
 mod snapshot;
 mod sound_detail;
 mod speaker;
