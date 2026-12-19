@@ -1,0 +1,472 @@
+//! Names and values of the settings of the receiver's own setup menu, and the card each is shown
+//! on. Shown only: no set of any of them was ever tried on a receiver.
+
+use denon_core::{QueryTarget, ReceiverState, SetupValue, SetupValueKind, setup_volume};
+
+use super::device::DeviceModel;
+use crate::text::{Language, Text, measure, on_count, tr};
+
+pub(crate) const ZONE2_KINDS: [SetupValueKind; 5] = [
+    SetupValueKind::AllZoneStereo,
+    SetupValueKind::Zone2VolumeLevel,
+    SetupValueKind::Zone2VolumeLimit,
+    SetupValueKind::Zone2PowerOnVolume,
+    SetupValueKind::Zone2MuteLevel,
+];
+pub(crate) const VOLUME_KINDS: [SetupValueKind; 4] = [
+    SetupValueKind::VolumeScale,
+    SetupValueKind::VolumeLimit,
+    SetupValueKind::PowerOnVolume,
+    SetupValueKind::MuteLevel,
+];
+/// In the order of the receiver's menu.
+pub(crate) const HDMI_CONTROL_KINDS: [SetupValueKind; 8] = [
+    SetupValueKind::HdmiControl,
+    SetupValueKind::HdmiArc,
+    SetupValueKind::TvAudioSwitching,
+    SetupValueKind::HdmiPowerOffControl,
+    SetupValueKind::HdmiPassThrough,
+    SetupValueKind::HdmiStandbySource,
+    SetupValueKind::HdmiPowerSaving,
+    SetupValueKind::RemoteSourceSelect,
+];
+pub(crate) const ON_SCREEN_KINDS: [SetupValueKind; 6] = [
+    SetupValueKind::OnScreenVolume,
+    SetupValueKind::OnScreenInformation,
+    SetupValueKind::NowPlayingDisplay,
+    SetupValueKind::ScreenSaver,
+    SetupValueKind::WideScreenDisplay,
+    SetupValueKind::TelevisionFormat,
+];
+pub(crate) const DEVICE_KINDS: [SetupValueKind; 5] = [
+    SetupValueKind::TriggerOutput,
+    SetupValueKind::TriggerAssignments,
+    SetupValueKind::MenuLanguage,
+    SetupValueKind::TimeZone,
+    SetupValueKind::NetworkControl,
+];
+
+const ON: &str = "ON";
+const OFF: &str = "OFF";
+const TRIGGER_MAIN_ZONE: &str = "ZMA";
+const TRIGGER_ZONE2: &str = "Z2S";
+const TRIGGER_HDMI_OUTPUT_PREFIX: &str = "MO";
+const HDMI_INPUT_PREFIX: &str = "HD";
+const CENTIMETRES_PER_METRE: f32 = 100.0;
+
+pub fn label(kind: SetupValueKind) -> Text {
+    match kind {
+        SetupValueKind::AllZoneStereo => Text::AllZoneStereo,
+        SetupValueKind::Zone2VolumeLevel => Text::Zone2VolumeLevel,
+        SetupValueKind::Zone2VolumeLimit | SetupValueKind::VolumeLimit => Text::VolumeLimitSetting,
+        SetupValueKind::Zone2PowerOnVolume | SetupValueKind::PowerOnVolume => Text::PowerOnVolume,
+        SetupValueKind::Zone2MuteLevel | SetupValueKind::MuteLevel => Text::MuteLevel,
+        SetupValueKind::VolumeScale => Text::VolumeDisplay,
+        SetupValueKind::AutoLipSync => Text::AutoLipSync,
+        SetupValueKind::EqualizerSpeakers => Text::EqualizerSpeakers,
+        SetupValueKind::EqualizerCurves => Text::EqualizerCurves,
+        SetupValueKind::VideoSelect | SetupValueKind::VideoSelectSource => Text::VideoSelect,
+        SetupValueKind::HdmiControl => Text::HdmiControl,
+        SetupValueKind::HdmiArc => Text::Arc,
+        SetupValueKind::HdmiPassThrough => Text::HdmiPassThrough,
+        SetupValueKind::HdmiStandbySource => Text::HdmiStandbySource,
+        SetupValueKind::TvAudioSwitching => Text::TvAudioSwitching,
+        SetupValueKind::HdmiPowerOffControl => Text::HdmiPowerOffControl,
+        SetupValueKind::HdmiPowerSaving => Text::HdmiPowerSaving,
+        SetupValueKind::RemoteSourceSelect => Text::RemoteSourceSelect,
+        SetupValueKind::OnScreenVolume => Text::OnScreenVolume,
+        SetupValueKind::OnScreenInformation => Text::OnScreenInformation,
+        SetupValueKind::TelevisionFormat => Text::TelevisionFormat,
+        SetupValueKind::ScreenSaver => Text::ScreenSaver,
+        SetupValueKind::NowPlayingDisplay => Text::NowPlayingDisplay,
+        SetupValueKind::WideScreenDisplay => Text::WideScreenDisplay,
+        SetupValueKind::TriggerOutput => Text::TriggerOutput,
+        SetupValueKind::TriggerAssignments => Text::TriggerAssignments,
+        SetupValueKind::MenuLanguage => Text::MenuLanguage,
+        SetupValueKind::TimeZone => Text::TimeZone,
+        SetupValueKind::NetworkControl => Text::NetworkControl,
+        SetupValueKind::LfeLowPass => Text::LfeLowPass,
+        SetupValueKind::SubwooferOutput => Text::SubwooferOutput,
+        SetupValueKind::LfeDistribution => Text::LfeDistribution,
+        SetupValueKind::BassExtraction => Text::BassExtraction,
+        SetupValueKind::SpeakerOutputs => Text::SpeakerOutputs,
+        SetupValueKind::AmplifierAssignment => Text::AmplifierAssignment,
+        SetupValueKind::DolbySpeakerDistance => Text::DolbySpeakerDistance,
+        SetupValueKind::AnalogVideoInputs => Text::InputsAnalogVideo,
+    }
+}
+
+/// The value of `kind` once the receiver told one; an empty list tells none.
+pub fn reported(state: &ReceiverState, kind: SetupValueKind) -> Option<&SetupValue> {
+    let value = state.setup_values.get(&kind)?;
+    let is_empty = value.single().is_none() && value.entries().is_empty();
+    (!is_empty).then_some(value)
+}
+
+/// What the dashboard shows for `kind`; `None` until the receiver told it.
+pub fn value_text(model: &DeviceModel, language: Language, kind: SetupValueKind) -> Option<String> {
+    let value = reported(&model.state, kind)?;
+    let Some(token) = value.single() else {
+        let entries = value.entries();
+        let on = entries.iter().filter(|entry| entry.value == ON).count();
+        return Some(on_count(language, on, entries.len()));
+    };
+    let shows_source = kind == SetupValueKind::VideoSelect && token == ON;
+    let source = model
+        .state
+        .setup_values
+        .get(&SetupValueKind::VideoSelectSource)
+        .and_then(SetupValue::single)
+        .filter(|_| shows_source);
+    Some(source.map_or_else(
+        || token_text(language, kind, token),
+        |source| model.source_name(source),
+    ))
+}
+
+/// The entries behind a value that only counts them, one per line; `None` for every other value.
+pub fn list_text(model: &DeviceModel, language: Language, kind: SetupValueKind) -> Option<String> {
+    let entries = reported(&model.state, kind)?.entries();
+    let lines: Vec<String> = entries
+        .iter()
+        .map(|entry| {
+            let name = trigger_name(model, language, &entry.name);
+            format!("{name}: {}", token_text(language, kind, &entry.value))
+        })
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// Whether one of the `answered` queries tells `kind`: some kinds have a query per receiver
+/// generation, and each receiver answers only its own.
+pub fn is_answered(answered: &[QueryTarget], kind: SetupValueKind) -> bool {
+    answered
+        .iter()
+        .any(|target| matches!(target, QueryTarget::SetupValues(query) if query.reads(kind)))
+}
+
+fn trigger_name(model: &DeviceModel, language: Language, token: &str) -> String {
+    match token {
+        TRIGGER_MAIN_ZONE => tr(language, Text::MainZone).to_owned(),
+        TRIGGER_ZONE2 => tr(language, Text::Zone2).to_owned(),
+        _ => numbered(
+            language,
+            token,
+            TRIGGER_HDMI_OUTPUT_PREFIX,
+            Text::HdmiMonitor,
+        )
+        .unwrap_or_else(|| model.source_name(token)),
+    }
+}
+
+/// One value in words or with its unit; a token without a known meaning stays as received.
+pub fn token_text(language: Language, kind: SetupValueKind, token: &str) -> String {
+    known_word(kind, token)
+        .map(|word| tr(language, word).to_owned())
+        .or_else(|| amount_text(language, kind, token))
+        .unwrap_or_else(|| token.to_owned())
+}
+
+fn known_word(kind: SetupValueKind, token: &str) -> Option<Text> {
+    use SetupValueKind as Kind;
+    let word = match (kind, token) {
+        (Kind::AnalogVideoInputs, OFF) => Text::InputsNoConnector,
+        (_, ON) => Text::On,
+        (_, OFF) => Text::Off,
+        (Kind::Zone2VolumeLevel, "VAR") => Text::VolumeVariable,
+        (Kind::PowerOnVolume | Kind::Zone2PowerOnVolume | Kind::HdmiStandbySource, "LAS") => {
+            Text::LastUsed
+        }
+        (Kind::PowerOnVolume | Kind::Zone2PowerOnVolume, "MUT") => Text::Mute,
+        (Kind::MuteLevel | Kind::Zone2MuteLevel, "MUT") => Text::FullMute,
+        (Kind::VolumeScale, "ABS") => Text::VolumeDisplayAbsolute,
+        (Kind::VolumeScale, "REL") => Text::VolumeDisplayRelative,
+        (Kind::EqualizerSpeakers, "LRS") => Text::LeftRight,
+        (Kind::HdmiPowerOffControl, "ALL") => Text::PowerOffControlAll,
+        (Kind::HdmiPowerOffControl, "VDO") => Text::ConnectorVideo,
+        (Kind::HdmiStandbySource, "FRO") => Text::InputsHdmiFront,
+        (Kind::RemoteSourceSelect, "POS") => Text::PowerOnAndSource,
+        (Kind::OnScreenVolume, "BOT") => Text::OnScreenBottom,
+        (Kind::OnScreenVolume, "TOP") => Text::OnScreenTop,
+        (Kind::NowPlayingDisplay, "ALW") => Text::AlwaysOn,
+        (Kind::NowPlayingDisplay, "30S") => Text::ThirtySeconds,
+        (Kind::MenuLanguage, "DEU") => Text::MenuLanguageGerman,
+        (Kind::SubwooferOutput, "LFE") => Text::Lfe,
+        (Kind::SubwooferOutput, "L+M") => Text::LfeAndMain,
+        (Kind::SpeakerOutputs, "PRE") => Text::PreOutOnly,
+        (Kind::SpeakerOutputs, "S+P") => Text::SpeakerAndPreOut,
+        (Kind::AmplifierAssignment, "PRE") => Text::Preamplifier,
+        (Kind::AmplifierAssignment, "NOR") => Text::AmplifierNormal,
+        _ => return None,
+    };
+    Some(word)
+}
+
+/// A mute level other than full was never seen, so its digits stay as received.
+fn amount_text(language: Language, kind: SetupValueKind, token: &str) -> Option<String> {
+    match kind {
+        SetupValueKind::Zone2VolumeLevel
+        | SetupValueKind::Zone2VolumeLimit
+        | SetupValueKind::Zone2PowerOnVolume
+        | SetupValueKind::VolumeLimit
+        | SetupValueKind::PowerOnVolume => setup_volume(token).map(|volume| volume.to_string()),
+        SetupValueKind::LfeLowPass | SetupValueKind::BassExtraction => {
+            Some(measure(language, digits(token)?, 0, "Hz"))
+        }
+        SetupValueKind::DolbySpeakerDistance => {
+            let metres = digits(token)? / CENTIMETRES_PER_METRE;
+            Some(measure(language, metres, 2, "m"))
+        }
+        SetupValueKind::HdmiStandbySource => {
+            numbered(language, token, HDMI_INPUT_PREFIX, Text::Hdmi)
+        }
+        SetupValueKind::AnalogVideoInputs => numbered(language, token, "VD", Text::ConnectorVideo)
+            .or_else(|| numbered(language, token, "CO", Text::ConnectorComponent)),
+        _ => None,
+    }
+}
+
+/// `HD6` → "HDMI 6".
+fn numbered(language: Language, token: &str, prefix: &str, noun: Text) -> Option<String> {
+    let number = token.strip_prefix(prefix)?;
+    digits(number)?;
+    Some(format!("{} {number}", tr(language, noun)))
+}
+
+fn digits(token: &str) -> Option<f32> {
+    token.parse::<u16>().ok().map(f32::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use denon_core::{ConnectionState, SetupEntry, SetupQuery, Snapshot, SourceInfo};
+
+    use super::*;
+
+    fn model(state: ReceiverState) -> DeviceModel {
+        DeviceModel::from_snapshot(
+            "Test",
+            Snapshot {
+                connection: ConnectionState::Online,
+                state,
+                capabilities: None,
+                speaker_map_expected: false,
+                hdmi_read: Default::default(),
+                dirac_slot_awaited: false,
+            },
+        )
+    }
+
+    fn single(token: &str) -> SetupValue {
+        SetupValue::Single(token.to_owned())
+    }
+
+    fn list(entries: &[(&str, &str)]) -> SetupValue {
+        let entry = |(name, value): &(&str, &str)| SetupEntry {
+            name: (*name).to_owned(),
+            value: (*value).to_owned(),
+        };
+        SetupValue::List(entries.iter().map(entry).collect())
+    }
+
+    #[test]
+    fn known_tokens_read_as_words_and_amounts() {
+        use SetupValueKind as Kind;
+        for (kind, token, german, english) in [
+            (Kind::AllZoneStereo, "OFF", "Aus", "Off"),
+            (Kind::HdmiArc, "ON", "Ein", "On"),
+            (Kind::Zone2VolumeLevel, "VAR", "Variabel", "Variable"),
+            (Kind::Zone2VolumeLevel, "040", "40", "40"),
+            (Kind::VolumeLimit, "070", "70", "70"),
+            (Kind::Zone2VolumeLimit, "080", "80", "80"),
+            (Kind::PowerOnVolume, "47", "47", "47"),
+            (Kind::PowerOnVolume, "LAS", "Zuletzt verwendet", "Last used"),
+            (Kind::Zone2PowerOnVolume, "MUT", "Stumm", "Mute"),
+            (Kind::MuteLevel, "MUT", "Ganz stumm", "Full mute"),
+            (
+                Kind::VolumeScale,
+                "ABS",
+                "Absolut (0–98)",
+                "Absolute (0–98)",
+            ),
+            (Kind::VolumeScale, "REL", "Relativ (dB)", "Relative (dB)"),
+            (Kind::EqualizerSpeakers, "LRS", "Links/Rechts", "Left/right"),
+            (Kind::HdmiPowerOffControl, "ALL", "Alle", "All"),
+            (Kind::HdmiPowerOffControl, "VDO", "Video", "Video"),
+            (
+                Kind::HdmiStandbySource,
+                "LAS",
+                "Zuletzt verwendet",
+                "Last used",
+            ),
+            (Kind::HdmiStandbySource, "HD6", "HDMI 6", "HDMI 6"),
+            (Kind::HdmiStandbySource, "FRO", "HDMI vorn", "HDMI front"),
+            (
+                Kind::RemoteSourceSelect,
+                "POS",
+                "Ein + Quellenwahl",
+                "Power on + source",
+            ),
+            (Kind::OnScreenVolume, "BOT", "Unten", "Bottom"),
+            (Kind::OnScreenVolume, "TOP", "Oben", "Top"),
+            (Kind::NowPlayingDisplay, "ALW", "Immer ein", "Always on"),
+            (Kind::NowPlayingDisplay, "30S", "30 s", "30 s"),
+            (Kind::MenuLanguage, "DEU", "Deutsch", "German"),
+            (Kind::LfeLowPass, "080", "80 Hz", "80 Hz"),
+            (Kind::BassExtraction, "120", "120 Hz", "120 Hz"),
+            (Kind::SubwooferOutput, "LFE", "LFE", "LFE"),
+            (Kind::SubwooferOutput, "L+M", "LFE + Main", "LFE + Main"),
+            (Kind::SpeakerOutputs, "PRE", "Nur Pre-Out", "Pre-out only"),
+            (
+                Kind::SpeakerOutputs,
+                "S+P",
+                "Lautsprecher + Pre-Out",
+                "Speaker + pre-out",
+            ),
+            (
+                Kind::AmplifierAssignment,
+                "PRE",
+                "Vorverstärker",
+                "Preamplifier",
+            ),
+            (Kind::AmplifierAssignment, "NOR", "Normal", "Normal"),
+            (Kind::DolbySpeakerDistance, "0180", "1,80 m", "1.80 m"),
+            (Kind::AnalogVideoInputs, "OFF", "Keiner", "None"),
+            (Kind::AnalogVideoInputs, "VD2", "Video 2", "Video 2"),
+            (
+                Kind::AnalogVideoInputs,
+                "CO1",
+                "Komponente 1",
+                "Component 1",
+            ),
+        ] {
+            assert_eq!(
+                token_text(Language::German, kind, token),
+                german,
+                "{kind:?}"
+            );
+            assert_eq!(
+                token_text(Language::English, kind, token),
+                english,
+                "{kind:?}"
+            );
+        }
+    }
+
+    /// Neither dropped nor guessed; a word of another setting means nothing here.
+    #[test]
+    fn a_token_without_a_known_meaning_is_shown_as_received() {
+        for kind in SetupValueKind::ALL {
+            for token in ["XYZ", "HDX", "VD", "12A"] {
+                assert_eq!(token_text(Language::German, kind, token), token, "{kind:?}");
+            }
+        }
+        for (kind, token) in [
+            (SetupValueKind::MuteLevel, "040"),
+            (SetupValueKind::VolumeLimit, "99"),
+            (SetupValueKind::VolumeLimit, "MUT"),
+            (SetupValueKind::HdmiStandbySource, "VD1"),
+            (SetupValueKind::MenuLanguage, "ENG"),
+            (SetupValueKind::TelevisionFormat, "PAL"),
+            (SetupValueKind::TimeZone, "Europe/Example"),
+        ] {
+            assert_eq!(
+                token_text(Language::English, kind, token),
+                token,
+                "{kind:?}"
+            );
+        }
+    }
+
+    /// `SVOFF` and the stored source are two lines, in any order: a stored source alone says
+    /// nothing about the state.
+    #[test]
+    fn video_select_shows_its_source_only_while_it_is_on() {
+        let blu_ray = SourceInfo {
+            name: Some("Player".to_owned()),
+            ..SourceInfo::default()
+        };
+        for (state, source, shown) in [
+            (None, Some("BD"), None),
+            (Some("OFF"), None, Some("Off")),
+            (Some("OFF"), Some("BD"), Some("Off")),
+            (Some("ON"), None, Some("On")),
+            (Some("ON"), Some("BD"), Some("Player")),
+            (Some("ON"), Some("DVD"), Some("DVD")),
+        ] {
+            let mut receiver = ReceiverState::default();
+            receiver.sources.insert("BD".to_owned(), blu_ray.clone());
+            for (kind, token) in [
+                (SetupValueKind::VideoSelect, state),
+                (SetupValueKind::VideoSelectSource, source),
+            ] {
+                receiver
+                    .setup_values
+                    .extend(token.map(|token| (kind, single(token))));
+            }
+            let kind = SetupValueKind::VideoSelect;
+            let text = value_text(&model(receiver), Language::English, kind);
+            assert_eq!(text.as_deref(), shown, "{state:?} {source:?}");
+        }
+    }
+
+    #[test]
+    fn the_trigger_counts_what_switches_it_and_lists_it_by_name() {
+        let kind = SetupValueKind::TriggerAssignments;
+        let mut state = ReceiverState::default();
+        let player = SourceInfo {
+            name: Some("Player".to_owned()),
+            ..SourceInfo::default()
+        };
+        state.sources.insert("BD".to_owned(), player);
+        let entries = [
+            ("ZMA", "ON"),
+            ("Z2S", "ON"),
+            ("MO2", "OFF"),
+            ("BD", "ON"),
+            ("NEW", "ABC"),
+        ];
+        state.setup_values.insert(kind, list(&entries));
+        let model = model(state);
+        let text = |language| value_text(&model, language, kind);
+        assert_eq!(text(Language::German).as_deref(), Some("3 von 5 an"));
+        assert_eq!(text(Language::English).as_deref(), Some("3 of 5 on"));
+        assert_eq!(
+            list_text(&model, Language::German, kind).as_deref(),
+            Some("Hauptzone: Ein\nZone 2: Ein\nHDMI-Ausgang 2: Aus\nPlayer: Ein\nNEW: ABC")
+        );
+        assert_eq!(
+            list_text(&model, Language::German, SetupValueKind::TimeZone),
+            None
+        );
+    }
+
+    #[test]
+    fn a_value_never_told_is_not_shown() {
+        let mut state = ReceiverState::default();
+        state
+            .setup_values
+            .insert(SetupValueKind::TriggerAssignments, list(&[]));
+        let model = model(state);
+        for kind in SetupValueKind::ALL {
+            assert_eq!(
+                value_text(&model, Language::English, kind),
+                None,
+                "{kind:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn either_spelling_of_a_query_answers_its_kind() {
+        for query in [
+            SetupQuery::SubwooferOutput,
+            SetupQuery::SubwooferOutputX3600h,
+        ] {
+            let answered = [QueryTarget::SetupValues(query)];
+            assert!(is_answered(&answered, SetupValueKind::SubwooferOutput));
+            assert!(!is_answered(&answered, SetupValueKind::LfeLowPass));
+        }
+        assert!(!is_answered(&[], SetupValueKind::SubwooferOutput));
+    }
+}

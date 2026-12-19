@@ -142,7 +142,7 @@ pub fn is_read(read: &SpeakerSetupRead, kind: SpeakerSetupKind) -> bool {
 }
 
 /// The setup values read with the speaker setup.
-const SPEAKER_VALUES: [SetupValueKind; 8] = [
+pub(super) const SPEAKER_VALUES: [SetupValueKind; 8] = [
     SetupValueKind::LfeLowPass,
     SetupValueKind::SubwooferOutput,
     SetupValueKind::LfeDistribution,

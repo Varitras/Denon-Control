@@ -22,6 +22,7 @@ use crate::model::layout::{
     CustomKey, ItemId, Section, SectionId, Zone2Row, detail_row, is_chip, mute_in_volume_row,
     own_rows, parent_card,
 };
+use crate::model::setup_values;
 use crate::text::{Language, Text, tr};
 
 /// The cover's preview on its row in Customise mode.
@@ -92,7 +93,10 @@ fn section_look(id: SectionId, as_card: bool) -> SectionLook {
         | SectionId::Queue
         | SectionId::Signal
         | SectionId::Hdmi
-        | SectionId::Device => SectionLook::Card,
+        | SectionId::Device
+        | SectionId::VolumeSettings
+        | SectionId::OnScreenDisplay
+        | SectionId::HdmiControl => SectionLook::Card,
     }
 }
 
@@ -180,6 +184,9 @@ fn section_title(id: SectionId, names_listen: bool, as_card: bool) -> Option<Tex
         SectionId::Signal => Some(Text::Signal),
         SectionId::Hdmi => Some(Text::HdmiCard),
         SectionId::Device => Some(Text::Device),
+        SectionId::VolumeSettings => Some(Text::Volume),
+        SectionId::OnScreenDisplay => Some(Text::OnScreenDisplay),
+        SectionId::HdmiControl => Some(Text::HdmiControl),
         SectionId::SoundDetails => Some(Text::SoundDetails),
         SectionId::TrackDetails => Some(Text::TrackDetails),
         SectionId::Playback => Some(Text::Playback),
@@ -205,6 +212,14 @@ fn zone_card(
     });
 }
 
+/// A read-only value waiting to be drawn with its neighbours.
+struct Chip {
+    key: CustomKey,
+    label: RowLabel<'static>,
+    value: String,
+    hint: Option<String>,
+}
+
 /// Consecutive read-only values (chip items) are drawn together, one row each.
 fn draw_items(
     ui: &mut Ui,
@@ -216,7 +231,7 @@ fn draw_items(
     actions: &mut Vec<Action>,
 ) {
     let controllable = model.can_control();
-    let mut chips: Vec<(CustomKey, RowLabel<'static>, String)> = Vec::new();
+    let mut chips: Vec<Chip> = Vec::new();
     // Customise shows every part in a row of its own, to hide and drag it.
     let rows: Vec<&ItemId> = if edit.editing {
         items.iter().collect()
@@ -226,7 +241,12 @@ fn draw_items(
     for item in rows {
         let key = CustomKey::Item(item.clone());
         if let Some((label, value)) = chip(model, view.language, item) {
-            chips.push((key, label, value));
+            chips.push(Chip {
+                key,
+                label,
+                value,
+                hint: chip_hint(model, view.language, item),
+            });
             continue;
         }
         flush_chips(ui, edit, controllable, &mut chips);
@@ -271,23 +291,22 @@ fn volume_with_mute(
 }
 
 /// In edit mode a click on a chip hides or shows it, and the chip reads as a checkbox.
-fn flush_chips(
-    ui: &mut Ui,
-    edit: &mut Edit,
-    controllable: bool,
-    chips: &mut Vec<(CustomKey, RowLabel<'static>, String)>,
-) {
+fn flush_chips(ui: &mut Ui, edit: &mut Edit, controllable: bool, chips: &mut Vec<Chip>) {
     if chips.is_empty() {
         return;
     }
     let marked: Vec<(RowLabel, &str, bool)> = chips
         .iter()
-        .map(|(key, label, value)| (*label, value.as_str(), edit.fades(key)))
+        .map(|chip| (chip.label, chip.value.as_str(), edit.fades(&chip.key)))
         .collect();
     let responses = ui
         .add_enabled_ui(controllable, |ui| value_rows_marked(ui, &marked))
         .inner;
-    for ((key, _, _), chip) in chips.iter().zip(responses) {
+    for (Chip { key, hint, .. }, chip) in chips.iter().zip(responses) {
+        let chip = match hint {
+            Some(hint) => chip.on_hover_text(hint),
+            None => chip,
+        };
         let can_hide = edit.can_hide(key);
         let response = if edit.edits_parts() {
             edit_mode_chip(ui, edit, key, &chip, can_hide)
@@ -352,11 +371,21 @@ fn chip(
         }
         ItemId::DiracFilter => sound::dirac_filter_text(model, language)
             .map(|filter| (RowLabel::of(language, Text::DiracFilter), filter)),
+        ItemId::SetupValue(kind) => setup_values::value_text(model, language, *kind)
+            .map(|value| (RowLabel::of(language, setup_values::label(*kind)), value)),
         _ => detail_row(model, item).map(|row| {
             let value = row.value.map_or(UNKNOWN_VALUE, |value| tr(language, value));
             (RowLabel::of(language, row.label), value.to_owned())
         }),
     }
+}
+
+/// What a value that only counts stands for, shown on hover.
+fn chip_hint(model: &DeviceModel, language: Language, item: &ItemId) -> Option<String> {
+    let ItemId::SetupValue(kind) = item else {
+        return None;
+    };
+    setup_values::list_text(model, language, *kind)
 }
 
 /// One row or block; chips go through [`chip`].
@@ -443,7 +472,7 @@ pub fn draw_item(
         }
         ItemId::Dimmer => device_settings::dimmer_row(ui, model, language, actions),
         ItemId::AutoStandby => device_settings::auto_standby_row(ui, model, language, actions),
-        ItemId::DiracFilter | ItemId::SignalChip(_) | ItemId::EcoChip => {}
+        ItemId::DiracFilter | ItemId::SignalChip(_) | ItemId::EcoChip | ItemId::SetupValue(_) => {}
         // Each part of the card reports itself drawn, so the app can ask for a due read.
         ItemId::HdmiTelevision => {
             hdmi::television(ui, model, language);

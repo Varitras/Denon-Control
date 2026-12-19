@@ -1,7 +1,9 @@
 //! The dashboard as data: every tab, section and item has a fixed identity, so what is shown is
 //! decided and filtered in the model while the UI only draws.
 
-use denon_core::{Channel, DeviceDetailKind, KnownChannel, SoundDetailKind, SpeakerMap, Zone};
+use denon_core::{
+    Channel, DeviceDetailKind, KnownChannel, SetupValueKind, SoundDetailKind, SpeakerMap, Zone,
+};
 
 use super::dashboard::{
     DashboardTab, shows_audyssey_values, shows_tone_levels, shows_zone2_controls, signal_chips,
@@ -13,6 +15,10 @@ use super::device_details::{
     signal_detail_rows,
 };
 use super::hdmi::{HdmiSettingKind, HdmiSignalRow, setting_rows, signal_rows};
+use super::setup_values::{
+    self, HDMI_CONTROL_KINDS, ON_SCREEN_KINDS, VOLUME_KINDS, ZONE2_KINDS,
+    label as setup_value_label,
+};
 use super::sound_details::{label as sound_detail_label, sound_detail_rows};
 use super::zone2_settings::{zone2_setting_rows, zone2_steppers};
 use crate::text::Text;
@@ -164,6 +170,8 @@ pub enum ItemId {
     HdmiTelevision,
     HdmiSignal(HdmiSignalRow),
     HdmiSetting(HdmiSettingKind),
+    /// A setting of the receiver's own setup menu, shown only.
+    SetupValue(SetupValueKind),
 }
 
 /// A card or a sub-section inside one.
@@ -186,11 +194,14 @@ pub enum SectionId {
     ActiveSpeakers,
     Hdmi,
     Device,
+    VolumeSettings,
+    OnScreenDisplay,
+    HdmiControl,
 }
 
 impl SectionId {
     #[cfg(test)]
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 20] = [
         Self::SignalLine,
         Self::MainZone,
         Self::Zone2,
@@ -208,6 +219,9 @@ impl SectionId {
         Self::ActiveSpeakers,
         Self::Hdmi,
         Self::Device,
+        Self::VolumeSettings,
+        Self::OnScreenDisplay,
+        Self::HdmiControl,
     ];
 }
 
@@ -291,6 +305,7 @@ fn item_payload(item: &ItemId) -> Option<String> {
         ItemId::Service(kind) => Some(snake_case(kind)),
         ItemId::HdmiSignal(row) => Some(snake_case(row)),
         ItemId::HdmiSetting(kind) => Some(snake_case(kind)),
+        ItemId::SetupValue(kind) => Some(snake_case(kind)),
         _ => None,
     }
 }
@@ -459,14 +474,41 @@ fn columns(model: &DeviceModel, tab: DashboardTab, scope: LayoutScope) -> Vec<Ve
         ],
         DashboardTab::Sound => vec![vec![sound_section(model, scope)], Vec::new()],
         DashboardTab::Signal => vec![
-            vec![signal_section(model, scope), hdmi_section(model, scope)],
+            vec![
+                signal_section(model, scope),
+                hdmi_section(model, scope),
+                setup_value_section(model, SectionId::HdmiControl, &HDMI_CONTROL_KINDS),
+            ],
             Vec::new(),
         ],
         DashboardTab::Zone2 => vec![vec![zone_section(model, Zone::Zone2, scope)], Vec::new()],
-        DashboardTab::Device => vec![vec![device_section(model, scope)], Vec::new()],
+        DashboardTab::Device => vec![
+            vec![
+                device_section(model, scope),
+                setup_value_section(model, SectionId::VolumeSettings, &VOLUME_KINDS),
+                setup_value_section(model, SectionId::OnScreenDisplay, &ON_SCREEN_KINDS),
+            ],
+            Vec::new(),
+        ],
         // Built from the collected parts of the other tabs, not from the receiver.
         DashboardTab::Home => Vec::new(),
     }
+}
+
+/// The settings of `kinds` the receiver told, in every scope: one it never told is most likely one
+/// the model does not have, so it is neither greyed out nor offered.
+fn setup_value_items<'a>(
+    model: &'a DeviceModel,
+    kinds: &'a [SetupValueKind],
+) -> impl Iterator<Item = ItemId> + 'a {
+    kinds
+        .iter()
+        .filter(|kind| setup_values::reported(&model.state, **kind).is_some())
+        .map(|kind| ItemId::SetupValue(*kind))
+}
+
+fn setup_value_section(model: &DeviceModel, id: SectionId, kinds: &[SetupValueKind]) -> Section {
+    Section::new(id, setup_value_items(model, kinds).collect())
 }
 
 fn signal_line_section(model: &DeviceModel) -> Section {
@@ -517,7 +559,10 @@ fn zone_section(model: &DeviceModel, zone: Zone, scope: LayoutScope) -> Section 
     match zone {
         Zone::Main if model.zone_available(Zone::Zone2) => items.push(ItemId::Zone2Line),
         Zone::Main => {}
-        Zone::Zone2 => items.extend(zone2_setting_items(model, scope)),
+        Zone::Zone2 => {
+            items.extend(zone2_setting_items(model, scope));
+            items.extend(setup_value_items(model, &ZONE2_KINDS));
+        }
     }
     let id = match zone {
         Zone::Main => SectionId::MainZone,
@@ -631,15 +676,20 @@ fn sound_section(model: &DeviceModel, scope: LayoutScope) -> Section {
     if scope.keeps(calibrated) {
         audyssey.push(ItemId::AudysseyValues);
     }
-    // The rows that apply are `ALL` filtered, so every part in `ALL` order keeps each in place.
-    let details = if scope.lists_every_part() {
-        SoundDetailKind::ALL.map(ItemId::SoundDetail).to_vec()
-    } else {
-        sound_detail_rows(audio)
-            .into_iter()
-            .map(|row| row.item)
-            .collect()
-    };
+    let offered: Vec<ItemId> = sound_detail_rows(audio)
+        .into_iter()
+        .map(|row| row.item)
+        .collect();
+    // In `ALL` order, so each keeps its place whatever else applies.
+    let details = SoundDetailKind::ALL
+        .into_iter()
+        .flat_map(|kind| {
+            let detail = ItemId::SoundDetail(kind);
+            let listed = scope.keeps(offered.contains(&detail));
+            let followers = setup_value_items(model, setup_values_after(kind));
+            listed.then_some(detail).into_iter().chain(followers)
+        })
+        .collect();
     let levels = audio
         .channel_volumes
         .keys()
@@ -650,6 +700,15 @@ fn sound_section(model: &DeviceModel, scope: LayoutScope) -> Section {
         Section::new(SectionId::SoundDetails, details),
         Section::new(SectionId::ChannelLevels, levels),
     ])
+}
+
+/// The setup menu setting that belongs to a sound detail and stands right behind it.
+fn setup_values_after(kind: SoundDetailKind) -> &'static [SetupValueKind] {
+    match kind {
+        SoundDetailKind::AudioDelay => &[SetupValueKind::AutoLipSync],
+        SoundDetailKind::GraphicEq => &[SetupValueKind::EqualizerSpeakers],
+        _ => &[],
+    }
 }
 
 fn channel_key(channel: &Channel) -> ChannelKey {
@@ -665,7 +724,11 @@ fn signal_section(model: &DeviceModel, scope: LayoutScope) -> Section {
         .into_iter()
         .map(|(value, _)| ItemId::SignalChip(value));
     let (settable, read_only) = split_by_control(signal_detail_rows(&model.state.device));
-    let now: Vec<ItemId> = chips.chain(read_only).chain(settable).collect();
+    let now: Vec<ItemId> = chips
+        .chain(read_only)
+        .chain(setup_value_items(model, &[SetupValueKind::VideoSelect]))
+        .chain(settable)
+        .collect();
     let items = match scope {
         LayoutScope::Now => now,
         LayoutScope::Possible | LayoutScope::NowAndPossible => with_missing(
@@ -739,6 +802,7 @@ fn device_section(model: &DeviceModel, scope: LayoutScope) -> Section {
         .chain(settable)
         .chain([ItemId::EcoChip])
         .chain(read_only)
+        .chain(setup_value_items(model, &setup_values::DEVICE_KINDS))
         .filter(|item| *item != SPEAKER_SELECTION || speaker_selection_applies(model))
         .collect();
     let items = match scope {
@@ -773,11 +837,15 @@ fn split_by_control(rows: Vec<DetailRow>) -> (Vec<ItemId>, Vec<ItemId>) {
     (items(settable), items(read_only))
 }
 
-/// Read-only values are status chips: the signal values, the ECO mode, the Dirac filter and the
-/// detail rows the receiver takes no set for.
+/// Read-only values are status chips: the signal values, the ECO mode, the Dirac filter, the
+/// receiver's setup menu settings and the detail rows the receiver takes no set for.
 pub fn is_chip(model: &DeviceModel, item: &ItemId) -> bool {
     match item {
-        ItemId::SignalChip(_) | ItemId::EcoChip | ItemId::DiracFilter | ItemId::Service(_) => true,
+        ItemId::SignalChip(_)
+        | ItemId::EcoChip
+        | ItemId::DiracFilter
+        | ItemId::Service(_)
+        | ItemId::SetupValue(_) => true,
         ItemId::DeviceDetail(_) => detail_row(model, item).is_some_and(|row| row.control.is_none()),
         _ => false,
     }
@@ -838,6 +906,9 @@ fn section_name(section: SectionId) -> Text {
         SectionId::ActiveSpeakers => Text::ActiveSpeakers,
         SectionId::Hdmi => Text::HdmiCard,
         SectionId::Device => Text::Device,
+        SectionId::VolumeSettings => Text::Volume,
+        SectionId::OnScreenDisplay => Text::OnScreenDisplay,
+        SectionId::HdmiControl => Text::HdmiControl,
     }
 }
 
@@ -889,6 +960,7 @@ fn item_name(item: &ItemId) -> PartName {
         ItemId::HdmiTelevision => Text::Television,
         ItemId::HdmiSignal(row) => row.label(),
         ItemId::HdmiSetting(kind) => kind.label(),
+        ItemId::SetupValue(kind) => setup_value_label(*kind),
     };
     PartName::Text(text)
 }
@@ -913,6 +985,22 @@ fn service_name(kind: ServiceKind) -> Text {
         ServiceKind::SetupLock => Text::SetupLock,
         ServiceKind::MenuLock => Text::MenuLock,
     }
+}
+
+/// The setup menu settings with a place on the dashboard; the others are in a window.
+#[cfg(test)]
+fn dashboard_setup_values() -> impl Iterator<Item = SetupValueKind> {
+    [
+        SetupValueKind::AutoLipSync,
+        SetupValueKind::EqualizerSpeakers,
+        SetupValueKind::VideoSelect,
+    ]
+    .into_iter()
+    .chain(setup_values::ZONE2_KINDS)
+    .chain(setup_values::HDMI_CONTROL_KINDS)
+    .chain(setup_values::DEVICE_KINDS)
+    .chain(setup_values::VOLUME_KINDS)
+    .chain(setup_values::ON_SCREEN_KINDS)
 }
 
 /// Every item with a closed set of identities; raw channels are open and not listed.
@@ -972,6 +1060,7 @@ fn every_item() -> Vec<ItemId> {
     items.extend(Zone2Row::ALL.map(ItemId::Zone2Setting));
     items.extend(ServiceKind::ALL.map(ItemId::Service));
     items.extend(every_hdmi_item());
+    items.extend(dashboard_setup_values().map(ItemId::SetupValue));
     items
 }
 
@@ -993,11 +1082,12 @@ mod tests {
 
     use denon_core::{
         Availability, Capabilities, Channel, ChannelCell, ChannelLevel, ChannelPresence,
-        ConnectionState, DeviceDetail, DiracSlotState, NO_SAMPLE_RATE, ReceiverState, Snapshot,
-        SoundDetail, SpeakerSelection,
+        ConnectionState, DeviceDetail, DiracSlotState, NO_SAMPLE_RATE, ReceiverState, SetupValue,
+        Snapshot, SoundDetail, SpeakerSelection,
     };
 
     use super::*;
+    use crate::model::speaker_setup::SPEAKER_VALUES;
 
     fn capabilities(zones: u8, has_dirac: bool) -> Capabilities {
         Capabilities {
@@ -1754,6 +1844,187 @@ mod tests {
         assert!(grids(catalogue(&model)));
     }
 
+    /// `fixture_state` after the receiver told every setting of its setup menu.
+    fn state_with_every_setup_value() -> ReceiverState {
+        let mut state = fixture_state();
+        let on = || SetupValue::Single("ON".to_owned());
+        state
+            .setup_values
+            .extend(SetupValueKind::ALL.map(|kind| (kind, on())));
+        state
+    }
+
+    const SCOPES: [LayoutScope; 3] = [
+        LayoutScope::Now,
+        LayoutScope::Possible,
+        LayoutScope::NowAndPossible,
+    ];
+
+    fn setup_values_in(layout: &[TabLayout]) -> Vec<SetupValueKind> {
+        fn collect(section: &Section, kinds: &mut Vec<SetupValueKind>) {
+            kinds.extend(section.items.iter().filter_map(|item| match item {
+                ItemId::SetupValue(kind) => Some(*kind),
+                _ => None,
+            }));
+            for subsection in &section.subsections {
+                collect(subsection, kinds);
+            }
+        }
+        let mut kinds = Vec::new();
+        for section in layout.iter().flat_map(|tab| tab.columns.iter().flatten()) {
+            collect(section, &mut kinds);
+        }
+        kinds
+    }
+
+    /// Every setting is found once: on one card, or in one of the two setup windows.
+    #[test]
+    fn every_setup_value_has_exactly_one_place() {
+        let model = model_with(2, true, state_with_every_setup_value());
+        for scope in SCOPES {
+            let mut placed = setup_values_in(&dashboard_layout_in(&model, scope));
+            placed.extend(SPEAKER_VALUES);
+            placed.extend([
+                SetupValueKind::AnalogVideoInputs,
+                // Shown as the value of Video Select.
+                SetupValueKind::VideoSelectSource,
+            ]);
+            placed.sort();
+            assert_eq!(placed, SetupValueKind::ALL, "{scope:?}");
+        }
+    }
+
+    /// A setting this model never told is neither greyed out nor offered, and leaves no empty
+    /// card.
+    #[test]
+    fn a_setup_value_never_told_is_in_no_layout() {
+        let model = fixture();
+        for scope in SCOPES {
+            let layout = dashboard_layout_in(&model, scope);
+            assert_eq!(setup_values_in(&layout), [], "{scope:?}");
+            let cards = layout.iter().flat_map(|tab| tab.columns.iter().flatten());
+            for card in cards {
+                assert!(
+                    !matches!(
+                        card.id,
+                        SectionId::VolumeSettings
+                            | SectionId::OnScreenDisplay
+                            | SectionId::HdmiControl
+                    ),
+                    "{scope:?} {:?}",
+                    card.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_setup_values_stand_below_the_parts_they_belong_to() {
+        let model = model_with(2, true, state_with_every_setup_value());
+        let left = |wanted| ids(&tab(&model, wanted).columns[LEFT_COLUMN]);
+        assert_eq!(
+            left(DashboardTab::Signal),
+            [SectionId::Signal, SectionId::Hdmi, SectionId::HdmiControl]
+        );
+        assert_eq!(
+            left(DashboardTab::Device),
+            [
+                SectionId::Device,
+                SectionId::VolumeSettings,
+                SectionId::OnScreenDisplay
+            ]
+        );
+        let zone2 = card(&model, DashboardTab::Zone2, SectionId::Zone2).items;
+        assert_eq!(
+            zone2[zone2.len() - setup_values::ZONE2_KINDS.len()..],
+            setup_values::ZONE2_KINDS.map(ItemId::SetupValue)
+        );
+    }
+
+    /// A layout arranged before these settings existed keeps its order; they stand at their
+    /// usual place.
+    #[test]
+    fn a_stored_layout_without_the_setup_values_shows_them_at_their_place() {
+        let mut customisation = crate::model::customisation::Customisation::default();
+        customisation.hide(&CustomKey::Item(ItemId::EcoChip));
+        customisation.order.insert(
+            CustomKey::Section(SectionId::Device).key(),
+            vec![
+                CustomKey::Item(ItemId::AutoStandby).key(),
+                CustomKey::Item(ItemId::Dimmer).key(),
+            ],
+        );
+        customisation.columns.insert(
+            CustomKey::Tab(DashboardTab::Device).key(),
+            vec![
+                Vec::new(),
+                vec![CustomKey::Section(SectionId::Device).key()],
+            ],
+        );
+        let shown = crate::model::customisation::shown_layout(
+            dashboard_layout(&model_with(2, true, state_with_every_setup_value())),
+            Some(&customisation),
+            false,
+        );
+        let device_tab = shown
+            .iter()
+            .find(|layout| layout.tab == DashboardTab::Device)
+            .expect("device tab");
+        let mut cards: Vec<&Section> = device_tab.columns.iter().flatten().collect();
+        cards.sort_by_key(|card| card.id);
+        let device = cards[0];
+        let place = |item: ItemId| device.items.iter().position(|shown| *shown == item);
+        assert!(place(ItemId::AutoStandby) < place(ItemId::Dimmer));
+        assert!(!device.items.contains(&ItemId::EcoChip));
+        let told = setup_values_in(&shown);
+        for kind in dashboard_setup_values() {
+            assert!(told.contains(&kind), "{kind:?}");
+        }
+        assert_eq!(
+            cards.iter().map(|card| card.id).collect::<Vec<_>>(),
+            [
+                SectionId::Device,
+                SectionId::VolumeSettings,
+                SectionId::OnScreenDisplay
+            ]
+        );
+    }
+
+    /// Auto Lip Sync keeps its place behind a delay the sound mode does not offer.
+    #[test]
+    fn the_sound_setup_values_follow_the_detail_they_belong_to() {
+        use SoundDetailKind::{AudioDelay, BassSync, GraphicEq, Restorer};
+        let mut state = state_with_every_setup_value();
+        state.audio.sound_details = BTreeMap::from([
+            (AudioDelay, SoundDetail::AudioDelay(0)),
+            (BassSync, SoundDetail::BassSync(0)),
+            (GraphicEq, SoundDetail::GraphicEq(false)),
+            (Restorer, SoundDetail::Restorer(denon_core::Intensity::Off)),
+        ]);
+        state.audio.sound_detail_availability =
+            BTreeMap::from([(AudioDelay, Availability::NotAvailable)]);
+        let sound = card(
+            &model_with(2, true, state),
+            DashboardTab::Sound,
+            SectionId::Sound,
+        );
+        let details = sound
+            .subsections
+            .iter()
+            .find(|section| section.id == SectionId::SoundDetails)
+            .expect("sound details");
+        assert_eq!(
+            details.items,
+            [
+                ItemId::SetupValue(SetupValueKind::AutoLipSync),
+                ItemId::SoundDetail(BassSync),
+                ItemId::SoundDetail(GraphicEq),
+                ItemId::SetupValue(SetupValueKind::EqualizerSpeakers),
+                ItemId::SoundDetail(Restorer),
+            ]
+        );
+    }
+
     /// A detail that stops being offered keeps its place greyed out instead of moving to the end.
     #[test]
     fn greyed_out_sound_details_keep_their_place() {
@@ -1764,6 +2035,10 @@ mod tests {
         ]);
         state.audio.sound_detail_availability =
             BTreeMap::from([(SoundDetailKind::BassSync, Availability::NotAvailable)]);
+        let lip_sync = SetupValue::Single("ON".to_owned());
+        state
+            .setup_values
+            .insert(SetupValueKind::AutoLipSync, lip_sync);
         let model = model_with(2, true, state);
         let details = layout_with_unavailable(&model)
             .into_iter()
@@ -1772,6 +2047,13 @@ mod tests {
             .find(|section| section.id == SectionId::SoundDetails)
             .expect("sound details")
             .items;
-        assert_eq!(details, SoundDetailKind::ALL.map(ItemId::SoundDetail));
+        let mut expected = SoundDetailKind::ALL.map(ItemId::SoundDetail).to_vec();
+        let after_delay = expected
+            .iter()
+            .position(|item| *item == ItemId::SoundDetail(SoundDetailKind::AudioDelay))
+            .expect("audio delay")
+            + 1;
+        expected.insert(after_delay, ItemId::SetupValue(SetupValueKind::AutoLipSync));
+        assert_eq!(details, expected);
     }
 }
