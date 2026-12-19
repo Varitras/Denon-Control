@@ -398,6 +398,11 @@ const SETUP_VALUES_TRIED: [(SetupValueKind, &[&str]); 3] = [
     (SetupValueKind::Zone2MuteLevel, &["060"]),
 ];
 
+const RESTORE_ATTEMPTS: usize = 3;
+/// Longer than the pauses between the connection attempts.
+const RECONNECT_DEADLINE: Duration = Duration::from_secs(60);
+const ONLINE_POLL: Duration = Duration::from_millis(200);
+
 /// Every settable value of the receiver's setup menu, each returned to its start, also after a
 /// failed step. None of them changes the volume now; switching a zone on meanwhile would.
 #[tokio::test]
@@ -441,6 +446,10 @@ async fn real_receiver_sets_and_restores_setup_values() {
         kind,
         value: value.to_owned(),
     };
+    // For putting a value back by hand should the test not manage to.
+    for (kind, before, _) in &plan {
+        println!("start {}: {before}", kind.slug());
+    }
     let mut failures = Vec::new();
     for (kind, before, tried) in &plan {
         for value in tried {
@@ -449,24 +458,63 @@ async fn real_receiver_sets_and_restores_setup_values() {
                 Err(error) => {
                     failures.push(format!("{kind:?} {value}: {error}"));
                     // As in the zone 2 check: the restore must not be skipped as already current.
-                    let _ = handle.read_device_details().await;
+                    if let Err(error) = handle.read_device_details().await {
+                        failures.push(format!("read after {kind:?} {value}: {error}"));
+                    }
                 }
             }
         }
         if let Err(error) = handle.send(set(*kind, before)).await {
             failures.push(format!("{kind:?} back to {before}: {error}"));
+            break;
         }
     }
-    let read = handle.read_device_details().await;
-    let end = handle.snapshot().state;
-    handle.shutdown().await;
-    assert!(failures.is_empty(), "{failures:?}");
-    read.expect("setup values");
-    for (kind, before, _) in &plan {
-        let after = end.setup_values.get(kind).and_then(SetupValue::single);
-        assert_eq!(after, Some(before.as_str()), "{kind:?}");
+    let differing = || -> Vec<(SetupValueKind, String)> {
+        let state = handle.snapshot().state;
+        plan.iter()
+            .filter(|(kind, before, _)| {
+                let now = state.setup_values.get(kind).and_then(SetupValue::single);
+                now != Some(before.as_str())
+            })
+            .map(|(kind, before, _)| (*kind, before.clone()))
+            .collect()
+    };
+    let mut last_read = read_once_online(&handle).await;
+    for _ in 0..RESTORE_ATTEMPTS {
+        let changed = differing();
+        if last_read.is_ok() && changed.is_empty() {
+            break;
+        }
+        for (kind, before) in changed {
+            if let Err(error) = handle.send(set(kind, &before)).await {
+                failures.push(format!("{kind:?} again to {before}: {error}"));
+            }
+        }
+        last_read = read_once_online(&handle).await;
     }
-    assert_eq!(end.maximum_volume, start.state.maximum_volume);
+    let left = differing();
+    let maximum_volume = handle.snapshot().state.maximum_volume;
+    handle.shutdown().await;
+    assert!(left.is_empty(), "not restored: {left:?}; {failures:?}");
+    assert!(last_read.is_ok(), "{last_read:?}; {failures:?}");
+    assert!(failures.is_empty(), "{failures:?}");
+    assert_eq!(maximum_volume, start.state.maximum_volume);
+}
+
+/// Reads the setup values, after a reconnect if the connection was lost.
+async fn read_once_online(handle: &ReceiverHandle) -> Result<(), String> {
+    let online = async {
+        while handle.snapshot().connection != ConnectionState::Online {
+            tokio::time::sleep(ONLINE_POLL).await;
+        }
+    };
+    tokio::time::timeout(RECONNECT_DEADLINE, online)
+        .await
+        .map_err(|_| "not online again".to_owned())?;
+    handle
+        .read_device_details()
+        .await
+        .map_err(|error| error.to_string())
 }
 
 async fn read_values(handle: &ReceiverHandle) {
