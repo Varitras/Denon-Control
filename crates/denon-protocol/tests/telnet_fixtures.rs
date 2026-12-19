@@ -20,6 +20,7 @@ const FIXTURE_FILES: &[&str] = &[
     "x3800h_hdmi_page_burst.txt",
     "x3800h_setup_values.txt",
     "x3600h_setup_values.txt",
+    "x3800h_all_zone_stereo.txt",
 ];
 fn telnet_fixture_directory() -> PathBuf {
     PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"))

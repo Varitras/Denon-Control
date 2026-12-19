@@ -167,6 +167,7 @@ mod tests {
         "x3800h_speaker_setup.txt",
         "x3800h_setup_values.txt",
         "x3600h_setup_values.txt",
+        "x3800h_all_zone_stereo.txt",
     ];
 
     fn fixture_lines() -> Vec<String> {
