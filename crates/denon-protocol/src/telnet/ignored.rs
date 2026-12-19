@@ -175,6 +175,8 @@ mod tests {
         "x3800h_dirac_slots_per_source.txt",
         "x3800h_hdmi_page_burst.txt",
         "x3800h_speaker_setup.txt",
+        "x3800h_setup_values.txt",
+        "x3600h_setup_values.txt",
     ];
 
     fn fixture_lines() -> Vec<String> {
