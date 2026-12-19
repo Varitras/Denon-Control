@@ -4,7 +4,7 @@ use crate::change::{
 };
 use crate::device_detail::{DeviceDetail, DeviceDetailKind};
 use crate::hdmi_info::{HdmiOutput, HdmiSignalField, HdmiTelevisionField};
-use crate::setup_value::{SetupLine, SetupQuery, SetupValueKind};
+use crate::setup_value::{SetupLine, SetupQuery, SetupValueKind, set_form};
 use crate::sound_detail::{SoundDetail, SoundDetailKind};
 use crate::source_setup::{
     Connector, ConnectorKind, HdcpSetting, SignalFormat, SourceInputMode, SourceName,
@@ -682,10 +682,15 @@ impl Command {
     /// playing source (2026-12-11), so the list answers for the others. A menu set of the state
     /// the menu already has gets no echo (probes 2026-12-13), and the app's state may be
     /// stale (the menu also closes by timeout and from the remote), so the answer confirms it.
+    /// The same holds for a setup menu setting: the receiver does not tell a change made in its
+    /// own menu, and the answer also brings the true value when a set is refused.
     pub fn query_after(&self) -> Option<QueryTarget> {
         match self {
             Self::SetSourceLevel { .. } => Some(QueryTarget::SourceLevels),
             Self::OnScreenMenu { .. } => Some(QueryTarget::OnScreenMenu),
+            Self::SetSetupValue { kind, .. } => {
+                set_form(*kind).map(|(_, query)| QueryTarget::SetupValues(query))
+            }
             _ => None,
         }
     }

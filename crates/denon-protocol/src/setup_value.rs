@@ -110,7 +110,7 @@ impl SetupValueKind {
     ];
 
     /// Whether a number of this setting is a volume (`setup_volume`). The mute levels are not
-    /// among them: the menu names their numbers as an attenuation (`040` is -40 dB).
+    /// among them, nor is their number the attenuation: `040` is -40 dB, `060` is -20 dB.
     pub fn is_volume(self) -> bool {
         matches!(
             self,
