@@ -3,7 +3,7 @@
 
 use denon_core::{
     Channel, ChannelLevel, CrossoverGroup, DistanceUnit, KnownChannel, QueryTarget, ReceiverState,
-    SpeakerLayout, SpeakerSetup, SpeakerSetupKind, SpeakerSetupRead,
+    SetupValueKind, SpeakerLayout, SpeakerSetup, SpeakerSetupKind, SpeakerSetupRead,
 };
 
 use crate::text::{Language, Text, measure, tr};
@@ -139,6 +139,27 @@ pub fn distance_text(language: Language, raw: u16, unit: Option<DistanceUnit>) -
 /// known before, which may be out of date: the dialog does not show it or step from it.
 pub fn is_read(read: &SpeakerSetupRead, kind: SpeakerSetupKind) -> bool {
     read.answered.contains(&QueryTarget::SpeakerSetup(kind))
+}
+
+/// The setup values read with the speaker setup.
+const SPEAKER_VALUES: [SetupValueKind; 8] = [
+    SetupValueKind::LfeLowPass,
+    SetupValueKind::SubwooferOutput,
+    SetupValueKind::LfeDistribution,
+    SetupValueKind::BassExtraction,
+    SetupValueKind::AmplifierAssignment,
+    SetupValueKind::SpeakerOutputs,
+    SetupValueKind::DolbySpeakerDistance,
+    SetupValueKind::EqualizerCurves,
+];
+
+/// Whether `list` is asked for by the speaker setup read.
+pub fn is_speaker_list(list: QueryTarget) -> bool {
+    match list {
+        QueryTarget::SpeakerSetup(_) => true,
+        QueryTarget::SetupValues(query) => SPEAKER_VALUES.iter().any(|kind| query.reads(*kind)),
+        _ => false,
+    }
 }
 
 /// One present speaker; `None` while the receiver has not reported the value or the read did

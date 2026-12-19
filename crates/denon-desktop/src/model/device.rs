@@ -41,6 +41,7 @@ use super::queue::queue_content_revision;
 use super::remote::{RemoteAvailability, availability, sends_to_the_menu};
 use super::setup_overview::{OverviewSection, SetupOverview};
 use super::sources::SourcesView;
+use super::speaker_setup::is_speaker_list;
 use super::throttle::VolumeThrottle;
 use crate::appearance::VolumeScale;
 use crate::text::{Language, Text, tr};
@@ -801,13 +802,15 @@ impl DeviceModel {
         if !self.setup_read_current(list) {
             return false;
         }
-        let speaker_list = matches!(list, QueryTarget::SpeakerSetup(_));
-        let answered: &[QueryTarget] =
-            match (speaker_list, &self.speaker_setup_details, &self.input_setup) {
-                (true, Some(SpeakerSetupDetails::Read(read)), _) => &read.answered,
-                (false, _, Some(InputSetupDetails::Read(read))) => &read.answered,
-                _ => &[],
-            };
+        let answered: &[QueryTarget] = match (
+            is_speaker_list(list),
+            &self.speaker_setup_details,
+            &self.input_setup,
+        ) {
+            (true, Some(SpeakerSetupDetails::Read(read)), _) => &read.answered,
+            (false, _, Some(InputSetupDetails::Read(read))) => &read.answered,
+            _ => &[],
+        };
         answered.contains(&list)
     }
 
@@ -815,7 +818,7 @@ impl DeviceModel {
     /// a speaker setup read started before a preset or Dirac slot switch was confirmed may hold
     /// the setup before. A source setup read always can.
     pub fn setup_read_current(&self, list: QueryTarget) -> bool {
-        if !matches!(list, QueryTarget::SpeakerSetup(_)) {
+        if !is_speaker_list(list) {
             return true;
         }
         let switched_since = self.speaker_read_switches != self.speaker_setup_switches;
@@ -8347,6 +8350,7 @@ mod tests {
         let low_pass = QueryTarget::SetupValues(SetupQuery::LfeLowPass);
         let analog_video = QueryTarget::SetupValues(SetupQuery::AnalogVideoInputs);
         let mut model = online_model();
+        model.state.audio.dirac_active_slot = Some(Some(1));
         read_speaker_setup(
             &mut model,
             SpeakerSetupDetails::Read(SpeakerSetupRead {
