@@ -2568,6 +2568,26 @@ pub fn sound_mode_text(language: Language, mode: &SoundMode) -> String {
     mode.to_string()
 }
 
+/// The current sound mode in the menu's words. The menu arrives about 1.5 s after the mode, and
+/// the one sent while All Zone Stereo runs marks another mode: an active entry known to mean
+/// another mode than the reported one does not name it.
+pub fn menu_sound_mode_text(
+    language: Language,
+    menu: &SoundModeMenu,
+    reported: Option<&SoundMode>,
+) -> Option<String> {
+    let names_reported = |name: &str| match reported {
+        Some(SoundMode::Known(mode)) => menu_sound_mode(name).is_none_or(|it| it.mode == *mode),
+        Some(other) => !is_all_zone_stereo(other),
+        None => true,
+    };
+    let active = menu.entries.iter().find(|entry| entry.active);
+    active
+        .filter(|entry| names_reported(&entry.name))
+        .map(|entry| entry.name.clone())
+        .or_else(|| reported.map(|mode| sound_mode_text(language, mode)))
+}
+
 /// One entry of the receiver's sound mode menu as the picker lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuChoice {

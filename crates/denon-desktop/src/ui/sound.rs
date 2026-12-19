@@ -4,7 +4,7 @@
 use denon_core::{
     Channel, DynamicCompression, DynamicVolumeLevel, KnownDynamicCompression,
     KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory, MultEqMode,
-    NowPlaying, SoundMode, SoundModeCategory, SoundModeMenu,
+    NowPlaying, SoundMode, SoundModeCategory, SoundModeMenu, menu_sound_mode,
 };
 use eframe::egui::{Id, Label, PopupCloseBehavior, RichText, Ui};
 
@@ -19,8 +19,8 @@ use super::widgets::{
 };
 use crate::model::action::{Action, ControlId};
 use crate::model::device::{
-    DeviceModel, is_all_zone_stereo, settable_sound_mode_groups, sound_mode_menu_view,
-    sound_mode_text,
+    DeviceModel, is_all_zone_stereo, menu_sound_mode_text, settable_sound_mode_groups,
+    sound_mode_menu_view, sound_mode_text,
 };
 use crate::model::layout::{ChannelKey, CustomKey, ItemId};
 use crate::model::sound_details::{
@@ -85,15 +85,9 @@ fn sound_mode_menu_row(
     actions: &mut Vec<Action>,
 ) {
     let current = model.state.audio.sound_mode.as_ref();
-    let menu_names_mode = !current.is_some_and(is_all_zone_stereo);
-    let active_name = menu
-        .entries
-        .iter()
-        .find(|entry| entry.active && menu_names_mode)
-        .map(|entry| entry.name.clone());
-    let current_text = active_name
-        .or_else(|| current.map(|mode| sound_mode_text(language, mode)))
-        .unwrap_or_else(|| UNKNOWN_VALUE.to_owned());
+    let all_zone_stereo = current.is_some_and(is_all_zone_stereo);
+    let current_text =
+        menu_sound_mode_text(language, menu, current).unwrap_or_else(|| UNKNOWN_VALUE.to_owned());
     let receiver = match &menu.category {
         Some(SoundModeCategory::Known(known)) => Some(*known),
         _ => None,
@@ -111,15 +105,22 @@ fn sound_mode_menu_row(
             let shown = shown_category(ui, memory, receiver);
             let shown = category_buttons(ui, shown, language);
             ui.data_mut(|data| data.insert_temp(memory, ShownCategory { receiver, shown }));
-            menu_choices(ui, menu, shown, language)
+            menu_choices(ui, menu, shown, !all_zone_stereo, language)
         },
     );
-    if let Some(name) = chosen {
-        actions.push(Action::SoundModeEntry {
+    let Some(name) = chosen else {
+        return;
+    };
+    // While All Zone Stereo runs the menu marks an entry that is not active: chosen as an entry
+    // it would count as already set.
+    let direct = menu_sound_mode(&name).filter(|mode| mode.direct && all_zone_stereo);
+    actions.push(match direct {
+        Some(direct) => Action::SoundMode(direct.mode),
+        None => Action::SoundModeEntry {
             category: shown_category(ui, memory, receiver),
             name,
-        });
-    }
+        },
+    });
 }
 
 /// The drop-down takes the height of its tallest category, so switching to a short one (Pure
@@ -177,15 +178,17 @@ fn menu_choices(
     ui: &mut Ui,
     menu: &SoundModeMenu,
     shown: KnownSoundModeCategory,
+    marks_active: bool,
     language: Language,
 ) -> Option<String> {
     let mut chosen = None;
     for (group, choices) in sound_mode_menu_view(menu, shown) {
         section_label(ui, tr(language, group));
         for choice in choices {
-            if ui.selectable_label(choice.active, &choice.name).clicked() {
+            let active = choice.active && marks_active;
+            if ui.selectable_label(active, &choice.name).clicked() {
                 ui.close();
-                if !choice.active {
+                if !active {
                     chosen = Some(choice.name);
                 }
             }
