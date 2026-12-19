@@ -1190,7 +1190,7 @@ mod tests {
         use denon_core::SetupValueKind as Kind;
         let model = model();
         for (kind, token, label, value) in [
-            (Kind::MuteLevel, "060", "Mute level", "−20 dB"),
+            (Kind::MuteLevel, "060", "Mute level", "-20 dB"),
             (
                 Kind::Zone2MuteLevel,
                 "MUT",

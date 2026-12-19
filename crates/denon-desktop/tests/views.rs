@@ -14886,7 +14886,7 @@ fn setup_values_are_shown_on_the_cards_they_belong_to() {
 fn a_settable_setup_value_is_a_drop_down_that_sends_its_token() {
     use SetupValueKind as Kind;
     let cases = [
-        (Text::TabZone2, Kind::Zone2MuteLevel, "MUT", "−40 dB", "040"),
+        (Text::TabZone2, Kind::Zone2MuteLevel, "MUT", "-40 dB", "040"),
         (
             Text::TabDevice,
             Kind::PowerOnVolume,
