@@ -3,10 +3,11 @@
 
 use denon_core::{
     Channel, ChannelLevel, CrossoverGroup, DistanceUnit, KnownChannel, QueryTarget, ReceiverState,
-    SetupValueKind, SpeakerLayout, SpeakerSetup, SpeakerSetupKind, SpeakerSetupRead,
+    SetupValue, SetupValueKind, SpeakerLayout, SpeakerSetup, SpeakerSetupKind, SpeakerSetupRead,
 };
 
-use crate::text::{Language, Text, measure, tr};
+use super::setup_values::{is_answered, label as setup_value_label, reported, token_text};
+use crate::text::{Language, Text, band_decibels as band_text, measure, tr};
 
 /// A label or value of the speaker configuration: a known token translated, or the receiver's
 /// own text. Unknown values stay raw.
@@ -36,6 +37,17 @@ const SUBWOOFER_MODE: &str = "SWM";
 const SUBWOOFER_LAYOUT: &str = "SWL";
 const STANDARD_MODE: &str = "STD";
 const PRESENT: &str = "YES";
+/// Group tokens of the setup value lists that no crossover has.
+const SURROUND_OUTPUT: &str = "SUR";
+const FRONT_HEIGHTS: &str = "FRL";
+const MIDDLE_HEIGHTS: &str = "MIL";
+const REAR_HEIGHTS: &str = "REL";
+const TOP_AND_CENTER_HEIGHT: &str = "TSC";
+
+const BAND_SEPARATOR: char = ':';
+/// An equaliser band at 0 dB.
+const FLAT_BAND: f32 = 500.0;
+const TENTHS_PER_DECIBEL: f32 = 10.0;
 
 /// The configuration names of the receiver's layout menu, in its order; other names follow
 /// alphabetically.
@@ -51,6 +63,29 @@ fn menu() -> [(&'static str, Text); 7] {
     ]
 }
 
+/// The speaker groups the layout menu does not name.
+fn further_groups() -> [(&'static str, Text); 16] {
+    use CrossoverGroup as Group;
+    [
+        (Group::FrontHeight.token(), Text::SpeakerFrontHeight),
+        (Group::TopFront.token(), Text::SpeakerTopFront),
+        (Group::TopMiddle.token(), Text::SpeakerTopMiddle),
+        (Group::FrontDolby.token(), Text::SpeakerFrontDolby),
+        (Group::SurroundDolby.token(), Text::SpeakerSurroundDolby),
+        (Group::TopRear.token(), Text::SpeakerTopRear),
+        (Group::RearHeight.token(), Text::SpeakerRearHeight),
+        (Group::BackDolby.token(), Text::SpeakerBackDolby),
+        (Group::SurroundHeight.token(), Text::SpeakerSurroundHeight),
+        (Group::TopSurround.token(), Text::SpeakerTopSurround),
+        (Group::CenterHeight.token(), Text::SpeakerCenterHeight),
+        (SURROUND_OUTPUT, Text::SpeakerSurround),
+        (FRONT_HEIGHTS, Text::SpeakerHeightsFront),
+        (MIDDLE_HEIGHTS, Text::SpeakerHeightsMiddle),
+        (REAR_HEIGHTS, Text::SpeakerHeightsRear),
+        (TOP_AND_CENTER_HEIGHT, Text::SpeakerTopAndCenterHeight),
+    ]
+}
+
 fn surround_back() -> &'static str {
     CrossoverGroup::SurroundBack.token()
 }
@@ -59,8 +94,12 @@ fn surround_back() -> &'static str {
 /// confirmed on the receiver's menu and on reads with the subwoofer mode on "Directional" and
 /// the layout on "Front/back".
 fn setup_name(token: &str) -> SetupWord {
-    match menu().iter().find(|(name, _)| *name == token) {
-        Some((_, text)) => SetupWord::Known(*text),
+    let known = menu()
+        .into_iter()
+        .chain(further_groups())
+        .find(|(name, _)| *name == token);
+    match known {
+        Some((_, text)) => SetupWord::Known(text),
         None => SetupWord::Raw(token.to_owned()),
     }
 }
@@ -141,25 +180,179 @@ pub fn is_read(read: &SpeakerSetupRead, kind: SpeakerSetupKind) -> bool {
     read.answered.contains(&QueryTarget::SpeakerSetup(kind))
 }
 
-/// The setup values read with the speaker setup.
-pub(super) const SPEAKER_VALUES: [SetupValueKind; 8] = [
-    SetupValueKind::LfeLowPass,
-    SetupValueKind::SubwooferOutput,
-    SetupValueKind::LfeDistribution,
-    SetupValueKind::BassExtraction,
-    SetupValueKind::AmplifierAssignment,
-    SetupValueKind::SpeakerOutputs,
-    SetupValueKind::DolbySpeakerDistance,
-    SetupValueKind::EqualizerCurves,
+/// The setup values read with the speaker setup, as the dialog groups them.
+const SPEAKER_SECTIONS: [(Text, &[SetupValueKind]); 6] = [
+    (
+        Text::SubwooferAndLfe,
+        &[SetupValueKind::LfeLowPass, SetupValueKind::SubwooferOutput],
+    ),
+    (Text::LfeDistribution, &[SetupValueKind::LfeDistribution]),
+    (Text::BassExtraction, &[SetupValueKind::BassExtraction]),
+    (
+        Text::SpeakerOutputs,
+        &[
+            SetupValueKind::AmplifierAssignment,
+            SetupValueKind::SpeakerOutputs,
+        ],
+    ),
+    (
+        Text::DolbySpeakerDistance,
+        &[SetupValueKind::DolbySpeakerDistance],
+    ),
+    (Text::EqualizerCurves, &[SetupValueKind::EqualizerCurves]),
 ];
+
+pub(super) fn speaker_values() -> impl Iterator<Item = SetupValueKind> {
+    SPEAKER_SECTIONS
+        .into_iter()
+        .flat_map(|(_, kinds)| kinds.iter().copied())
+}
 
 /// Whether `list` is asked for by the speaker setup read.
 pub fn is_speaker_list(list: QueryTarget) -> bool {
     match list {
         QueryTarget::SpeakerSetup(_) => true,
-        QueryTarget::SetupValues(query) => SPEAKER_VALUES.iter().any(|kind| query.reads(*kind)),
+        QueryTarget::SetupValues(query) => speaker_values().any(|kind| query.reads(kind)),
         _ => false,
     }
+}
+
+/// The bands of the graphic equaliser, as the receiver lists them.
+pub const EQUALIZER_BANDS: [&str; 9] = [
+    "63 Hz", "125 Hz", "250 Hz", "500 Hz", "1 kHz", "2 kHz", "4 kHz", "8 kHz", "16 kHz",
+];
+
+/// One section of the dialog with settings that are shown only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpeakerSection {
+    pub title: Text,
+    pub rows: Vec<SectionRow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionRow {
+    pub label: String,
+    pub value: SectionValue,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SectionValue {
+    /// The last read did not answer it: the value known before may be out of date.
+    NotRead,
+    Text(String),
+    /// Decibels per band of `EQUALIZER_BANDS`.
+    Bands([String; EQUALIZER_BANDS.len()]),
+}
+
+/// The settings the receiver told with its speaker setup; a list has a row per speaker group
+/// with a speaker in the layout, and a section without a row is left out.
+pub fn speaker_sections(
+    language: Language,
+    state: &ReceiverState,
+    read: &SpeakerSetupRead,
+) -> Vec<SpeakerSection> {
+    SPEAKER_SECTIONS
+        .into_iter()
+        .map(|(title, kinds)| SpeakerSection {
+            title,
+            rows: kinds
+                .iter()
+                .flat_map(|kind| section_rows(language, state, read, *kind))
+                .collect(),
+        })
+        .filter(|section| !section.rows.is_empty())
+        .collect()
+}
+
+fn section_rows(
+    language: Language,
+    state: &ReceiverState,
+    read: &SpeakerSetupRead,
+    kind: SetupValueKind,
+) -> Vec<SectionRow> {
+    let is_read = is_answered(&read.answered, kind);
+    let row = |label: String, token: &str| SectionRow {
+        label,
+        value: if is_read {
+            section_value(language, kind, token)
+        } else {
+            SectionValue::NotRead
+        },
+    };
+    match reported(state, kind) {
+        None => Vec::new(),
+        Some(SetupValue::Single(token)) => {
+            vec![row(tr(language, setup_value_label(kind)).to_owned(), token)]
+        }
+        Some(SetupValue::List(entries)) => entries
+            .iter()
+            .filter(|entry| is_group_present(&entry.name, read.layout.as_ref()))
+            .map(|entry| row(setup_name(&entry.name).text(language), &entry.value))
+            .collect(),
+    }
+}
+
+fn section_value(language: Language, kind: SetupValueKind, token: &str) -> SectionValue {
+    let bands = (kind == SetupValueKind::EqualizerCurves)
+        .then(|| band_decibels(token))
+        .flatten();
+    let Some(bands) = bands else {
+        return SectionValue::Text(token_text(language, kind, token));
+    };
+    if bands.iter().all(|decibels| *decibels == 0.0) {
+        return SectionValue::Text(tr(language, Text::MultEqFlat).to_owned());
+    }
+    SectionValue::Bands(bands.map(|decibels| band_text(language, decibels)))
+}
+
+/// `515:500:…` in decibels; `None` unless there is a number for every band.
+fn band_decibels(curve: &str) -> Option<[f32; EQUALIZER_BANDS.len()]> {
+    let decibels: Option<Vec<f32>> = curve
+        .split(BAND_SEPARATOR)
+        .map(|band| {
+            let tenths = f32::from(band.parse::<u16>().ok()?) - FLAT_BAND;
+            Some(tenths / TENTHS_PER_DECIBEL)
+        })
+        .collect();
+    decibels?.try_into().ok()
+}
+
+/// The crossover groups a speaker group token stands for; none for an unknown one. Which heights
+/// the amplifier's wider groups hold is inferred from their names, so a speaker that may belong
+/// to two of them counts for both.
+fn crossover_groups(token: &str) -> Vec<CrossoverGroup> {
+    use CrossoverGroup as Group;
+    match token {
+        SURROUND_OUTPUT => vec![Group::Surround],
+        FRONT_HEIGHTS => vec![Group::FrontHeight, Group::TopFront, Group::FrontDolby],
+        MIDDLE_HEIGHTS => vec![
+            Group::TopMiddle,
+            Group::SurroundDolby,
+            Group::SurroundHeight,
+        ],
+        REAR_HEIGHTS => vec![
+            Group::TopRear,
+            Group::RearHeight,
+            Group::BackDolby,
+            Group::SurroundHeight,
+        ],
+        TOP_AND_CENTER_HEIGHT => vec![Group::TopSurround, Group::CenterHeight],
+        _ => Group::ALL
+            .into_iter()
+            .filter(|group| group.token() == token)
+            .collect(),
+    }
+}
+
+/// The receiver lists speakers it does not have, too. A group this program does not know, or any
+/// without a layout, counts as present.
+fn is_group_present(token: &str, layout: Option<&SpeakerLayout>) -> bool {
+    let Some(layout) = layout else {
+        return true;
+    };
+    let groups = crossover_groups(token);
+    let mut channels = groups.iter().flat_map(|group| group.channels());
+    groups.is_empty() || channels.any(|channel| layout.channels.contains(channel))
 }
 
 /// One present speaker; `None` while the receiver has not reported the value or the read did
@@ -242,7 +435,7 @@ pub fn dirac_warning(state: &ReceiverState) -> bool {
 mod tests {
     use std::collections::BTreeMap;
 
-    use denon_core::{CrossoverSetting, FeetRatio};
+    use denon_core::{CrossoverSetting, FeetRatio, SetupEntry, SetupQuery, SetupValue};
 
     use super::*;
 
@@ -421,7 +614,179 @@ mod tests {
         ]
         .map(|group| crossover_name(group).text(Language::German))
         .to_vec();
-        assert_eq!(names, ["Front", "Surround", "FRH"]);
+        assert_eq!(names, ["Front", "Surround", "Front Height"]);
+    }
+
+    #[test]
+    fn every_crossover_group_has_a_name() {
+        for group in CrossoverGroup::ALL {
+            let name = crossover_name(group);
+            assert!(matches!(name, SetupWord::Known(_)), "{group:?}");
+        }
+    }
+
+    fn single(token: &str) -> SetupValue {
+        SetupValue::Single(token.to_owned())
+    }
+
+    fn list(entries: &[(&str, &str)]) -> SetupValue {
+        let entry = |(name, value): &(&str, &str)| SetupEntry {
+            name: (*name).to_owned(),
+            value: (*value).to_owned(),
+        };
+        SetupValue::List(entries.iter().map(entry).collect())
+    }
+
+    fn told(values: &[(SetupValueKind, SetupValue)]) -> ReceiverState {
+        ReceiverState {
+            setup_values: values.iter().cloned().collect(),
+            ..ReceiverState::default()
+        }
+    }
+
+    /// `answered_read` that also answered `queries`.
+    fn read_with(layout: Option<SpeakerLayout>, queries: &[SetupQuery]) -> SpeakerSetupRead {
+        let mut read = answered_read(layout);
+        read.answered
+            .extend(queries.iter().copied().map(QueryTarget::SetupValues));
+        read
+    }
+
+    fn lines(state: &ReceiverState, read: &SpeakerSetupRead) -> Vec<String> {
+        let language = Language::English;
+        speaker_sections(language, state, read)
+            .iter()
+            .flat_map(|section| {
+                let rows = section.rows.iter().map(|row| match &row.value {
+                    SectionValue::NotRead => format!("{} not read", row.label),
+                    SectionValue::Text(text) => format!("{} {text}", row.label),
+                    SectionValue::Bands(bands) => format!("{} {}", row.label, bands.join(" ")),
+                });
+                std::iter::once(format!("# {}", tr(language, section.title)))
+                    .chain(rows)
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_sections_show_the_groups_with_a_speaker() {
+        use SetupValueKind as Kind;
+        // Front, surround and two subwoofers.
+        let layout = probe_layout(DistanceUnit::Metres);
+        let state = told(&[
+            (Kind::LfeLowPass, single("120")),
+            (Kind::SubwooferOutput, single("L+M")),
+            (
+                Kind::LfeDistribution,
+                list(&[("FRO", "OFF"), ("CEN", "OFF"), ("SUR", "ON")]),
+            ),
+            (
+                Kind::BassExtraction,
+                list(&[("SUA", "080"), ("FRH", "080")]),
+            ),
+            (Kind::AmplifierAssignment, single("PRE")),
+            (
+                Kind::SpeakerOutputs,
+                list(&[("FRO", "PRE"), ("FRL", "PRE"), ("NEW", "S+P")]),
+            ),
+            (Kind::DolbySpeakerDistance, list(&[("FRD", "0180")])),
+        ]);
+        let read = read_with(Some(layout), &SetupQuery::ALL);
+        assert_eq!(
+            lines(&state, &read),
+            [
+                "# Subwoofer and LFE",
+                "LFE low-pass 120 Hz",
+                "Subwoofer output LFE + Main",
+                "# LFE distribution",
+                "Front Off",
+                "Surround On",
+                "# Bass extraction",
+                "Surround 80 Hz",
+                "# Speaker outputs",
+                "Amp assignment Preamplifier",
+                "Front Pre-out only",
+                "NEW Speaker + pre-out",
+            ]
+        );
+        assert_eq!(
+            lines(&told(&[]), &read),
+            Vec::<String>::new(),
+            "a model that tells none"
+        );
+    }
+
+    #[test]
+    fn the_height_groups_follow_their_speakers() {
+        let state = told(&[(
+            SetupValueKind::SpeakerOutputs,
+            list(&[
+                ("FRL", "PRE"),
+                ("MIL", "PRE"),
+                ("REL", "PRE"),
+                ("TSC", "PRE"),
+            ]),
+        )]);
+        for (channel, shown) in [
+            (KnownChannel::TopFrontLeft, "Front heights Pre-out only"),
+            (KnownChannel::TopMiddleLeft, "Middle heights Pre-out only"),
+            (KnownChannel::RearHeightLeft, "Rear heights Pre-out only"),
+            (
+                KnownChannel::CenterHeight,
+                "Top surround / center height Pre-out only",
+            ),
+        ] {
+            let mut layout = probe_layout(DistanceUnit::Metres);
+            layout.channels.push(channel);
+            let read = read_with(Some(layout), &SetupQuery::ALL);
+            assert_eq!(lines(&state, &read)[1..], [shown], "{channel:?}");
+        }
+        // Without the distances page nobody knows which speakers there are.
+        let read = read_with(None, &SetupQuery::ALL);
+        assert_eq!(lines(&state, &read).len(), 5);
+    }
+
+    #[test]
+    fn an_equaliser_curve_is_flat_or_nine_values() {
+        let flat = ["500"; 9].join(":");
+        let bent = "515:500:500:500:500:500:500:500:464";
+        let state = told(&[(
+            SetupValueKind::EqualizerCurves,
+            list(&[("FRO", &flat), ("SUR", bent), ("SUA", "500:500")]),
+        )]);
+        let layout = probe_layout(DistanceUnit::Metres);
+        let read = read_with(Some(layout), &[SetupQuery::EqualizerCurves]);
+        assert_eq!(
+            lines(&state, &read)[1..],
+            [
+                "Front Flat",
+                "Surround +1.5 0.0 0.0 0.0 0.0 0.0 0.0 0.0 -3.6",
+                "Surround 500:500",
+            ]
+        );
+    }
+
+    /// Either generation's spelling of a query counts as its answer; a setting the last read did
+    /// not answer is marked instead of showing the value known before.
+    #[test]
+    fn a_setting_the_read_did_not_answer_is_not_read() {
+        let state = told(&[
+            (SetupValueKind::LfeLowPass, single("120")),
+            (SetupValueKind::SubwooferOutput, single("LFE")),
+            (SetupValueKind::LfeDistribution, list(&[("FRO", "OFF")])),
+        ]);
+        let read = read_with(None, &[SetupQuery::SubwooferOutputX3600h]);
+        assert_eq!(
+            lines(&state, &read),
+            [
+                "# Subwoofer and LFE",
+                "LFE low-pass not read",
+                "Subwoofer output LFE",
+                "# LFE distribution",
+                "Front not read",
+            ]
+        );
     }
 
     #[test]

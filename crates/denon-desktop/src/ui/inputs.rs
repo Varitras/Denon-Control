@@ -6,8 +6,8 @@
 use std::collections::BTreeSet;
 
 use denon_core::{
-    ConnectorKind, InputDefaults, InputField, InputSetupPage, KnownSource, ReceiverState,
-    SOURCE_LEVEL_DECIBELS, SourceInputMode, SourceNameProblem,
+    ConnectorKind, InputDefaults, InputField, InputSetupPage, InputSetupRead, KnownSource,
+    ReceiverState, SOURCE_LEVEL_DECIBELS, SetupValueKind, SourceInputMode, SourceNameProblem,
 };
 use eframe::egui::{
     self, ComboBox, Context, Frame, Grid, Id, Modal, Response, RichText, Role, ScrollArea, Stroke,
@@ -22,6 +22,7 @@ use crate::model::inputs::{
     DraftProblem, FieldKey, InputDraft, InputNote, InputQuestion, InputRow, InputValue,
     InputWindow, column_text, connector_text, read_rows, shown_columns,
 };
+use crate::model::setup_values;
 use crate::text::{Language, Text, tr};
 
 const MODAL_ID: &str = "inputs";
@@ -35,6 +36,7 @@ const NAME_FIELD_WIDTH: f32 = 140.0;
 const CHOICE_WIDTH: f32 = 80.0;
 const EDITED_STROKE_WIDTH: f32 = 1.5;
 const EDITED_STROKE_MARGIN: f32 = 1.0;
+const ANALOG_VIDEO: SetupValueKind = SetupValueKind::AnalogVideoInputs;
 
 /// What the window reports for one frame.
 pub struct InputsResponse {
@@ -173,7 +175,7 @@ fn content(
                 .show(ui, |ui| {
                     // Edits made while Apply sends would be lost with the draft it rebuilds.
                     ui.add_enabled_ui(!window.is_applying(), |ui| {
-                        table(ui, language, page, window)
+                        table(ui, language, &model.state, read, window)
                     });
                 });
             // Room for the vertical bar, which appears once the rows outgrow the list.
@@ -211,7 +213,15 @@ fn source_label(row: &InputRow) -> String {
         .unwrap_or_else(|| row.source.token().to_owned())
 }
 
-fn table(ui: &mut Ui, language: Language, page: Option<&InputSetupPage>, window: &mut InputWindow) {
+fn table(
+    ui: &mut Ui,
+    language: Language,
+    state: &ReceiverState,
+    read: &InputSetupRead,
+    window: &mut InputWindow,
+) {
+    let page = read.page.as_ref();
+    let has_analog_video = setup_values::reported(state, ANALOG_VIDEO).is_some();
     let Some(draft) = window.draft.as_mut() else {
         return;
     };
@@ -221,6 +231,9 @@ fn table(ui: &mut Ui, language: Language, page: Option<&InputSetupPage>, window:
         ui.strong(tr(language, Text::InputsName));
         for kind in &columns {
             ui.strong(tr(language, column_text(*kind)));
+        }
+        if has_analog_video {
+            ui.strong(tr(language, Text::InputsAnalogVideo));
         }
         ui.strong(tr(language, Text::InputsMode));
         ui.strong(tr(language, Text::InputsShow));
@@ -236,6 +249,9 @@ fn table(ui: &mut Ui, language: Language, page: Option<&InputSetupPage>, window:
             name_cell(ui, language, draft, row, &label, page);
             for kind in &columns {
                 connector_cell(ui, language, draft, row, &label, *kind, page);
+            }
+            if has_analog_video {
+                analog_video_cell(ui, language, state, read, row, &label);
             }
             mode_cell(ui, language, draft, row, &label);
             show_cell(ui, language, draft, row, &label);
@@ -390,6 +406,24 @@ fn connector_cell(
         let _ = draft.set(row.source, InputValue::Connector(kind, connector));
     }
     mark_edited(ui, &response, draft.is_edited(row.source, field));
+}
+
+/// Shown only: no set of it was ever tried on a receiver.
+fn analog_video_cell(
+    ui: &mut Ui,
+    language: Language,
+    state: &ReceiverState,
+    read: &InputSetupRead,
+    row: &InputRow,
+    label: &str,
+) {
+    if !setup_values::is_answered(&read.answered, ANALOG_VIDEO) {
+        let name = field_label(language, label, Text::InputsAnalogVideo);
+        greyed_cell(ui, tr(language, Text::SetupNotRead), &name);
+        return;
+    }
+    let connector = setup_values::entry_text(state, language, ANALOG_VIDEO, row.source.token());
+    ui.label(connector.as_deref().unwrap_or(UNKNOWN_VALUE));
 }
 
 fn mode_cell(ui: &mut Ui, language: Language, draft: &mut InputDraft, row: &InputRow, label: &str) {

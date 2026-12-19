@@ -1087,7 +1087,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::model::speaker_setup::SPEAKER_VALUES;
+    use crate::model::speaker_setup::speaker_values;
 
     fn capabilities(zones: u8, has_dirac: bool) -> Capabilities {
         Capabilities {
@@ -1883,7 +1883,7 @@ mod tests {
         let model = model_with(2, true, state_with_every_setup_value());
         for scope in SCOPES {
             let mut placed = setup_values_in(&dashboard_layout_in(&model, scope));
-            placed.extend(SPEAKER_VALUES);
+            placed.extend(speaker_values());
             placed.extend([
                 SetupValueKind::AnalogVideoInputs,
                 // Shown as the value of Video Select.

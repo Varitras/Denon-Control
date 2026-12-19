@@ -137,6 +137,18 @@ pub fn list_text(model: &DeviceModel, language: Language, kind: SetupValueKind) 
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
+/// The value of entry `name` of a list of settings.
+pub fn entry_text(
+    state: &ReceiverState,
+    language: Language,
+    kind: SetupValueKind,
+    name: &str,
+) -> Option<String> {
+    let entries = reported(state, kind)?.entries();
+    let entry = entries.iter().find(|entry| entry.name == name)?;
+    Some(token_text(language, kind, &entry.value))
+}
+
 /// Whether one of the `answered` queries tells `kind`: some kinds have a query per receiver
 /// generation, and each receiver answers only its own.
 pub fn is_answered(answered: &[QueryTarget], kind: SetupValueKind) -> bool {

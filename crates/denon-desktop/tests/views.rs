@@ -16,7 +16,7 @@ use denon_core::{
     KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory,
     KnownSource, LibraryIds, LibraryItem, LibraryItemKind, LibraryPage, LibrarySection,
     MAXIMUM_SET_DECIBELS, MediaKind, MultEqMode, NowPlaying, PlayMode, PlayState, PlaybackCommand,
-    Progress, QueueCommand, QueueEntry, ReceiverState, Repeat, SetupEntry, SetupValue,
+    Progress, QueueCommand, QueueEntry, ReceiverState, Repeat, SetupEntry, SetupQuery, SetupValue,
     SetupValueKind, Snapshot, SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory,
     SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SpeakerLayout, SpeakerMap,
     SpeakerPreset, VideoProcessing, Volume, VolumeDisplay, Zone, Zone2Channels, Zone2HdmiAudio,
@@ -14878,4 +14878,103 @@ fn the_trigger_row_names_what_switches_it_on_hover() {
             .next()
             .is_some()
     );
+}
+
+/// Adds `queries` to what the model's speaker setup read answered.
+fn answer_speaker_queries(model: &mut DeviceModel, queries: &[SetupQuery]) {
+    let Some(SpeakerSetupDetails::Read(read)) = &mut model.speaker_setup_details else {
+        panic!("a test model with a read");
+    };
+    let queries = queries.iter().copied().map(QueryTarget::SetupValues);
+    read.answered.extend(queries);
+}
+
+#[test]
+fn the_speaker_setup_window_shows_the_setup_values_of_the_speakers() {
+    let mut model = with_speaker_setup(Some(speaker_layout()));
+    model.state.setup_values = BTreeMap::from([
+        (SetupValueKind::LfeLowPass, setup_single("120")),
+        (SetupValueKind::AmplifierAssignment, setup_single("PRE")),
+        (
+            SetupValueKind::EqualizerCurves,
+            setup_list(&[
+                ("FRO", "515:500:500:500:500:500:500:500:464"),
+                ("CEN", "400:500:500:500:500:500:500:500:500"),
+            ]),
+        ),
+    ]);
+    let answered = [SetupQuery::LfeLowPass, SetupQuery::EqualizerCurves];
+    answer_speaker_queries(&mut model, &answered);
+    let mut harness = harness(vec![model], WIDE);
+    open_speaker_setup(&mut harness);
+    for shown in [
+        english(Text::LfeLowPass),
+        "120 Hz",
+        english(Text::AmplifierAssignment),
+        english(Text::SetupNotRead),
+        english(Text::EqualizerCurves),
+        "63 Hz",
+        "16 kHz",
+        "+1.5",
+        "-3.6",
+    ] {
+        assert!(
+            harness.query_all_by_label(shown).next().is_some(),
+            "{shown}"
+        );
+    }
+    assert!(harness.query_by_label("Preamplifier").is_none(), "not read");
+    assert!(harness.query_by_label("-10.0").is_none(), "no center");
+    assert!(
+        harness
+            .query_by_label(english(Text::LfeDistribution))
+            .is_none(),
+        "never told"
+    );
+}
+
+/// The receiver's answer to a setup value query alone is a speaker setup worth showing.
+#[test]
+fn a_receiver_that_tells_only_setup_values_of_the_speakers_shows_them() {
+    let mut model = living_room();
+    model.speaker_setup_details = Some(SpeakerSetupDetails::Read(SpeakerSetupRead {
+        layout: None,
+        answered: vec![QueryTarget::SetupValues(SetupQuery::LfeLowPass)],
+    }));
+    model
+        .state
+        .setup_values
+        .insert(SetupValueKind::LfeLowPass, setup_single("250"));
+    let mut harness = harness(vec![model], WIDE);
+    open_speaker_setup(&mut harness);
+    assert!(harness.query_by_label("250 Hz").is_some());
+    let nothing = english(Text::SpeakerSetupEmpty);
+    assert!(harness.query_by_label(nothing).is_none());
+}
+
+#[test]
+fn the_inputs_window_shows_the_analog_video_connectors() {
+    let mut model = with_inputs(true);
+    let heading = english(Text::InputsAnalogVideo);
+    let mut without = harness(vec![model.clone()], WIDE);
+    open_inputs(&mut without);
+    assert!(without.query_by_label(heading).is_none(), "never told");
+
+    let kind = SetupValueKind::AnalogVideoInputs;
+    let told = setup_list(&[("SAT/CBL", "CO1"), ("CD", "OFF")]);
+    model.state.setup_values.insert(kind, told);
+    let mut read = harness(vec![model.clone()], WIDE);
+    open_inputs(&mut read);
+    assert!(read.query_by_label(heading).is_some());
+    let sources = read.get_by_label("Component 1").rect();
+    let name = read
+        .get_by_label(&field("SAT/CBL", Text::InputsName))
+        .rect();
+    assert!((sources.center().y - name.center().y).abs() < SAME_LINE);
+
+    let unread = [QueryTarget::SetupValues(SetupQuery::AnalogVideoInputs)];
+    answer_inputs_without(&mut read, &unread);
+    assert!(read.query_by_label("Component 1").is_none());
+    let cell = field("SAT/CBL", Text::InputsAnalogVideo);
+    assert!(read.query_by_label(&cell).is_some(), "not read");
 }
