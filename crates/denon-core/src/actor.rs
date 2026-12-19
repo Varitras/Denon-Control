@@ -943,9 +943,10 @@ impl ReceiverHandle {
     }
 
     /// Asks for setup menu values again, behind every command of a user; a change arrives as an
-    /// event, and a query left unanswered keeps its values. Only queries the receiver answered
-    /// on this connection are sent, never the one for All Zone Stereo. Ignored unless online with
-    /// the main zone on, and in `Startup::Commands`. A request while a round runs is sent after it.
+    /// event, and a query left unanswered keeps its values. Only queries with a line of their
+    /// answer seen on this connection are sent, also one the receiver sent unasked, and never the
+    /// one for All Zone Stereo. Ignored unless online with the main zone on, and in
+    /// `Startup::Commands`. A request while a round runs is sent after it.
     pub async fn refresh_setup_values(&self, queries: BTreeSet<SetupQuery>) -> Result<(), Error> {
         self.requests
             .send(Request::RefreshSetupValues(queries))

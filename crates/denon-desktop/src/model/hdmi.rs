@@ -356,8 +356,9 @@ impl PeriodicRead {
         self.result_unmarked = true;
     }
 
-    /// Called for a frame that drew the card; `allowed` is false offline or when the model does
-    /// not answer the reads.
+    /// Called for a frame that drew the values; `allowed` is false while they cannot be read:
+    /// offline, for the card when the model does not answer its reads, for the setup menu values
+    /// while the main zone is not known to be on.
     pub fn wants(&mut self, now: f64, allowed: bool) -> bool {
         // Without permission the deadline stays in the past and would repaint without a pause.
         self.drawn = allowed;

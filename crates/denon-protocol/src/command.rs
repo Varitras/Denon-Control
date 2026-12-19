@@ -682,9 +682,9 @@ impl Command {
     /// playing source (2026-12-11), so the list answers for the others. A menu set of the state
     /// the menu already has gets no echo (probes 2026-12-13), and the app's state may be
     /// stale (the menu also closes by timeout and from the remote), so the answer confirms it.
-    /// The same holds for a setup menu setting: the receiver sends no line at all for a change made
-    /// in its own menu (X3800H, 2026-12-19; only All Zone Stereo is told when it starts and stops),
-    /// and the answer also brings the true value when a set is refused.
+    /// The same holds for a setup menu setting: an X3800H sent no line when the power-on volume,
+    /// the volume limit and the screen saver were changed in its own menu (2026-12-19; the other
+    /// settings were not tried), and the answer also brings the true value when a set is refused.
     pub fn query_after(&self) -> Option<QueryTarget> {
         match self {
             Self::SetSourceLevel { .. } => Some(QueryTarget::SourceLevels),

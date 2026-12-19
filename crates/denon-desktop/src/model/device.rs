@@ -2553,8 +2553,8 @@ const SOUND_MODE_GROUPS: &[SoundModeGroup] = &[
     (Text::SoundGroupOther, OTHER_MODES),
 ];
 
-/// The sound mode the receiver reports while All Zone Stereo runs. It is in no menu and takes no
-/// set, so it stays out of the known modes.
+/// The sound mode the receiver reports while All Zone Stereo runs. Its menu does not list it and
+/// no set of it was tried, so it stays out of the known modes.
 const ALL_ZONE_STEREO_MODE: &str = "ALL ZONE STEREO";
 
 pub fn is_all_zone_stereo(mode: &SoundMode) -> bool {

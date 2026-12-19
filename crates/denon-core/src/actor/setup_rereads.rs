@@ -8,8 +8,8 @@ use denon_protocol::SetupQuery;
 /// Which queries may be asked again, and the one round that may be under way.
 #[derive(Debug, Default)]
 pub(super) struct SetupRereads {
-    /// The queries the receiver answered on this connection; the others would go unanswered with
-    /// every round.
+    /// The queries of which a line arrived on this connection, asked for or not; the others would
+    /// go unanswered with every round.
     answered: BTreeSet<SetupQuery>,
     outstanding: BTreeSet<u64>,
     /// Asked for while a round ran; they make up the next one.
