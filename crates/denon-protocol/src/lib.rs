@@ -92,7 +92,8 @@ pub use setup_overview::{
     OverviewArea, OverviewEntry, OverviewGroup, OverviewPage, parse_overview_page,
 };
 pub use setup_value::{
-    SetupEntry, SetupLine, SetupQuery, SetupValue, SetupValueKind, setup_volume,
+    SETTABLE_SETUP_VALUES, SetupEntry, SetupLine, SetupQuery, SetupValue, SetupValueKind,
+    is_settable_setup_value, settable_setup_tokens, setup_volume,
 };
 pub use sound_detail::{
     AUDIO_DELAY_MILLISECONDS, AuroMaticMode, AuroMaticPreset, BASS_SYNC_LEVELS,

@@ -4,7 +4,7 @@ use crate::change::{
 };
 use crate::device_detail::{DeviceDetail, DeviceDetailKind};
 use crate::hdmi_info::{HdmiOutput, HdmiSignalField, HdmiTelevisionField};
-use crate::setup_value::SetupQuery;
+use crate::setup_value::{SetupLine, SetupQuery, SetupValueKind};
 use crate::sound_detail::{SoundDetail, SoundDetailKind};
 use crate::source_setup::{
     Connector, ConnectorKind, HdcpSetting, SignalFormat, SourceInputMode, SourceName,
@@ -128,6 +128,11 @@ pub enum Command {
     /// Only the kinds in `SETTABLE_DEVICE_DETAILS`. A speaker preset switch loads that preset's
     /// whole speaker setup and is echoed after up to 1.94 s (probe 2026-10-25).
     SetDeviceDetail(DeviceDetail),
+    /// A setting of the receiver's setup menu; only what `is_settable_setup_value` names.
+    SetSetupValue {
+        kind: SetupValueKind,
+        value: String,
+    },
     /// The receiver pads the name to 16 characters and answers the whole name list.
     SetSourceName {
         source: Source,
@@ -621,6 +626,9 @@ impl Command {
             Self::SetSoundDetail(detail) => StateChange::SoundDetail(*detail),
             Self::SetZone2Setting(setting) => StateChange::Zone2Setting(*setting),
             Self::SetDeviceDetail(detail) => StateChange::DeviceDetail(*detail),
+            Self::SetSetupValue { kind, value } => {
+                StateChange::SetupValue(SetupLine::single(*kind, value))
+            }
             Self::SetSourceName { source, name } => StateChange::SourceName {
                 source: source.clone(),
                 name: name.as_str().to_owned(),

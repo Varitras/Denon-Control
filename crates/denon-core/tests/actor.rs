@@ -2679,6 +2679,57 @@ async fn read_value_set_does_not_lift_the_volume_limit() {
     assert_eq!(handle.snapshot().state.maximum_volume, before);
 }
 
+fn setup_set(kind: SetupValueKind, value: &str) -> Command {
+    Command::SetSetupValue {
+        kind,
+        value: value.to_owned(),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_setup_value_set_is_confirmed_by_its_echo() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let kind = SetupValueKind::OnScreenVolume;
+    handle
+        .send(setup_set(kind, "TOP"))
+        .await
+        .expect("confirmed");
+    assert_eq!(setup_value(&handle.snapshot(), kind), Some("TOP"));
+}
+
+/// The receiver takes some sets without an echo and without the new value.
+#[tokio::test(start_paused = true)]
+async fn a_setup_value_set_without_echo_keeps_the_old_value() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    receiver.set_unanswered(&["SSLAN ENG"]);
+    let kind = SetupValueKind::MenuLanguage;
+    let set = handle.send(setup_set(kind, "ENG")).await;
+    assert!(matches!(set, Err(Error::Unconfirmed { .. })), "{set:?}");
+    assert_eq!(setup_value(&handle.snapshot(), kind), Some("DEU"));
+}
+
+/// The receiver sends no echo for a value it already has.
+#[tokio::test(start_paused = true)]
+async fn a_setup_value_the_receiver_already_has_is_not_sent() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let set = handle.send(setup_set(SetupValueKind::MenuLanguage, "DEU"));
+    assert!(!set.await.expect("already current").sent);
+}
+
+/// Measured 2026-12-19: a lip sync set is followed by its block, `MVMAX 98` and the real limit.
+#[tokio::test(start_paused = true)]
+async fn lip_sync_set_does_not_lift_the_volume_limit() {
+    let (_receiver, handle, mut events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let before = handle.snapshot().state.maximum_volume;
+    handle
+        .send(setup_set(SetupValueKind::AutoLipSync, "OFF"))
+        .await
+        .expect("confirmed");
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(!saw_volume_limit(&mut events, volume("98")));
+    assert_eq!(handle.snapshot().state.maximum_volume, before);
+}
+
 /// Another client's set gives no line the core could key on; `MVMAX 98` followed by a real limit
 /// must still not show.
 #[tokio::test(start_paused = true)]

@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use denon_protocol::{
     Capabilities, ChangeFamily, Changed, Command, QueryTarget, ReceiverState, SetupEntry,
     SetupLine, SetupQuery, SetupValue, SetupValueKind, SpeakerSetupLine, StateChange, encode,
-    parse_line, setup_volume,
+    is_settable_setup_value, parse_line, settable_setup_tokens, setup_volume, unread_value_query,
 };
 
 fn parsed(line: &str) -> StateChange {
@@ -392,7 +392,7 @@ fn volume_settings_are_whole_numbers() {
     }
 }
 
-/// The digits of a mute level are no volume: `040` was never explained by a capture.
+/// The digits of a mute level say by how much it lowers the volume: `040` is -40 dB.
 #[test]
 fn a_mute_level_is_no_volume() {
     use SetupValueKind as Kind;
@@ -410,4 +410,170 @@ fn a_mute_level_is_no_volume() {
             Kind::PowerOnVolume,
         ]
     );
+}
+
+fn set(kind: SetupValueKind, value: &str) -> Command {
+    Command::SetSetupValue {
+        kind,
+        value: value.to_owned(),
+    }
+}
+
+fn x3600h() -> Capabilities {
+    Capabilities {
+        model: "AVR-X3600H".to_owned(),
+        ..capabilities(2)
+    }
+}
+
+const POWER_ON_NUMBERS: [&str; 11] = [
+    "10", "15", "20", "25", "30", "35", "40", "45", "50", "55", "60",
+];
+
+/// The lines of the write probe of 2026-12-19 and the power-on volumes derived from them.
+#[test]
+fn every_offered_setup_value_encodes_to_its_line() {
+    use SetupValueKind as Kind;
+    let power_on = |words: &[&'static str]| [words, &POWER_ON_NUMBERS].concat();
+    let cases: [(Kind, &str, Vec<&str>); 13] = [
+        (Kind::VolumeScale, "SSVCTZMADIS ", vec!["ABS", "REL"]),
+        (
+            Kind::PowerOnVolume,
+            "SSVCTZMAPON ",
+            power_on(&["LAS", "MUT"]),
+        ),
+        (Kind::MuteLevel, "SSVCTZMAMLV ", vec!["MUT", "040", "060"]),
+        (Kind::Zone2VolumeLimit, "SSVCTZ2SLIM ", vec!["070", "080"]),
+        (Kind::Zone2PowerOnVolume, "SSVCTZ2SPON ", power_on(&["LAS"])),
+        (
+            Kind::Zone2MuteLevel,
+            "SSVCTZ2SMLV ",
+            vec!["MUT", "040", "060"],
+        ),
+        (Kind::AutoLipSync, "OPALSSET ", vec!["ON", "OFF"]),
+        (Kind::OnScreenVolume, "SSOSDVOL ", vec!["BOT", "TOP", "OFF"]),
+        (Kind::OnScreenInformation, "SSOSDTXT ", vec!["ON", "OFF"]),
+        (Kind::ScreenSaver, "SSOSDSCR ", vec!["ON", "OFF"]),
+        (Kind::NowPlayingDisplay, "SSOSDPBS ", vec!["ALW", "30S"]),
+        (Kind::WideScreenDisplay, "SSOSD219 ", vec!["ON", "OFF"]),
+        (Kind::MenuLanguage, "SSLAN ", vec!["DEU", "ENG"]),
+    ];
+    let receiver = capabilities(2);
+    for (kind, prefix, values) in &cases {
+        let offered = settable_setup_tokens(*kind, Some(&receiver));
+        assert_eq!(offered, values, "{kind:?}");
+        for value in values {
+            let line = encode(&set(*kind, value), Some(&receiver));
+            assert_eq!(line, Ok(format!("{prefix}{value}")), "{kind:?}");
+        }
+    }
+    for kind in Kind::ALL {
+        let is_listed = cases.iter().any(|(listed, _, _)| *listed == kind);
+        let offered = settable_setup_tokens(kind, Some(&receiver));
+        assert_eq!(!offered.is_empty(), is_listed, "{kind:?}");
+    }
+}
+
+/// `SSVCTZMALIM 080` and `SSOSDPBS OFF` got no echo; the others were never tried, or could
+/// widen the line.
+#[test]
+fn any_other_setup_value_is_refused() {
+    use SetupValueKind as Kind;
+    for (kind, value) in [
+        (Kind::VolumeLimit, "080"),
+        (Kind::NowPlayingDisplay, "OFF"),
+        (Kind::HdmiControl, "ON"),
+        (Kind::TimeZone, "Europe/Example"),
+        (Kind::SpeakerOutputs, "PRE"),
+        (Kind::Zone2PowerOnVolume, "MUT"),
+        (Kind::Zone2VolumeLimit, "OFF"),
+        (Kind::MuteLevel, "40"),
+        (Kind::MenuLanguage, "FRA"),
+        (Kind::VolumeScale, "ABS\rPWSTANDBY"),
+        (Kind::VolumeScale, ""),
+    ] {
+        let line = encode(&set(kind, value), Some(&capabilities(2)));
+        assert!(line.is_err(), "{kind:?} {value:?}: {line:?}");
+    }
+}
+
+/// An undo goes back to a volume set at the receiver, which steps by one; a loud one is never
+/// sent.
+#[test]
+fn a_power_on_volume_between_the_offered_ones_is_sent() {
+    for kind in [
+        SetupValueKind::PowerOnVolume,
+        SetupValueKind::Zone2PowerOnVolume,
+    ] {
+        for (value, is_settable) in [
+            ("10", true),
+            ("47", true),
+            ("60", true),
+            ("9", false),
+            ("09", false),
+            ("61", false),
+            ("75", false),
+            ("047", false),
+            ("+47", false),
+            ("4 7", false),
+        ] {
+            let line = encode(&set(kind, value), Some(&capabilities(2)));
+            assert_eq!(line.is_ok(), is_settable, "{kind:?} {value:?}: {line:?}");
+        }
+    }
+}
+
+/// The X3600H has another spelling (`SSALS`), for which a set was never tried.
+#[test]
+fn the_lip_sync_is_settable_only_on_a_receiver_known_to_use_its_spelling() {
+    let kind = SetupValueKind::AutoLipSync;
+    for (receiver, is_settable) in [
+        (Some(capabilities(2)), true),
+        (Some(x3600h()), false),
+        (None, false),
+    ] {
+        let receiver = receiver.as_ref();
+        let tokens = settable_setup_tokens(kind, receiver);
+        assert_eq!(!tokens.is_empty(), is_settable, "{receiver:?}");
+        assert_eq!(is_settable_setup_value(kind, "ON", receiver), is_settable);
+        assert_eq!(encode(&set(kind, "ON"), receiver).is_ok(), is_settable);
+    }
+    let language = set(SetupValueKind::MenuLanguage, "ENG");
+    for receiver in [Some(x3600h()), None] {
+        let line = encode(&language, receiver.as_ref());
+        assert_eq!(line.as_deref(), Ok("SSLAN ENG"));
+    }
+}
+
+#[test]
+fn a_one_zone_model_takes_no_zone_2_setup_value() {
+    use SetupValueKind as Kind;
+    for (kind, value) in [
+        (Kind::Zone2VolumeLimit, "070"),
+        (Kind::Zone2PowerOnVolume, "40"),
+        (Kind::Zone2MuteLevel, "MUT"),
+    ] {
+        assert!(encode(&set(kind, value), Some(&capabilities(1))).is_err());
+    }
+    let main = set(Kind::MuteLevel, "MUT");
+    assert!(encode(&main, Some(&capabilities(1))).is_ok());
+}
+
+#[test]
+fn only_the_echo_of_the_same_setup_value_confirms_it() {
+    let rule = set(SetupValueKind::PowerOnVolume, "40").confirmation();
+    assert!(rule.is_confirmed_by(&parsed("SSVCTZMAPON 40")));
+    assert!(!rule.is_confirmed_by(&parsed("SSVCTZMAPON LAS")));
+    assert!(!rule.is_confirmed_by(&parsed("SSVCTZ2SPON 40")));
+}
+
+#[test]
+fn an_unknown_lip_sync_is_read_in_the_spelling_it_is_set_in() {
+    let lip_sync = set(SetupValueKind::AutoLipSync, "ON");
+    assert_eq!(
+        unread_value_query(&ReceiverState::default(), &lip_sync),
+        Some(QueryTarget::SetupValues(SetupQuery::AutoLipSync))
+    );
+    let known = state_after(&["OPALSSET OFF"]);
+    assert_eq!(unread_value_query(&known, &lip_sync), None);
 }

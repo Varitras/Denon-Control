@@ -5,10 +5,10 @@ use denon_protocol::{
     Connector, ConnectorKind, CrossoverGroup, DeviceDetail, DeviceDetailKind, HdcpSetting,
     HdmiOutput, HdmiSignalField, HdmiTelevisionField, KnownAutoStandby, KnownChannel,
     KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource, MENU_NAMES, MenuKey,
-    ProtocolError, QueryTarget, ReceiverState, SetupQuery, SignalFormat, SoundDetail,
-    SoundDetailKind, SoundMode, Source, SourceInputMode, SourceName, SpeakerSetupKind, StateChange,
-    Volume, Zone, Zone2Channel, Zone2Setting, Zone2SettingKind, encode, parse_line,
-    unread_value_query,
+    ProtocolError, QueryTarget, ReceiverState, SETTABLE_SETUP_VALUES, SetupQuery, SetupValueKind,
+    SignalFormat, SoundDetail, SoundDetailKind, SoundMode, Source, SourceInputMode, SourceName,
+    SpeakerSetupKind, StateChange, Volume, Zone, Zone2Channel, Zone2Setting, Zone2SettingKind,
+    encode, parse_line, unread_value_query,
 };
 
 const NOT_YET_KNOWN: &str = "capabilities not yet known";
@@ -1124,6 +1124,10 @@ fn set_command_prototypes() -> Vec<Command> {
         Command::SetSoundDetail(SoundDetail::BassSync(0)),
         Command::SetZone2Setting(Zone2Setting::HighPass(true)),
         Command::SetDeviceDetail(DeviceDetail::Upscaler(true)),
+        Command::SetSetupValue {
+            kind: SetupValueKind::VolumeScale,
+            value: "REL".to_owned(),
+        },
         Command::SetSourceName {
             source: aux2(),
             name: SourceName::new("CD").unwrap(),
@@ -1349,6 +1353,15 @@ fn command_samples(prototype: &Command) -> Vec<Command> {
             other => panic!("{line}: {other:?}"),
         })
         .collect(),
+        Command::SetSetupValue { .. } => SETTABLE_SETUP_VALUES
+            .iter()
+            .flat_map(|(kind, values)| {
+                values.iter().map(|value| Command::SetSetupValue {
+                    kind: *kind,
+                    value: (*value).to_owned(),
+                })
+            })
+            .collect(),
         Command::SetSourceName { .. } => ["CD", "A&B Ü", "ABCDEFGHIJKLMNOP"]
             .map(|name| Command::SetSourceName {
                 source: aux2(),

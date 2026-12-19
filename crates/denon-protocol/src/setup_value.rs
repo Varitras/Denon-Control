@@ -1,7 +1,11 @@
-//! Values of the receiver's own setup menu that it tells over Telnet. Read only: no set was ever
-//! tried for any of them. The protocol sheet has `SV`, `MNZST` and `TR` only; the forms come from
-//! reads of an X3800H and an X3600H (2026-12-18/19).
+//! Values of the receiver's own setup menu that it tells over Telnet. Those in
+//! `SETTABLE_SETUP_VALUES` take a set, the others are read only. The protocol sheet has `SV`,
+//! `MNZST` and `TR` only; the forms come from reads of an X3800H and an X3600H (2026-12-18/19)
+//! and from the sets the X3800H echoed (2026-12-19).
 
+use std::ops::RangeInclusive;
+
+use crate::Capabilities;
 use crate::change::{Source, StateChange};
 use crate::telnet::switch;
 
@@ -106,7 +110,7 @@ impl SetupValueKind {
     ];
 
     /// Whether a number of this setting is a volume (`setup_volume`). The mute levels are not
-    /// among them: only their word for full mute was ever seen.
+    /// among them: the menu names their numbers as an attenuation (`040` is -40 dB).
     pub fn is_volume(self) -> bool {
         matches!(
             self,
@@ -362,12 +366,97 @@ pub(crate) const SETUP_RULES: &[(&str, SetupRule)] = {
     ]
 };
 
+/// The settings the receiver takes a set for and the tokens offered for each, in the order shown.
+/// Measured on the X3800H (2026-12-19); the power-on numbers besides 40 and zone 2's mute level
+/// `060` are derived. The main zone's limit `080` and `SSOSDPBS OFF` got no echo.
+#[rustfmt::skip]
+pub const SETTABLE_SETUP_VALUES: &[(SetupValueKind, &[&str])] = {
+    use SetupValueKind as Kind;
+    &[
+        (Kind::VolumeScale, &["ABS", "REL"]),
+        (Kind::PowerOnVolume, &[
+            "LAS", "MUT", "10", "15", "20", "25", "30", "35", "40", "45", "50", "55", "60",
+        ]),
+        (Kind::MuteLevel, &["MUT", "040", "060"]),
+        (Kind::Zone2VolumeLimit, &["070", "080"]),
+        (Kind::Zone2PowerOnVolume, &[
+            "LAS", "10", "15", "20", "25", "30", "35", "40", "45", "50", "55", "60",
+        ]),
+        (Kind::Zone2MuteLevel, &["MUT", "040", "060"]),
+        (Kind::AutoLipSync, &["ON", "OFF"]),
+        (Kind::OnScreenVolume, &["BOT", "TOP", "OFF"]),
+        (Kind::OnScreenInformation, &["ON", "OFF"]),
+        (Kind::ScreenSaver, &["ON", "OFF"]),
+        (Kind::NowPlayingDisplay, &["ALW", "30S"]),
+        (Kind::WideScreenDisplay, &["ON", "OFF"]),
+        (Kind::MenuLanguage, &["DEU", "ENG"]),
+    ]
+};
+
+/// Louder ones are never sent: a wrong power-on volume is heard only at the next power-on.
+const SETTABLE_POWER_ON_VOLUMES: RangeInclusive<u8> = 10..=60;
+const POWER_ON_VOLUME_DIGITS: usize = 2;
+/// Spells the lip sync `SSALS`, for which a set was never tried.
+const MODEL_WITHOUT_LIP_SYNC_SET: &str = "AVR-X3600H";
+
+/// The tokens a user can choose for `kind` on this receiver; empty for a value only shown.
+pub fn settable_setup_tokens(
+    kind: SetupValueKind,
+    capabilities: Option<&Capabilities>,
+) -> &'static [&'static str] {
+    let spelling_is_settable =
+        capabilities.is_some_and(|receiver| receiver.model != MODEL_WITHOUT_LIP_SYNC_SET);
+    if kind == SetupValueKind::AutoLipSync && !spelling_is_settable {
+        return &[];
+    }
+    SETTABLE_SETUP_VALUES
+        .iter()
+        .find(|(settable, _)| *settable == kind)
+        .map_or(&[], |(_, tokens)| tokens)
+}
+
+/// Whether `value` can be set on this receiver: the offered tokens and the power-on volumes
+/// between them, so a change can be taken back to a value set at the receiver.
+pub fn is_settable_setup_value(
+    kind: SetupValueKind,
+    value: &str,
+    capabilities: Option<&Capabilities>,
+) -> bool {
+    let has_power_on_number = matches!(
+        kind,
+        SetupValueKind::PowerOnVolume | SetupValueKind::Zone2PowerOnVolume
+    );
+    let is_power_on_number = value.len() == POWER_ON_VOLUME_DIGITS
+        && setup_volume(value).is_some_and(|volume| SETTABLE_POWER_ON_VOLUMES.contains(&volume));
+    settable_setup_tokens(kind, capabilities).contains(&value)
+        || (has_power_on_number && is_power_on_number)
+}
+
+/// The prefix of the set line of `kind` and the query that reads it; `None` for a list. The
+/// first rule counts: `OPALS`, the only spelling of the lip sync that was ever set.
+pub(crate) fn set_form(kind: SetupValueKind) -> Option<(&'static str, SetupQuery)> {
+    SETUP_RULES
+        .iter()
+        .find(|(_, (_, form))| *form == SetupForm::Single(kind))
+        .map(|(prefix, (query, _))| (*prefix, *query))
+}
+
 /// One line as the receiver sent it; `entry` only in a list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetupLine {
     pub kind: SetupValueKind,
     pub entry: Option<String>,
     pub value: String,
+}
+
+impl SetupLine {
+    pub fn single(kind: SetupValueKind, value: &str) -> Self {
+        Self {
+            kind,
+            entry: None,
+            value: value.to_owned(),
+        }
+    }
 }
 
 /// One value of a list, both as the receiver sent them.
@@ -444,11 +533,7 @@ pub(crate) fn setup_change((query, form): SetupRule, rest: &str) -> Option<State
 }
 
 fn single(kind: SetupValueKind, value: &str) -> Option<SetupLine> {
-    (!value.is_empty()).then(|| SetupLine {
-        kind,
-        entry: None,
-        value: value.to_owned(),
-    })
+    (!value.is_empty()).then(|| SetupLine::single(kind, value))
 }
 
 /// `SV` has no separator, so only words known to belong to it count.

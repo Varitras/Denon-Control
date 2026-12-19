@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use denon_protocol::{
     ChannelLevel, DeviceDetail, DeviceDetailKind, HdmiTelevisionField, QueryTarget,
-    SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS, SETTABLE_ZONE2_SETTINGS, SOURCE_NAME_LIMIT,
-    SoundDetailKind, SoundMode, Source, SpeakerSetupLine, StateChange, Volume, Zone, Zone2Setting,
-    parse_line,
+    SETTABLE_DEVICE_DETAILS, SETTABLE_SETUP_VALUES, SETTABLE_SOUND_DETAILS,
+    SETTABLE_ZONE2_SETTINGS, SOURCE_NAME_LIMIT, SetupLine, SetupValueKind, SoundDetailKind,
+    SoundMode, Source, SpeakerSetupLine, StateChange, Volume, Zone, Zone2Setting, parse_line,
 };
 use tokio::net::TcpStream;
 use tokio::time::Instant;
@@ -102,12 +102,14 @@ const SPEAKER_LEVEL_PREFIX: &str = "SSLEV";
 const SPEAKER_LEVEL_MIRROR_PREFIX: &str = "SSTTL";
 const SPEAKER_DISTANCE_PREFIX: &str = "SSSDE";
 const CROSSOVER_PREFIX: &str = "SSCFR";
+const LIP_SYNC_PREFIX: &str = "OPALS";
 const TACTILE_PREFIX: &str = "SSTTR";
 const TACTILE_LEVEL_PREFIX: &str = "SSTTRLEV ";
 const TACTILE_LOW_PASS_PREFIX: &str = "SSTTRLPF ";
 /// Measured 2026-10-25 (from the set to `MVMAX 98`, and to the real limit): after a distance or
 /// crossover set ~0.27 s and ~1.1 s; after a sound detail or `VSAUDIO` set 0.16-0.28 s and
-/// 0.99-1.12 s; after `VSSCH`, `VSMONI` or `Z2HDA` 0.17-0.19 s and 1.88-1.90 s.
+/// 0.99-1.12 s; after `VSSCH`, `VSMONI` or `Z2HDA` 0.17-0.19 s and 1.88-1.90 s; after `OPALSSET`
+/// (2026-12-19) 0.16 s and 1.82 s.
 const SPEAKER_SETUP_LIMITS: VolumeLimitPair = VolumeLimitPair {
     wrong_after: Duration::from_millis(270),
     real_after: Duration::from_millis(1100),
@@ -804,6 +806,9 @@ impl TelnetState {
         if let StateChange::DeviceDetail(detail) = change {
             return self.apply_device_detail(*detail, change, line);
         }
+        if let StateChange::SetupValue(setup) = change {
+            return self.apply_setup_value(setup.kind, line);
+        }
         if let Some(lines) = self.apply_source_setup(change) {
             return Some(lines);
         }
@@ -850,6 +855,24 @@ impl TelnetState {
         self.replace_static(&prefix, line);
         if let Zone2Setting::ChannelLevel { .. } = setting {
             return Some(self.static_answer(ZONE2_CHANNEL_LEVEL_PREFIX));
+        }
+        Some(vec![line.to_owned()])
+    }
+
+    /// Measured 2026-12-19: a setup menu set is echoed, a lip sync set with its whole block. A
+    /// receiver that tells the value in another spelling is not known to take the set.
+    fn apply_setup_value(&mut self, kind: SetupValueKind, line: &str) -> Option<Vec<String>> {
+        let (name, _) = line.rsplit_once(' ')?;
+        let prefix = format!("{name} ");
+        let is_settable = SETTABLE_SETUP_VALUES
+            .iter()
+            .any(|(settable, _)| *settable == kind);
+        if !is_settable || self.static_answer(&prefix).is_empty() {
+            return None;
+        }
+        self.replace_static(&prefix, line);
+        if kind == SetupValueKind::AutoLipSync {
+            return Some(self.static_answer(LIP_SYNC_PREFIX));
         }
         Some(vec![line.to_owned()])
     }
@@ -1177,7 +1200,11 @@ fn volume_limit_pair(line: &str) -> Option<VolumeLimitPair> {
             .then_some(QUICK_LIMITS),
         StateChange::DeviceDetail(DeviceDetail::HdmiAudioOutput(_)) => Some(QUICK_LIMITS),
         StateChange::DeviceDetail(DeviceDetail::Upscaler(_) | DeviceDetail::HdmiMonitor(_))
-        | StateChange::Zone2Setting(Zone2Setting::HdmiAudio(_)) => Some(SLOW_LIMITS),
+        | StateChange::Zone2Setting(Zone2Setting::HdmiAudio(_))
+        | StateChange::SetupValue(SetupLine {
+            kind: SetupValueKind::AutoLipSync,
+            ..
+        }) => Some(SLOW_LIMITS),
         _ => None,
     }
 }
@@ -1441,6 +1468,33 @@ mod tests {
         assert!(answer(&mut state, "PSGEQ ON").is_empty());
         assert!(answer(&mut state, "VSVPMGAME").is_empty());
         assert_eq!(answer(&mut state, "VSVPM ?"), ["VSVPMAUTO"]);
+    }
+
+    /// Measured 2026-12-19 on the X3800H: a setup menu set is echoed and read back, and a lip
+    /// sync set is followed by its block. Other settings, and the other receiver's spelling, were
+    /// never tried.
+    #[test]
+    fn setup_value_sets_are_echoed() {
+        let mut state = state(SimulatorProfile::X3800h);
+        assert_eq!(answer(&mut state, "SSLAN ENG"), ["SSLAN ENG"]);
+        assert_eq!(answer(&mut state, "SSLAN ?"), ["SSLAN ENG"]);
+        assert!(answer(&mut state, "SSLAN ENG").is_empty());
+        let block = ["OPALSSET OFF", "OPALSDSP ON", "OPALSVAL 000"];
+        assert_eq!(answer(&mut state, "OPALSSET OFF"), block);
+        assert!(answer(&mut state, "SSVCTZMALIM 080").is_empty());
+        assert_eq!(
+            answer(&mut state, "SSVCTZMA ?"),
+            [
+                "SSVCTZMADIS ABS",
+                "SSVCTZMAMLV MUT",
+                "SSVCTZMALIM OFF",
+                "SSVCTZMAPON LAS"
+            ]
+        );
+        let mut older = TelnetState::from_fixture("SSALSSET OFF");
+        assert!(answer(&mut older, "OPALSSET ON").is_empty());
+        assert!(volume_limit_pair("OPALSSET OFF").is_some());
+        assert!(volume_limit_pair("SSLAN ENG").is_none());
     }
 
     /// Measured 2026-10-25: a level set echoes both channels, also with zone 2 off.
