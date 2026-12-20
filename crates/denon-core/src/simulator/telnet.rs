@@ -687,10 +687,26 @@ impl TelnetState {
         if let Some(lines) = self.apply_menu_key(line) {
             return lines;
         }
+        let sets_sound_mode =
+            line.starts_with(SOUND_MODE) && !line.starts_with(MAIN_QUICK_SELECT_PREFIX);
+        if sets_sound_mode && self.all_zone_stereo_runs() {
+            return self.sound_mode_line().into_iter().collect();
+        }
         if let Some(lines) = self.apply_menu_command(line) {
             return lines;
         }
         let change = parse_line(line.as_bytes());
+        let switches_main_off = matches!(
+            change,
+            StateChange::SystemPower { on: false }
+                | StateChange::ZonePower {
+                    zone: Zone::Main,
+                    on: false
+                }
+        );
+        if switches_main_off && self.all_zone_stereo_runs() {
+            return self.end_all_zone_stereo_with_the_main_zone(line);
+        }
         if let Some(lines) = self.apply_setting(&change, line) {
             return lines;
         }
@@ -743,8 +759,12 @@ impl TelnetState {
         }
     }
 
-    /// A Web Control sound mode set; like an `MS` set it needs the main zone on.
+    /// A Web Control sound mode set; like an `MS` set it needs the main zone on. That All Zone
+    /// Stereo keeps it out like an `MS` set is assumed.
     fn apply_web_sound_mode(&mut self, set: WebSoundModeSet) -> Option<Vec<String>> {
+        if self.all_zone_stereo_runs() {
+            return Some(self.sound_mode_line().into_iter().collect());
+        }
         let main_is_on = self.zone(Zone::Main).is_on();
         let menu = self.sound_mode_menu.as_mut()?;
         let mut trial = menu.clone();
@@ -787,18 +807,12 @@ impl TelnetState {
         let main_is_on = self.zone(Zone::Main).is_on();
         let menu = self.sound_mode_menu.as_mut()?;
         let mut trial = menu.clone();
-        let mut lines = trial.apply(line)?;
+        let lines = trial.apply(line)?;
         if !main_is_on {
             return Some(Vec::new());
         }
         *menu = trial;
-        let all_zone_stereo = SoundMode::from_token(ALL_ZONE_STEREO_MODE);
-        let mode = SoundMode::from_token(&menu.active_token());
-        // The menu keeps its active entry meanwhile, so choosing that one changes the mode too.
-        if lines.is_empty() && self.sound_mode == Some(all_zone_stereo) {
-            lines.push(format!("{SOUND_MODE}{mode}"));
-        }
-        self.sound_mode = Some(mode);
+        self.sound_mode = Some(SoundMode::from_token(&menu.active_token()));
         Some(lines)
     }
 
@@ -929,14 +943,39 @@ impl TelnetState {
         self.all_zone_stereo_lines(ALL_ZONE_STEREO_START)
     }
 
-    /// Measured with zone 2 off before the start only.
+    /// Measured with zone 2 off before the start only. A zone 2 switched off meanwhile is not
+    /// named again.
     fn stop_all_zone_stereo(&mut self) -> Vec<String> {
+        let zone2_was_off = !self.zone_2.is_on();
+        self.restore_before_all_zone_stereo();
+        let mut lines = self.all_zone_stereo_lines(ALL_ZONE_STEREO_STOP);
+        if zone2_was_off {
+            lines.remove(0);
+        }
+        lines
+    }
+
+    fn restore_before_all_zone_stereo(&mut self) {
         self.zone_2.on = Some(false);
         if let Some((sound_mode, zone2_source)) = self.before_all_zone_stereo.take() {
             self.sound_mode = sound_mode;
             self.zone_2.source = zone2_source;
         }
-        self.all_zone_stereo_lines(ALL_ZONE_STEREO_STOP)
+    }
+
+    fn all_zone_stereo_runs(&self) -> bool {
+        self.before_all_zone_stereo.is_some()
+    }
+
+    /// Measured 2026-12-20: `ZMOFF` puts the whole receiver into standby then, and no line names
+    /// the end of All Zone Stereo, only the answer to its query.
+    fn end_all_zone_stereo_with_the_main_zone(&mut self, line: &str) -> Vec<String> {
+        self.restore_before_all_zone_stereo();
+        self.replace_static(&format!("{ALL_ZONE_STEREO} "), ALL_ZONE_STEREO_STOP);
+        let mut lines = self.apply_system_power(false);
+        // The line of the command comes first.
+        lines.sort_by_key(|answer| answer != line);
+        lines
     }
 
     fn all_zone_stereo_lines(&self, echo: &str) -> Vec<String> {

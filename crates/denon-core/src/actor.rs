@@ -26,8 +26,7 @@ use denon_protocol::{
     ReceiverState, ResolutionEntry, SearchCriterion, SetupQuery, SetupValue, SetupValueKind,
     SoundDetailKind, Source, SpeakerLayout, SpeakerMap, SpeakerSetupKind, StateChange,
     VolumeDisplay, XmlElement, Zone, Zone2SettingKind, encode, encode_with_maximum_volume,
-    is_all_zone_stereo_mode, parse_line, parse_speaker_layout, starts_all_zone_stereo,
-    unread_value_query,
+    parse_line, parse_speaker_layout, starts_all_zone_stereo, unread_value_query,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -67,8 +66,8 @@ pub const EVENT_CHANNEL_CAPACITY: usize = 256;
 /// before the 98 says which set caused it, so a 98 is taken only when no other limit follows
 /// within this time.
 const WRONG_VOLUME_LIMIT_HOLD: Duration = Duration::from_secs(3);
-/// A stop of All Zone Stereo names itself 0.17 s after its first line (X3800H, 2026-12-20); one
-/// that did not within this time may have ended untold.
+/// How long after the main zone went off the receiver is asked whether All Zone Stereo ended: the
+/// lines of the standby, 0.27 s in all, are through by then (X3800H, 2026-12-20).
 const ALL_ZONE_STEREO_SETTLE: Duration = Duration::from_secs(1);
 const SPEAKER_SETUP_AREA: &str = "speakers";
 /// The Web Control distances page: unit and present speakers.
@@ -1380,10 +1379,6 @@ impl Actor {
         if is_other_limit {
             self.held_volume_limit = None;
         }
-        if matches!(&change, StateChange::SetupValue(line) if line.kind == SetupValueKind::AllZoneStereo)
-        {
-            self.all_zone_stereo_query_due = None;
-        }
         if !is_held {
             self.apply(change.clone());
             self.take_kept_dirac_slot(&change);
@@ -1592,20 +1587,23 @@ impl Actor {
         }
     }
 
-    /// Zone 2 off or another sound mode while All Zone Stereo is known to run. A start or stop of
-    /// this program tells its result itself.
+    /// Measured 2026-12-20 on the X3800H: the main zone going off ends All Zone Stereo without a
+    /// line that says so; zone 2 going off and a sound mode set do not end it.
     fn may_have_ended_all_zone_stereo(&self, changed: &Changed) -> bool {
-        let is_contradiction = match changed {
-            Changed::ZonePower { zone, on } => *zone == Zone::Zone2 && !on,
-            Changed::SoundMode(mode) => !is_all_zone_stereo_mode(mode),
-            _ => false,
-        };
+        let main_zone_went_off = matches!(
+            changed,
+            Changed::SystemPower { on: false }
+                | Changed::ZonePower {
+                    zone: Zone::Main,
+                    on: false
+                }
+        );
         let state = &self.snapshot.borrow().state;
         let told = state.setup_values.get(&SetupValueKind::AllZoneStereo);
         let is_known_to_run = told
             .and_then(SetupValue::single)
             .is_some_and(|value| starts_all_zone_stereo(SetupValueKind::AllZoneStereo, value));
-        is_contradiction && is_known_to_run && !self.confirmations.all_zone_stereo_runs()
+        main_zone_went_off && is_known_to_run
     }
 
     /// The answer brings a burst of sound lines, and any sound mode line confirms a step, so the
