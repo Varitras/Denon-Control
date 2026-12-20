@@ -1891,10 +1891,12 @@ impl DeviceModel {
         self.zone_is_on(Zone::Zone2) == Some(true)
     }
 
-    /// Whether a source choice for zone 2 has to wait: the stop of All Zone Stereo switches the
-    /// zone off, and a source sent then would switch it on again.
+    /// Whether a source choice for zone 2 has to wait: the zone may be about to go off, by its own
+    /// switch, the receiver's or the stop of All Zone Stereo, and a source sent then would switch
+    /// it on again. Not for a quick select: the core holds a source back behind one.
     pub fn zone2_source_waits(&self) -> bool {
-        self.own_switches.contains_key(&ALL_ZONE_STEREO)
+        let power = ControlId::ZonePower(Zone::Zone2);
+        self.own_switches.contains_key(&power) || self.may_still_move(&GroupKey::Control(power))
     }
 
     /// The receiver answers nothing when asked for the sound mode it already has, so such a
@@ -6676,6 +6678,29 @@ mod tests {
         assert_waits(&model, entry, "the start is under way");
         model.on_result(request, Err(Error::Shutdown));
         assert!(matches!(plan(&model, entry, true), UndoPlan::Send(_)));
+    }
+
+    /// A source wakes the zone it is sent to, so one chosen before the power is settled undid the
+    /// switching off.
+    #[test]
+    fn no_zone2_source_is_sent_while_zone_2_or_the_receiver_is_switched_off() {
+        let choice = Action::Zone2Source("CD".to_owned());
+        let zone2_off = Action::ZonePower {
+            zone: Zone::Zone2,
+            on: false,
+        };
+        for off in [zone2_off, Action::SystemPower { on: false }] {
+            let mut model = with_main_zone_on();
+            model.state.zone2.power = Some(true);
+            model.state.system_power = Some(true);
+            let request = request_of(&mut model, &off, 1.0);
+            assert!(model.zone2_source_waits(), "{off:?}");
+            let during = model.submit(&choice, Origin::Click, 1.1, CLOCK, false);
+            assert_eq!(during.request(), None, "{off:?}");
+            model.on_result(request, Err(Error::Shutdown));
+            let after = model.submit(&choice, Origin::Click, 1.2, CLOCK, false);
+            assert!(after.request().is_some(), "{off:?}");
+        }
     }
 
     /// The stop switches zone 2 off, which the zone's power does not tell yet: the source would
