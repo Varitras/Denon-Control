@@ -268,6 +268,17 @@ pub fn speaker_sections(
         .collect()
 }
 
+/// The subwoofer output as the read answered it; one it left out may be out of date.
+pub fn subwoofer_output<'state>(
+    state: &'state ReceiverState,
+    read: &SpeakerSetupRead,
+) -> Option<&'state str> {
+    let kind = SetupValueKind::SubwooferOutput;
+    reported(state, kind)
+        .filter(|_| is_answered(&read.answered, kind))
+        .and_then(SetupValue::single)
+}
+
 fn section_rows(
     language: Language,
     state: &ReceiverState,
@@ -871,7 +882,7 @@ mod tests {
     #[test]
     fn crossover_groups_of_present_speakers() {
         let layout = probe_layout(DistanceUnit::Metres);
-        let groups = probe_setup().present_crossovers(Some(&layout));
+        let groups = probe_setup().present_crossovers(Some(&layout), None);
         assert_eq!(
             groups,
             BTreeMap::from([
@@ -880,7 +891,7 @@ mod tests {
             ])
         );
         assert_eq!(
-            probe_setup().present_crossovers(None).len(),
+            probe_setup().present_crossovers(None, None).len(),
             CrossoverGroup::ALL.len()
         );
     }
@@ -913,13 +924,13 @@ mod tests {
             (CrossoverGroup::Center, CrossoverSetting::Hertz(80)),
             (CrossoverGroup::Surround, CrossoverSetting::Hertz(200)),
         ]);
-        assert_eq!(setup.present_crossovers(None), x3600h);
+        assert_eq!(setup.present_crossovers(None, None), x3600h);
         // With a subwoofer, "LFE+Main" gives Large speakers a crossover too.
         setup
             .configuration
             .insert("SWF".to_owned(), "1SP".to_owned());
         assert_eq!(
-            setup.present_crossovers(None)[&CrossoverGroup::Front],
+            setup.present_crossovers(None, None)[&CrossoverGroup::Front],
             CrossoverSetting::Hertz(40)
         );
     }

@@ -5,7 +5,8 @@ use std::collections::VecDeque;
 
 use denon_core::{
     AutoStandby, CrossoverSetting, DeviceDetail, DimmerLevel, DistanceUnit, InputField,
-    QueryTarget, Source, SpeakerPreset, SpeakerSetupKind, Zone, Zone2Setting, Zone2SettingKind,
+    QueryTarget, SetupValueKind, Source, SpeakerPreset, SpeakerSetupKind, Zone, Zone2Setting,
+    Zone2SettingKind,
 };
 
 use super::action::{Action, CHANNEL_STEP_DECIBELS, ControlId};
@@ -88,7 +89,7 @@ pub enum UndoPlan {
         lines: Vec<String>,
         actions: Vec<Action>,
     },
-    /// A value only the read of a setup window brings is not known yet.
+    /// A value has to be read first: the receiver does not tell every change of it.
     Read(UndoRead),
     /// Why the entry cannot be taken back now.
     Blocked(Text),
@@ -105,11 +106,19 @@ pub struct DecidedValues {
     pub source: Option<Source>,
 }
 
-/// The read that brings the receiver's current values of a setup window.
+/// The read that brings the receiver's current values, where it does not tell every change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UndoRead {
     SourceSetup,
     SpeakerSetup,
+    SetupValue(SetupValueKind),
+}
+
+impl UndoRead {
+    /// Whether a setup window shows the values of this read in a draft of its own.
+    pub fn belongs_to_a_window(self) -> bool {
+        !matches!(self, Self::SetupValue(_))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -352,8 +361,9 @@ impl History {
         entry.undone = entry.changes.is_empty();
     }
 
-    /// Compares each change with the receiver's value now: a value only a setup window reads
-    /// is read first unless `read_done`, and then counts only if that read answered its list;
+    /// Compares each change with the receiver's value now: a value the receiver does not keep up
+    /// to date here (`read_list`) is read first unless `read_done`, and then counts only if the
+    /// receiver answered that read;
     /// a value already back at its before is left out, but for a Dirac slot (see
     /// `confirmed_by_the_core`); a value changed since or unknown, and a change the undo leaves
     /// as it is, are asked about. The actions keep the order the changes were filed in.
@@ -380,6 +390,9 @@ impl History {
         }
         if restores_source_of_zone2_not_on(entry, model) {
             return UndoPlan::Blocked(Text::HistoryReasonZone2Off);
+        }
+        if let Some(reason) = refused_now(entry, model) {
+            return UndoPlan::Blocked(reason);
         }
         let words = Words {
             language,
@@ -515,7 +528,7 @@ pub fn undo_now(model: &DeviceModel, key: &GroupKey) -> Option<Reported> {
 }
 
 /// Whether the value shown for `key` is the receiver's: a setup window's value is only as long as
-/// the last read answered its list.
+/// the last read answered its list, a setup value unless an undo's read of it went unanswered.
 pub fn is_up_to_date(model: &DeviceModel, key: &GroupKey) -> bool {
     read_list(key).is_none_or(|list| model.setup_list_answered(list))
 }
@@ -624,6 +637,25 @@ fn restores_source_of_zone2_not_on(entry: &Entry, model: &DeviceModel) -> bool {
     restores_zone2_source && !model.takes_zone2_source()
 }
 
+/// Why the receiver would not take a sound mode or setup menu value of the entry back now.
+fn refused_now(entry: &Entry, model: &DeviceModel) -> Option<Text> {
+    let restores = entry.changes.iter().filter_map(|change| {
+        let Restore::Set(restore) = &change.restore else {
+            return None;
+        };
+        Some(restore)
+    });
+    restores.flatten().find_map(|action| match action {
+        Action::SetSetupValue { kind, value } => {
+            setup_values::refusal_now(&model.state, *kind, value)
+        }
+        Action::SoundMode(_) | Action::SoundModeEntry { .. } => model
+            .all_zone_stereo_runs()
+            .then_some(Text::ReasonAllZoneStereoRuns),
+        _ => None,
+    })
+}
+
 /// Whether a change of the entry belongs to another speaker preset or Dirac filter now; both
 /// are known without a read.
 fn on_other_preset_or_filter(entry: &Entry, model: &DeviceModel) -> bool {
@@ -691,8 +723,9 @@ fn steps_between(restore: &[Action], now: &Reported, before: &Reported) -> Vec<A
     vec![step; count]
 }
 
-/// The list that reports the value of `key` when only a setup window's read brings it: source
-/// and speaker setup values are read when their window opens, not kept up to date.
+/// The list or value to read before the value of `key` counts: source and speaker setup values
+/// are read when their window opens, not kept up to date, and the receiver changes a setup value
+/// in its own menu without a line. All Zone Stereo it tells by itself.
 fn read_list(key: &GroupKey) -> Option<QueryTarget> {
     let GroupKey::Control(control) = key else {
         return None;
@@ -706,16 +739,19 @@ fn read_list(key: &GroupKey) -> Option<QueryTarget> {
         ControlId::TactileTransducerLevel | ControlId::TactileTransducerLowPass => {
             speaker(SpeakerSetupKind::TactileTransducer)
         }
+        ControlId::SetupValue(SetupValueKind::AllZoneStereo) => None,
+        ControlId::SetupValue(kind) => Some(QueryTarget::SetupValue(*kind)),
         _ => None,
     }
 }
 
 /// The read that brings `list`.
 fn read_for(list: QueryTarget) -> UndoRead {
-    if is_speaker_list(list) {
-        return UndoRead::SpeakerSetup;
+    match list {
+        QueryTarget::SetupValue(kind) => UndoRead::SetupValue(kind),
+        _ if is_speaker_list(list) => UndoRead::SpeakerSetup,
+        _ => UndoRead::SourceSetup,
     }
-    UndoRead::SourceSetup
 }
 
 /// Whether `newer` continues `kept`: the same control, for a value kept per source the same
@@ -797,7 +833,9 @@ impl Words<'_> {
             needs_setup_read: entry
                 .changes
                 .iter()
-                .any(|change| is_reversible(&change.restore) && read_list(&change.key).is_some()),
+                .filter(|change| is_reversible(&change.restore))
+                .filter_map(|change| read_list(&change.key))
+                .any(|list| read_for(list).belongs_to_a_window()),
         }
     }
 
@@ -851,7 +889,8 @@ impl Words<'_> {
             .or_else(|| {
                 restores_source_of_zone2_not_on(entry, self.model)
                     .then_some(Text::HistoryReasonZone2Off)
-            });
+            })
+            .or_else(|| refused_now(entry, self.model));
         match reason {
             Some(reason) => Err(self.tr(reason)),
             None => Ok(()),
@@ -975,7 +1014,7 @@ impl Words<'_> {
             ControlId::SoundDetail(kind) => self.tr(sound_details::label(kind)),
             ControlId::Zone2Setting(kind) => self.zone(zone2_label(kind), Zone::Zone2),
             ControlId::DeviceDetail(kind) => self.tr(device_details::label(kind)),
-            ControlId::SetupValue(kind) if setup_values::ZONE2_KINDS.contains(&kind) => {
+            ControlId::SetupValue(kind) if setup_values::needs_zone_2_named(kind) => {
                 self.zone(setup_values::label(kind), Zone::Zone2)
             }
             ControlId::SetupValue(kind) => self.tr(setup_values::label(kind)),
@@ -1210,6 +1249,14 @@ mod tests {
                 "40",
             ),
             (Kind::MenuLanguage, "ENG", "Menu language", "English"),
+            (Kind::AllZoneStereo, "ON", "All Zone Stereo", "On"),
+            (
+                Kind::Zone2VolumeLevel,
+                "VAR",
+                "Volume fixed or variable Zone 2",
+                "Variable",
+            ),
+            (Kind::HdmiPowerOffControl, "ALL", "Power-off control", "All"),
         ] {
             let mut change = mute_change(true);
             change.key = GroupKey::Control(ControlId::SetupValue(kind));

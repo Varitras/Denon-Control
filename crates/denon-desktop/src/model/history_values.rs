@@ -284,6 +284,8 @@ pub fn restore_for(model: &DeviceModel, action: &Action) -> Restore {
     }
 }
 
+pub const ALL_ZONE_STEREO: ControlId = ControlId::SetupValue(SetupValueKind::AllZoneStereo);
+
 /// The controls whose commands move the value of `key` besides their own: by switching the
 /// source it belongs to, or the power or volume it describes. While such a command is on its
 /// way, the reported value says nothing about where the receiver ends up.
@@ -300,8 +302,15 @@ pub fn moved_by(key: &GroupKey) -> &'static [ControlId] {
             ControlId::SystemPower,
             ControlId::DeviceDetail(DeviceDetailKind::SpeakerPreset),
         ],
+        ControlId::SoundMode => &[
+            ControlId::Source,
+            ControlId::QuickSelect,
+            ControlId::Library,
+            ControlId::ZonePower(Zone::Main),
+            ControlId::SystemPower,
+            ALL_ZONE_STEREO,
+        ],
         ControlId::Source
-        | ControlId::SoundMode
         | ControlId::SoundDetail(SoundDetailKind::BassSync)
         | ControlId::DeviceDetail(DeviceDetailKind::Upscaler)
         | ControlId::SetupValue(SetupValueKind::AutoLipSync) => &[
@@ -315,11 +324,20 @@ pub fn moved_by(key: &GroupKey) -> &'static [ControlId] {
             ControlId::Zone2QuickSelect,
             ControlId::ZonePower(Zone::Zone2),
             ControlId::SystemPower,
+            ALL_ZONE_STEREO,
         ],
         ControlId::Volume(Zone::Main) => &[ControlId::QuickSelect],
-        ControlId::Volume(Zone::Zone2) => &[ControlId::Zone2QuickSelect],
+        ControlId::Volume(Zone::Zone2) => &[
+            ControlId::Zone2QuickSelect,
+            ControlId::SetupValue(SetupValueKind::Zone2VolumeLevel),
+            ALL_ZONE_STEREO,
+        ],
         ControlId::ZonePower(Zone::Main) => &[ControlId::SystemPower],
-        ControlId::ZonePower(Zone::Zone2) => &[ControlId::SystemPower, ControlId::Zone2Source],
+        ControlId::ZonePower(Zone::Zone2) => &[
+            ControlId::SystemPower,
+            ControlId::Zone2Source,
+            ALL_ZONE_STEREO,
+        ],
         ControlId::SystemPower => &[
             ControlId::ZonePower(Zone::Main),
             ControlId::ZonePower(Zone::Zone2),
@@ -345,6 +363,10 @@ pub fn moves_others(action: &Action) -> bool {
         | Action::ZonePower { .. }
         | Action::SystemPower { .. } => true,
         Action::SetDeviceDetail(detail) => detail.kind() == DeviceDetailKind::SpeakerPreset,
+        Action::SetSetupValue { kind, .. } => matches!(
+            kind,
+            SetupValueKind::AllZoneStereo | SetupValueKind::Zone2VolumeLevel
+        ),
         _ => false,
     }
 }
@@ -841,13 +863,13 @@ mod tests {
         );
     }
 
-    /// The X3600H reports IMAX high pass 70 Hz and AUX1 on its front socket; the encoder sets
-    /// neither, so taking a change back to them would only fail when sent.
+    /// The encoder sets neither an IMAX high pass of 75 Hz nor AUX1 on the front socket, so taking a
+    /// change back to them would only fail when sent.
     #[test]
     fn imax_undo_to_a_value_the_sheet_does_not_set_is_not_offered() {
         let mut state = ReceiverState::default();
         let read_only_details = [
-            (SoundDetail::ImaxHighPass(70), SoundDetail::ImaxHighPass(80)),
+            (SoundDetail::ImaxHighPass(75), SoundDetail::ImaxHighPass(80)),
             (SoundDetail::EffectLevel(0), SoundDetail::EffectLevel(5)),
             (
                 SoundDetail::ContainmentAmount(0),
@@ -1396,6 +1418,28 @@ mod tests {
         let never_told = setup_set(SetupValueKind::ScreenSaver, "ON");
         let restore = restore_for(&model_with(baseline()), &never_told);
         assert_eq!(restore, Restore::Unknown);
+    }
+
+    #[test]
+    fn what_all_zone_stereo_moves_waits_for_it() {
+        let start = setup_set(SetupValueKind::AllZoneStereo, "ON");
+        let stop = setup_set(SetupValueKind::AllZoneStereo, "OFF");
+        let scale = setup_set(SetupValueKind::VolumeScale, "ABS");
+        assert!(moves_others(&start) && moves_others(&stop));
+        assert!(!moves_others(&scale));
+        let all_zone_stereo = ControlId::SetupValue(SetupValueKind::AllZoneStereo);
+        for (control, is_moved) in [
+            (ControlId::SoundMode, true),
+            (ControlId::Zone2Source, true),
+            (ControlId::Volume(Zone::Zone2), true),
+            (ControlId::ZonePower(Zone::Zone2), true),
+            (ControlId::Source, false),
+            (ControlId::Volume(Zone::Main), false),
+            (ControlId::ZonePower(Zone::Main), false),
+        ] {
+            let moved = moved_by(&GroupKey::Control(control)).contains(&all_zone_stereo);
+            assert_eq!(moved, is_moved, "{control:?}");
+        }
     }
 
     /// One sample per `Action` variant, each changing a value of `baseline`.

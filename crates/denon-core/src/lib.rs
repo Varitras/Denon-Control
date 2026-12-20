@@ -26,7 +26,8 @@ pub use actor::{
     Confirmation, EVENT_CHANNEL_CAPACITY, Event, HELD_SOURCE_ANSWER_DEADLINE, HdmiOffered,
     HdmiRead, InputSetupRead, LONGEST_CONFIRM_DEADLINE, NOT_ON_HEOS_SOURCE, Receiver,
     ReceiverHandle, SOURCE_SETUP_LISTS, SWITCH_ANSWER_DEADLINE, Snapshot, SpeakerSetupRead,
-    Startup, is_asked_about, is_speaker_setup_value, selection_deadline, waits_behind_source,
+    Startup, is_asked_about, is_speaker_setup_value, selection_deadline,
+    waits_behind_all_zone_stereo, waits_behind_source,
 };
 #[cfg(feature = "test-support")]
 pub use auxiliary::setup_overview_offered_with_ports;
@@ -62,16 +63,17 @@ pub use denon_protocol::{
     QuickSelectName, RATELESS_FAMILIES, ReceiverNames, ReceiverState, Repeat, Resolution,
     ResolutionEntry, SETTABLE_DEVICE_DETAILS, SETTABLE_SETUP_VALUES, SETTABLE_SOUND_DETAILS,
     SETTABLE_ZONE2_SETTINGS, SLEEP_MINUTES, SOURCE_LEVEL_DECIBELS, SOURCE_NAME_LIMIT,
-    SUBWOOFER_INDICES, SearchCriterion, SetupEntry, SetupQuery, SetupValue, SetupValueKind,
-    SignalFormat, SignalSide, SignalState, SleepTimer, SoundDetail, SoundDetailKind, SoundMode,
-    SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SourceInputMode,
-    SourceName, SourceNameProblem, SpeakerLayout, SpeakerMap, SpeakerPreset, SpeakerSelection,
-    SpeakerSetup, SpeakerSetupKind, SpeakerSetupLine, TACTILE_LEVEL_DECIBELS, TactileTransducer,
-    UNRECOGNISED_LINE_CAPACITY, VideoProcessing, Volume, VolumeDisplay, XmlElement,
-    ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2AutoStandby, Zone2Channel,
-    Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind, Zone2Settings, ZoneState,
-    is_directly_settable, is_settable_setup_value, menu_sound_mode, offered_crossover_hertz,
-    settable_setup_tokens, setup_volume,
+    SUBWOOFER_INDICES, SUBWOOFER_OUTPUT_LFE, SearchCriterion, SetupEntry, SetupQuery, SetupValue,
+    SetupValueKind, SignalFormat, SignalSide, SignalState, SleepTimer, SoundDetail,
+    SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source,
+    SourceInfo, SourceInputMode, SourceName, SourceNameProblem, SpeakerLayout, SpeakerMap,
+    SpeakerPreset, SpeakerSelection, SpeakerSetup, SpeakerSetupKind, SpeakerSetupLine,
+    TACTILE_LEVEL_DECIBELS, TactileTransducer, UNRECOGNISED_LINE_CAPACITY, VideoProcessing, Volume,
+    VolumeDisplay, XmlElement, ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone,
+    Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind,
+    Zone2Settings, ZoneState, is_all_zone_stereo_mode, is_directly_settable,
+    is_settable_setup_value, menu_sound_mode, offered_crossover_hertz, settable_setup_tokens,
+    setup_volume, starts_all_zone_stereo,
 };
 #[cfg(feature = "test-support")]
 pub use devices::discover_via_heos_with_port;

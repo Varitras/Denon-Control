@@ -271,8 +271,8 @@ fn effect_level_zero_is_read_but_not_sent() {
 fn values_outside_the_sheet_are_read_but_not_sent() {
     for (line, detail) in [
         ("PSCNTAMT 00", SoundDetail::ContainmentAmount(0)),
-        ("PSIMAXHPF 070", SoundDetail::ImaxHighPass(70)),
-        ("PSIMAXLPF 070", SoundDetail::ImaxLowPass(70)),
+        ("PSIMAXHPF 050", SoundDetail::ImaxHighPass(50)),
+        ("PSIMAXLPF 060", SoundDetail::ImaxLowPass(60)),
     ] {
         assert_eq!(
             parse_line(line.as_bytes()),
@@ -280,6 +280,17 @@ fn values_outside_the_sheet_are_read_but_not_sent() {
         );
         let set = Command::SetSoundDetail(detail);
         assert!(encode(&set, Some(&capabilities(2))).is_err(), "{line}");
+    }
+}
+
+/// The sheet leaves 70 Hz out; the X3800H took it for both filters (2026-12-20).
+#[test]
+fn the_imax_filters_take_seventy_hertz() {
+    for (detail, line) in [
+        (SoundDetail::ImaxHighPass(70), "PSIMAXHPF 070"),
+        (SoundDetail::ImaxLowPass(70), "PSIMAXLPF 070"),
+    ] {
+        assert_eq!(encoded(Command::SetSoundDetail(detail)), line);
     }
 }
 

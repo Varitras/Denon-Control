@@ -20,8 +20,11 @@ pub(super) const EVERY_ZONE: &[Zone] = &[Zone::Main, Zone::Zone2];
 enum Order {
     /// Switches the zone's source itself.
     Source,
-    /// The receiver keeps the value per source, so it belongs to the source asked for before it.
+    /// Belongs to the source asked for before it: the receiver keeps the value per source, or,
+    /// starting All Zone Stereo, plays that source in zone 2 too.
     PerSource,
+    /// Keeps its place behind a source request, but stays meant without it.
+    AfterSource,
     PowerOn,
     /// Makes a source asked for before it pointless: carried out later, it would switch zone 2
     /// on again.
@@ -53,6 +56,8 @@ fn place(command: &Command) -> (&'static [Zone], Order) {
             kind: SetupValueKind::AutoLipSync,
             ..
         } => (MAIN, Order::PerSource),
+        _ if starts_all_zone_stereo(command) => (EVERY_ZONE, Order::PerSource),
+        _ if is_all_zone_stereo(command) => (EVERY_ZONE, Order::AfterSource),
         Command::SetVolume { zone, .. }
         | Command::StepVolume { zone, .. }
         | Command::Mute { zone, .. }
@@ -102,6 +107,40 @@ fn power(on: bool) -> Order {
     if on { Order::PowerOn } else { Order::PowerOff }
 }
 
+/// Starts or stops All Zone Stereo, which moves zone 2's power, source and volume and the main
+/// zone's sound mode.
+pub(super) fn is_all_zone_stereo(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::SetSetupValue {
+            kind: SetupValueKind::AllZoneStereo,
+            ..
+        }
+    )
+}
+
+fn starts_all_zone_stereo(command: &Command) -> bool {
+    matches!(command, Command::SetSetupValue { kind, value }
+        if denon_protocol::starts_all_zone_stereo(*kind, value))
+}
+
+/// Whether `command` waits in the queue while All Zone Stereo starts or stops: the receiver
+/// carries that out over two seconds and would move the command's value after it.
+pub fn waits_behind_all_zone_stereo(command: &Command) -> bool {
+    let (zones, order) = place(command);
+    let switches_zone2 = zones.contains(&Zone::Zone2) && order != Order::Any;
+    sets_sound_mode(command) || switches_zone2
+}
+
+pub(super) fn sets_sound_mode(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::SelectSoundMode(_)
+            | Command::SelectSoundModeCategory(_)
+            | Command::StepSoundMode { .. }
+    )
+}
+
 /// Besides these, the Dirac slot, Bass Sync (`PCBSC`) and, by the owner's manual, Auto Lip Sync.
 fn is_kept_per_source(kind: DeviceDetailKind) -> bool {
     matches!(
@@ -115,7 +154,10 @@ fn is_kept_per_source(kind: DeviceDetailKind) -> bool {
 /// when a recall of its zone waits there too.
 pub fn waits_behind_source(command: &Command, zone: Zone) -> bool {
     let (zones, order) = place(command);
-    let bound = matches!(order, Order::Source | Order::PerSource | Order::PowerOn);
+    let bound = matches!(
+        order,
+        Order::Source | Order::PerSource | Order::AfterSource | Order::PowerOn
+    );
     (bound || is_volume(command)) && zones.contains(&zone)
 }
 
@@ -195,15 +237,17 @@ impl SwitchedOff {
 /// Sent before a recall's own source line a source request would be overwritten, and judged
 /// against the old source it would be dropped as already set; it waits until the recall settled.
 /// The later source moves and per-source values of its zone keep their order behind it, and
-/// behind a power-on that waits there everything waits that needs the zone on. A volume waits
-/// behind a waiting command that may set the volume of its zone (a recall, a zone 2 source with
-/// its power-on volume), which would otherwise overwrite the volume asked for later.
+/// behind a power command that waits there everything waits that its zone's power decides about. A
+/// volume waits behind a waiting command that may set the volume of its zone (a recall, a zone 2
+/// source with its power-on volume), which would otherwise overwrite the volume asked for later.
+/// What All Zone Stereo moves waits while it is unanswered or waits itself.
 pub(super) struct Waiting<'a> {
     confirmations: &'a Confirmations,
     now: Instant,
     held_sources: Vec<Zone>,
     held_power: Vec<Zone>,
     held_volumes: Vec<Zone>,
+    all_zone_stereo_ahead: bool,
 }
 
 impl<'a> Waiting<'a> {
@@ -214,6 +258,7 @@ impl<'a> Waiting<'a> {
             held_sources: Vec::new(),
             held_power: Vec::new(),
             held_volumes: Vec::new(),
+            all_zone_stereo_ahead: confirmations.all_zone_stereo_runs(),
         }
     }
 
@@ -224,15 +269,25 @@ impl<'a> Waiting<'a> {
             if self.confirmations.source_may_move(*zone, self.now));
         let behind_source = order != Order::Any && in_one_of(&self.held_sources);
         let behind_volume = is_volume(command) && in_one_of(&self.held_volumes);
-        let waits = recall_runs || behind_source || behind_volume || in_one_of(&self.held_power);
+        let behind_all_zone_stereo =
+            self.all_zone_stereo_ahead && waits_behind_all_zone_stereo(command);
+        let waits = recall_runs
+            || behind_source
+            || behind_volume
+            || behind_all_zone_stereo
+            || in_one_of(&self.held_power);
         if !waits {
             return false;
         }
         if order == Order::Source {
             self.held_sources.extend(zones);
         }
-        if order == Order::PowerOn {
+        if matches!(order, Order::PowerOn | Order::PowerOff) {
             self.held_power.extend(zones);
+        }
+        self.all_zone_stereo_ahead |= is_all_zone_stereo(command);
+        if starts_all_zone_stereo(command) {
+            self.held_power.push(Zone::Zone2);
         }
         let volumes_moved = EVERY_ZONE
             .iter()
@@ -252,6 +307,9 @@ fn is_volume(command: &Command) -> bool {
 /// Whether `command`, under way, may also move the value of `change`, which it does not set, so
 /// the value reported now does not say where the receiver ends up.
 pub(super) fn moves_besides(command: &Command, change: &StateChange) -> bool {
+    if is_all_zone_stereo(command) {
+        return is_moved_by_all_zone_stereo(change);
+    }
     if let StateChange::ZoneVolume { zone, .. } = change {
         return moves_volume_besides(command, *zone);
     }
@@ -277,7 +335,17 @@ pub(super) fn moves_volume_besides(command: &Command, zone: Zone) -> bool {
     !is_volume(command) && CoalescingKey::Volume(zone).is_moved_by(command)
 }
 
-/// The values of `Order::PerSource`, as the receiver reports them.
+fn is_moved_by_all_zone_stereo(change: &StateChange) -> bool {
+    match change {
+        StateChange::SoundMode(_) => true,
+        StateChange::ZonePower { zone, .. }
+        | StateChange::ZoneSource { zone, .. }
+        | StateChange::ZoneVolume { zone, .. } => *zone == Zone::Zone2,
+        _ => false,
+    }
+}
+
+/// The values the receiver keeps per source, as the receiver reports them.
 fn is_per_source_value(change: &StateChange) -> bool {
     match change {
         StateChange::SoundMode(_) | StateChange::DiracActiveSlot(_) => true,
@@ -347,8 +415,21 @@ mod tests {
         if zone == Zone::Main {
             commands.extend(per_source_sets());
         }
+        commands.extend([true, false].map(all_zone_stereo));
         commands
     }
+
+    fn setup_set(kind: SetupValueKind, value: &str) -> Command {
+        let value = value.to_owned();
+        Command::SetSetupValue { kind, value }
+    }
+
+    fn all_zone_stereo(on: bool) -> Command {
+        setup_set(SetupValueKind::AllZoneStereo, if on { "ON" } else { "OFF" })
+    }
+
+    /// How many of `per_source_sets` choose the sound mode.
+    const SOUND_MODE_SETS: usize = 3;
 
     fn per_source_sets() -> Vec<Command> {
         vec![
@@ -515,7 +596,7 @@ mod tests {
             }
             let others = bound_to_source(other)
                 .into_iter()
-                .filter(|command| *command != Command::SystemPower { on: true });
+                .filter(|command| !bound_to_source(held).contains(command));
             let free = others
                 .chain(free_of_volume(held))
                 .chain(free_in(other))
@@ -584,6 +665,71 @@ mod tests {
         }
     }
 
+    /// All Zone Stereo under way, or itself waiting behind a held source of the main zone.
+    #[test]
+    fn what_all_zone_stereo_moves_waits_behind_it() {
+        let now = Instant::now();
+        for on in [true, false] {
+            let mut running = Confirmations::default();
+            let command = all_zone_stereo(on);
+            running.expect(0, String::new(), command.clone(), now, Vec::new());
+            let recall = Command::QuickSelectRecall {
+                zone: Zone::Main,
+                slot: 1,
+            };
+            let mut recalling = Confirmations::default();
+            recalling.expect(0, String::new(), recall, now, Vec::new());
+            let waits = |command: &Command| {
+                let mut held = Waiting::new(&recalling, now);
+                assert!(held.waits(&select(Zone::Main)));
+                assert!(held.waits(&all_zone_stereo(on)));
+                [
+                    Waiting::new(&running, now).waits(command),
+                    held.waits(command),
+                ]
+            };
+            let waiting = bound_to_source(Zone::Zone2)
+                .into_iter()
+                .chain(switching_off(Zone::Zone2))
+                .chain(per_source_sets().into_iter().take(SOUND_MODE_SETS));
+            for command in waiting {
+                assert_eq!(waits(&command), [true, true], "{command:?}");
+                assert!(waits_behind_all_zone_stereo(&command), "{command:?}");
+            }
+            for command in free_in(Zone::Main).into_iter().chain(of_the_receiver()) {
+                assert_eq!(waits(&command), [false, false], "{command:?}");
+                assert!(!waits_behind_all_zone_stereo(&command), "{command:?}");
+            }
+            for command in free_of_volume(Zone::Zone2) {
+                assert_eq!(waits(&command), [false, on], "{command:?} needs zone 2 on");
+            }
+        }
+    }
+
+    #[test]
+    fn a_power_command_that_waits_is_not_overtaken_by_the_next_one() {
+        let now = Instant::now();
+        let mut confirmations = Confirmations::default();
+        confirmations.expect(0, String::new(), all_zone_stereo(true), now, Vec::new());
+        let mut waiting = Waiting::new(&confirmations, now);
+        assert!(waiting.waits(&Command::SystemPower { on: false }));
+        assert!(waiting.waits(&Command::ZonePower {
+            zone: Zone::Main,
+            on: true
+        }));
+    }
+
+    #[test]
+    fn switching_off_drops_the_start_of_all_zone_stereo_with_its_source_only() {
+        for (on, is_dropped) in [(true, true), (false, false)] {
+            let off = Command::SystemPower { on: false };
+            let mut dropping = Dropping::by(&off);
+            assert!(!dropping.drops(&all_zone_stereo(on)));
+            assert!(dropping.drops(&select(Zone::Main)));
+            assert_eq!(dropping.drops(&all_zone_stereo(on)), is_dropped);
+        }
+    }
+
     /// Sent before the power-on they follow, these would reach a zone that is still off.
     #[test]
     fn what_needs_the_zone_on_waits_behind_a_held_power_on() {
@@ -626,7 +772,18 @@ mod tests {
             .filter(|command| matches!(expected(command), Some(StateChange::SpeakerSetup(_))))
             .collect();
         preset_values.push(Command::DiracSlot(Some(1)));
+        let moved_by_all_zone_stereo = || {
+            let sound_mode = Command::SelectSoundMode(SoundMode::Known(KnownSoundMode::Direct));
+            let zone2 = vec![zone_power(Zone::Zone2), select(Zone::Zone2), sound_mode];
+            with_volume(Zone::Zone2, zone2)
+        };
         let cases = [
+            (all_zone_stereo(true), moved_by_all_zone_stereo()),
+            (all_zone_stereo(false), moved_by_all_zone_stereo()),
+            (
+                setup_set(SetupValueKind::Zone2VolumeLevel, "40"),
+                with_volume(Zone::Zone2, Vec::new()),
+            ),
             (select(Zone::Main), per_source_sets()),
             (
                 select(Zone::Zone2),

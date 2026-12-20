@@ -530,7 +530,7 @@ fn large_front_without_subwoofer_keeps_its_stored_frequency() {
         speakers.crossovers.get(&CrossoverGroup::Front),
         Some(&CrossoverSetting::Hertz(40))
     );
-    let effective = speakers.effective_crossovers();
+    let effective = speakers.effective_crossovers(None);
     assert_eq!(
         effective.get(&CrossoverGroup::Front),
         Some(&CrossoverSetting::FullBand)
@@ -549,11 +549,39 @@ fn large_front_with_the_subwoofer_set_to_no_plays_full_band() {
     for line in ["SSSPCFRO LAR", "SSSPCSWF NO", "SSCFRFRO 040"] {
         state.apply(setup(line));
     }
-    let effective = state.speaker_setup.effective_crossovers();
+    let effective = state.speaker_setup.effective_crossovers(None);
     assert_eq!(
         effective.get(&CrossoverGroup::Front),
         Some(&CrossoverSetting::FullBand)
     );
+}
+
+/// The owner's manual of the X3600H: with the mode "LFE" a Large speaker plays Full Band, with
+/// "LFE+Main" every speaker has a crossover.
+#[test]
+fn the_subwoofer_output_decides_about_the_crossover_of_large_speakers() {
+    let mut state = ReceiverState::default();
+    for line in [
+        "SSSPCFRO LAR",
+        "SSSPCCEN SMA",
+        "SSSPCSWF 1SP",
+        "SSCFRFRO 040",
+        "SSCFRCEN 080",
+    ] {
+        state.apply(setup(line));
+    }
+    let (stored, full_band) = (CrossoverSetting::Hertz(40), CrossoverSetting::FullBand);
+    for (output, front) in [
+        (Some("LFE"), full_band),
+        (Some("L+M"), stored),
+        (Some("XYZ"), stored),
+        (None, stored),
+    ] {
+        let effective = state.speaker_setup.effective_crossovers(output);
+        assert_eq!(effective[&CrossoverGroup::Front], front, "{output:?}");
+        let center = effective[&CrossoverGroup::Center];
+        assert_eq!(center, CrossoverSetting::Hertz(80), "{output:?}");
+    }
 }
 
 /// The read of 2026-12-13 with the menu on "Directional" and "Front/back".

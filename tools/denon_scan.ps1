@@ -57,7 +57,7 @@ $Redacted = '[redacted]'
 
 # -- what is asked -------------------------------------------------------------
 
-# Every query the project knows, each answered without changing anything.
+# A selection of the queries the project knows, each answered without changing anything.
 $TelnetQueries = @(
     'ZM?', 'Z2?', 'Z3?', 'SI?', 'SPPR ?', 'MV?', 'MS?', 'PSDIRAC ?', 'SSPRS ?', 'PSBSC ?', 'OPDLS ?', 'PCDIRAC ?',
     'PCBSC ?', 'PCVPM ?', 'PCSCH ?', 'VSVPM ?', 'VSSCH ?', 'MNZST?', 'SSIPM ?', 'SSHDC ?', 'SS48K ?', 'MNMEN ?',

@@ -24,7 +24,7 @@ use denon_core::{InputDefaults, KnownSource, LibrarySection, SetupValueKind};
 use eframe::egui::{Context, Key, KeyboardShortcut, Modifiers, Popup, Theme, Ui};
 
 use crate::appearance::{ThemeChoice, clamped_zoom, percent_of};
-use crate::model::action::{Action, Origin, Request, UndoRequest};
+use crate::model::action::{Action, Origin, Question, Request, UndoRequest};
 use crate::model::auto_columns::spread_if;
 use crate::model::customisation::{
     Customisation, can_hide, can_remove_copy, hides_home, hides_tab, reported_model, shown_layout,
@@ -115,6 +115,10 @@ pub struct Dashboard {
     input_window: InputWindow,
     /// The Inputs window asked for a read; the app answers it.
     input_setup_read_requested: Option<String>,
+    /// The setup value an undo asked to read, with its device; the app answers it.
+    setup_value_read_requested: Option<(String, SetupValueKind)>,
+    /// The setup value reads whose undo ended this frame, by device.
+    setup_value_reads_ended: Vec<(String, SetupValueKind)>,
     /// A factory reset confirmed in the Inputs window, with its device; the app sends it.
     input_defaults_requested: Option<(String, InputDefaults)>,
     /// The devices whose Inputs reads ended this frame; the app forgets their details. Several
@@ -138,13 +142,13 @@ pub struct Dashboard {
     showing_history: Option<String>,
     /// An undo whose values changed on the receiver since, held back until the user answers.
     confirming_undo: Option<UndoQuestion>,
-    /// An undo waiting for the read of a setup window's values before it is planned again.
+    /// An undo waiting for the read of its values before it is planned again.
     pending_undo: Option<PendingUndo>,
     /// The device and entry whose undo its read refused, with the reason; see `undo`.
     refused_undo: Option<(String, u64, Text)>,
     /// Why an undo did nothing, with its device; see `take_undo_notice`.
     undo_notice: Option<(String, Notice)>,
-    /// The setup reads undos were planned on, by device; see `end_undo_reads`.
+    /// The reads undos were planned on, by device; see `end_undo_reads`.
     undo_reads: Vec<(String, UndoRead)>,
     /// Undos the app starts after this frame.
     undo_requests: Vec<UndoRequest>,
@@ -187,37 +191,42 @@ struct HeldAction {
 }
 
 impl HeldAction {
-    fn new(model: &DeviceModel, language: Language, action: Action, origin: Origin) -> Self {
+    /// `None` for an action that is sent without a question.
+    fn new(
+        model: &DeviceModel,
+        language: Language,
+        action: Action,
+        origin: Origin,
+    ) -> Option<Self> {
         let change = |kind: HdmiSettingKind, source: KnownSource, token: &str| {
             let value = value_text(language, kind, token);
             hdmi_change_question(language, kind, &model.source_name(source.token()), &value)
         };
-        let (question, confirm) = match &action {
-            Action::SetHdcp { source, setting } => (
-                change(HdmiSettingKind::Hdcp, *source, setting.token()),
+        let fixed = |question: Text| tr(language, question).to_owned();
+        let (question, confirm) = match action.question()? {
+            Question::Hdcp(source, setting) => (
+                change(HdmiSettingKind::Hdcp, source, setting.token()),
                 Text::ChangeHdmiSetting,
             ),
-            Action::SetSignalFormat { source, format } => (
-                change(HdmiSettingKind::SignalFormat, *source, format.token()),
+            Question::SignalFormat(source, format) => (
+                change(HdmiSettingKind::SignalFormat, source, format.token()),
                 Text::ChangeHdmiSetting,
             ),
-            Action::SystemPower { .. } => (
-                tr(language, Text::ConfirmSwitchReceiverOff).to_owned(),
-                Text::SwitchOff,
-            ),
-            _ => (
-                tr(language, Text::ConfirmSpeakerPreset).to_owned(),
-                Text::LoadPreset,
-            ),
+            Question::ReceiverOff => (fixed(Text::ConfirmSwitchReceiverOff), Text::SwitchOff),
+            Question::SpeakerPreset => (fixed(Text::ConfirmSpeakerPreset), Text::LoadPreset),
+            Question::AllZoneStereo => {
+                (fixed(Text::ConfirmAllZoneStereo), Text::StartAllZoneStereo)
+            }
+            Question::HdmiControl => (fixed(Text::ConfirmHdmiControl), Text::SwitchOn),
         };
-        Self {
+        Some(Self {
             device: model.name.clone(),
             action,
             origin,
             question,
             confirm,
             decided: DecidedValues::default(),
-        }
+        })
     }
 }
 
@@ -317,6 +326,8 @@ impl Dashboard {
             input_defaults_requested: None,
             input_setup_closed: Vec::new(),
             speaker_setup_closed: Vec::new(),
+            setup_value_read_requested: None,
+            setup_value_reads_ended: Vec::new(),
             last_history_batch: 0,
             ended_history_batches: Vec::new(),
             showing_overview: None,
@@ -429,8 +440,7 @@ impl Dashboard {
         let (held, actions): (Vec<Action>, Vec<Action>) =
             actions.into_iter().partition(Action::needs_confirmation);
         if let Some(action) = held.into_iter().last() {
-            let held = HeldAction::new(model, self.view.language, action, Origin::Click);
-            self.confirming = Some(held);
+            self.confirming = HeldAction::new(model, self.view.language, action, Origin::Click);
         }
         let mut requests: Vec<Request> = actions
             .into_iter()
@@ -989,6 +999,16 @@ impl Dashboard {
         std::mem::take(&mut self.speaker_setup_closed)
     }
 
+    /// The setup value an undo asked to read since the last call, with its device.
+    pub fn take_setup_value_read_request(&mut self) -> Option<(String, SetupValueKind)> {
+        self.setup_value_read_requested.take()
+    }
+
+    /// The setup value reads whose undo ended since the last call, by device.
+    pub fn take_setup_value_read_ends(&mut self) -> Vec<(String, SetupValueKind)> {
+        std::mem::take(&mut self.setup_value_reads_ended)
+    }
+
     /// The device whose overview was asked to be read since the last call, and how much of it.
     pub fn take_overview_read_request(&mut self) -> Option<(String, OverviewScope)> {
         self.overview_read_requested.take()
@@ -1331,8 +1351,8 @@ impl Dashboard {
     }
 
     /// Plans taking back `entry` of `model` as a click is checked: values changed since are
-    /// asked about, values only a setup window reads are read first (`read_done` once they
-    /// were), an entry that cannot be taken back now does nothing.
+    /// asked about, values the receiver does not keep up to date here are read first
+    /// (`read_done` once they were), an entry that cannot be taken back now does nothing.
     fn undo(&mut self, model: &DeviceModel, entry: u64, read_done: bool) {
         let waits_for_its_read = self
             .pending_undo
@@ -1364,15 +1384,19 @@ impl Dashboard {
                 });
             }
             UndoPlan::Read(read) => {
-                let device = Some(model.name.clone());
+                let device = model.name.clone();
                 let started = match read {
                     UndoRead::SourceSetup => {
-                        self.input_setup_read_requested = device;
+                        self.input_setup_read_requested = Some(device);
                         model.input_setup_reads()
                     }
                     UndoRead::SpeakerSetup => {
-                        self.speaker_setup_read_requested = device;
+                        self.speaker_setup_read_requested = Some(device);
                         model.speaker_setup_reads()
+                    }
+                    UndoRead::SetupValue(kind) => {
+                        self.setup_value_read_requested = Some((device, kind));
+                        model.setup_value_reads()
                     }
                 };
                 self.drop_pending_undo();
@@ -1402,7 +1426,7 @@ impl Dashboard {
         }
     }
 
-    /// An undo goes out unless its action asks first (a speaker preset, an HDMI setting, standby):
+    /// An undo goes out unless its action asks first (`Action::question`):
     /// that one is held for the same question as a click. Such an action is always filed as an
     /// entry's only change, so it is the undo's only action; the model sends the actions after
     /// the first without asking.
@@ -1413,11 +1437,10 @@ impl Dashboard {
         actions: Vec<Action>,
         decided: DecidedValues,
     ) {
+        let origin = Origin::Undo(entry);
         if let [action] = actions.as_slice()
-            && (action.needs_confirmation() || action.switches_receiver_off())
+            && let Some(held) = HeldAction::new(model, self.view.language, action.clone(), origin)
         {
-            let origin = Origin::Undo(entry);
-            let held = HeldAction::new(model, self.view.language, action.clone(), origin);
             self.confirming = Some(HeldAction { decided, ..held });
             return;
         }
@@ -1501,7 +1524,8 @@ impl Dashboard {
             return;
         };
         let model = devices.iter().find(|model| model.name == pending.device);
-        let Some(model) = model.filter(|_| !self.setup_window_open()) else {
+        let is_overtaken = pending.read.belongs_to_a_window() && self.setup_window_open();
+        let Some(model) = model.filter(|_| !is_overtaken) else {
             self.drop_pending_undo();
             return;
         };
@@ -1516,6 +1540,10 @@ impl Dashboard {
                     model.speaker_setup_details,
                     None | Some(SpeakerSetupDetails::Reading)
                 ),
+            ),
+            UndoRead::SetupValue(kind) => (
+                model.setup_value_reads(),
+                model.setup_value_read_ended(kind),
             ),
         };
         if started > pending.read_number {
@@ -1552,6 +1580,7 @@ impl Dashboard {
             let window = match read {
                 UndoRead::SourceSetup => &self.showing_inputs,
                 UndoRead::SpeakerSetup => &self.showing_speaker_setup,
+                UndoRead::SetupValue(_) => &None,
             };
             if window.as_ref() == Some(&device) {
                 continue;
@@ -1563,6 +1592,7 @@ impl Dashboard {
             match read {
                 UndoRead::SourceSetup => self.input_setup_closed.push(device),
                 UndoRead::SpeakerSetup => self.speaker_setup_closed.push(device),
+                UndoRead::SetupValue(kind) => self.setup_value_reads_ended.push((device, kind)),
             }
         }
     }
@@ -1573,6 +1603,10 @@ impl Dashboard {
             .confirming_undo
             .as_ref()
             .is_some_and(|question| question.device == device);
+        let asking_about_its_action = self
+            .confirming
+            .as_ref()
+            .is_some_and(|held| held.device == device && matches!(held.origin, Origin::Undo(_)));
         let reading_again = self
             .pending_undo
             .as_ref()
@@ -1585,7 +1619,7 @@ impl Dashboard {
             .iter()
             .find(|model| model.name == device)
             .is_some_and(DeviceModel::undo_under_way);
-        asking || reading_again || planned_again || under_way
+        asking || asking_about_its_action || reading_again || planned_again || under_way
     }
 
     fn undo_confirmation(&mut self, ctx: &Context, devices: &[DeviceModel]) {

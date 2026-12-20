@@ -12,7 +12,9 @@ use tokio::sync::oneshot;
 use tokio::time::Instant;
 
 use super::Confirmation;
-use super::overtaking::{EVERY_ZONE, moves_besides, moves_volume_besides};
+use super::overtaking::{
+    EVERY_ZONE, is_all_zone_stereo, moves_besides, moves_volume_besides, sets_sound_mode,
+};
 use crate::error::Error;
 
 pub(crate) const COMMAND_CONFIRM_DEADLINE: Duration = Duration::from_secs(1);
@@ -36,6 +38,8 @@ pub(crate) const SPEAKER_PRESET_CONFIRM_DEADLINE: Duration = Duration::from_secs
 /// The on-screen menu echoed its set after 0.17-0.21 s, but after 1.68 s during a state burst
 /// (X3800H probes 2026-12-13).
 pub(crate) const ON_SCREEN_MENU_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
+/// All Zone Stereo echoes its start after 2.19 s, its stop after 0.17 s (X3800H, 2026-12-20).
+pub(crate) const ALL_ZONE_STEREO_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
 /// How long after its echo a requested Dirac slot is watched for the drop to Off. The receiver
 /// echoes a slot it does not take and then sends `PSDIRAC OFF`: 0.2 s later in the probes of
 /// 2026-12-13, 0.65 s later on another occasion, so the window is set well above the slower one.
@@ -149,6 +153,9 @@ pub(crate) fn confirm_deadline(command: &Command) -> Duration {
     let is_setup_value_list = matches!(
         command,
         Command::Query(QueryTarget::SetupValues(query)) if query.has_end_marker()
+    ) || matches!(
+        command,
+        Command::Query(QueryTarget::SetupValue(kind)) if kind.query().has_end_marker()
     );
     if is_speaker_setup_list || is_setup_value_list {
         return SPEAKER_SETUP_LIST_CONFIRM_DEADLINE;
@@ -159,6 +166,9 @@ pub(crate) fn confirm_deadline(command: &Command) -> Duration {
     );
     if is_speaker_preset {
         return SPEAKER_PRESET_CONFIRM_DEADLINE;
+    }
+    if is_all_zone_stereo(command) {
+        return ALL_ZONE_STEREO_CONFIRM_DEADLINE;
     }
     if matches!(command, Command::OnScreenMenu { .. }) {
         return ON_SCREEN_MENU_CONFIRM_DEADLINE;
@@ -429,6 +439,18 @@ impl Confirmations {
         })
     }
 
+    pub fn all_zone_stereo_runs(&self) -> bool {
+        self.runs(is_all_zone_stereo)
+    }
+
+    pub fn sound_mode_command_runs(&self) -> bool {
+        self.runs(sets_sound_mode)
+    }
+
+    fn runs(&self, wanted: fn(&Command) -> bool) -> bool {
+        self.awaited.iter().any(|awaited| wanted(&awaited.command))
+    }
+
     /// True while a sent command for another value could move the one `change` describes, or
     /// has been echoed and could still do so: a volume until it is reported, any other value
     /// for a short while.
@@ -501,7 +523,7 @@ pub(super) fn answer(replies: Vec<Reply>, result: &Result<Confirmation, Error>) 
 
 #[cfg(test)]
 mod tests {
-    use denon_protocol::{Volume, Zone};
+    use denon_protocol::{SetupValueKind, Volume, Zone};
 
     use super::*;
 
@@ -566,6 +588,23 @@ mod tests {
         let upscaler = Command::SetDeviceDetail(DeviceDetail::Upscaler(true));
         assert_eq!(confirm_deadline(&upscaler), COMMAND_CONFIRM_DEADLINE);
         assert!(SPEAKER_PRESET_CONFIRM_DEADLINE <= LONGEST_CONFIRM_DEADLINE);
+    }
+
+    /// The receiver echoes `MNZST ON` after 2.19 s.
+    #[test]
+    fn all_zone_stereo_gets_its_own_deadline() {
+        for (kind, expected) in [
+            (
+                SetupValueKind::AllZoneStereo,
+                ALL_ZONE_STEREO_CONFIRM_DEADLINE,
+            ),
+            (SetupValueKind::ScreenSaver, COMMAND_CONFIRM_DEADLINE),
+        ] {
+            let value = "ON".to_owned();
+            let command = Command::SetSetupValue { kind, value };
+            assert_eq!(confirm_deadline(&command), expected, "{kind:?}");
+        }
+        assert!(ALL_ZONE_STEREO_CONFIRM_DEADLINE <= LONGEST_CONFIRM_DEADLINE);
     }
 
     fn volume_set(digits: &str) -> Command {

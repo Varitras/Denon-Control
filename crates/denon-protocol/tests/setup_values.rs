@@ -232,6 +232,21 @@ fn a_query_with_end_is_confirmed_only_by_its_end() {
     assert!(rule.is_confirmed_by(&parsed("SSHOS END")));
 }
 
+/// The answer to a query of several values starts with another one, which says nothing about the
+/// value asked for.
+#[test]
+fn a_query_of_one_value_is_confirmed_only_by_its_own_line() {
+    let command = Command::Query(QueryTarget::SetupValue(SetupValueKind::PowerOnVolume));
+    let line = encode(&command, Some(&capabilities(2)));
+    assert_eq!(line.as_deref(), Ok("SSVCTZMA ?"));
+    let rule = command.confirmation();
+    assert!(!rule.is_confirmed_by(&parsed("SSVCTZMADIS ABS")));
+    assert!(rule.is_confirmed_by(&parsed("SSVCTZMAPON 45")));
+    for kind in SetupValueKind::ALL {
+        assert!(kind.query().reads(kind), "{kind:?}");
+    }
+}
+
 fn capabilities(zones: u8) -> Capabilities {
     Capabilities {
         model: "AVC-TEST".to_owned(),
@@ -398,11 +413,24 @@ fn volume_settings_are_whole_numbers() {
 #[test]
 fn a_setup_value_set_is_followed_by_the_query_that_reads_it() {
     for (kind, tokens) in SETTABLE_SETUP_VALUES {
+        if *kind == SetupValueKind::AllZoneStereo {
+            continue;
+        }
         let Some(QueryTarget::SetupValues(query)) = set(*kind, tokens[0]).query_after() else {
             panic!("{kind:?} is not followed by a query");
         };
         assert!(query.reads(*kind), "{kind:?}");
         assert_ne!(query, SetupQuery::AutoLipSyncX3600h);
+    }
+}
+
+/// `MNZST?` is answered with a burst of sound lines, and the receiver tells the start and the
+/// stop by itself.
+#[test]
+fn an_all_zone_stereo_set_is_followed_by_no_query() {
+    for value in ["ON", "OFF"] {
+        let command = set(SetupValueKind::AllZoneStereo, value);
+        assert_eq!(command.query_after(), None, "{value}");
     }
 }
 
@@ -444,21 +472,44 @@ const POWER_ON_NUMBERS: [&str; 11] = [
     "10", "15", "20", "25", "30", "35", "40", "45", "50", "55", "60",
 ];
 
-/// The lines of the write probe of 2026-12-19 and the power-on volumes derived from them.
+/// The lines of the write probes of 2026-12-19/20 and the volumes derived from them.
 #[test]
 fn every_offered_setup_value_encodes_to_its_line() {
     use SetupValueKind as Kind;
-    let power_on = |words: &[&'static str]| [words, &POWER_ON_NUMBERS].concat();
-    let cases: [(Kind, &str, Vec<&str>); 13] = [
+    let with_numbers = |words: &[&'static str]| [words, &POWER_ON_NUMBERS].concat();
+    let cases: [(Kind, &str, Vec<&str>); 20] = [
         (Kind::VolumeScale, "SSVCTZMADIS ", vec!["ABS", "REL"]),
         (
             Kind::PowerOnVolume,
             "SSVCTZMAPON ",
-            power_on(&["LAS", "MUT"]),
+            with_numbers(&["LAS", "MUT"]),
         ),
         (Kind::MuteLevel, "SSVCTZMAMLV ", vec!["MUT", "040", "060"]),
+        (
+            Kind::VolumeLimit,
+            "SSVCTZMALIM ",
+            vec!["60", "70", "80", "OFF"],
+        ),
+        (Kind::AllZoneStereo, "MNZST ", vec!["ON", "OFF"]),
+        (
+            Kind::Zone2VolumeLevel,
+            "SSVCTZ2SLEV ",
+            with_numbers(&["VAR"]),
+        ),
+        (Kind::HdmiControl, "SSHOSCON ", vec!["ON", "OFF"]),
+        (Kind::TvAudioSwitching, "SSHOSTAS ", vec!["ON", "OFF"]),
+        (
+            Kind::HdmiPowerOffControl,
+            "SSHOSCONPOF ",
+            vec!["ALL", "VDO", "OFF"],
+        ),
+        (Kind::HdmiPowerSaving, "SSHOSCONPSV ", vec!["ON", "OFF"]),
         (Kind::Zone2VolumeLimit, "SSVCTZ2SLIM ", vec!["070", "080"]),
-        (Kind::Zone2PowerOnVolume, "SSVCTZ2SPON ", power_on(&["LAS"])),
+        (
+            Kind::Zone2PowerOnVolume,
+            "SSVCTZ2SPON ",
+            with_numbers(&["LAS"]),
+        ),
         (
             Kind::Zone2MuteLevel,
             "SSVCTZ2SMLV ",
@@ -488,15 +539,19 @@ fn every_offered_setup_value_encodes_to_its_line() {
     }
 }
 
-/// `SSVCTZMALIM 080` and `SSOSDPBS OFF` got no echo; the others were never tried, or could
-/// widen the line.
+/// `SSVCTZMALIM 080` (the main zone's limit has two digits) and `SSOSDPBS OFF` got no echo; the
+/// others were never tried, or could widen the line.
 #[test]
 fn any_other_setup_value_is_refused() {
     use SetupValueKind as Kind;
     for (kind, value) in [
         (Kind::VolumeLimit, "080"),
+        (Kind::VolumeLimit, "90"),
+        (Kind::AllZoneStereo, "XYZ"),
         (Kind::NowPlayingDisplay, "OFF"),
-        (Kind::HdmiControl, "ON"),
+        (Kind::HdmiArc, "ON"),
+        (Kind::HdmiPassThrough, "ON"),
+        (Kind::HdmiPowerOffControl, "ON"),
         (Kind::TimeZone, "Europe/Example"),
         (Kind::SpeakerOutputs, "PRE"),
         (Kind::Zone2PowerOnVolume, "MUT"),
@@ -514,8 +569,9 @@ fn any_other_setup_value_is_refused() {
 /// An undo goes back to a volume set at the receiver, which steps by one; a loud one is never
 /// sent.
 #[test]
-fn a_power_on_volume_between_the_offered_ones_is_sent() {
+fn a_volume_between_the_offered_ones_is_sent() {
     for kind in [
+        SetupValueKind::Zone2VolumeLevel,
         SetupValueKind::PowerOnVolume,
         SetupValueKind::Zone2PowerOnVolume,
     ] {
@@ -559,6 +615,25 @@ fn the_lip_sync_is_settable_only_on_a_receiver_known_to_use_its_spelling() {
     }
 }
 
+/// The X3600H tells its limit with three digits (`080`), a form that was never tried as a set.
+#[test]
+fn the_main_volume_limit_is_settable_only_on_a_receiver_known_to_use_two_digits() {
+    let kind = SetupValueKind::VolumeLimit;
+    for (receiver, is_settable) in [
+        (Some(capabilities(2)), true),
+        (Some(x3600h()), false),
+        (None, false),
+    ] {
+        let receiver = receiver.as_ref();
+        let tokens = settable_setup_tokens(kind, receiver);
+        assert_eq!(!tokens.is_empty(), is_settable, "{receiver:?}");
+        for value in ["70", "OFF"] {
+            let line = encode(&set(kind, value), receiver);
+            assert_eq!(line.is_ok(), is_settable, "{receiver:?}: {line:?}");
+        }
+    }
+}
+
 #[test]
 fn a_one_zone_model_takes_no_zone_2_setup_value() {
     use SetupValueKind as Kind;
@@ -566,6 +641,9 @@ fn a_one_zone_model_takes_no_zone_2_setup_value() {
         (Kind::Zone2VolumeLimit, "070"),
         (Kind::Zone2PowerOnVolume, "40"),
         (Kind::Zone2MuteLevel, "MUT"),
+        (Kind::Zone2VolumeLevel, "VAR"),
+        (Kind::AllZoneStereo, "ON"),
+        (Kind::AllZoneStereo, "OFF"),
     ] {
         assert!(encode(&set(kind, value), Some(&capabilities(1))).is_err());
     }

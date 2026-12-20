@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use denon_protocol::{
-    ChannelLevel, DeviceDetail, DeviceDetailKind, HdmiTelevisionField, QueryTarget,
-    SETTABLE_DEVICE_DETAILS, SETTABLE_SETUP_VALUES, SETTABLE_SOUND_DETAILS,
+    ALL_ZONE_STEREO_MODE, ChannelLevel, DeviceDetail, DeviceDetailKind, HdmiTelevisionField,
+    QueryTarget, SETTABLE_DEVICE_DETAILS, SETTABLE_SETUP_VALUES, SETTABLE_SOUND_DETAILS,
     SETTABLE_ZONE2_SETTINGS, SOURCE_NAME_LIMIT, SetupLine, SetupValueKind, SoundDetailKind,
     SoundMode, Source, SpeakerSetupLine, StateChange, Volume, Zone, Zone2Setting, parse_line,
 };
@@ -109,7 +109,8 @@ const TACTILE_LOW_PASS_PREFIX: &str = "SSTTRLPF ";
 /// Measured 2026-10-25 (from the set to `MVMAX 98`, and to the real limit): after a distance or
 /// crossover set ~0.27 s and ~1.1 s; after a sound detail or `VSAUDIO` set 0.16-0.28 s and
 /// 0.99-1.12 s; after `VSSCH`, `VSMONI` or `Z2HDA` 0.17-0.19 s and 1.88-1.90 s; after `OPALSSET`
-/// (2026-12-19) 0.16 s and 1.82 s.
+/// (2026-12-19) 0.16 s and 1.82 s; after the HDMI control sets (2026-12-20) 0.20-0.33 s and
+/// 1.77-1.80 s.
 const SPEAKER_SETUP_LIMITS: VolumeLimitPair = VolumeLimitPair {
     wrong_after: Duration::from_millis(270),
     real_after: Duration::from_millis(1100),
@@ -126,6 +127,15 @@ const WRONG_LIMIT_LINE: &str = "MVMAX 98";
 /// Measured 2026-10-25: a speaker setup list arrives over ~0.4 s (`SSLEV ?` 4.001 s, `SSLEV END`
 /// 4.424 s); the simulator sends the first line at once and the rest after this.
 const SETUP_LIST_TAIL: Duration = Duration::from_millis(400);
+/// Measured 2026-12-20 on the X3800H: `MNZST ON` switched zone 2 on at once in one run, after
+/// 2.1-2.5 s in others; the sound mode, zone 2's source and the echo follow 2.07-2.34 s after the
+/// set. `MNZST OFF` answers at once.
+const ALL_ZONE_STEREO_START_TAIL: Duration = Duration::from_millis(2190);
+/// Measured 2026-12-20 on the X3800H: after `ZMOFF` the end of All Zone Stereo came with zone 2's
+/// old source and the old sound mode.
+const ALL_ZONE_STEREO_STANDBY_END: Duration = Duration::from_millis(830);
+const ALL_ZONE_STEREO_START: &str = "MNZST ON";
+const ALL_ZONE_STEREO_STOP: &str = "MNZST OFF";
 const SETUP_LIST_QUERIES: [&str; 4] = ["SSLEV ?", "SSSDE ?", "SSCFR ?", "SSTTR ?"];
 const SOURCE_NAME_FAMILY: &str = "SSFUN";
 const SOURCE_USAGE_FAMILY: &str = "SSSOD";
@@ -256,19 +266,29 @@ impl TelnetSide {
         }
         let filters_valid = self.dirac_filters_valid.load(Ordering::SeqCst);
         let falls_off = !filters_valid && inner.state.is_direct_dirac_switch(&line);
+        let all_zone_stereo_ran = inner.state.all_zone_stereo_runs();
         let lines = inner.state.handle_command(&line);
+        let ended = all_zone_stereo_ran && !inner.state.all_zone_stereo_runs();
         if lines.is_empty() || inner.silently_taken.contains(&line) {
             return;
         }
         if falls_off {
             self.follow_with_dirac_off();
         }
+        if ended && line != ALL_ZONE_STEREO_STOP {
+            let tail = inner.state.all_zone_stereo_standby_end_lines();
+            self.send_later(tail, ALL_ZONE_STEREO_STANDBY_END);
+        }
         if let Some(pair) = volume_limit_pair(&line) {
             let real_limit = inner.state.maximum_volume_line();
             self.follow_with_volume_limits(pair, real_limit);
         }
         if SETUP_LIST_QUERIES.contains(&line.as_str()) {
-            self.send_list_slowly(lines);
+            self.send_slowly(lines, SETUP_LIST_TAIL);
+            return;
+        }
+        if line == ALL_ZONE_STEREO_START {
+            self.send_slowly(lines, ALL_ZONE_STEREO_START_TAIL);
             return;
         }
         let Some(delay) = echo_delay(&line) else {
@@ -318,13 +338,18 @@ impl TelnetSide {
         });
     }
 
-    fn send_list_slowly(self: &Arc<Self>, mut lines: Vec<String>) {
+    /// The first line at once, the others `tail_after` later.
+    fn send_slowly(self: &Arc<Self>, mut lines: Vec<String>, tail_after: Duration) {
         let tail = lines.split_off(1);
         self.clients.broadcast(&encode(&lines));
+        self.send_later(tail, tail_after);
+    }
+
+    fn send_later(self: &Arc<Self>, lines: Vec<String>, after: Duration) {
         let side = Arc::clone(self);
         tokio::spawn(async move {
-            tokio::time::sleep(SETUP_LIST_TAIL).await;
-            side.clients.broadcast(&encode(&tail));
+            tokio::time::sleep(after).await;
+            side.clients.broadcast(&encode(&lines));
         });
     }
 
@@ -437,7 +462,11 @@ pub(super) struct TelnetState {
     main: ZoneValues,
     zone_2: ZoneValues,
     maximum_volume: Option<Volume>,
+    /// The limit while the one of the setup menu is off.
+    unlimited_volume: Option<Volume>,
     sound_mode: Option<SoundMode>,
+    /// The sound mode and zone 2's source before All Zone Stereo, which its stop brings back.
+    before_all_zone_stereo: Option<(Option<SoundMode>, Option<Source>)>,
     sound_mode_menu: Option<MenuModel>,
     /// Closed unless the fixture says otherwise; the X3600H capture has no `MNMEN` line.
     on_screen_menu: bool,
@@ -459,7 +488,9 @@ impl TelnetState {
             main: ZoneValues::default(),
             zone_2: ZoneValues::default(),
             maximum_volume: None,
+            unlimited_volume: None,
             sound_mode: None,
+            before_all_zone_stereo: None,
             sound_mode_menu: None,
             on_screen_menu: false,
             sound_details: Vec::new(),
@@ -489,6 +520,7 @@ impl TelnetState {
         for line in lines.iter().rev() {
             state.store(parse_line(line.as_bytes()));
         }
+        state.unlimited_volume = state.maximum_volume;
         state
     }
 
@@ -669,10 +701,26 @@ impl TelnetState {
         if let Some(lines) = self.apply_menu_key(line) {
             return lines;
         }
+        let sets_sound_mode =
+            line.starts_with(SOUND_MODE) && !line.starts_with(MAIN_QUICK_SELECT_PREFIX);
+        if sets_sound_mode && self.all_zone_stereo_runs() {
+            return self.sound_mode_line().into_iter().collect();
+        }
         if let Some(lines) = self.apply_menu_command(line) {
             return lines;
         }
         let change = parse_line(line.as_bytes());
+        let switches_main_off = matches!(
+            change,
+            StateChange::SystemPower { on: false }
+                | StateChange::ZonePower {
+                    zone: Zone::Main,
+                    on: false
+                }
+        );
+        if switches_main_off && self.all_zone_stereo_runs() {
+            return self.end_all_zone_stereo_with_the_main_zone(line);
+        }
         if let Some(lines) = self.apply_setting(&change, line) {
             return lines;
         }
@@ -725,8 +773,12 @@ impl TelnetState {
         }
     }
 
-    /// A Web Control sound mode set; like an `MS` set it needs the main zone on.
+    /// A Web Control sound mode set; like an `MS` set it needs the main zone on. That All Zone
+    /// Stereo keeps it out like an `MS` set is assumed.
     fn apply_web_sound_mode(&mut self, set: WebSoundModeSet) -> Option<Vec<String>> {
+        if self.all_zone_stereo_runs() {
+            return Some(self.sound_mode_line().into_iter().collect());
+        }
         let main_is_on = self.zone(Zone::Main).is_on();
         let menu = self.sound_mode_menu.as_mut()?;
         let mut trial = menu.clone();
@@ -753,7 +805,7 @@ impl TelnetState {
                     .collect(),
             );
         }
-        if !line.starts_with(MENU_KEY_PREFIX) {
+        if !line.starts_with(MENU_KEY_PREFIX) || line.starts_with(ALL_ZONE_STEREO) {
             return None;
         }
         let closes = line == MENU_BACK || line == MENU_LEFT;
@@ -813,7 +865,7 @@ impl TelnetState {
             return self.apply_device_detail(*detail, change, line);
         }
         if let StateChange::SetupValue(setup) = change {
-            return self.apply_setup_value(setup.kind, line);
+            return self.apply_setup_value(setup, line);
         }
         if let Some(lines) = self.apply_source_setup(change) {
             return Some(lines);
@@ -865,22 +917,102 @@ impl TelnetState {
         Some(vec![line.to_owned()])
     }
 
-    /// Measured 2026-12-19: a setup menu set is echoed, a lip sync set with its whole block. A
+    /// Measured 2026-12-19/20: a setup menu set is echoed, a lip sync set with its whole block. A
     /// receiver that tells the value in another spelling is not known to take the set.
-    fn apply_setup_value(&mut self, kind: SetupValueKind, line: &str) -> Option<Vec<String>> {
+    fn apply_setup_value(&mut self, setup: &SetupLine, line: &str) -> Option<Vec<String>> {
         let (name, _) = line.rsplit_once(' ')?;
         let prefix = format!("{name} ");
-        let is_settable = SETTABLE_SETUP_VALUES
+        let (_, offered) = SETTABLE_SETUP_VALUES
             .iter()
-            .any(|(settable, _)| *settable == kind);
-        if !is_settable || self.static_answer(&prefix).is_empty() {
+            .find(|(settable, _)| *settable == setup.kind)?;
+        let is_limit = setup.kind == SetupValueKind::VolumeLimit;
+        let is_refused = is_limit && !offered.contains(&setup.value.as_str());
+        if is_refused || self.static_answer(&prefix).is_empty() {
             return None;
         }
         self.replace_static(&prefix, line);
-        if kind == SetupValueKind::AutoLipSync {
-            return Some(self.static_answer(LIP_SYNC_PREFIX));
+        Some(match setup.kind {
+            SetupValueKind::AutoLipSync => self.static_answer(LIP_SYNC_PREFIX),
+            SetupValueKind::VolumeLimit => {
+                let limit = Volume::from_telnet(&setup.value).ok();
+                self.maximum_volume = limit.or(self.unlimited_volume);
+                let maximum = self.maximum_volume_line();
+                maximum.into_iter().chain([line.to_owned()]).collect()
+            }
+            SetupValueKind::AllZoneStereo if line == ALL_ZONE_STEREO_STOP => {
+                self.stop_all_zone_stereo()
+            }
+            SetupValueKind::AllZoneStereo => self.start_all_zone_stereo(),
+            _ => vec![line.to_owned()],
+        })
+    }
+
+    fn start_all_zone_stereo(&mut self) -> Vec<String> {
+        self.zone_2.on = Some(true);
+        let main_source = self.main.source.clone();
+        let zone2_source = std::mem::replace(&mut self.zone_2.source, main_source);
+        let mode = SoundMode::from_token(ALL_ZONE_STEREO_MODE);
+        let sound_mode = self.sound_mode.replace(mode);
+        self.before_all_zone_stereo = Some((sound_mode, zone2_source));
+        self.all_zone_stereo_lines(ALL_ZONE_STEREO_START)
+    }
+
+    /// Measured with zone 2 off before the start only. A zone 2 switched off meanwhile is not
+    /// named again.
+    fn stop_all_zone_stereo(&mut self) -> Vec<String> {
+        let zone2_was_off = !self.zone_2.is_on();
+        self.restore_before_all_zone_stereo();
+        let mut lines = self.all_zone_stereo_lines(ALL_ZONE_STEREO_STOP);
+        if zone2_was_off {
+            lines.remove(0);
         }
-        Some(vec![line.to_owned()])
+        lines
+    }
+
+    fn restore_before_all_zone_stereo(&mut self) {
+        self.zone_2.on = Some(false);
+        if let Some((sound_mode, zone2_source)) = self.before_all_zone_stereo.take() {
+            self.sound_mode = sound_mode;
+            self.zone_2.source = zone2_source;
+        }
+    }
+
+    fn all_zone_stereo_runs(&self) -> bool {
+        self.before_all_zone_stereo.is_some()
+    }
+
+    /// Measured 2026-12-20: `ZMOFF` puts the whole receiver into standby then. The lines of
+    /// `all_zone_stereo_standby_end_lines` follow.
+    fn end_all_zone_stereo_with_the_main_zone(&mut self, line: &str) -> Vec<String> {
+        self.restore_before_all_zone_stereo();
+        self.replace_static(&format!("{ALL_ZONE_STEREO} "), ALL_ZONE_STEREO_STOP);
+        let mut lines = self.apply_system_power(false);
+        // The line of the command comes first.
+        lines.sort_by_key(|answer| answer != line);
+        lines
+    }
+
+    fn all_zone_stereo_standby_end_lines(&self) -> Vec<String> {
+        [
+            self.source_line(Zone::Zone2),
+            Some(ALL_ZONE_STEREO_STOP.to_owned()),
+            self.sound_mode_line(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
+    fn all_zone_stereo_lines(&self, echo: &str) -> Vec<String> {
+        [
+            self.power_line(Zone::Zone2),
+            self.sound_mode_line(),
+            self.source_line(Zone::Zone2),
+            Some(echo.to_owned()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 
     /// Measured 2026-12-11: a source list set is answered with the whole list (the HDCP and
@@ -1208,7 +1340,12 @@ fn volume_limit_pair(line: &str) -> Option<VolumeLimitPair> {
         StateChange::DeviceDetail(DeviceDetail::Upscaler(_) | DeviceDetail::HdmiMonitor(_))
         | StateChange::Zone2Setting(Zone2Setting::HdmiAudio(_))
         | StateChange::SetupValue(SetupLine {
-            kind: SetupValueKind::AutoLipSync,
+            kind:
+                SetupValueKind::AutoLipSync
+                | SetupValueKind::HdmiControl
+                | SetupValueKind::TvAudioSwitching
+                | SetupValueKind::HdmiPowerOffControl
+                | SetupValueKind::HdmiPowerSaving,
             ..
         }) => Some(SLOW_LIMITS),
         _ => None,
@@ -1501,6 +1638,65 @@ mod tests {
         assert!(answer(&mut older, "OPALSSET ON").is_empty());
         assert!(volume_limit_pair("OPALSSET OFF").is_some());
         assert!(volume_limit_pair("SSLAN ENG").is_none());
+    }
+
+    /// Measured 2026-12-20 on the X3800H.
+    #[test]
+    fn the_volume_limit_moves_the_maximum_volume() {
+        let mut state = state(SimulatorProfile::X3800h);
+        assert_eq!(
+            answer(&mut state, "SSVCTZMALIM 70"),
+            ["MVMAX 70", "SSVCTZMALIM 70"]
+        );
+        assert_eq!(answer(&mut state, "MV?").last().unwrap(), "MVMAX 70");
+        assert_eq!(
+            answer(&mut state, "SSVCTZMALIM OFF"),
+            ["MVMAX 84", "SSVCTZMALIM OFF"]
+        );
+        assert!(volume_limit_pair("SSHOSCON ON").is_some());
+    }
+
+    /// Measured 2026-12-20 on the X3800H, with zone 2 off before.
+    #[test]
+    fn all_zone_stereo_takes_zone2_and_the_sound_mode_and_gives_them_back() {
+        let mut state = state(SimulatorProfile::X3800h);
+        let before = [answer(&mut state, "Z2?"), answer(&mut state, "MS?")];
+        assert_eq!(
+            answer(&mut state, "MNZST ON"),
+            ["Z2ON", "MSALL ZONE STEREO", "Z2TV", "MNZST ON"]
+        );
+        assert!(answer(&mut state, "MNZST ON").is_empty());
+        assert_eq!(answer(&mut state, "MSSTEREO"), ["MSALL ZONE STEREO"]);
+        assert_eq!(answer(&mut state, "MNZST OFF").len(), 4);
+        assert_eq!(
+            [answer(&mut state, "Z2?"), answer(&mut state, "MS?")],
+            before
+        );
+    }
+
+    /// Measured 2026-12-20 on the X3800H.
+    #[test]
+    fn all_zone_stereo_outlasts_zone2_but_not_the_main_zone() {
+        for (off, lines, told) in [
+            ("Z2OFF", vec!["Z2OFF"], "MNZST ON"),
+            ("ZMOFF", vec!["ZMOFF", "PWSTANDBY", "Z2OFF"], "MNZST OFF"),
+            (
+                "PWSTANDBY",
+                vec!["PWSTANDBY", "ZMOFF", "Z2OFF"],
+                "MNZST OFF",
+            ),
+        ] {
+            let mut state = state(SimulatorProfile::X3800h);
+            let before = answer(&mut state, "MS?");
+            answer(&mut state, "MNZST ON");
+            assert_eq!(answer(&mut state, off), lines);
+            assert_eq!(answer(&mut state, "MNZST?")[0], told, "{off}");
+            let stop = answer(&mut state, "MNZST OFF");
+            assert_eq!(stop.contains(&"MNZST OFF".to_owned()), off == "Z2OFF");
+            assert!(!stop.contains(&"Z2OFF".to_owned()), "already off");
+            assert_eq!(answer(&mut state, "MS?"), before, "{off}");
+            assert_eq!(answer(&mut state, "Z2?")[1], "Z2SOURCE", "{off}");
+        }
     }
 
     /// Measured 2026-10-25: a level set echoes both channels, also with zone 2 off.

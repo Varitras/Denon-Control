@@ -20,9 +20,10 @@ pub const EFFECT_LEVEL_DECIBELS: RangeInclusive<u8> = 1..=15;
 const EFFECT_LEVEL_READ_DECIBELS: RangeInclusive<u8> = 0..=15;
 pub const DELAY_TIME_MILLISECONDS: RangeInclusive<u16> = 0..=300;
 const AURO_MATIC_STRENGTH: RangeInclusive<u8> = 1..=16;
-pub const IMAX_HIGH_PASS_HERTZ: [u16; 11] = [40, 60, 80, 90, 100, 110, 120, 150, 180, 200, 250];
-pub const IMAX_LOW_PASS_HERTZ: [u16; 9] = [80, 90, 100, 110, 120, 150, 180, 200, 250];
-/// The X3600H answered 70 for both, which the sheet does not offer (2026-12-17).
+/// The sheet leaves 70 out of both lists, but the menus of both receivers offer it and the X3800H
+/// took it (2026-12-20).
+pub const IMAX_HIGH_PASS_HERTZ: [u16; 12] = [40, 60, 70, 80, 90, 100, 110, 120, 150, 180, 200, 250];
+pub const IMAX_LOW_PASS_HERTZ: [u16; 10] = [70, 80, 90, 100, 110, 120, 150, 180, 200, 250];
 const IMAX_READ_HERTZ: RangeInclusive<u16> = 1..=999;
 /// Numbers come as fixed-width ASCII digits.
 const TWO_DIGITS: usize = 2;

@@ -99,6 +99,9 @@ struct Fixture {
     input_setups_closed: Vec<String>,
     /// The same for the speaker setup read.
     speaker_setups_closed: Vec<String>,
+    /// The setup value reads the dashboard asked for and no test answered yet, each started by
+    /// its model in the same frame, after the ended ones, as the app does.
+    setup_value_reads: Vec<(SetupValueKind, u64)>,
     /// Each test's own state folder: the window remembers its tab there, and a shared folder
     /// would carry one test's tab into the next.
     _state_folder: Option<tempfile::TempDir>,
@@ -231,6 +234,7 @@ fn harness_in(
         undos: Vec::new(),
         input_setups_closed: Vec::new(),
         speaker_setups_closed: Vec::new(),
+        setup_value_reads: Vec::new(),
         _state_folder: None,
     };
     let mut harness = Harness::builder().with_size(size).build_ui_state(
@@ -292,6 +296,23 @@ fn harness_in(
                     model.forget_speaker_setup();
                 }
                 fixture.speaker_setups_closed.push(device);
+            }
+            for (device, kind) in fixture.dashboard.take_setup_value_read_ends() {
+                let model = fixture
+                    .devices
+                    .iter_mut()
+                    .find(|model| model.name == device);
+                if let Some(model) = model {
+                    model.forget_setup_value_read(kind);
+                }
+            }
+            if let Some((device, kind)) = fixture.dashboard.take_setup_value_read_request() {
+                let model = fixture
+                    .devices
+                    .iter_mut()
+                    .find(|model| model.name == device);
+                let read = model.expect("the device").start_setup_value_read(kind);
+                fixture.setup_value_reads.push((kind, read));
             }
         },
         fixture,
@@ -2160,33 +2181,64 @@ fn sound_mode_shows_the_active_menu_name() {
     );
 }
 
-/// All Zone Stereo is no entry of the menu, which may still mark the mode before it.
+/// The receiver takes no sound mode then, and the menu does not list All Zone Stereo.
 #[test]
-fn all_zone_stereo_is_shown_by_its_name_and_never_offered() {
-    let name = english(Text::AllZoneStereo);
+fn the_sound_mode_is_greyed_with_a_hint_while_all_zone_stereo_runs() {
+    let hint = english(Text::ReasonAllZoneStereoRuns);
     let running = |mut device: DeviceModel| {
         device.state.audio.sound_mode = Some(SoundMode::from_token("ALL ZONE STEREO"));
         device
     };
-    let without_menu = device(LIVING_ROOM, 2, true, playing_state());
-    for (device, offered) in [(with_sound_mode_menu(), "Stereo"), (without_menu, "STEREO")] {
-        let mut harness = harness(vec![running(device)], WIDE);
-        let label = english(Text::SoundMode);
-        let shown = harness
-            .get_all_by_role(Role::ComboBox)
-            .find(|node| {
-                node.accesskit_node()
-                    .label()
-                    .is_some_and(|text| text == label)
-            })
-            .and_then(|node| node.accesskit_node().value());
-        assert_eq!(shown.as_deref(), Some(name));
-        open_sound_mode_picker(&mut harness);
-        assert!(
-            harness.query_by_label(offered).is_some(),
-            "the picker is open"
-        );
-        assert!(harness.query_by_label(name).is_none());
+    for tab in [Text::TabListen, Text::TabSound] {
+        for device in [with_sound_mode_menu(), living_room()] {
+            let stopped = harness_on(tab, vec![device.clone()], WIDE);
+            let is_greyed = |harness: &Harness<'_, Fixture>| {
+                let label = english(Text::SoundMode);
+                let combo = harness.get_by_role_and_label(Role::ComboBox, label);
+                combo.accesskit_node().is_disabled()
+            };
+            assert!(!is_greyed(&stopped), "{tab:?}");
+            let mut harness = harness_on(tab, vec![running(device)], WIDE);
+            let name = english(Text::AllZoneStereo);
+            assert_eq!(shown_sound_mode(&harness).as_deref(), Some(name));
+            assert!(is_greyed(&harness), "{tab:?}");
+            // The hint also names the row for screen readers, so it is there without the pointer.
+            let hints = |harness: &Harness<'_, Fixture>| harness.query_all_by_label(hint).count();
+            let before = hints(&harness);
+            harness
+                .get_by_role_and_label(Role::ComboBox, english(Text::SoundMode))
+                .hover();
+            harness.run_steps(SETTLE_FRAMES);
+            assert!(hints(&harness) > before, "{tab:?}");
+        }
+    }
+}
+
+#[test]
+fn the_zone2_source_is_greyed_with_a_hint_while_all_zone_stereo_stops() {
+    let kind = SetupValueKind::AllZoneStereo;
+    let hint = english(Text::HistoryUndoWaiting);
+    let mut model = living_room();
+    tell_setup_value(&mut model, kind, "ON");
+    for stops in [false, true] {
+        if stops {
+            let stop = setup_set(kind, "OFF");
+            let outcome = model.submit(&stop, Origin::Click, 0.0, CLOCK, false);
+            assert!(outcome.request().is_some());
+        }
+        let mut harness = harness_on(Text::TabZone2, vec![model.clone()], WIDE);
+        let source = |harness: &Harness<'_, Fixture>| {
+            let label = english(Text::Source);
+            let combo = harness.get_by_role_and_label(Role::ComboBox, label);
+            (combo.accesskit_node().is_disabled(), combo.rect().center())
+        };
+        let (is_greyed, place) = source(&harness);
+        assert_eq!(is_greyed, stops);
+        let hints = |harness: &Harness<'_, Fixture>| harness.query_all_by_label(hint).count();
+        let before = hints(&harness);
+        harness.hover_at(place);
+        harness.run_steps(SETTLE_FRAMES);
+        assert_eq!(hints(&harness) > before, stops);
     }
 }
 
@@ -2231,31 +2283,6 @@ fn a_menu_older_than_the_sound_mode_does_not_name_it() {
         shown_sound_mode(&unmapped).as_deref(),
         Some("Mehrkanal Stereo")
     );
-}
-
-#[test]
-fn every_entry_can_be_chosen_while_all_zone_stereo_runs() {
-    let entry = Action::SoundModeEntry {
-        category: KnownSoundModeCategory::Movie,
-        name: "Multi In + DSurr".to_owned(),
-    };
-    let marked = Action::SoundMode(KnownSoundMode::MultiChannelStereo);
-    for (name, expected) in [("Multi Ch Stereo", marked), ("Multi In + DSurr", entry)] {
-        let mut harness = harness(
-            vec![with_the_menu_of_all_zone_stereo("ALL ZONE STEREO")],
-            WIDE,
-        );
-        open_sound_mode_picker(&mut harness);
-        let listed = harness.get_by_label(name);
-        assert_ne!(listed.accesskit_node().toggled(), Some(Toggled::True));
-        listed.click();
-        harness.run_steps(SETTLE_FRAMES);
-        let sent = harness.state().actions.clone();
-        assert_eq!(sent, [(LIVING_ROOM.to_owned(), expected)]);
-        let outcome =
-            harness.state_mut().devices[0].submit(&sent[0].1, Origin::Click, 0.0, CLOCK, false);
-        assert!(outcome.request().is_some(), "{outcome:?}");
-    }
 }
 
 /// The menu shown is the old source's until the new one's arrived. The fixed list names modes
@@ -2503,6 +2530,39 @@ fn full_band_crossover_is_shown_without_choices() {
     open_speaker_setup(&mut harness);
     assert!(harness.query_by_label(english(Text::FullBand)).is_some());
     assert!(!has_combo_in_row(&harness, "Front"));
+}
+
+/// With the subwoofer output on LFE a Large speaker plays Full Band, and the receiver's own menu
+/// offers it no crossover.
+#[test]
+fn a_large_speaker_has_a_crossover_to_change_unless_the_subwoofer_output_is_lfe() {
+    for (output, is_answered, plays_full_band) in [
+        ("LFE", true, true),
+        ("L+M", true, false),
+        ("LFE", false, false),
+    ] {
+        let mut model = with_speaker_setup(Some(speaker_layout()));
+        let setup = &mut model.state.speaker_setup;
+        for (name, value) in [("FRO", "LAR"), ("SWF", "1SP")] {
+            let configuration = &mut setup.configuration;
+            configuration.insert(name.to_owned(), value.to_owned());
+        }
+        let stored = CrossoverSetting::Hertz(40);
+        setup.crossovers = BTreeMap::from([(CrossoverGroup::Front, stored)]);
+        tell_setup_value(&mut model, SetupValueKind::SubwooferOutput, output);
+        if is_answered {
+            answer_speaker_queries(&mut model, &[SetupQuery::SubwooferOutputX3600h]);
+        }
+        let mut harness = harness(vec![model], WIDE);
+        open_speaker_setup(&mut harness);
+        let full_band = harness.query_by_label(english(Text::FullBand)).is_some();
+        assert_eq!(full_band, plays_full_band, "{output} {is_answered}");
+        let offers_a_choice = harness
+            .get_all_by_role(Role::ComboBox)
+            .filter_map(|node| node.accesskit_node().value())
+            .any(|value| value == "40 Hz");
+        assert_eq!(offers_a_choice, !plays_full_band, "{output} {is_answered}");
+    }
 }
 
 /// The X3600H's crossover menu has no 70 Hz (its page lists 40, 60 and 80 to 250 Hz); the dialog
@@ -12555,6 +12615,188 @@ fn failed_speaker_read_never_silently_undoes_cached_value() {
     );
 }
 
+fn setup_set(kind: SetupValueKind, value: &str) -> Action {
+    let value = value.to_owned();
+    Action::SetSetupValue { kind, value }
+}
+
+fn tell_setup_value(model: &mut DeviceModel, kind: SetupValueKind, value: &str) {
+    let value = SetupValue::Single(value.to_owned());
+    model.state.setup_values.insert(kind, value);
+}
+
+/// The living room with `kind` changed from `before` to `after`.
+fn with_setup_value_change(kind: SetupValueKind, before: &str, after: &str) -> DeviceModel {
+    let mut model = device(LIVING_ROOM, 2, true, playing_state());
+    tell_setup_value(&mut model, kind, before);
+    confirmed_change(&mut model, &setup_set(kind, after), 0.0);
+    tell_setup_value(&mut model, kind, after);
+    model
+}
+
+/// The receiver answers the oldest setup value read with `value`, or not at all.
+fn answer_setup_value(
+    harness: &mut Harness<'_, Fixture>,
+    kind: SetupValueKind,
+    value: Option<&str>,
+) {
+    let (asked, read) = harness.state_mut().setup_value_reads.remove(0);
+    assert_eq!(asked, kind);
+    let sent_before = sent_undos(harness).len();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(sent_undos(harness).len(), sent_before, "not yet answered");
+    let model = &mut harness.state_mut().devices[0];
+    if let Some(value) = value {
+        tell_setup_value(model, kind, value);
+    }
+    model.answer_setup_value_read(read, value.is_some());
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+fn asks_about_the_undo(harness: &Harness<'_, Fixture>) -> bool {
+    harness
+        .query_by_label_contains(english(Text::HistoryChangedSince))
+        .is_some()
+}
+
+/// The receiver does not tell a change made in its own menu, so both ways to undo read first.
+#[test]
+fn history_an_undo_of_a_setup_value_reads_first_and_asks_about_a_change_at_the_receiver() {
+    let kind = SetupValueKind::PowerOnVolume;
+    let by_button = |harness: &mut Harness<'_, Fixture>| {
+        open_history(harness);
+        click_undo(harness, 0);
+        let reading = harness.query_by_label(english(Text::HistoryUndoReading));
+        assert!(reading.is_some());
+    };
+    for undo in [press_ctrl_z as fn(&mut Harness<'_, Fixture>), by_button] {
+        for (answer, asks) in [(Some("45"), false), (Some("10"), true), (None, true)] {
+            let mut harness = harness(vec![with_setup_value_change(kind, "60", "45")], WIDE);
+            undo(&mut harness);
+            answer_setup_value(&mut harness, kind, answer);
+            assert_eq!(asks_about_the_undo(&harness), asks, "{answer:?}");
+            let sent = sent_undos(&harness);
+            let back = vec![(LIVING_ROOM.to_owned(), vec![setup_set(kind, "60")])];
+            assert_eq!(sent, if asks { Vec::new() } else { back }, "{answer:?}");
+        }
+    }
+}
+
+/// Three settings of the receiver's menu, each with its value before and after a change.
+const THREE_SETUP_CHANGES: [(SetupValueKind, &str, &str); 3] = [
+    (SetupValueKind::ScreenSaver, "OFF", "ON"),
+    (SetupValueKind::MenuLanguage, "DEU", "ENG"),
+    (SetupValueKind::OnScreenInformation, "ON", "OFF"),
+];
+
+fn with_three_setup_changes() -> DeviceModel {
+    let mut model = device(LIVING_ROOM, 2, true, playing_state());
+    for (kind, before, after) in THREE_SETUP_CHANGES {
+        tell_setup_value(&mut model, kind, before);
+        confirmed_change(&mut model, &setup_set(kind, after), 0.0);
+        tell_setup_value(&mut model, kind, after);
+    }
+    model
+}
+
+fn shows_a_read(harness: &Harness<'_, Fixture>) -> bool {
+    let reading = harness.query_by_label(english(Text::HistoryUndoReading));
+    reading.is_some()
+}
+
+/// A later undo takes the place of one still reading. The end of the earlier read dropped the
+/// later one's answer, and its row stayed on "Reading…".
+#[test]
+fn history_undos_of_other_setup_values_meanwhile_leave_the_last_one_its_read() {
+    let mut harness = harness(vec![with_three_setup_changes()], WIDE);
+    open_history(&mut harness);
+    // Newest first; the row that reads has no button.
+    for position in [0, 0, 1] {
+        click_undo(&mut harness, position);
+    }
+    let [oldest, middle, newest] = THREE_SETUP_CHANGES;
+    for (kind, _, value) in [newest, middle] {
+        answer_setup_value(&mut harness, kind, Some(value));
+        assert!(shows_a_read(&harness), "the last one waits for its own");
+    }
+    assert!(sent_undos(&harness).is_empty());
+    let (kind, before, after) = oldest;
+    answer_setup_value(&mut harness, kind, Some(after));
+    let back = vec![(LIVING_ROOM.to_owned(), vec![setup_set(kind, before)])];
+    assert_eq!(sent_undos(&harness), back);
+    assert!(!shows_a_read(&harness));
+}
+
+/// Ctrl+Z pressed on: the next undo reads while the one before is still on its way to the
+/// receiver. Its confirmation dropped the next one's answer.
+#[test]
+fn history_an_undo_confirmed_meanwhile_leaves_the_next_one_its_read() {
+    let mut harness = harness(vec![with_three_setup_changes()], WIDE);
+    press_ctrl_z(&mut harness);
+    let newest_first = THREE_SETUP_CHANGES.into_iter().rev();
+    for (kind, before, after) in newest_first {
+        answer_setup_value(&mut harness, kind, Some(after));
+        let (_, actions, outcome) = harness.state_mut().undos.pop().expect("an undo");
+        assert_eq!(actions, [setup_set(kind, before)]);
+        press_ctrl_z(&mut harness);
+        let request = outcome.and_then(|outcome| outcome.request());
+        let model = &mut harness.state_mut().devices[0];
+        tell_setup_value(model, kind, before);
+        model.on_result(request.expect("sent"), Ok(()));
+        harness.run_steps(SETTLE_FRAMES);
+    }
+    assert!(harness.state().setup_value_reads.is_empty());
+    assert_eq!(harness.state().devices[0].newest_to_undo(), None);
+}
+
+/// The new model counts its reads from the start again.
+#[test]
+fn history_an_undo_reads_again_after_the_models_were_replaced() {
+    let mut harness = harness(vec![with_three_setup_changes()], WIDE);
+    let [_, (kind, before, after), (newest, _, newest_after)] = THREE_SETUP_CHANGES;
+    press_ctrl_z(&mut harness);
+    answer_setup_value(&mut harness, newest, Some(newest_after));
+    press_ctrl_z(&mut harness);
+    let fixture = harness.state_mut();
+    assert_eq!(fixture.setup_value_reads.pop().expect("a read").0, kind);
+    fixture.undos.clear();
+
+    let history = fixture.devices[0].take_history();
+    let state = fixture.devices[0].state.clone();
+    let mut replacement = device(LIVING_ROOM, 2, true, state);
+    replacement.continue_history(history);
+    fixture.devices[0] = replacement;
+    fixture.dashboard.forget_undos();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.state().setup_value_reads.is_empty());
+
+    open_history(&mut harness);
+    assert!(!shows_a_read(&harness));
+    let offered = undo_buttons(&harness);
+    click_undo(&mut harness, offered - 2);
+    answer_setup_value(&mut harness, kind, Some(after));
+    let back = vec![(LIVING_ROOM.to_owned(), vec![setup_set(kind, before)])];
+    assert_eq!(sent_undos(&harness), back);
+}
+
+/// HDMI Control asks before it is switched on, in a second question: the unanswered read the undo
+/// was decided on ended before that, and the undo asked the first one again.
+#[test]
+fn history_an_undo_with_its_own_question_keeps_its_read_until_it_is_sent() {
+    let kind = SetupValueKind::HdmiControl;
+    let mut harness = harness(vec![with_setup_value_change(kind, "ON", "OFF")], WIDE);
+    press_ctrl_z(&mut harness);
+    answer_setup_value(&mut harness, kind, None);
+    for button in [Text::HistoryUndoAnyway, Text::SwitchOn] {
+        harness.get_by_label(english(button)).click();
+        harness.run_steps(SETTLE_FRAMES);
+    }
+    let (_, actions, outcome) = harness.state_mut().undos.pop().expect("an undo");
+    assert_eq!(actions, [setup_set(kind, "ON")]);
+    assert!(outcome.and_then(|outcome| outcome.request()).is_some());
+    assert!(!asks_about_the_undo(&harness));
+}
+
 /// Applies new names for AUX2 and CD and hands the first change to the model; returns it with
 /// its request.
 fn apply_two_names(harness: &mut Harness<'_, Fixture>) -> (Action, RequestId) {
@@ -14949,7 +15191,6 @@ fn setup_values_are_shown_on_the_cards_they_belong_to() {
         (SetupValueKind::TelevisionFormat, setup_single("PAL")),
         (SetupValueKind::NetworkControl, setup_single("XYZ")),
         (SetupValueKind::HdmiPassThroughSource, setup_single("HD6")),
-        (SetupValueKind::AllZoneStereo, setup_single("OFF")),
     ]);
     for (tab, shown) in [
         (
@@ -14964,7 +15205,6 @@ fn setup_values_are_shown_on_the_cards_they_belong_to() {
             Text::TabSignal,
             vec![(Text::HdmiPassThroughSource, "HDMI 6")],
         ),
-        (Text::TabZone2, vec![(Text::AllZoneStereo, "Off")]),
     ] {
         let harness = harness_for_on(tab, state.clone());
         for (label, value) in shown {
@@ -15043,11 +15283,24 @@ fn a_settable_setup_value_is_a_drop_down_that_sends_its_token() {
         (Text::TabDevice, Kind::ScreenSaver, "OFF", "On", "ON"),
         (Text::TabDevice, Kind::MenuLanguage, "DEU", "English", "ENG"),
         (Text::TabSound, Kind::AutoLipSync, "ON", "Off", "OFF"),
+        (Text::TabDevice, Kind::VolumeLimit, "OFF", "70", "70"),
+        (Text::TabZone2, Kind::Zone2VolumeLevel, "VAR", "40", "40"),
+        (Text::TabZone2, Kind::AllZoneStereo, "ON", "Off", "OFF"),
+        (Text::TabSignal, Kind::HdmiControl, "ON", "Off", "OFF"),
+        (
+            Text::TabSignal,
+            Kind::HdmiPowerOffControl,
+            "ALL",
+            "Video",
+            "VDO",
+        ),
     ];
     for (tab, kind, current, choice, sent) in cases {
         let label = english(denon_desktop::model::setup_values::label(kind));
         let mut state = playing_state();
-        state.setup_values.insert(kind, setup_single(current));
+        let control_on = (Kind::HdmiControl, setup_single("ON"));
+        let told = [control_on, (kind, setup_single(current))];
+        state.setup_values.extend(told);
         let mut harness = harness_for_on(tab, state);
         pick_in_named_combo(&mut harness, label, choice);
         let action = Action::SetSetupValue {
@@ -15059,6 +15312,80 @@ fn a_settable_setup_value_is_a_drop_down_that_sends_its_token() {
             vec![(LIVING_ROOM.to_owned(), action)],
             "{kind:?}"
         );
+    }
+}
+
+/// Zone 2 starts playing, and the TV can switch or change its source.
+const ASKED_ABOUT: [(Text, SetupValueKind, Text, Text); 2] = [
+    (
+        Text::TabZone2,
+        SetupValueKind::AllZoneStereo,
+        Text::ConfirmAllZoneStereo,
+        Text::StartAllZoneStereo,
+    ),
+    (
+        Text::TabSignal,
+        SetupValueKind::HdmiControl,
+        Text::ConfirmHdmiControl,
+        Text::SwitchOn,
+    ),
+];
+
+fn setup_on(kind: SetupValueKind) -> Action {
+    Action::SetSetupValue {
+        kind,
+        value: "ON".to_owned(),
+    }
+}
+
+#[test]
+fn all_zone_stereo_and_hdmi_control_ask_before_they_are_switched_on() {
+    for (tab, kind, question, confirm) in ASKED_ABOUT {
+        let mut state = playing_state();
+        state.setup_values.insert(kind, setup_single("OFF"));
+        let mut harness = harness_for_on(tab, state);
+        let label = english(denon_desktop::model::setup_values::label(kind));
+        for (answer, expected) in [
+            (Text::Cancel, vec![]),
+            (confirm, vec![(LIVING_ROOM.to_owned(), setup_on(kind))]),
+        ] {
+            pick_in_named_combo(&mut harness, label, english(Text::On));
+            assert!(harness.query_by_label(english(question)).is_some());
+            assert!(harness.state().actions.is_empty(), "{kind:?}");
+            let button = harness.get_by_role_and_label(Role::Button, english(answer));
+            button.click();
+            harness.run_steps(SETTLE_FRAMES);
+            assert!(harness.query_by_label(english(question)).is_none());
+            assert_eq!(harness.state().actions, expected, "{kind:?} {answer:?}");
+        }
+    }
+}
+
+/// Taking back a stop is a start.
+#[test]
+fn history_undo_of_a_switch_off_asks_the_same_question() {
+    for (_, kind, question, confirm) in ASKED_ABOUT {
+        let mut model = living_room();
+        model.state.setup_values.insert(kind, setup_single("ON"));
+        let off = Action::SetSetupValue {
+            kind,
+            value: "OFF".to_owned(),
+        };
+        confirmed_change(&mut model, &off, 0.0);
+        model.state.setup_values.insert(kind, setup_single("OFF"));
+        let mut harness = harness(vec![model], WIDE);
+        open_history(&mut harness);
+        click_undo(&mut harness, 0);
+        if kind != SetupValueKind::AllZoneStereo {
+            answer_setup_value(&mut harness, kind, Some("OFF"));
+        }
+        assert!(harness.query_by_label(english(question)).is_some());
+        assert!(sent_undos(&harness).is_empty(), "{kind:?}");
+        let button = harness.get_by_role_and_label(Role::Button, english(confirm));
+        button.click();
+        harness.run_steps(SETTLE_FRAMES);
+        let sent = vec![(LIVING_ROOM.to_owned(), vec![setup_on(kind)])];
+        assert_eq!(sent_undos(&harness), sent);
     }
 }
 

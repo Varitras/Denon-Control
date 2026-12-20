@@ -349,6 +349,69 @@ async fn a_shown_value_changed_in_the_receivers_menu_is_read_again() {
         .await;
 }
 
+/// Picks `choice` in the drop-down `label` of the shown tab and waits until the receiver confirmed
+/// it.
+async fn pick(running: &mut Running, label: Text, choice: &str) {
+    let combo = |harness: &Harness<'_, DenonApp>| {
+        let combo = harness.get_by_role_and_label(Role::ComboBox, english(label));
+        let value = combo.accesskit_node().value();
+        (combo.rect(), value)
+    };
+    let (place, _) = combo(&running.harness);
+    running
+        .harness
+        .get_by_role_and_label(Role::ComboBox, english(label))
+        .click();
+    running.harness.run_steps(SETTLE_FRAMES);
+    running
+        .harness
+        .get_all_by_label(choice)
+        .find(|node| {
+            let center = node.rect().center();
+            center.y > place.bottom() && place.x_range().contains(center.x)
+        })
+        .expect("the choice")
+        .click();
+    running
+        .step_until(|harness| combo(harness).1.as_deref() == Some(choice))
+        .await;
+}
+
+/// Ctrl+Z held down: the second undo read its value while the first was still on its way, and the
+/// end of the first left it on "Reading…".
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ctrl_z_pressed_on_takes_back_several_setup_values() {
+    let mut running = Running::online().await;
+    running.step_until_quiet().await;
+    let device_tab = english(Text::TabDevice);
+    running.harness.get_by_label(device_tab).click();
+    running.harness.run_steps(SETTLE_FRAMES);
+    for (label, choice) in [
+        (Text::ScreenSaver, "On"),
+        (Text::MenuLanguage, "English"),
+        (Text::OnScreenInformation, "Off"),
+    ] {
+        pick(&mut running, label, choice).await;
+    }
+    running.step_until_quiet().await;
+
+    let before = running.simulator.sent_lines().len();
+    let deadline = Instant::now() + WAIT_DEADLINE;
+    loop {
+        let lines = lines_since(&running.simulator, before);
+        let backs = ["SSOSDSCR OFF", "SSLAN DEU", "SSOSDTXT ON"];
+        if backs.iter().all(|back| has_line(&lines, back)) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "only {lines:?}");
+        running
+            .harness
+            .key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        running.harness.step();
+        let _ = tokio::time::timeout(WAIT_SLICE, running.wakes.recv()).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn no_repaint_requested_when_idle() {
     let mut running = Running::online().await;

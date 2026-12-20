@@ -12,8 +12,9 @@ use denon_core::{
     MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, PlayState, Progress, QUICK_SELECT_SLOTS,
     QueryTarget, QuietRefusal, ReceiverState, SetupQuery, SetupValue, SetupValueKind, Snapshot,
     SoundMode, SoundModeCategory, SoundModeMenu, Source, SpeakerPreset, SpeakerSetupRead, Volume,
-    Zone, Zone2Channel, Zone2Setting, Zone2Settings, is_asked_about, is_directly_settable,
-    menu_sound_mode, selection_deadline, waits_behind_source,
+    Zone, Zone2Channel, Zone2Setting, Zone2Settings, is_all_zone_stereo_mode, is_asked_about,
+    is_directly_settable, menu_sound_mode, selection_deadline, starts_all_zone_stereo,
+    waits_behind_all_zone_stereo, waits_behind_source,
 };
 
 use super::action::{
@@ -26,8 +27,8 @@ use super::history::{
     is_speaker_setup, is_up_to_date, other_source, other_speaker_setup, takes_ctrl_z, undo_now,
 };
 use super::history_values::{
-    GroupKey, Reported, Restore, group_key, kept_per_source, moved_by, moves_others, records,
-    reported, restore_for, sent_value, source_restore,
+    ALL_ZONE_STEREO, GroupKey, Reported, Restore, group_key, kept_per_source, moved_by,
+    moves_others, records, reported, restore_for, sent_value, source_restore,
 };
 use super::inputs::{FieldKey, InputValue, field_list, moved_by_write, source_row};
 use super::library::LibraryView;
@@ -140,6 +141,7 @@ impl Notice {
             Self::Refused(Refusal::FavouriteMoved) => Text::NoticeFavouriteMoved,
             Self::Refused(Refusal::QueueChanged) => Text::QueueChanged,
             Self::Refused(Refusal::Zone2Off) => Text::HistoryReasonZone2Off,
+            Self::Refused(Refusal::NotNow(reason)) => *reason,
             Self::Refused(Refusal::Other) => Text::NoticeFailed,
             Self::Unconfirmed => Text::ReceiverDidNotConfirm,
             Self::SwitchNotTaken => Text::ReceiverDidNotSwitch,
@@ -328,6 +330,13 @@ struct UndoRun {
     move_awaited_until: Option<f64>,
 }
 
+/// The read of one setup value; `answered` stays `None` while it is under way.
+#[derive(Debug, Clone, Copy)]
+struct SetupValueRead {
+    number: u64,
+    answered: Option<bool>,
+}
+
 #[derive(Debug, Clone)]
 pub struct DeviceModel {
     pub name: String,
@@ -339,6 +348,10 @@ pub struct DeviceModel {
     input_setup: Option<InputSetupDetails>,
     input_setup_reads: u64,
     input_setup_answered: u64,
+    setup_value_reads: u64,
+    /// The last read of each setup value an undo reads, until that undo ended: the next undo can
+    /// read another value while the one before is on its way.
+    setup_value_read: BTreeMap<SetupValueKind, SetupValueRead>,
     /// A reconnect emptied the source lists of a read input setup; see
     /// `take_input_setup_reread`.
     input_setup_reread: bool,
@@ -436,6 +449,8 @@ impl DeviceModel {
             speaker_setup_details: None,
             input_setup: None,
             input_setup_reads: 0,
+            setup_value_reads: 0,
+            setup_value_read: BTreeMap::new(),
             input_setup_answered: 0,
             input_setup_reread: false,
             speaker_setup_reread: false,
@@ -734,6 +749,17 @@ impl DeviceModel {
         self.may_still_move(&GroupKey::Control(ControlId::SoundMode))
     }
 
+    /// Whether All Zone Stereo runs, during which the receiver takes no sound mode (X3800H,
+    /// 2026-12-20). The sound mode tells it on a receiver not asked for the setting yet.
+    pub fn all_zone_stereo_runs(&self) -> bool {
+        let told = self.state.setup_values.get(&SetupValueKind::AllZoneStereo);
+        let is_told = told
+            .and_then(SetupValue::single)
+            .is_some_and(|value| starts_all_zone_stereo(SetupValueKind::AllZoneStereo, value));
+        let mode = self.state.audio.sound_mode.as_ref();
+        is_told || mode.is_some_and(is_all_zone_stereo_mode)
+    }
+
     /// Whether the receiver can lose its Dirac filters with the next power cut: the layout of the
     /// active speaker preset changed since they were exported. Only with a filter reported as
     /// loaded; otherwise there is nothing to lose.
@@ -810,6 +836,9 @@ impl DeviceModel {
     /// tells its values (`setup_read_current`). A list left unanswered, or a failed read, leaves
     /// the value known before, which may be out of date.
     pub fn setup_list_answered(&self, list: QueryTarget) -> bool {
+        if let QueryTarget::SetupValue(kind) = list {
+            return !self.setup_value_unanswered(kind);
+        }
         if !self.setup_read_current(list) {
             return false;
         }
@@ -834,6 +863,50 @@ impl DeviceModel {
         }
         let switched_since = self.speaker_read_switches != self.speaker_setup_switches;
         !switched_since && !self.speaker_read_during_switch
+    }
+
+    /// Starts the read of one setup value; returns its number.
+    pub fn start_setup_value_read(&mut self, kind: SetupValueKind) -> u64 {
+        self.setup_value_reads += 1;
+        let read = SetupValueRead {
+            number: self.setup_value_reads,
+            answered: None,
+        };
+        self.setup_value_read.insert(kind, read);
+        self.setup_value_reads
+    }
+
+    /// The number of setup value reads started so far.
+    pub fn setup_value_reads(&self) -> u64 {
+        self.setup_value_reads
+    }
+
+    /// Whether the last read of `kind` ended, with or without the receiver's answer.
+    pub fn setup_value_read_ended(&self, kind: SetupValueKind) -> bool {
+        self.setup_value_read
+            .get(&kind)
+            .is_some_and(|read| read.answered.is_some())
+    }
+
+    /// The end of read `read`; that of an older read or of a forgotten one is dropped.
+    pub fn answer_setup_value_read(&mut self, read: u64, answered: bool) {
+        let mut reads = self.setup_value_read.values_mut();
+        if let Some(value_read) = reads.find(|value_read| value_read.number == read) {
+            value_read.answered = Some(answered);
+        }
+    }
+
+    /// The undo that read `kind` ended.
+    pub fn forget_setup_value_read(&mut self, kind: SetupValueKind) {
+        self.setup_value_read.remove(&kind);
+    }
+
+    /// Whether the receiver left the last read of `kind` unanswered: the value held here may be
+    /// out of date.
+    fn setup_value_unanswered(&self, kind: SetupValueKind) -> bool {
+        self.setup_value_read
+            .get(&kind)
+            .is_some_and(|read| read.answered == Some(false))
     }
 
     /// The state of the Inputs read.
@@ -1185,15 +1258,13 @@ impl DeviceModel {
     }
 
     /// Called for a frame that drew the setup menu values `drawn`: the queries behind them whose
-    /// last read is `HDMI_PERIODIC` ago. None in standby, where the receiver may leave them
-    /// unanswered.
+    /// last read is `HDMI_PERIODIC` ago, in standby too.
     pub fn due_setup_queries(
         &mut self,
         drawn: &BTreeSet<SetupValueKind>,
         now: f64,
     ) -> BTreeSet<SetupQuery> {
-        let online = self.connection == ConnectionState::Online;
-        let allowed = online && self.state.main.power == Some(true);
+        let allowed = self.connection == ConnectionState::Online;
         self.setup_periodic
             .iter_mut()
             .filter(|(query, _)| drawn.iter().any(|kind| query.reads(*kind)))
@@ -1691,7 +1762,8 @@ impl DeviceModel {
         // Into an unknown preset or source: the switch's report tells where a write would land.
         let place_unknown = self.waits_for_speaker_setup_switch(&group_key(action))
             || (matches!(action, Action::Dirac(_)) && self.dirac_waits())
-            || (matches!(action, Action::SoundModeEntry { .. }) && self.sound_mode_menu_waits());
+            || (matches!(action, Action::SoundModeEntry { .. }) && self.sound_mode_menu_waits())
+            || (matches!(action, Action::Zone2Source(_)) && self.zone2_source_waits());
         if !self.can_control()
             || waiting
             || menu_unavailable
@@ -1702,6 +1774,13 @@ impl DeviceModel {
         }
         if matches!(action, Action::Zone2Source(_)) && !self.takes_zone2_source() {
             self.notice = Some(Notice::Refused(Refusal::Zone2Off));
+            return Outcome::Refused;
+        }
+        if matches!(action, Action::SoundMode(_) | Action::SoundModeEntry { .. })
+            && self.all_zone_stereo_runs()
+        {
+            let refusal = Refusal::NotNow(Text::ReasonAllZoneStereoRuns);
+            self.notice = Some(Notice::Refused(refusal));
             return Outcome::Refused;
         }
         if let Action::SoundModeEntry { category, name } = action {
@@ -1776,7 +1855,8 @@ impl DeviceModel {
     /// until the recall settled, and what belongs to that source waits behind it, so the answer
     /// may come later than any other. A volume waits only behind a recall that waits itself,
     /// which takes a source request of its zone before it; which of the two the core sent first
-    /// is not known here, so both on their way count as held.
+    /// is not known here, so both on their way count as held. What All Zone Stereo moves waits in
+    /// the core while it starts or stops.
     fn pending_timeout(&self, command: &Command) -> f64 {
         let recalls = [
             (Zone::Main, ControlId::QuickSelect, ControlId::Source),
@@ -1794,7 +1874,9 @@ impl DeviceModel {
             let recall_holds = !is_volume || self.pending.is_pending(source);
             self.pending.is_pending(recall) && recall_holds && waits_behind_source(command, zone)
         });
-        if is_held {
+        let is_behind_all_zone_stereo =
+            self.pending.is_pending(ALL_ZONE_STEREO) && waits_behind_all_zone_stereo(command);
+        if is_held || is_behind_all_zone_stereo {
             return HELD_SOURCE_PENDING_TIMEOUT_SECONDS;
         }
         if is_asked_about(command) {
@@ -1807,6 +1889,14 @@ impl DeviceModel {
     /// switches zone 2 on, so only one known to be on takes it.
     pub fn takes_zone2_source(&self) -> bool {
         self.zone_is_on(Zone::Zone2) == Some(true)
+    }
+
+    /// Whether a source choice for zone 2 has to wait: the zone may be about to go off, by its own
+    /// switch, the receiver's or the stop of All Zone Stereo, and a source sent then would switch
+    /// it on again. Not for a quick select: the core holds a source back behind one.
+    pub fn zone2_source_waits(&self) -> bool {
+        let power = ControlId::ZonePower(Zone::Zone2);
+        self.own_switches.contains_key(&power) || self.may_still_move(&GroupKey::Control(power))
     }
 
     /// The receiver answers nothing when asked for the sound mode it already has, so such a
@@ -1837,7 +1927,8 @@ impl DeviceModel {
             }
             Action::SetSetupValue { kind, value } => {
                 let held = self.state.setup_values.get(kind);
-                held.and_then(SetupValue::single) == Some(value)
+                let is_held = held.and_then(SetupValue::single) == Some(value);
+                is_held && is_up_to_date(self, &group_key(action))
             }
             Action::SetZone2Setting(setting) => is_reported(&self.state.zone2_settings, *setting),
             _ => false,
@@ -2553,16 +2644,8 @@ const SOUND_MODE_GROUPS: &[SoundModeGroup] = &[
     (Text::SoundGroupOther, OTHER_MODES),
 ];
 
-/// The sound mode the receiver reports while All Zone Stereo runs. Its menu does not list it and
-/// no set of it was tried, so it stays out of the known modes.
-const ALL_ZONE_STEREO_MODE: &str = "ALL ZONE STEREO";
-
-pub fn is_all_zone_stereo(mode: &SoundMode) -> bool {
-    matches!(mode, SoundMode::Unknown(token) if token == ALL_ZONE_STEREO_MODE)
-}
-
 pub fn sound_mode_text(language: Language, mode: &SoundMode) -> String {
-    if is_all_zone_stereo(mode) {
+    if is_all_zone_stereo_mode(mode) {
         return tr(language, Text::AllZoneStereo).to_owned();
     }
     mode.to_string()
@@ -2578,7 +2661,7 @@ pub fn menu_sound_mode_text(
 ) -> Option<String> {
     let names_reported = |name: &str| match reported {
         Some(SoundMode::Known(mode)) => menu_sound_mode(name).is_none_or(|it| it.mode == *mode),
-        Some(other) => !is_all_zone_stereo(other),
+        Some(other) => !is_all_zone_stereo_mode(other),
         None => true,
     };
     let active = menu.entries.iter().find(|entry| entry.active);
@@ -6312,17 +6395,13 @@ mod tests {
     }
 
     #[test]
-    fn setup_values_are_due_only_online_with_the_main_zone_on() {
+    fn setup_values_are_due_only_online_but_also_in_standby() {
         let drawn = BTreeSet::from([SetupValueKind::ScreenSaver]);
         let mut model = with_main_zone_on();
-        for power in [Some(false), None] {
+        for (power, now) in [(Some(false), 100.0), (None, 131.0), (Some(true), 162.0)] {
             model.state.main.power = power;
-            assert!(model.due_setup_queries(&drawn, 100.0).is_empty());
-            model.tick(101.0, false);
-            assert_eq!(model.next_deadline(), None, "{power:?}");
+            assert_eq!(model.due_setup_queries(&drawn, now).len(), 1, "{power:?}");
         }
-        model.state.main.power = Some(true);
-        assert_eq!(model.due_setup_queries(&drawn, 102.0).len(), 1);
 
         let online = Snapshot {
             state: model.state.clone(),
@@ -6386,6 +6465,313 @@ mod tests {
         };
         assert_eq!(actions, back);
         assert!(lines[0].contains("50"), "{lines:?}");
+    }
+
+    fn setup_set(kind: SetupValueKind, value: &str) -> Action {
+        let value = value.to_owned();
+        Action::SetSetupValue { kind, value }
+    }
+
+    fn tell(model: &mut DeviceModel, kind: SetupValueKind, token: &str) {
+        let value = SetupValue::Single(token.to_owned());
+        model.state.setup_values.insert(kind, value);
+    }
+
+    /// A change of `kind` from `before` to `after`, as the receiver confirmed it.
+    fn setup_change(
+        model: &mut DeviceModel,
+        kind: SetupValueKind,
+        before: &str,
+        after: &str,
+    ) -> u64 {
+        tell(model, kind, before);
+        let request = request_of(model, &setup_set(kind, after), 1.0);
+        tell(model, kind, after);
+        model.on_result(request, Ok(()));
+        entries(model)[0].id
+    }
+
+    /// The receiver's own menu changes a setup value without a line: an undo sent the value from
+    /// before over a change nobody had seen.
+    #[test]
+    fn an_undo_of_a_setup_value_reads_it_first() {
+        let kind = SetupValueKind::PowerOnVolume;
+        let mut model = with_main_zone_on();
+        let id = setup_change(&mut model, kind, "60", "45");
+        let back = vec![setup_set(kind, "60")];
+        let read = UndoPlan::Read(UndoRead::SetupValue(kind));
+        assert_eq!(plan(&model, id, false), read);
+
+        let number = model.start_setup_value_read(kind);
+        assert!(!model.setup_value_read_ended(kind));
+        model.answer_setup_value_read(number, true);
+        assert_eq!(plan(&model, id, true), UndoPlan::Send(back.clone()));
+
+        tell(&mut model, kind, "10");
+        let UndoPlan::Ask { lines, actions } = plan(&model, id, true) else {
+            panic!("changed at the receiver");
+        };
+        assert_eq!(actions, back);
+        assert!(lines[0].contains("10"), "{lines:?}");
+
+        tell(&mut model, kind, "60");
+        assert_eq!(plan(&model, id, false), read, "back here, unread there");
+        assert_eq!(plan(&model, id, true), UndoPlan::Send(Vec::new()));
+    }
+
+    /// The value shown here says nothing then, not even that the one from before is back.
+    #[test]
+    fn an_undo_of_an_unanswered_setup_value_is_asked_about_and_sent() {
+        let kind = SetupValueKind::PowerOnVolume;
+        for shown in ["45", "60"] {
+            let mut model = with_main_zone_on();
+            let id = setup_change(&mut model, kind, "60", "45");
+            tell(&mut model, kind, shown);
+            let number = model.start_setup_value_read(kind);
+            model.answer_setup_value_read(number, false);
+            let UndoPlan::Ask { lines, actions } = plan(&model, id, true) else {
+                panic!("not known: {shown}");
+            };
+            assert!(lines[0].contains("unbekannt"), "{lines:?}");
+            let decided = model.undo_decided(id);
+            let outcome = model.start_undo(id, actions, decided, 5.0, CLOCK, false);
+            let sent = outcome.and_then(|outcome| outcome.request());
+            assert!(sent.is_some(), "{shown}");
+            model.forget_setup_value_read(kind);
+            assert!(model.take_paused_undos().is_empty());
+        }
+    }
+
+    #[test]
+    fn only_the_last_setup_value_read_counts() {
+        let kind = SetupValueKind::PowerOnVolume;
+        let mut model = with_main_zone_on();
+        let first = model.start_setup_value_read(kind);
+        let second = model.start_setup_value_read(kind);
+        model.answer_setup_value_read(first, true);
+        assert!(!model.setup_value_read_ended(kind));
+        model.forget_setup_value_read(kind);
+        model.answer_setup_value_read(second, false);
+        assert!(!model.setup_value_read_ended(kind));
+    }
+
+    /// The receiver tells its start and stop by itself, and its query brings a burst of lines.
+    #[test]
+    fn an_undo_of_all_zone_stereo_needs_no_read() {
+        let kind = SetupValueKind::AllZoneStereo;
+        let mut model = with_main_zone_on();
+        let id = setup_change(&mut model, kind, "ON", "OFF");
+        let back = vec![setup_set(kind, "ON")];
+        assert_eq!(plan(&model, id, false), UndoPlan::Send(back));
+    }
+
+    #[test]
+    fn an_undo_the_receiver_would_not_take_now_says_why() {
+        use SetupValueKind as Kind;
+        let hdmi_control_off = |model: &mut DeviceModel| tell(model, Kind::HdmiControl, "OFF");
+        let main_zone_off = |model: &mut DeviceModel| model.state.main.power = Some(false);
+        let zone2_fixed = |model: &mut DeviceModel| tell(model, Kind::Zone2VolumeLevel, "40");
+        type Change = fn(&mut DeviceModel);
+        let cases: [(Kind, [&str; 2], Change, Text); 4] = [
+            (
+                Kind::Zone2VolumeLimit,
+                ["070", "080"],
+                zone2_fixed,
+                Text::ReasonZone2VolumeFixed,
+            ),
+            (
+                Kind::Zone2PowerOnVolume,
+                ["LAS", "40"],
+                zone2_fixed,
+                Text::ReasonZone2VolumeFixed,
+            ),
+            (
+                Kind::HdmiPowerOffControl,
+                ["ALL", "VDO"],
+                hdmi_control_off,
+                Text::ReasonHdmiControlOff,
+            ),
+            (
+                Kind::AllZoneStereo,
+                ["ON", "OFF"],
+                main_zone_off,
+                Text::ReasonMainZoneOff,
+            ),
+        ];
+        for (kind, [before, after], then, reason) in cases {
+            let mut model = with_main_zone_on();
+            tell(&mut model, Kind::HdmiControl, "ON");
+            let entry = setup_change(&mut model, kind, before, after);
+            let back = vec![setup_set(kind, before)];
+            assert_eq!(plan(&model, entry, true), UndoPlan::Send(back.clone()));
+            let decided = model.undo_decided(entry);
+
+            then(&mut model);
+            assert_eq!(plan(&model, entry, true), UndoPlan::Blocked(reason));
+            let rows = model.history_rows(Language::English, VolumeScale::Decibels, None);
+            let row = rows.last().expect("the change");
+            assert_eq!(row.undo, Err(tr(Language::English, reason).to_owned()));
+            let outcome = model.start_undo(entry, back, decided, 5.0, CLOCK, false);
+            assert_eq!(outcome, Some(Outcome::Refused), "{kind:?}");
+            assert_eq!(model.notice().map(Notice::text), Some(reason));
+        }
+    }
+
+    fn starting_all_zone_stereo(model: &mut DeviceModel) -> RequestId {
+        tell(model, SetupValueKind::AllZoneStereo, "OFF");
+        let start = setup_set(SetupValueKind::AllZoneStereo, "ON");
+        request_of(model, &start, 2.0)
+    }
+
+    /// The start sets its own sound mode, so a mode chosen meanwhile would be judged by a menu and
+    /// a mode that are no longer true.
+    #[test]
+    fn a_sound_mode_from_the_menu_waits_while_all_zone_stereo_starts() {
+        let mut model = with_main_zone_on();
+        model.state.audio.sound_mode_menu = Some(pcm_menu("MOV", "Multi Ch In"));
+        let request = starting_all_zone_stereo(&mut model);
+        let entry = movie_entry("Mono Movie");
+        let during = model.submit(&entry, Origin::Click, 2.1, CLOCK, false);
+        assert_eq!(during, Outcome::Dropped);
+        assert!(model.sound_mode_menu_waits());
+
+        model.on_result(request, Err(Error::Shutdown));
+        let after = model.submit(&entry, Origin::Click, 5.0, CLOCK, false);
+        assert!(after.request().is_some(), "{after:?}");
+    }
+
+    /// The receiver does not take a sound mode then: it repeats `MSALL ZONE STEREO` (X3800H,
+    /// 2026-12-20).
+    #[test]
+    fn no_sound_mode_is_sent_or_taken_back_while_all_zone_stereo_runs() {
+        let reason = Text::ReasonAllZoneStereoRuns;
+        let stereo = Action::SoundMode(KnownSoundMode::Stereo);
+        let direct = Action::SoundMode(KnownSoundMode::Direct);
+        let told: fn(&mut DeviceModel) = |model| tell(model, SetupValueKind::AllZoneStereo, "ON");
+        let by_its_mode: fn(&mut DeviceModel) =
+            |model| model.state.audio.sound_mode = Some(SoundMode::from_token("ALL ZONE STEREO"));
+        for runs in [told, by_its_mode] {
+            let mut model = with_main_zone_on();
+            model.state.audio.sound_mode_menu = Some(pcm_menu("MOV", "Multi Ch In"));
+            let change = (stereo.clone(), direct.clone());
+            let entry = per_source_change(&mut model, tv(), &change, 1.0);
+            assert!(matches!(plan(&model, entry, true), UndoPlan::Send(_)));
+            runs(&mut model);
+            for choice in [stereo.clone(), movie_entry("Mono Movie")] {
+                let outcome = model.submit(&choice, Origin::Click, 60.0, CLOCK, false);
+                assert_eq!(outcome, Outcome::Refused, "{choice:?}");
+                assert_eq!(model.notice().map(Notice::text), Some(reason));
+            }
+            assert_eq!(plan(&model, entry, true), UndoPlan::Blocked(reason));
+            let rows = model.history_rows(Language::English, VolumeScale::Decibels, None);
+            let row = rows.last().expect("the change");
+            assert_eq!(row.undo, Err(tr(Language::English, reason).to_owned()));
+        }
+    }
+
+    #[test]
+    fn an_undo_of_what_all_zone_stereo_moves_waits_while_it_starts() {
+        let mut model = with_main_zone_on();
+        let entry = zone2_source_change(&mut model);
+        assert!(matches!(plan(&model, entry, true), UndoPlan::Send(_)));
+        let request = starting_all_zone_stereo(&mut model);
+        assert_waits(&model, entry, "the start is under way");
+        model.on_result(request, Err(Error::Shutdown));
+        assert!(matches!(plan(&model, entry, true), UndoPlan::Send(_)));
+    }
+
+    /// A source wakes the zone it is sent to, so one chosen before the power is settled undid the
+    /// switching off.
+    #[test]
+    fn no_zone2_source_is_sent_while_zone_2_or_the_receiver_is_switched_off() {
+        let choice = Action::Zone2Source("CD".to_owned());
+        let zone2_off = Action::ZonePower {
+            zone: Zone::Zone2,
+            on: false,
+        };
+        for off in [zone2_off, Action::SystemPower { on: false }] {
+            let mut model = with_main_zone_on();
+            model.state.zone2.power = Some(true);
+            model.state.system_power = Some(true);
+            let request = request_of(&mut model, &off, 1.0);
+            assert!(model.zone2_source_waits(), "{off:?}");
+            let during = model.submit(&choice, Origin::Click, 1.1, CLOCK, false);
+            assert_eq!(during.request(), None, "{off:?}");
+            model.on_result(request, Err(Error::Shutdown));
+            let after = model.submit(&choice, Origin::Click, 1.2, CLOCK, false);
+            assert!(after.request().is_some(), "{off:?}");
+        }
+    }
+
+    /// The stop switches zone 2 off, which the zone's power does not tell yet: the source would
+    /// switch it on again. The receiver reported `Z2OFF` before `MNZST OFF` and after it (X3800H,
+    /// 2026-12-20).
+    #[test]
+    fn no_zone2_source_is_sent_while_all_zone_stereo_starts_or_stops() {
+        let kind = SetupValueKind::AllZoneStereo;
+        let choice = Action::Zone2Source("CD".to_owned());
+        for (before, after) in [("OFF", "ON"), ("ON", "OFF")] {
+            for zone2_stays_on in [true, false] {
+                let mut model = with_main_zone_on();
+                model.state.zone2.power = Some(true);
+                tell(&mut model, kind, before);
+                let request = request_of(&mut model, &setup_set(kind, after), 1.0);
+                let during = model.submit(&choice, Origin::Click, 1.1, CLOCK, false);
+                assert_eq!(during.request(), None, "{after}");
+
+                let mut now = snapshot(ConnectionState::Online, 2);
+                now.state = model.state.clone();
+                let told = SetupValue::Single(after.to_owned());
+                now.state.setup_values.insert(kind, told);
+                now.state.zone2.power = Some(zone2_stays_on);
+                model.on_result(request, Ok(()));
+                let unreported = model.submit(&choice, Origin::Click, 1.2, CLOCK, false);
+                assert_eq!(unreported.request(), None, "{after}");
+                model.resync(now);
+                let settled = model.submit(&choice, Origin::Click, 1.3, CLOCK, false);
+                assert_eq!(settled.request().is_some(), zone2_stays_on, "{after}");
+            }
+        }
+    }
+
+    /// What zone 2's volume is once its level is fixed was not measured, so the one known before
+    /// is nothing to go back to.
+    #[test]
+    fn a_zone2_volume_set_while_its_level_changes_offers_no_way_back() {
+        let kind = SetupValueKind::Zone2VolumeLevel;
+        let mut model = with_main_zone_on();
+        model.state.zone2.power = Some(true);
+        let set = |decibels| Action::SetVolume {
+            zone: Zone::Zone2,
+            decibels,
+        };
+        let old = zone2_change(&mut model, set(-40.0), set(-35.0), 1.0);
+        tell(&mut model, kind, "40");
+        let request = request_of(&mut model, &setup_set(kind, "VAR"), 5.0);
+        assert_waits(&model, old, "the level is on its way");
+        let during = request_of(&mut model, &set(-30.0), 5.1);
+        tell(&mut model, kind, "VAR");
+        model.on_result(request, Ok(()));
+        model.on_result(during, Ok(()));
+        let volume = entries(&model)[0].changes[0].clone();
+        assert_eq!(volume.action, set(-30.0));
+        assert_eq!((volume.before, volume.restore), (None, Restore::Unknown));
+    }
+
+    /// The core sends it only after the start, so its answer comes as late.
+    #[test]
+    fn what_waits_for_all_zone_stereo_is_not_given_up_on_early() {
+        let mut model = with_main_zone_on();
+        model.state.zone2.power = Some(true);
+        starting_all_zone_stereo(&mut model);
+        let zone2_off = Action::ZonePower {
+            zone: Zone::Zone2,
+            on: false,
+        };
+        request_of(&mut model, &zone2_off, 2.0);
+        model.tick(2.0 + PENDING_TIMEOUT_SECONDS + 0.1, false);
+        let power = ControlId::ZonePower(Zone::Zone2);
+        assert!(model.pending().is_pending(power));
     }
 
     /// For each value the receiver keeps per source, a change from one value to another.

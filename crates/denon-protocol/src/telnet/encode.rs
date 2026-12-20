@@ -148,6 +148,9 @@ fn requirement(command: &Command) -> Option<Requirement> {
         Command::Query(QueryTarget::SetupValues(query)) => {
             query.needs_zone2().then_some(Requirement::Zone2)
         }
+        Command::Query(QueryTarget::SetupValue(kind)) => {
+            kind.query().needs_zone2().then_some(Requirement::Zone2)
+        }
         Command::SetSetupValue { kind, .. } => set_form(*kind)
             .is_some_and(|(_, query)| query.needs_zone2())
             .then_some(Requirement::Zone2),
@@ -347,6 +350,7 @@ impl QueryTarget {
             Self::Zone2Setting(kind) => kind.query(),
             Self::SpeakerSetup(kind) => kind.query(),
             Self::SetupValues(query) => query.query(),
+            Self::SetupValue(kind) => kind.query().query(),
             Self::Zone2QuickSelect => "Z2QUICK ?",
             Self::SoundModeMenu => "OPSMLALL ?",
             Self::SoundModeCategory => "SSSMG ?",
