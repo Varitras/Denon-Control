@@ -1,7 +1,7 @@
 //! Values of the receiver's own setup menu that it tells over Telnet. Those in
 //! `SETTABLE_SETUP_VALUES` take a set, the others are read only. The protocol sheet has `SV`,
 //! `MNZST` and `TR` only; the forms come from reads of an X3800H and an X3600H (2026-12-18/19)
-//! and from the sets the X3800H echoed (2026-12-19).
+//! and from the sets the X3800H echoed (2026-12-19/20).
 
 use std::ops::RangeInclusive;
 
@@ -378,8 +378,9 @@ pub(crate) const SETUP_RULES: &[(&str, SetupRule)] = {
 };
 
 /// The settings the receiver takes a set for and the tokens offered for each, in the order shown.
-/// Set on the X3800H (2026-12-19), of the power-on numbers 10, 40, 45 and 60. The main zone's limit
-/// `080` and `SSOSDPBS OFF` got no echo.
+/// Set on the X3800H (2026-12-19/20), of the power-on numbers 10, 40, 45 and 60, of zone 2's volume
+/// level 40. The limit has two digits for the main zone and three for zone 2: `SSVCTZMALIM 080` got
+/// no echo, nor did `SSOSDPBS OFF`.
 #[rustfmt::skip]
 pub const SETTABLE_SETUP_VALUES: &[(SetupValueKind, &[&str])] = {
     use SetupValueKind as Kind;
@@ -389,12 +390,21 @@ pub const SETTABLE_SETUP_VALUES: &[(SetupValueKind, &[&str])] = {
             "LAS", "MUT", "10", "15", "20", "25", "30", "35", "40", "45", "50", "55", "60",
         ]),
         (Kind::MuteLevel, &["MUT", "040", "060"]),
+        (Kind::VolumeLimit, &["60", "70", "80", "OFF"]),
+        (Kind::AllZoneStereo, &["ON", "OFF"]),
+        (Kind::Zone2VolumeLevel, &[
+            "VAR", "10", "15", "20", "25", "30", "35", "40", "45", "50", "55", "60",
+        ]),
         (Kind::Zone2VolumeLimit, &["070", "080"]),
         (Kind::Zone2PowerOnVolume, &[
             "LAS", "10", "15", "20", "25", "30", "35", "40", "45", "50", "55", "60",
         ]),
         (Kind::Zone2MuteLevel, &["MUT", "040", "060"]),
         (Kind::AutoLipSync, &["ON", "OFF"]),
+        (Kind::HdmiControl, &["ON", "OFF"]),
+        (Kind::TvAudioSwitching, &["ON", "OFF"]),
+        (Kind::HdmiPowerOffControl, &["ALL", "VDO", "OFF"]),
+        (Kind::HdmiPowerSaving, &["ON", "OFF"]),
         (Kind::OnScreenVolume, &["BOT", "TOP", "OFF"]),
         (Kind::OnScreenInformation, &["ON", "OFF"]),
         (Kind::ScreenSaver, &["ON", "OFF"]),
@@ -405,10 +415,11 @@ pub const SETTABLE_SETUP_VALUES: &[(SetupValueKind, &[&str])] = {
 };
 
 /// Louder ones are never sent: a wrong power-on volume is heard only at the next power-on.
-const SETTABLE_POWER_ON_VOLUMES: RangeInclusive<u8> = 10..=60;
-const POWER_ON_VOLUME_DIGITS: usize = 2;
-/// Spells the lip sync `SSALS`, for which a set was never tried.
-const MODEL_WITHOUT_LIP_SYNC_SET: &str = "AVR-X3600H";
+const SETTABLE_VOLUMES: RangeInclusive<u8> = 10..=60;
+const SETTABLE_VOLUME_DIGITS: usize = 2;
+/// Spells the lip sync `SSALS` and the main zone's limit with three digits; a set was never tried
+/// for either.
+const MODEL_WITH_OTHER_SPELLINGS: &str = "AVR-X3600H";
 
 /// The tokens a user can choose for `kind` on this receiver; empty for a value only shown.
 pub fn settable_setup_tokens(
@@ -416,8 +427,12 @@ pub fn settable_setup_tokens(
     capabilities: Option<&Capabilities>,
 ) -> &'static [&'static str] {
     let spelling_is_settable =
-        capabilities.is_some_and(|receiver| receiver.model != MODEL_WITHOUT_LIP_SYNC_SET);
-    if kind == SetupValueKind::AutoLipSync && !spelling_is_settable {
+        capabilities.is_some_and(|receiver| receiver.model != MODEL_WITH_OTHER_SPELLINGS);
+    let has_other_spelling = matches!(
+        kind,
+        SetupValueKind::AutoLipSync | SetupValueKind::VolumeLimit
+    );
+    if has_other_spelling && !spelling_is_settable {
         return &[];
     }
     SETTABLE_SETUP_VALUES
@@ -426,21 +441,28 @@ pub fn settable_setup_tokens(
         .map_or(&[], |(_, tokens)| tokens)
 }
 
-/// Whether `value` can be set on this receiver: the offered tokens and the power-on volumes
+/// Whether `value` can be set on this receiver: the offered tokens and the volumes
 /// between them, so a change can be taken back to a value set at the receiver.
 pub fn is_settable_setup_value(
     kind: SetupValueKind,
     value: &str,
     capabilities: Option<&Capabilities>,
 ) -> bool {
-    let has_power_on_number = matches!(
+    let takes_any_volume = matches!(
         kind,
-        SetupValueKind::PowerOnVolume | SetupValueKind::Zone2PowerOnVolume
+        SetupValueKind::PowerOnVolume
+            | SetupValueKind::Zone2PowerOnVolume
+            | SetupValueKind::Zone2VolumeLevel
     );
-    let is_power_on_number = value.len() == POWER_ON_VOLUME_DIGITS
-        && setup_volume(value).is_some_and(|volume| SETTABLE_POWER_ON_VOLUMES.contains(&volume));
+    let is_settable_volume = value.len() == SETTABLE_VOLUME_DIGITS
+        && setup_volume(value).is_some_and(|volume| SETTABLE_VOLUMES.contains(&volume));
     settable_setup_tokens(kind, capabilities).contains(&value)
-        || (has_power_on_number && is_power_on_number)
+        || (takes_any_volume && is_settable_volume)
+}
+
+/// Whether this set starts All Zone Stereo: zone 2 switches on and plays the main zone's source.
+pub fn starts_all_zone_stereo(kind: SetupValueKind, value: &str) -> bool {
+    kind == SetupValueKind::AllZoneStereo && switch(value) == Some(true)
 }
 
 /// The prefix of the set line of `kind` and the query that reads it; `None` for a list. The

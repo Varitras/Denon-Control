@@ -4,7 +4,7 @@ use crate::change::{
 };
 use crate::device_detail::{DeviceDetail, DeviceDetailKind};
 use crate::hdmi_info::{HdmiOutput, HdmiSignalField, HdmiTelevisionField};
-use crate::setup_value::{SetupLine, SetupQuery, SetupValueKind, set_form};
+use crate::setup_value::{SetupLine, SetupQuery, SetupValueKind, set_form, starts_all_zone_stereo};
 use crate::sound_detail::{SoundDetail, SoundDetailKind};
 use crate::source_setup::{
     Connector, ConnectorKind, HdcpSetting, SignalFormat, SourceInputMode, SourceName,
@@ -466,7 +466,8 @@ impl CoalescingKey {
     /// Whether `command` moves the value this key sets. A newer set must not take an older
     /// set's place in front of such a command, or it would no longer be the last word. A quick
     /// select can hold a volume, and a zone switched on may take a power-on volume; a source
-    /// switches zone 2 on.
+    /// switches zone 2 on, as does the start of All Zone Stereo, and zone 2's volume level can fix
+    /// its volume.
     pub fn is_moved_by(self, command: &Command) -> bool {
         let Self::Volume(zone) = self;
         match command {
@@ -479,6 +480,11 @@ impl CoalescingKey {
             Command::SystemPower { on: true } => true,
             Command::SelectSource { zone: moved, .. } => {
                 zone == Zone::Zone2 && *moved == Zone::Zone2
+            }
+            Command::SetSetupValue { kind, value } => {
+                let moves_zone2 = *kind == SetupValueKind::Zone2VolumeLevel
+                    || starts_all_zone_stereo(*kind, value);
+                zone == Zone::Zone2 && moves_zone2
             }
             _ => false,
         }
@@ -685,11 +691,13 @@ impl Command {
     /// The same holds for a setup menu setting: an X3800H sent no line when the power-on volume,
     /// the volume limit and the screen saver were changed in its own menu (2026-12-19; the other
     /// settings were not tried), and the answer also brings the true value when a set is refused.
+    /// Not for All Zone Stereo: the receiver tells its start and stop by itself, and answers the
+    /// query with a burst of sound lines.
     pub fn query_after(&self) -> Option<QueryTarget> {
         match self {
             Self::SetSourceLevel { .. } => Some(QueryTarget::SourceLevels),
             Self::OnScreenMenu { .. } => Some(QueryTarget::OnScreenMenu),
-            Self::SetSetupValue { kind, .. } => {
+            Self::SetSetupValue { kind, .. } if *kind != SetupValueKind::AllZoneStereo => {
                 set_form(*kind).map(|(_, query)| QueryTarget::SetupValues(query))
             }
             _ => None,

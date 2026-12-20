@@ -490,7 +490,11 @@ fn every_offered_setup_value_encodes_to_its_line() {
         ),
         (Kind::HdmiPowerSaving, "SSHOSCONPSV ", vec!["ON", "OFF"]),
         (Kind::Zone2VolumeLimit, "SSVCTZ2SLIM ", vec!["070", "080"]),
-        (Kind::Zone2PowerOnVolume, "SSVCTZ2SPON ", with_numbers(&["LAS"])),
+        (
+            Kind::Zone2PowerOnVolume,
+            "SSVCTZ2SPON ",
+            with_numbers(&["LAS"]),
+        ),
         (
             Kind::Zone2MuteLevel,
             "SSVCTZ2SMLV ",

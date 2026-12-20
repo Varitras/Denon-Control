@@ -1537,6 +1537,9 @@ fn reads(query: QueryTarget, line: &StateChange) -> bool {
     let in_list = matches!(
         (query, line),
         (QueryTarget::SpeakerSetup(kind), StateChange::SpeakerSetup(listed)) if listed.kind() == kind
+    ) || matches!(
+        (query, line),
+        (QueryTarget::SetupValues(query), StateChange::SetupValue(listed)) if query.reads(listed.kind)
     );
     in_list || Command::Query(query).confirmation().is_confirmed_by(line)
 }

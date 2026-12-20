@@ -93,7 +93,7 @@ pub use setup_overview::{
 };
 pub use setup_value::{
     SETTABLE_SETUP_VALUES, SetupEntry, SetupLine, SetupQuery, SetupValue, SetupValueKind,
-    is_settable_setup_value, settable_setup_tokens, setup_volume,
+    is_settable_setup_value, settable_setup_tokens, setup_volume, starts_all_zone_stereo,
 };
 pub use sound_detail::{
     AUDIO_DELAY_MILLISECONDS, AuroMaticMode, AuroMaticPreset, BASS_SYNC_LEVELS,
