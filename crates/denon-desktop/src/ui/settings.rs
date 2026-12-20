@@ -3,7 +3,8 @@
 //! left, its control at the right.
 
 use eframe::egui::{
-    Align, Button, ComboBox, Context, Id, Layout, Modal, Response, RichText, ScrollArea, Ui, vec2,
+    Align, Button, ComboBox, Context, Id, Label, Layout, Modal, Response, RichText, ScrollArea, Ui,
+    vec2,
 };
 
 use super::header::HeaderRequest;
@@ -20,6 +21,7 @@ use crate::appearance::{
 use crate::model::dashboard::DashboardTab;
 use crate::settings::StartTab;
 use crate::text::{Language, Text, tr};
+use crate::window::WINDOW_TITLE;
 
 const MODAL_ID: &str = "settings";
 const DIALOG_WIDTH: f32 = 480.0;
@@ -32,6 +34,9 @@ const CONTENT_HEIGHT: f32 = 330.0;
 const SETTING_ROW_HEIGHT: f32 = 30.0;
 const SCROLL_ID: &str = "settings-scroll";
 const START_TAB_ID: &str = "settings-start-tab";
+const VERSION: &str = env!("APP_VERSION");
+const LICENCE: &str = "MIT";
+const PROJECT_PAGE: &str = "github.com/Varitras/Denon-Control";
 
 /// What the dialog asked for this frame, and whether it was closed.
 pub struct SettingsOutcome {
@@ -46,6 +51,13 @@ enum SettingsTab {
     General,
     Appearance,
     Colours,
+    About,
+}
+
+impl SettingsTab {
+    fn chooses_looks(self) -> bool {
+        matches!(self, Self::Appearance | Self::Colours)
+    }
 }
 
 /// The tab shown, kept while the window is open.
@@ -92,8 +104,13 @@ fn content(ui: &mut Ui, view: &ViewState, tab: SettingsTab, height: f32) -> Opti
         .auto_shrink([false, false])
         .max_height(height)
         .show(ui, |ui| match tab {
+            SettingsTab::General => general(ui, view),
             SettingsTab::Appearance => appearance(ui, view),
-            _ => general(ui, view),
+            SettingsTab::About => {
+                about(ui, view.language);
+                None
+            }
+            SettingsTab::Colours => None,
         })
         .inner
 }
@@ -107,6 +124,7 @@ fn tab_bar(ui: &mut Ui, language: Language) -> SettingsTab {
         (SettingsTab::General, Text::SettingsGeneral),
         (SettingsTab::Appearance, Text::Appearance),
         (SettingsTab::Colours, Text::Colours),
+        (SettingsTab::About, Text::SettingsAbout),
     ];
     ui.horizontal(|ui| {
         for (choice, text) in tabs {
@@ -125,7 +143,7 @@ fn footer(ui: &mut Ui, view: &ViewState, tab: SettingsTab) -> (Option<HeaderRequ
     let language = view.language;
     ui.horizontal(|ui| {
         let mut request = None;
-        if tab != SettingsTab::General {
+        if tab.chooses_looks() {
             let built_in = built_in_looks(&view.appearance);
             let reset = Button::new(tr(language, Text::ResetAppearance));
             let can_reset = built_in != view.appearance;
@@ -324,4 +342,19 @@ fn zoom_row(ui: &mut Ui, language: Language, percent: u16) -> Option<u16> {
         (false, false) => return None,
     };
     Some(wanted.clamp(ZOOM_MIN_PERCENT, ZOOM_MAX_PERCENT))
+}
+
+/// Which program this is. The values can be selected, to copy them into a report.
+fn about(ui: &mut Ui, language: Language) {
+    section_label(ui, WINDOW_TITLE);
+    let facts = [
+        (Text::ProgramVersion, VERSION),
+        (Text::ProgramLicence, LICENCE),
+        (Text::ProjectPage, PROJECT_PAGE),
+    ];
+    for (name, value) in facts {
+        setting_row(ui, tr(language, name), true, |ui, _| {
+            ui.add(Label::new(value).selectable(true))
+        });
+    }
 }

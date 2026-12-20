@@ -120,7 +120,8 @@ and the volume is grey; you can still change it.
 - **Settings:** language, the tab to open at start, light or dark theme, zoom and all colours;
   symbols with words, or words only, on buttons, tabs and rows; two columns when there is room
   and, if you like, a third one in wide windows; the volume in dB or on the receiver's 0–98
-  scale; settings that do not apply right now shown greyed out instead of left out.
+  scale; settings that do not apply right now shown greyed out instead of left out. The **About**
+  tab shows the version of the app.
 - **Header buttons** beside the device menu: the remote, the inputs, the speaker setup, Dirac
   details (on a receiver with Dirac), device info, the history and all settings. The ones that
   do not fit move into the device menu, all settings first; the remote always stays.
