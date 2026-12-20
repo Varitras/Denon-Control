@@ -856,7 +856,8 @@ mod tests {
         );
     }
 
-    /// The encoder sets neither an IMAX high pass of 75 Hz nor AUX1 on the front socket, so taking a change back to them would only fail when sent.
+    /// The encoder sets neither an IMAX high pass of 75 Hz nor AUX1 on the front socket, so taking a
+    /// change back to them would only fail when sent.
     #[test]
     fn imax_undo_to_a_value_the_sheet_does_not_set_is_not_offered() {
         let mut state = ReceiverState::default();

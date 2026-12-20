@@ -524,8 +524,8 @@ fn every_offered_setup_value_encodes_to_its_line() {
     }
 }
 
-/// `SSVCTZMALIM 080` (the main zone's limit has two digits) and `SSOSDPBS OFF` got no echo; the others were never tried, or could
-/// widen the line.
+/// `SSVCTZMALIM 080` (the main zone's limit has two digits) and `SSOSDPBS OFF` got no echo; the
+/// others were never tried, or could widen the line.
 #[test]
 fn any_other_setup_value_is_refused() {
     use SetupValueKind as Kind;
