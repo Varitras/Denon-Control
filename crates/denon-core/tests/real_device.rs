@@ -391,20 +391,36 @@ async fn real_receiver_sets_and_restores_read_values() {
 }
 
 /// The values tried per setting; a setting not named here gets one offered value it does not have.
-/// These cover both ends of the offered volumes and zone 2's second mute level.
-const SETUP_VALUES_TRIED: [(SetupValueKind, &[&str]); 3] = [
+/// These cover both ends of the offered volumes and zone 2's second mute level, and limit the main
+/// zone no lower than the volume the test starts at.
+const SETUP_VALUES_TRIED: [(SetupValueKind, &[&str]); 5] = [
     (SetupValueKind::PowerOnVolume, &["10", "45", "60"]),
     (SetupValueKind::Zone2PowerOnVolume, &["60"]),
     (SetupValueKind::Zone2MuteLevel, &["060"]),
+    (SetupValueKind::VolumeLimit, &["80", "OFF"]),
+    (SetupValueKind::Zone2VolumeLevel, &["40", "VAR"]),
 ];
+/// All Zone Stereo switches zone 2 on, HDMI control lets the TV switch and change its source, and
+/// the others take a set only while HDMI control is on.
+const SETUP_VALUES_LEFT_OUT: [SetupValueKind; 5] = [
+    SetupValueKind::AllZoneStereo,
+    SetupValueKind::HdmiControl,
+    SetupValueKind::TvAudioSwitching,
+    SetupValueKind::HdmiPowerOffControl,
+    SetupValueKind::HdmiPowerSaving,
+];
+/// On the 0-98 scale; the lowest main zone limit the test sets.
+const VOLUME_BELOW_LIMITS: f32 = 80.0;
 
 const RESTORE_ATTEMPTS: usize = 3;
 /// Longer than the pauses between the connection attempts.
 const RECONNECT_DEADLINE: Duration = Duration::from_secs(60);
 const ONLINE_POLL: Duration = Duration::from_millis(200);
 
-/// Every settable value of the receiver's setup menu, each returned to its start, also after a
-/// failed step. None of them changes the volume now; switching a zone on meanwhile would.
+/// The settable values of the receiver's setup menu but for `SETUP_VALUES_LEFT_OUT`, each returned
+/// to its start, also after a failed step. The limit and zone 2's level could move a volume, so the
+/// test asks for a main volume below the limit and for zone 2 off. Switching a zone on meanwhile
+/// would change its volume.
 #[tokio::test]
 #[ignore = "writes to a physical receiver: set DENON_TEST_HOST, DENON_TEST_ALLOW_WRITES and pass --ignored"]
 async fn real_receiver_sets_and_restores_setup_values() {
@@ -417,9 +433,16 @@ async fn real_receiver_sets_and_restores_setup_values() {
     handle.read_device_details().await.expect("setup values");
     let start = handle.snapshot();
     let receiver = start.capabilities.as_ref();
+    let main_volume = start.state.main.volume.expect("main volume");
+    assert!(
+        main_volume.absolute() < VOLUME_BELOW_LIMITS,
+        "turn the main zone down below {VOLUME_BELOW_LIMITS}"
+    );
+    assert_eq!(start.state.zone2.power, Some(false), "switch zone 2 off");
     // Read and checked before the first write: a value that cannot be set cannot be restored.
     let plan: Vec<(SetupValueKind, String, Vec<&str>)> = SETTABLE_SETUP_VALUES
         .iter()
+        .filter(|(kind, _)| !SETUP_VALUES_LEFT_OUT.contains(kind))
         .map(|(kind, offered)| {
             let told = start.state.setup_values.get(kind);
             let before = told
