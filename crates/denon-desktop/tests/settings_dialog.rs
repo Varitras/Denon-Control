@@ -447,6 +447,21 @@ fn no_setting_name_runs_into_its_control() {
     }
 }
 
+/// An older copy of the program was tried in place of a new one: nothing in the window told which
+/// version it was.
+#[test]
+fn the_version_stands_under_about() {
+    let version_file = std::path::Path::new(
+        &std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+    )
+    .join("../../VERSION");
+    let version = std::fs::read_to_string(&version_file).expect("VERSION in the repository root");
+    let mut harness = dialog(Appearance::default());
+    harness.get_by_role_and_label(Role::Tab, "About").click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label(version.trim()).is_some());
+}
+
 #[test]
 fn close_ends_the_dialog() {
     let mut harness = dialog(Appearance::default());
