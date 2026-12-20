@@ -6566,8 +6566,21 @@ mod tests {
         use SetupValueKind as Kind;
         let hdmi_control_off = |model: &mut DeviceModel| tell(model, Kind::HdmiControl, "OFF");
         let main_zone_off = |model: &mut DeviceModel| model.state.main.power = Some(false);
+        let zone2_fixed = |model: &mut DeviceModel| tell(model, Kind::Zone2VolumeLevel, "40");
         type Change = fn(&mut DeviceModel);
-        let cases: [(Kind, [&str; 2], Change, Text); 2] = [
+        let cases: [(Kind, [&str; 2], Change, Text); 4] = [
+            (
+                Kind::Zone2VolumeLimit,
+                ["070", "080"],
+                zone2_fixed,
+                Text::ReasonZone2VolumeFixed,
+            ),
+            (
+                Kind::Zone2PowerOnVolume,
+                ["LAS", "40"],
+                zone2_fixed,
+                Text::ReasonZone2VolumeFixed,
+            ),
             (
                 Kind::HdmiPowerOffControl,
                 ["ALL", "VDO"],
@@ -6692,6 +6705,30 @@ mod tests {
                 assert_eq!(settled.request().is_some(), zone2_stays_on, "{after}");
             }
         }
+    }
+
+    /// What zone 2's volume is once its level is fixed was not measured, so the one known before
+    /// is nothing to go back to.
+    #[test]
+    fn a_zone2_volume_set_while_its_level_changes_offers_no_way_back() {
+        let kind = SetupValueKind::Zone2VolumeLevel;
+        let mut model = with_main_zone_on();
+        model.state.zone2.power = Some(true);
+        let set = |decibels| Action::SetVolume {
+            zone: Zone::Zone2,
+            decibels,
+        };
+        let old = zone2_change(&mut model, set(-40.0), set(-35.0), 1.0);
+        tell(&mut model, kind, "40");
+        let request = request_of(&mut model, &setup_set(kind, "VAR"), 5.0);
+        assert_waits(&model, old, "the level is on its way");
+        let during = request_of(&mut model, &set(-30.0), 5.1);
+        tell(&mut model, kind, "VAR");
+        model.on_result(request, Ok(()));
+        model.on_result(during, Ok(()));
+        let volume = entries(&model)[0].changes[0].clone();
+        assert_eq!(volume.action, set(-30.0));
+        assert_eq!((volume.before, volume.restore), (None, Restore::Unknown));
     }
 
     /// The core sends it only after the start, so its answer comes as late.

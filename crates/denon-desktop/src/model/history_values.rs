@@ -327,7 +327,11 @@ pub fn moved_by(key: &GroupKey) -> &'static [ControlId] {
             ALL_ZONE_STEREO,
         ],
         ControlId::Volume(Zone::Main) => &[ControlId::QuickSelect],
-        ControlId::Volume(Zone::Zone2) => &[ControlId::Zone2QuickSelect, ALL_ZONE_STEREO],
+        ControlId::Volume(Zone::Zone2) => &[
+            ControlId::Zone2QuickSelect,
+            ControlId::SetupValue(SetupValueKind::Zone2VolumeLevel),
+            ALL_ZONE_STEREO,
+        ],
         ControlId::ZonePower(Zone::Main) => &[ControlId::SystemPower],
         ControlId::ZonePower(Zone::Zone2) => &[
             ControlId::SystemPower,
@@ -359,7 +363,10 @@ pub fn moves_others(action: &Action) -> bool {
         | Action::ZonePower { .. }
         | Action::SystemPower { .. } => true,
         Action::SetDeviceDetail(detail) => detail.kind() == DeviceDetailKind::SpeakerPreset,
-        Action::SetSetupValue { kind, .. } => *kind == SetupValueKind::AllZoneStereo,
+        Action::SetSetupValue { kind, .. } => matches!(
+            kind,
+            SetupValueKind::AllZoneStereo | SetupValueKind::Zone2VolumeLevel
+        ),
         _ => false,
     }
 }

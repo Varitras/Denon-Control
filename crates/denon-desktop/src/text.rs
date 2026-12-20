@@ -599,6 +599,7 @@ texts! {
     HistoryReasonZone2Off => ("Zone 2 ist nicht an; eine Quelle würde sie einschalten", "Zone 2 is not on; a source would switch it on"),
     ReasonHdmiControlOff => ("Geht nur bei eingeschalteter HDMI-Steuerung", "Works only while HDMI control is on"),
     ReasonMainZoneOff => ("Geht nur bei eingeschalteter Hauptzone", "Works only while the main zone is on"),
+    ReasonZone2VolumeFixed => ("Geht nur bei variabler Lautstärke von Zone 2", "Works only while zone 2's volume is variable"),
     ReasonAllZoneStereoRuns => ("Nicht wählbar, solange All Zone Stereo läuft", "Not available while All Zone Stereo runs"),
     HistoryReasonOtherSpeakerSetup => ("Inzwischen ist ein anderes Lautsprecher-Preset, ein anderer Dirac-Speicher oder eine andere Abstandseinheit aktiv", "Another speaker preset, Dirac slot or distance unit is active now"),
     HistoryUndoPrefix => ("Rückgängig: ", "Undo: "),

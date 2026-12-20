@@ -1965,7 +1965,12 @@ mod tests {
     /// What can be changed stands before what is only shown, as for the other settings.
     #[test]
     fn settable_setup_values_stand_before_the_shown_ones() {
-        let model = model_with(2, true, state_with_every_setup_value());
+        let mut state = state_with_every_setup_value();
+        // A fixed volume takes the choices of zone 2's limit and power-on volume away.
+        let variable = SetupValue::Single("VAR".to_owned());
+        let level = SetupValueKind::Zone2VolumeLevel;
+        state.setup_values.insert(level, variable);
+        let model = model_with(2, true, state);
         for (tab, section) in [
             (DashboardTab::Zone2, SectionId::Zone2),
             (DashboardTab::Device, SectionId::Device),

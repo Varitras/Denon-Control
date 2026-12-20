@@ -55,6 +55,7 @@ const ON: &str = "ON";
 const OFF: &str = "OFF";
 /// The X3600H tells the main zone's limit with three digits, a form never tried as a set.
 const SETTABLE_LIMIT_DIGITS: usize = 2;
+const ZONE2_VOLUME_VARIABLE: &str = "VAR";
 const SUBWOOFER_OUTPUT_LFE: &str = "LFE";
 const TRIGGER_MAIN_ZONE: &str = "ZMA";
 const TRIGGER_ZONE2: &str = "Z2S";
@@ -146,8 +147,16 @@ pub fn switches_hdmi_control_on(kind: SetupValueKind, value: &str) -> bool {
     kind == SetupValueKind::HdmiControl && value == ON
 }
 
+/// Whether zone 2 plays at a fixed volume, which the receiver's menu then offers no limit and no
+/// power-on volume for (owner's manual).
+fn has_fixed_zone2_volume(state: &ReceiverState) -> bool {
+    let level = state.setup_values.get(&SetupValueKind::Zone2VolumeLevel);
+    let level = level.and_then(SetupValue::single);
+    level.is_some_and(|level| level != ZONE2_VOLUME_VARIABLE)
+}
+
 /// Why `kind` cannot be set to `value` now although this model takes it; an unknown state counts
-/// as the wrong one.
+/// as the wrong one, except for zone 2's volume level.
 pub fn refusal_now(state: &ReceiverState, kind: SetupValueKind, value: &str) -> Option<Text> {
     let (takes_it, reason) = match kind {
         SetupValueKind::TvAudioSwitching
@@ -160,6 +169,9 @@ pub fn refusal_now(state: &ReceiverState, kind: SetupValueKind, value: &str) -> 
             !starts_all_zone_stereo(kind, value) || state.main.power == Some(true),
             Text::ReasonMainZoneOff,
         ),
+        SetupValueKind::Zone2VolumeLimit | SetupValueKind::Zone2PowerOnVolume => {
+            (!has_fixed_zone2_volume(state), Text::ReasonZone2VolumeFixed)
+        }
         SetupValueKind::VolumeLimit => {
             let told = state.setup_values.get(&kind).and_then(SetupValue::single);
             let has_known_form = told.is_some_and(|told| {
@@ -173,7 +185,7 @@ pub fn refusal_now(state: &ReceiverState, kind: SetupValueKind, value: &str) -> 
     (!takes_it).then_some(reason)
 }
 
-/// Why the receiver stores `kind` without applying it now. An unknown state gives no reason.
+/// Why the value of `kind` the receiver tells has no effect now. An unknown state gives no reason.
 pub fn no_effect_reason(state: &ReceiverState, kind: SetupValueKind) -> Option<Text> {
     let is_set_to = |setting: SetupValueKind, token: &str| is_set_to(state, setting, token);
     let control_off = is_set_to(SetupValueKind::HdmiControl, OFF);
@@ -185,6 +197,9 @@ pub fn no_effect_reason(state: &ReceiverState, kind: SetupValueKind) -> Option<T
             control_off && is_set_to(SetupValueKind::HdmiPassThrough, OFF),
             Text::NoEffectHdmiControlAndPassThroughOff,
         ),
+        SetupValueKind::Zone2VolumeLimit | SetupValueKind::Zone2PowerOnVolume => {
+            (has_fixed_zone2_volume(state), Text::ReasonZone2VolumeFixed)
+        }
         SetupValueKind::BassExtraction => (
             is_set_to(SetupValueKind::SubwooferOutput, SUBWOOFER_OUTPUT_LFE),
             Text::NoEffectSubwooferOutputLfe,
@@ -280,7 +295,7 @@ fn known_word(kind: SetupValueKind, token: &str) -> Option<Text> {
         (Kind::AnalogVideoInputs, OFF) => Text::InputsNoConnector,
         (_, ON) => Text::On,
         (_, OFF) => Text::Off,
-        (Kind::Zone2VolumeLevel, "VAR") => Text::VolumeVariable,
+        (Kind::Zone2VolumeLevel, ZONE2_VOLUME_VARIABLE) => Text::VolumeVariable,
         (Kind::PowerOnVolume | Kind::Zone2PowerOnVolume | Kind::HdmiPassThroughSource, "LAS") => {
             Text::LastUsed
         }
@@ -591,6 +606,40 @@ mod tests {
                 let command = to_command(&set, &model, false).map(|_| ());
                 let expected = if is_offered { Ok(()) } else { refused };
                 assert_eq!(command, expected, "{kind:?} {control:?}");
+            }
+        }
+    }
+
+    /// The receiver still tells both while the volume is fixed; its menu then offers neither.
+    #[test]
+    fn zone_2s_limit_and_power_on_volume_are_offered_only_while_its_volume_can_vary() {
+        use SetupValueKind as Kind;
+        let reason = Text::ReasonZone2VolumeFixed;
+        for (kind, token, other) in [
+            (Kind::Zone2VolumeLimit, "070", "080"),
+            (Kind::Zone2PowerOnVolume, "LAS", "40"),
+        ] {
+            for (level, is_fixed) in [
+                (Some("VAR"), false),
+                (Some("40"), true),
+                (Some("040"), true),
+                (None, false),
+            ] {
+                let mut model = receiver("AVC-TEST", kind, single(token));
+                let level = level.map(|level| (Kind::Zone2VolumeLevel, single(level)));
+                model.state.setup_values.extend(level.clone());
+                let is_offered = !setup_choices(&model, kind).is_empty();
+                assert_eq!(is_offered, !is_fixed, "{kind:?} {level:?}");
+                let no_effect = no_effect_reason(&model.state, kind);
+                assert_eq!(no_effect, is_fixed.then_some(reason), "{kind:?} {level:?}");
+                let set = Action::SetSetupValue {
+                    kind,
+                    value: other.to_owned(),
+                };
+                let command = to_command(&set, &model, false).map(|_| ());
+                let refused = Err(Refusal::NotNow(reason));
+                let expected = if is_fixed { refused } else { Ok(()) };
+                assert_eq!(command, expected, "{kind:?} {level:?}");
             }
         }
     }
