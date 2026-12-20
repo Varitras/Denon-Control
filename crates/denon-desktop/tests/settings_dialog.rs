@@ -20,7 +20,12 @@ const SMALLEST_WINDOW: Vec2 = Vec2::new(640.0, 480.0);
 /// The smallest window at the largest zoom.
 const SMALLEST_WINDOW_ZOOMED: Vec2 = Vec2::new(427.0, 320.0);
 const SETTLE_FRAMES: usize = 6;
-const TABS: [Text; 3] = [Text::SettingsGeneral, Text::Appearance, Text::Colours];
+const TABS: [Text; 4] = [
+    Text::SettingsGeneral,
+    Text::Appearance,
+    Text::Colours,
+    Text::SettingsAbout,
+];
 
 struct Dialog {
     view: ViewState,
@@ -445,6 +450,22 @@ fn no_setting_name_runs_into_its_control() {
             }
         }
     }
+}
+
+/// An older copy of the program was tried in place of a new one: nothing in the window told which
+/// version it was.
+#[test]
+fn the_version_stands_under_about() {
+    let version_file = std::path::Path::new(
+        &std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+    )
+    .join("../../VERSION");
+    let version = std::fs::read_to_string(&version_file).expect("VERSION in the repository root");
+    let mut harness = dialog(Appearance::default());
+    click(&mut harness, Role::Tab, Text::SettingsAbout);
+    assert!(harness.query_by_label(version.trim()).is_some());
+    let reset = harness.query_by_label(english(Text::ResetAppearance));
+    assert!(reset.is_none(), "the looks are chosen on other tabs");
 }
 
 #[test]
