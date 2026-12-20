@@ -122,6 +122,14 @@ impl SetupValueKind {
         )
     }
 
+    /// The query that reads this value; of two spellings the one a set was tried in.
+    pub fn query(self) -> SetupQuery {
+        let rules = SETUP_RULES.iter().map(|(_, rule)| rule);
+        let mut carriers = rules.filter(|(_, form)| form.carries(self));
+        let (query, _) = carriers.next().expect("every kind has a rule");
+        *query
+    }
+
     /// Stable machine name for the CLI.
     pub fn slug(self) -> &'static str {
         match self {

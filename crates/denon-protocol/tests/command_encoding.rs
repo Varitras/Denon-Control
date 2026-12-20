@@ -873,7 +873,12 @@ fn queries_use_measured_syntax() {
             "SSINFSIGFRL ?",
         ),
     ];
-    assert_eq!(expectations.len(), all_query_targets().len());
+    let of_one_value = SetupValueKind::ALL.map(|kind| {
+        let query = kind.query().query();
+        (QueryTarget::SetupValue(kind), query)
+    });
+    let expectations = expectations.into_iter().chain(of_one_value);
+    assert_eq!(expectations.clone().count(), all_query_targets().len());
     for (target, telnet) in expectations {
         assert_eq!(target.telnet(), telnet, "{target:?}");
         assert_eq!(encoded(Command::Query(target)), telnet, "{target:?}");
@@ -926,6 +931,7 @@ const QUERY_PROTOTYPES: &[QueryTarget] = &[
     QueryTarget::Zone2Setting(Zone2SettingKind::Bass),
     QueryTarget::SpeakerSetup(SpeakerSetupKind::Levels),
     QueryTarget::SetupValues(SetupQuery::TimeZone),
+    QueryTarget::SetupValue(SetupValueKind::TimeZone),
     QueryTarget::SourceConnectors(ConnectorKind::Hdmi),
     QueryTarget::SourceInputModes,
     QueryTarget::SourceLevels,
@@ -955,6 +961,10 @@ fn query_samples(prototype: QueryTarget) -> Vec<QueryTarget> {
         QueryTarget::SetupValues(_) => SetupQuery::ALL
             .into_iter()
             .map(QueryTarget::SetupValues)
+            .collect(),
+        QueryTarget::SetupValue(_) => SetupValueKind::ALL
+            .into_iter()
+            .map(QueryTarget::SetupValue)
             .collect(),
         QueryTarget::Zone2Setting(_) => Zone2SettingKind::ALL
             .into_iter()
@@ -1770,6 +1780,7 @@ fn every_query_is_confirmed_by_a_line_it_asks_for() {
         "SSGEQSPS LRS",
         "SSAEQLRSEND",
         "SVOFF",
+        "SVMPLAY",
         "SSHOS END",
         "SSOSDVOL BOT",
         "TR1 ON",
@@ -1787,9 +1798,11 @@ fn every_query_is_confirmed_by_a_line_it_asks_for() {
         "SSDSS END",
         "SSVDO END",
     ];
+    let setup_answers = include_str!("fixtures/telnet/x3600h_setup_values.txt");
     for target in all_query_targets() {
         let query = Command::Query(target);
-        let answered = answers.iter().any(|line| confirms(&query, line));
+        let mut lines = answers.iter().copied().chain(setup_answers.lines());
+        let answered = lines.any(|line| confirms(&query, line));
         assert!(answered, "no answer confirms {target:?}");
     }
     let unrelated = parse_line(b"SSINFAISSIG 02");

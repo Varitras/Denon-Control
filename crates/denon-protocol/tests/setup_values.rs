@@ -232,6 +232,21 @@ fn a_query_with_end_is_confirmed_only_by_its_end() {
     assert!(rule.is_confirmed_by(&parsed("SSHOS END")));
 }
 
+/// The answer to a query of several values starts with another one, which says nothing about the
+/// value asked for.
+#[test]
+fn a_query_of_one_value_is_confirmed_only_by_its_own_line() {
+    let command = Command::Query(QueryTarget::SetupValue(SetupValueKind::PowerOnVolume));
+    let line = encode(&command, Some(&capabilities(2)));
+    assert_eq!(line.as_deref(), Ok("SSVCTZMA ?"));
+    let rule = command.confirmation();
+    assert!(!rule.is_confirmed_by(&parsed("SSVCTZMADIS ABS")));
+    assert!(rule.is_confirmed_by(&parsed("SSVCTZMAPON 45")));
+    for kind in SetupValueKind::ALL {
+        assert!(kind.query().reads(kind), "{kind:?}");
+    }
+}
+
 fn capabilities(zones: u8) -> Capabilities {
     Capabilities {
         model: "AVC-TEST".to_owned(),

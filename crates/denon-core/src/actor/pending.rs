@@ -153,6 +153,9 @@ pub(crate) fn confirm_deadline(command: &Command) -> Duration {
     let is_setup_value_list = matches!(
         command,
         Command::Query(QueryTarget::SetupValues(query)) if query.has_end_marker()
+    ) || matches!(
+        command,
+        Command::Query(QueryTarget::SetupValue(kind)) if kind.query().has_end_marker()
     );
     if is_speaker_setup_list || is_setup_value_list {
         return SPEAKER_SETUP_LIST_CONFIRM_DEADLINE;

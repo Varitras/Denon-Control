@@ -330,6 +330,13 @@ struct UndoRun {
     move_awaited_until: Option<f64>,
 }
 
+/// The read of one setup value; `answered` stays `None` while it is under way.
+#[derive(Debug, Clone, Copy)]
+struct SetupValueRead {
+    kind: SetupValueKind,
+    answered: Option<bool>,
+}
+
 #[derive(Debug, Clone)]
 pub struct DeviceModel {
     pub name: String,
@@ -341,6 +348,9 @@ pub struct DeviceModel {
     input_setup: Option<InputSetupDetails>,
     input_setup_reads: u64,
     input_setup_answered: u64,
+    setup_value_reads: u64,
+    /// The setup value an undo reads, until that undo ended.
+    setup_value_read: Option<SetupValueRead>,
     /// A reconnect emptied the source lists of a read input setup; see
     /// `take_input_setup_reread`.
     input_setup_reread: bool,
@@ -438,6 +448,8 @@ impl DeviceModel {
             speaker_setup_details: None,
             input_setup: None,
             input_setup_reads: 0,
+            setup_value_reads: 0,
+            setup_value_read: None,
             input_setup_answered: 0,
             input_setup_reread: false,
             speaker_setup_reread: false,
@@ -823,6 +835,9 @@ impl DeviceModel {
     /// tells its values (`setup_read_current`). A list left unanswered, or a failed read, leaves
     /// the value known before, which may be out of date.
     pub fn setup_list_answered(&self, list: QueryTarget) -> bool {
+        if let QueryTarget::SetupValue(kind) = list {
+            return !self.setup_value_unanswered(kind);
+        }
         if !self.setup_read_current(list) {
             return false;
         }
@@ -847,6 +862,49 @@ impl DeviceModel {
         }
         let switched_since = self.speaker_read_switches != self.speaker_setup_switches;
         !switched_since && !self.speaker_read_during_switch
+    }
+
+    /// Starts the read of one setup value; returns its number.
+    pub fn start_setup_value_read(&mut self, kind: SetupValueKind) -> u64 {
+        self.setup_value_reads += 1;
+        self.setup_value_read = Some(SetupValueRead {
+            kind,
+            answered: None,
+        });
+        self.setup_value_reads
+    }
+
+    /// The number of setup value reads started so far.
+    pub fn setup_value_reads(&self) -> u64 {
+        self.setup_value_reads
+    }
+
+    /// Whether the last setup value read ended, with or without the receiver's answer.
+    pub fn setup_value_read_ended(&self) -> bool {
+        self.setup_value_read
+            .is_some_and(|read| read.answered.is_some())
+    }
+
+    /// The end of read `read`; that of an older read or of a forgotten one is dropped.
+    pub fn answer_setup_value_read(&mut self, read: u64, answered: bool) {
+        if read != self.setup_value_reads {
+            return;
+        }
+        if let Some(value_read) = &mut self.setup_value_read {
+            value_read.answered = Some(answered);
+        }
+    }
+
+    /// The undo that read a setup value ended.
+    pub fn forget_setup_value_read(&mut self) {
+        self.setup_value_read = None;
+    }
+
+    /// Whether the receiver left the last read of `kind` unanswered: the value held here may be
+    /// out of date.
+    fn setup_value_unanswered(&self, kind: SetupValueKind) -> bool {
+        self.setup_value_read
+            .is_some_and(|read| read.kind == kind && read.answered == Some(false))
     }
 
     /// The state of the Inputs read.
@@ -1859,7 +1917,8 @@ impl DeviceModel {
             }
             Action::SetSetupValue { kind, value } => {
                 let held = self.state.setup_values.get(kind);
-                held.and_then(SetupValue::single) == Some(value)
+                let is_held = held.and_then(SetupValue::single) == Some(value);
+                is_held && is_up_to_date(self, &group_key(action))
             }
             Action::SetZone2Setting(setting) => is_reported(&self.state.zone2_settings, *setting),
             _ => false,
@@ -6420,6 +6479,80 @@ mod tests {
         tell(model, kind, after);
         model.on_result(request, Ok(()));
         entries(model)[0].id
+    }
+
+    /// The receiver's own menu changes a setup value without a line: an undo sent the value from
+    /// before over a change nobody had seen.
+    #[test]
+    fn an_undo_of_a_setup_value_reads_it_first() {
+        let kind = SetupValueKind::PowerOnVolume;
+        let mut model = with_main_zone_on();
+        let id = setup_change(&mut model, kind, "60", "45");
+        let back = vec![setup_set(kind, "60")];
+        let read = UndoPlan::Read(UndoRead::SetupValue(kind));
+        assert_eq!(plan(&model, id, false), read);
+
+        let number = model.start_setup_value_read(kind);
+        assert!(!model.setup_value_read_ended());
+        model.answer_setup_value_read(number, true);
+        assert_eq!(plan(&model, id, true), UndoPlan::Send(back.clone()));
+
+        tell(&mut model, kind, "10");
+        let UndoPlan::Ask { lines, actions } = plan(&model, id, true) else {
+            panic!("changed at the receiver");
+        };
+        assert_eq!(actions, back);
+        assert!(lines[0].contains("10"), "{lines:?}");
+
+        tell(&mut model, kind, "60");
+        assert_eq!(plan(&model, id, false), read, "back here, unread there");
+        assert_eq!(plan(&model, id, true), UndoPlan::Send(Vec::new()));
+    }
+
+    /// The value shown here says nothing then, not even that the one from before is back.
+    #[test]
+    fn an_undo_of_an_unanswered_setup_value_is_asked_about_and_sent() {
+        let kind = SetupValueKind::PowerOnVolume;
+        for shown in ["45", "60"] {
+            let mut model = with_main_zone_on();
+            let id = setup_change(&mut model, kind, "60", "45");
+            tell(&mut model, kind, shown);
+            let number = model.start_setup_value_read(kind);
+            model.answer_setup_value_read(number, false);
+            let UndoPlan::Ask { lines, actions } = plan(&model, id, true) else {
+                panic!("not known: {shown}");
+            };
+            assert!(lines[0].contains("unbekannt"), "{lines:?}");
+            let decided = model.undo_decided(id);
+            let outcome = model.start_undo(id, actions, decided, 5.0, CLOCK, false);
+            let sent = outcome.and_then(|outcome| outcome.request());
+            assert!(sent.is_some(), "{shown}");
+            model.forget_setup_value_read();
+            assert!(model.take_paused_undos().is_empty());
+        }
+    }
+
+    #[test]
+    fn only_the_last_setup_value_read_counts() {
+        let kind = SetupValueKind::PowerOnVolume;
+        let mut model = with_main_zone_on();
+        let first = model.start_setup_value_read(kind);
+        let second = model.start_setup_value_read(kind);
+        model.answer_setup_value_read(first, true);
+        assert!(!model.setup_value_read_ended());
+        model.forget_setup_value_read();
+        model.answer_setup_value_read(second, false);
+        assert!(!model.setup_value_read_ended());
+    }
+
+    /// The receiver tells its start and stop by itself, and its query brings a burst of lines.
+    #[test]
+    fn an_undo_of_all_zone_stereo_needs_no_read() {
+        let kind = SetupValueKind::AllZoneStereo;
+        let mut model = with_main_zone_on();
+        let id = setup_change(&mut model, kind, "ON", "OFF");
+        let back = vec![setup_set(kind, "ON")];
+        assert_eq!(plan(&model, id, false), UndoPlan::Send(back));
     }
 
     #[test]

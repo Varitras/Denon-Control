@@ -255,6 +255,24 @@ impl Session {
                 };
                 model.answer_input_setup_read(read, details);
             }
+            BridgeMessage::SetupValue {
+                device,
+                read,
+                result,
+            } => {
+                let snapshot = self.bridge.snapshot(&device);
+                let Some(model) = model_named(&mut self.models, &device) else {
+                    return;
+                };
+                if let Err(error) = &result {
+                    tracing::warn!(%device, %error, "setup value not read");
+                }
+                // The event of a changed value may still be on its way.
+                if let Some(snapshot) = snapshot {
+                    model.resync(snapshot);
+                }
+                model.answer_setup_value_read(read, result.is_ok());
+            }
             BridgeMessage::Overview {
                 device,
                 read,
@@ -312,6 +330,25 @@ impl Session {
         if let Err(error) = self.bridge.read_input_setup(device, read) {
             tracing::warn!(%device, ?error, "source setup read not handed to the bridge");
             model.answer_input_setup_read(read, InputSetupDetails::Failed);
+        }
+    }
+
+    /// Starts the read of one setup value an undo would set back.
+    pub fn read_setup_value(&mut self, device: &str, kind: SetupValueKind) {
+        let Some(model) = model_named(&mut self.models, device) else {
+            return;
+        };
+        let read = model.start_setup_value_read(kind);
+        if let Err(error) = self.bridge.read_setup_value(device, kind, read) {
+            tracing::warn!(%device, ?error, "setup value read not handed to the bridge");
+            model.answer_setup_value_read(read, false);
+        }
+    }
+
+    /// The undo that read a setup value ended.
+    pub fn forget_setup_value_read(&mut self, device: &str) {
+        if let Some(model) = model_named(&mut self.models, device) {
+            model.forget_setup_value_read();
         }
     }
 
@@ -686,7 +723,7 @@ mod tests {
     use denon_core::{
         Capabilities, Configuration, ConnectionState, DeviceConfiguration, KnownSource,
         LibraryPage, LibrarySection, MacAddress, OverviewArea, QuietRefusal, ReceiverState,
-        SimulatedReceiver, SimulatorProfile, Snapshot, Source, Volume, Zone,
+        SetupValue, SimulatedReceiver, SimulatorProfile, Snapshot, Source, Volume, Zone,
     };
     use tokio::sync::mpsc;
 
@@ -1694,6 +1731,29 @@ Connection: close
             same_receivers(&before, &written, None),
             [pair(LIVING_ROOM, LIVING_ROOM)]
         );
+    }
+
+    /// Asked together with other values, the one wanted is not the first to come.
+    #[tokio::test]
+    async fn a_setup_value_read_ends_with_the_receivers_value() {
+        let kind = SetupValueKind::PowerOnVolume;
+        let mut fixture = Fixture::online().await;
+        let told = move |session: &Session| {
+            let state = &session.models()[0].state;
+            state.setup_values.get(&kind).cloned()
+        };
+        fixture
+            .receive_until(|session| told(session).is_some())
+            .await;
+        for value in ["10", "55"] {
+            fixture.simulator.change_in_setup_menu("SSVCTZMAPON", value);
+            fixture.session.read_setup_value(DEVICE, kind);
+            fixture
+                .receive_until(|session| session.models()[0].setup_value_read_ended())
+                .await;
+            let read = told(&fixture.session);
+            assert_eq!(read, Some(SetupValue::Single(value.to_owned())));
+        }
     }
 
     /// The core sends nothing for the value the receiver already has. Listed as a change, it hid

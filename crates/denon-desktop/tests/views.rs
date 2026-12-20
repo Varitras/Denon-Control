@@ -293,6 +293,15 @@ fn harness_in(
                 }
                 fixture.speaker_setups_closed.push(device);
             }
+            for device in fixture.dashboard.take_setup_value_read_ends() {
+                let model = fixture
+                    .devices
+                    .iter_mut()
+                    .find(|model| model.name == device);
+                if let Some(model) = model {
+                    model.forget_setup_value_read();
+                }
+            }
         },
         fixture,
     );
@@ -12533,6 +12542,96 @@ fn failed_speaker_read_never_silently_undoes_cached_value() {
     );
 }
 
+fn setup_set(kind: SetupValueKind, value: &str) -> Action {
+    let value = value.to_owned();
+    Action::SetSetupValue { kind, value }
+}
+
+fn tell_setup_value(model: &mut DeviceModel, kind: SetupValueKind, value: &str) {
+    let value = SetupValue::Single(value.to_owned());
+    model.state.setup_values.insert(kind, value);
+}
+
+/// The living room with `kind` changed from `before` to `after`.
+fn with_setup_value_change(kind: SetupValueKind, before: &str, after: &str) -> DeviceModel {
+    let mut model = device(LIVING_ROOM, 2, true, playing_state());
+    tell_setup_value(&mut model, kind, before);
+    confirmed_change(&mut model, &setup_set(kind, after), 0.0);
+    tell_setup_value(&mut model, kind, after);
+    model
+}
+
+/// What the app does with the setup value read the undo asked for; `value` is the receiver's
+/// answer.
+fn answer_setup_value(
+    harness: &mut Harness<'_, Fixture>,
+    kind: SetupValueKind,
+    value: Option<&str>,
+) {
+    let asked = harness
+        .state_mut()
+        .dashboard
+        .take_setup_value_read_request();
+    assert_eq!(asked, Some((LIVING_ROOM.to_owned(), kind)));
+    let model = &mut harness.state_mut().devices[0];
+    let read = model.start_setup_value_read(kind);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(sent_undos(harness).is_empty(), "not before the answer");
+    let model = &mut harness.state_mut().devices[0];
+    if let Some(value) = value {
+        tell_setup_value(model, kind, value);
+    }
+    model.answer_setup_value_read(read, value.is_some());
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+fn asks_about_the_undo(harness: &Harness<'_, Fixture>) -> bool {
+    harness
+        .query_by_label_contains(english(Text::HistoryChangedSince))
+        .is_some()
+}
+
+/// The receiver does not tell a change made in its own menu, so both ways to undo read first.
+#[test]
+fn history_an_undo_of_a_setup_value_reads_first_and_asks_about_a_change_at_the_receiver() {
+    let kind = SetupValueKind::PowerOnVolume;
+    let by_button = |harness: &mut Harness<'_, Fixture>| {
+        open_history(harness);
+        click_undo(harness, 0);
+        let reading = harness.query_by_label(english(Text::HistoryUndoReading));
+        assert!(reading.is_some());
+    };
+    for undo in [press_ctrl_z as fn(&mut Harness<'_, Fixture>), by_button] {
+        for (answer, asks) in [(Some("45"), false), (Some("10"), true), (None, true)] {
+            let mut harness = harness(vec![with_setup_value_change(kind, "60", "45")], WIDE);
+            undo(&mut harness);
+            answer_setup_value(&mut harness, kind, answer);
+            assert_eq!(asks_about_the_undo(&harness), asks, "{answer:?}");
+            let sent = sent_undos(&harness);
+            let back = vec![(LIVING_ROOM.to_owned(), vec![setup_set(kind, "60")])];
+            assert_eq!(sent, if asks { Vec::new() } else { back }, "{answer:?}");
+        }
+    }
+}
+
+/// HDMI Control asks before it is switched on, in a second question: the unanswered read the undo
+/// was decided on ended before that, and the undo asked the first one again.
+#[test]
+fn history_an_undo_with_its_own_question_keeps_its_read_until_it_is_sent() {
+    let kind = SetupValueKind::HdmiControl;
+    let mut harness = harness(vec![with_setup_value_change(kind, "ON", "OFF")], WIDE);
+    press_ctrl_z(&mut harness);
+    answer_setup_value(&mut harness, kind, None);
+    for button in [Text::HistoryUndoAnyway, Text::SwitchOn] {
+        harness.get_by_label(english(button)).click();
+        harness.run_steps(SETTLE_FRAMES);
+    }
+    let (_, actions, outcome) = harness.state_mut().undos.pop().expect("an undo");
+    assert_eq!(actions, [setup_set(kind, "ON")]);
+    assert!(outcome.and_then(|outcome| outcome.request()).is_some());
+    assert!(!asks_about_the_undo(&harness));
+}
+
 /// Applies new names for AUX2 and CD and hands the first change to the model; returns it with
 /// its request.
 fn apply_two_names(harness: &mut Harness<'_, Fixture>) -> (Action, RequestId) {
@@ -15112,6 +15211,9 @@ fn history_undo_of_a_switch_off_asks_the_same_question() {
         let mut harness = harness(vec![model], WIDE);
         open_history(&mut harness);
         click_undo(&mut harness, 0);
+        if kind != SetupValueKind::AllZoneStereo {
+            answer_setup_value(&mut harness, kind, Some("OFF"));
+        }
         assert!(harness.query_by_label(english(question)).is_some());
         assert!(sent_undos(&harness).is_empty(), "{kind:?}");
         let button = harness.get_by_role_and_label(Role::Button, english(confirm));

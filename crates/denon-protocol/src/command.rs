@@ -261,6 +261,8 @@ pub enum QueryTarget {
     Zone2Setting(Zone2SettingKind),
     SpeakerSetup(SpeakerSetupKind),
     SetupValues(SetupQuery),
+    /// One setup value: the query that reads it, answered only by that value's own line.
+    SetupValue(SetupValueKind),
     Eco,
     Dimmer,
     AutoStandby,
@@ -325,6 +327,7 @@ pub enum ChangeFamily {
     Zone2Setting(Zone2SettingKind),
     SpeakerSetup(SpeakerSetupKind),
     SetupValues(SetupQuery),
+    SetupValue(SetupValueKind),
     /// The level of one channel, as listed after a channel step.
     ChannelLevel(KnownChannel),
     /// Completed by `OPSMLALL END`, so the whole list has arrived.
@@ -419,6 +422,7 @@ impl ChangeFamily {
             (Self::SetupValues(query), StateChange::SetupValue(line)) => {
                 !query.has_end_marker() && query.reads(line.kind)
             }
+            (Self::SetupValue(kind), StateChange::SetupValue(line)) => line.kind == kind,
             (Self::SoundModeMenu, StateChange::SoundModeMenuEnd)
             | (Self::SoundModeCategory, StateChange::SoundModeCategory(_))
             | (
@@ -542,6 +546,7 @@ impl QueryTarget {
             Self::Zone2Setting(kind) => ChangeFamily::Zone2Setting(kind),
             Self::SpeakerSetup(kind) => ChangeFamily::SpeakerSetup(kind),
             Self::SetupValues(query) => ChangeFamily::SetupValues(query),
+            Self::SetupValue(kind) => ChangeFamily::SetupValue(kind),
             Self::Zone2QuickSelect => ChangeFamily::QuickSelect(Zone::Zone2),
             Self::SoundModeMenu => ChangeFamily::SoundModeMenu,
             Self::SoundModeCategory => ChangeFamily::SoundModeCategory,

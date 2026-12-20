@@ -14,8 +14,8 @@ use std::time::Duration;
 use denon_core::{
     Command, Configuration, Confirmation, Devices, DiracSlot, Error, Event, InputDefaults,
     InputSetupRead, KnownSoundModeCategory, LibraryPage, LibrarySection, OverviewPage,
-    PlaybackCommand, QueryTarget, QueueCommand, ReceiverHandle, SetupQuery, Snapshot,
-    SpeakerSetupRead,
+    PlaybackCommand, QueryTarget, QueueCommand, ReceiverHandle, SetupQuery, SetupValueKind,
+    Snapshot, SpeakerSetupRead,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -77,6 +77,12 @@ pub enum BridgeMessage {
         device: String,
         read: u64,
         result: Result<InputSetupRead, Error>,
+    },
+    /// The answer to `read_setup_value`, with the read's number.
+    SetupValue {
+        device: String,
+        read: u64,
+        result: Result<(), Error>,
     },
     /// The answer to `read_overview` for `read`.
     Overview {
@@ -149,6 +155,7 @@ enum Work {
     RefreshSetupValues(BTreeSet<SetupQuery>),
     ReadSpeakerSetup(u64),
     ReadInputSetup(u64),
+    ReadSetupValue(SetupValueKind, u64),
     SetInputDefaults(InputDefaults, u64),
     SelectSoundModeEntry {
         request: RequestId,
@@ -369,6 +376,17 @@ impl Bridge {
     /// `BridgeMessage::InputSetup`.
     pub fn read_input_setup(&self, device: &str, read: u64) -> Result<(), SubmitError> {
         self.queue(device, Work::ReadInputSetup(read))
+    }
+
+    /// Asks the receiver for one setup value; the snapshot holds it when the answer arrives as
+    /// `BridgeMessage::SetupValue`, numbered `read`.
+    pub fn read_setup_value(
+        &self,
+        device: &str,
+        kind: SetupValueKind,
+        read: u64,
+    ) -> Result<(), SubmitError> {
+        self.queue(device, Work::ReadSetupValue(kind, read))
     }
 
     /// Sends the receiver's own reset, then reads the source setup again; the answer arrives as
@@ -619,6 +637,14 @@ async fn run_job(job: Job, outbox: Outbox) {
             read,
             result: job.handle.read_input_setup().await,
         },
+        Work::ReadSetupValue(kind, read) => {
+            let query = Command::Query(QueryTarget::SetupValue(kind));
+            BridgeMessage::SetupValue {
+                device: job.device,
+                read,
+                result: job.handle.send(query).await.map(|_| ()),
+            }
+        }
         Work::SetInputDefaults(defaults, read) => {
             let reset = job.handle.set_input_defaults(defaults).await;
             let result = match reset {
