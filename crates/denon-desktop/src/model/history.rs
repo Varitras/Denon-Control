@@ -1210,6 +1210,9 @@ mod tests {
                 "40",
             ),
             (Kind::MenuLanguage, "ENG", "Menu language", "English"),
+            (Kind::AllZoneStereo, "ON", "All Zone Stereo", "On"),
+            (Kind::Zone2VolumeLevel, "VAR", "Zone 2 level", "Variable"),
+            (Kind::HdmiPowerOffControl, "ALL", "Power-off control", "All"),
         ] {
             let mut change = mute_change(true);
             change.key = GroupKey::Control(ControlId::SetupValue(kind));

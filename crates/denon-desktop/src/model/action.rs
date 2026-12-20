@@ -20,6 +20,7 @@ use super::history::DecidedValues;
 use super::inputs::InputValue;
 use super::library::LibraryChange;
 use super::pending::RequestId;
+use crate::text::Text;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
@@ -440,6 +441,8 @@ pub enum Refusal {
     /// An undo of a zone 2 source change while zone 2 is off or unknown: the receiver would
     /// switch zone 2 on.
     Zone2Off,
+    /// The receiver is not in the state the setting needs; the text names that state.
+    NotNow(Text),
     Other,
 }
 
@@ -1173,7 +1176,7 @@ mod tests {
             ControlId::SetupValue(SetupValueKind::VolumeScale)
         );
         for refused in [
-            set(SetupValueKind::VolumeLimit, "080"),
+            set(SetupValueKind::VolumeLimit, "80"),
             set(SetupValueKind::PowerOnVolume, "75"),
             set(SetupValueKind::AutoLipSync, "ON"),
         ] {

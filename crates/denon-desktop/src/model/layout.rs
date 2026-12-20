@@ -1940,6 +1940,28 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_hdmi_control_card_starts_with_what_can_be_changed() {
+        use SetupValueKind as Kind;
+        let changeable = [
+            Kind::HdmiControl,
+            Kind::TvAudioSwitching,
+            Kind::HdmiPowerOffControl,
+            Kind::HdmiPowerSaving,
+        ];
+        for (control, rows) in [("ON", changeable.len()), ("OFF", 1)] {
+            let mut state = state_with_every_setup_value();
+            let told = SetupValue::Single(control.to_owned());
+            state.setup_values.insert(Kind::HdmiControl, told);
+            let model = model_with(2, true, state);
+            let items = card(&model, DashboardTab::Signal, SectionId::HdmiControl).items;
+            assert_eq!(items[..4], changeable.map(ItemId::SetupValue));
+            let (first, rest) = items.split_at(rows);
+            assert!(first.iter().all(|item| !is_chip(&model, item)), "{control}");
+            assert!(rest.iter().all(|item| is_chip(&model, item)), "{control}");
+        }
+    }
+
     /// What can be changed stands before what is only shown, as for the other settings.
     #[test]
     fn settable_setup_values_stand_before_the_shown_ones() {

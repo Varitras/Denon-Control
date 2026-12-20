@@ -309,6 +309,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::model::action::{Refusal, to_command};
 
     fn model(state: ReceiverState) -> DeviceModel {
         DeviceModel::from_snapshot(
@@ -455,7 +456,9 @@ mod tests {
 
     fn receiver(name: &str, kind: SetupValueKind, value: SetupValue) -> DeviceModel {
         let mut state = ReceiverState::default();
-        state.setup_values.insert(kind, value);
+        state.main.power = Some(true);
+        let control_on = (SetupValueKind::HdmiControl, single("ON"));
+        state.setup_values.extend([control_on, (kind, value)]);
         let mut model = model(state);
         model.capabilities = Some(Capabilities {
             model: name.to_owned(),
@@ -491,6 +494,85 @@ mod tests {
                 assert_eq!(choice.current, choice.text == current, "{kind:?}");
                 assert_eq!(choice.action, Action::SetSetupValue { kind, value });
             }
+        }
+    }
+
+    /// The X3600H tells its limit with three digits, which was never tried as a set.
+    #[test]
+    fn the_main_volume_limit_is_offered_only_where_it_has_two_digits() {
+        let kind = SetupValueKind::VolumeLimit;
+        for (name, told, is_offered) in [
+            ("AVC-TEST", "70", true),
+            ("AVC-TEST", "OFF", true),
+            ("AVC-TEST", "070", false),
+            ("AVC-TEST", "XYZ", false),
+            ("AVR-X3600H", "70", false),
+        ] {
+            let model = receiver(name, kind, single(told));
+            let choices = offered(&model, kind);
+            assert_eq!(!choices.is_empty(), is_offered, "{name} {told}");
+            let set = Action::SetSetupValue {
+                kind,
+                value: "80".to_owned(),
+            };
+            let command = to_command(&set, &model, false);
+            assert_eq!(command.is_ok(), is_offered, "{name} {told}");
+        }
+    }
+
+    #[test]
+    fn the_hdmi_settings_are_offered_only_while_hdmi_control_is_on() {
+        use SetupValueKind as Kind;
+        for (kind, token) in [
+            (Kind::TvAudioSwitching, "OFF"),
+            (Kind::HdmiPowerOffControl, "VDO"),
+            (Kind::HdmiPowerSaving, "ON"),
+        ] {
+            for (control, is_offered) in [
+                (Some("ON"), true),
+                (Some("OFF"), false),
+                (Some("XYZ"), false),
+                (None, false),
+            ] {
+                let mut model = receiver("AVC-TEST", kind, single(token));
+                let told = &mut model.state.setup_values;
+                told.remove(&Kind::HdmiControl);
+                told.extend(control.map(|control| (Kind::HdmiControl, single(control))));
+                let choices = setup_choices(&model, kind);
+                assert_eq!(!choices.is_empty(), is_offered, "{kind:?} {control:?}");
+                let set = Action::SetSetupValue {
+                    kind,
+                    value: "OFF".to_owned(),
+                };
+                let refused = Err(Refusal::NotNow(Text::ReasonHdmiControlOff));
+                let command = to_command(&set, &model, false).map(|_| ());
+                let expected = if is_offered { Ok(()) } else { refused };
+                assert_eq!(command, expected, "{kind:?} {control:?}");
+            }
+        }
+    }
+
+    /// Zone 2 would play the source of a main zone that is off.
+    #[test]
+    fn all_zone_stereo_starts_only_with_the_main_zone_on_and_stops_always() {
+        let kind = SetupValueKind::AllZoneStereo;
+        for (power, told, expected) in [
+            (Some(true), "OFF", vec!["ON", "OFF"]),
+            (Some(true), "ON", vec!["ON", "OFF"]),
+            (Some(false), "OFF", vec![]),
+            (None, "OFF", vec![]),
+            (Some(false), "ON", vec!["ON", "OFF"]),
+        ] {
+            let mut model = receiver("AVC-TEST", kind, single(told));
+            model.state.main.power = power;
+            assert_eq!(offered(&model, kind), expected, "{power:?} {told}");
+            let set = |value: &str| Action::SetSetupValue {
+                kind,
+                value: value.to_owned(),
+            };
+            assert!(to_command(&set("OFF"), &model, false).is_ok());
+            let start = to_command(&set("ON"), &model, false);
+            assert_eq!(start.is_ok(), power == Some(true), "{power:?}");
         }
     }
 

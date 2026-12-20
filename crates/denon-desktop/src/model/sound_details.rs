@@ -425,8 +425,8 @@ pub(super) mod tests {
     fn imax_filters_offer_the_sheet_frequencies() {
         let audio = audio_with(&[SoundDetail::ImaxHighPass(80), SoundDetail::ImaxLowPass(120)]);
         let rows = sound_detail_rows(&audio);
-        assert_eq!(rows[0].choices.len(), 11);
-        assert_eq!(rows[1].choices.len(), 9);
+        assert_eq!(rows[0].choices.len(), 12);
+        assert_eq!(rows[1].choices.len(), 10);
         assert_eq!(
             rows[0].choices[0].text,
             SoundDetailText::Amount {
@@ -434,6 +434,14 @@ pub(super) mod tests {
                 unit: Unit::Hertz
             }
         );
+        for row in &rows {
+            let seventy = SoundDetailText::Amount {
+                amount: 70,
+                unit: Unit::Hertz,
+            };
+            let offers_it = row.choices.iter().any(|choice| choice.text == seventy);
+            assert!(offers_it, "the receivers' menus offer 70 Hz");
+        }
     }
 
     /// A kind added to the settable list needs its own choices or step.

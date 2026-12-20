@@ -14949,7 +14949,6 @@ fn setup_values_are_shown_on_the_cards_they_belong_to() {
         (SetupValueKind::TelevisionFormat, setup_single("PAL")),
         (SetupValueKind::NetworkControl, setup_single("XYZ")),
         (SetupValueKind::HdmiPassThroughSource, setup_single("HD6")),
-        (SetupValueKind::AllZoneStereo, setup_single("OFF")),
     ]);
     for (tab, shown) in [
         (
@@ -14964,7 +14963,6 @@ fn setup_values_are_shown_on_the_cards_they_belong_to() {
             Text::TabSignal,
             vec![(Text::HdmiPassThroughSource, "HDMI 6")],
         ),
-        (Text::TabZone2, vec![(Text::AllZoneStereo, "Off")]),
     ] {
         let harness = harness_for_on(tab, state.clone());
         for (label, value) in shown {
@@ -15043,11 +15041,24 @@ fn a_settable_setup_value_is_a_drop_down_that_sends_its_token() {
         (Text::TabDevice, Kind::ScreenSaver, "OFF", "On", "ON"),
         (Text::TabDevice, Kind::MenuLanguage, "DEU", "English", "ENG"),
         (Text::TabSound, Kind::AutoLipSync, "ON", "Off", "OFF"),
+        (Text::TabDevice, Kind::VolumeLimit, "OFF", "70", "70"),
+        (Text::TabZone2, Kind::Zone2VolumeLevel, "VAR", "40", "40"),
+        (Text::TabZone2, Kind::AllZoneStereo, "ON", "Off", "OFF"),
+        (Text::TabSignal, Kind::HdmiControl, "ON", "Off", "OFF"),
+        (
+            Text::TabSignal,
+            Kind::HdmiPowerOffControl,
+            "ALL",
+            "Video",
+            "VDO",
+        ),
     ];
     for (tab, kind, current, choice, sent) in cases {
         let label = english(denon_desktop::model::setup_values::label(kind));
         let mut state = playing_state();
-        state.setup_values.insert(kind, setup_single(current));
+        let control_on = (Kind::HdmiControl, setup_single("ON"));
+        let told = [control_on, (kind, setup_single(current))];
+        state.setup_values.extend(told);
         let mut harness = harness_for_on(tab, state);
         pick_in_named_combo(&mut harness, label, choice);
         let action = Action::SetSetupValue {
@@ -15059,6 +15070,77 @@ fn a_settable_setup_value_is_a_drop_down_that_sends_its_token() {
             vec![(LIVING_ROOM.to_owned(), action)],
             "{kind:?}"
         );
+    }
+}
+
+/// Zone 2 starts playing, and the TV can switch or change its source.
+const ASKED_ABOUT: [(Text, SetupValueKind, Text, Text); 2] = [
+    (
+        Text::TabZone2,
+        SetupValueKind::AllZoneStereo,
+        Text::ConfirmAllZoneStereo,
+        Text::StartAllZoneStereo,
+    ),
+    (
+        Text::TabSignal,
+        SetupValueKind::HdmiControl,
+        Text::ConfirmHdmiControl,
+        Text::SwitchOn,
+    ),
+];
+
+fn setup_on(kind: SetupValueKind) -> Action {
+    Action::SetSetupValue {
+        kind,
+        value: "ON".to_owned(),
+    }
+}
+
+#[test]
+fn all_zone_stereo_and_hdmi_control_ask_before_they_are_switched_on() {
+    for (tab, kind, question, confirm) in ASKED_ABOUT {
+        let mut state = playing_state();
+        state.setup_values.insert(kind, setup_single("OFF"));
+        let mut harness = harness_for_on(tab, state);
+        let label = english(denon_desktop::model::setup_values::label(kind));
+        for (answer, expected) in [
+            (Text::Cancel, vec![]),
+            (confirm, vec![(LIVING_ROOM.to_owned(), setup_on(kind))]),
+        ] {
+            pick_in_named_combo(&mut harness, label, english(Text::On));
+            assert!(harness.query_by_label(english(question)).is_some());
+            assert!(harness.state().actions.is_empty(), "{kind:?}");
+            let button = harness.get_by_role_and_label(Role::Button, english(answer));
+            button.click();
+            harness.run_steps(SETTLE_FRAMES);
+            assert!(harness.query_by_label(english(question)).is_none());
+            assert_eq!(harness.state().actions, expected, "{kind:?} {answer:?}");
+        }
+    }
+}
+
+/// Taking back a stop is a start.
+#[test]
+fn history_undo_of_a_switch_off_asks_the_same_question() {
+    for (_, kind, question, confirm) in ASKED_ABOUT {
+        let mut model = living_room();
+        model.state.setup_values.insert(kind, setup_single("ON"));
+        let off = Action::SetSetupValue {
+            kind,
+            value: "OFF".to_owned(),
+        };
+        confirmed_change(&mut model, &off, 0.0);
+        model.state.setup_values.insert(kind, setup_single("OFF"));
+        let mut harness = harness(vec![model], WIDE);
+        open_history(&mut harness);
+        click_undo(&mut harness, 0);
+        assert!(harness.query_by_label(english(question)).is_some());
+        assert!(sent_undos(&harness).is_empty(), "{kind:?}");
+        let button = harness.get_by_role_and_label(Role::Button, english(confirm));
+        button.click();
+        harness.run_steps(SETTLE_FRAMES);
+        let sent = vec![(LIVING_ROOM.to_owned(), vec![setup_on(kind)])];
+        assert_eq!(sent_undos(&harness), sent);
     }
 }
 

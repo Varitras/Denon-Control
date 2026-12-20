@@ -140,6 +140,7 @@ impl Notice {
             Self::Refused(Refusal::FavouriteMoved) => Text::NoticeFavouriteMoved,
             Self::Refused(Refusal::QueueChanged) => Text::QueueChanged,
             Self::Refused(Refusal::Zone2Off) => Text::HistoryReasonZone2Off,
+            Self::Refused(Refusal::NotNow(reason)) => *reason,
             Self::Refused(Refusal::Other) => Text::NoticeFailed,
             Self::Unconfirmed => Text::ReceiverDidNotConfirm,
             Self::SwitchNotTaken => Text::ReceiverDidNotSwitch,
@@ -6312,17 +6313,13 @@ mod tests {
     }
 
     #[test]
-    fn setup_values_are_due_only_online_with_the_main_zone_on() {
+    fn setup_values_are_due_only_online_but_also_in_standby() {
         let drawn = BTreeSet::from([SetupValueKind::ScreenSaver]);
         let mut model = with_main_zone_on();
-        for power in [Some(false), None] {
+        for (power, now) in [(Some(false), 100.0), (None, 131.0), (Some(true), 162.0)] {
             model.state.main.power = power;
-            assert!(model.due_setup_queries(&drawn, 100.0).is_empty());
-            model.tick(101.0, false);
-            assert_eq!(model.next_deadline(), None, "{power:?}");
+            assert_eq!(model.due_setup_queries(&drawn, now).len(), 1, "{power:?}");
         }
-        model.state.main.power = Some(true);
-        assert_eq!(model.due_setup_queries(&drawn, 102.0).len(), 1);
 
         let online = Snapshot {
             state: model.state.clone(),
@@ -6386,6 +6383,120 @@ mod tests {
         };
         assert_eq!(actions, back);
         assert!(lines[0].contains("50"), "{lines:?}");
+    }
+
+    fn setup_set(kind: SetupValueKind, value: &str) -> Action {
+        let value = value.to_owned();
+        Action::SetSetupValue { kind, value }
+    }
+
+    fn tell(model: &mut DeviceModel, kind: SetupValueKind, token: &str) {
+        let value = SetupValue::Single(token.to_owned());
+        model.state.setup_values.insert(kind, value);
+    }
+
+    /// A change of `kind` from `before` to `after`, as the receiver confirmed it.
+    fn setup_change(
+        model: &mut DeviceModel,
+        kind: SetupValueKind,
+        before: &str,
+        after: &str,
+    ) -> u64 {
+        tell(model, kind, before);
+        let request = request_of(model, &setup_set(kind, after), 1.0);
+        tell(model, kind, after);
+        model.on_result(request, Ok(()));
+        entries(model)[0].id
+    }
+
+    #[test]
+    fn an_undo_the_receiver_would_not_take_now_says_why() {
+        use SetupValueKind as Kind;
+        let hdmi_control_off = |model: &mut DeviceModel| tell(model, Kind::HdmiControl, "OFF");
+        let main_zone_off = |model: &mut DeviceModel| model.state.main.power = Some(false);
+        type Change = fn(&mut DeviceModel);
+        let cases: [(Kind, [&str; 2], Change, Text); 2] = [
+            (
+                Kind::HdmiPowerOffControl,
+                ["ALL", "VDO"],
+                hdmi_control_off,
+                Text::ReasonHdmiControlOff,
+            ),
+            (
+                Kind::AllZoneStereo,
+                ["ON", "OFF"],
+                main_zone_off,
+                Text::ReasonMainZoneOff,
+            ),
+        ];
+        for (kind, [before, after], then, reason) in cases {
+            let mut model = with_main_zone_on();
+            tell(&mut model, Kind::HdmiControl, "ON");
+            let entry = setup_change(&mut model, kind, before, after);
+            let back = vec![setup_set(kind, before)];
+            assert_eq!(plan(&model, entry, true), UndoPlan::Send(back.clone()));
+            let decided = model.undo_decided(entry);
+
+            then(&mut model);
+            assert_eq!(plan(&model, entry, true), UndoPlan::Blocked(reason));
+            let rows = model.history_rows(Language::English, VolumeScale::Decibels, None);
+            let row = rows.last().expect("the change");
+            assert_eq!(row.undo, Err(tr(Language::English, reason).to_owned()));
+            let outcome = model.start_undo(entry, back, decided, 5.0, CLOCK, false);
+            assert_eq!(outcome, Some(Outcome::Refused), "{kind:?}");
+            assert_eq!(model.notice().map(Notice::text), Some(reason));
+        }
+    }
+
+    fn starting_all_zone_stereo(model: &mut DeviceModel) -> RequestId {
+        tell(model, SetupValueKind::AllZoneStereo, "OFF");
+        let start = setup_set(SetupValueKind::AllZoneStereo, "ON");
+        request_of(model, &start, 2.0)
+    }
+
+    /// The start sets its own sound mode, so a mode chosen meanwhile would be judged by a menu and
+    /// a mode that are no longer true.
+    #[test]
+    fn a_sound_mode_from_the_menu_waits_while_all_zone_stereo_starts() {
+        let mut model = with_main_zone_on();
+        model.state.audio.sound_mode_menu = Some(pcm_menu("MOV", "Multi Ch In"));
+        let request = starting_all_zone_stereo(&mut model);
+        let entry = movie_entry("Mono Movie");
+        let during = model.submit(&entry, Origin::Click, 2.1, CLOCK, false);
+        assert_eq!(during, Outcome::Dropped);
+        assert!(model.sound_mode_menu_waits());
+
+        tell(&mut model, SetupValueKind::AllZoneStereo, "ON");
+        model.on_result(request, Ok(()));
+        let after = model.submit(&entry, Origin::Click, 5.0, CLOCK, false);
+        assert!(after.request().is_some(), "{after:?}");
+    }
+
+    #[test]
+    fn an_undo_of_what_all_zone_stereo_moves_waits_while_it_starts() {
+        let mut model = with_main_zone_on();
+        let entry = zone2_source_change(&mut model);
+        assert!(matches!(plan(&model, entry, true), UndoPlan::Send(_)));
+        let request = starting_all_zone_stereo(&mut model);
+        assert_waits(&model, entry, "the start is under way");
+        model.on_result(request, Err(Error::Shutdown));
+        assert!(matches!(plan(&model, entry, true), UndoPlan::Send(_)));
+    }
+
+    /// The core sends it only after the start, so its answer comes as late.
+    #[test]
+    fn what_waits_for_all_zone_stereo_is_not_given_up_on_early() {
+        let mut model = with_main_zone_on();
+        model.state.zone2.power = Some(true);
+        starting_all_zone_stereo(&mut model);
+        let zone2_off = Action::ZonePower {
+            zone: Zone::Zone2,
+            on: false,
+        };
+        request_of(&mut model, &zone2_off, 2.0);
+        model.tick(2.0 + PENDING_TIMEOUT_SECONDS + 0.1, false);
+        let power = ControlId::ZonePower(Zone::Zone2);
+        assert!(model.pending().is_pending(power));
     }
 
     /// For each value the receiver keeps per source, a change from one value to another.
