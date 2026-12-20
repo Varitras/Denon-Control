@@ -2520,6 +2520,39 @@ fn full_band_crossover_is_shown_without_choices() {
     assert!(!has_combo_in_row(&harness, "Front"));
 }
 
+/// With the subwoofer output on LFE a Large speaker plays Full Band, and the receiver's own menu
+/// offers it no crossover.
+#[test]
+fn a_large_speaker_has_a_crossover_to_change_unless_the_subwoofer_output_is_lfe() {
+    for (output, is_answered, plays_full_band) in [
+        ("LFE", true, true),
+        ("L+M", true, false),
+        ("LFE", false, false),
+    ] {
+        let mut model = with_speaker_setup(Some(speaker_layout()));
+        let setup = &mut model.state.speaker_setup;
+        for (name, value) in [("FRO", "LAR"), ("SWF", "1SP")] {
+            let configuration = &mut setup.configuration;
+            configuration.insert(name.to_owned(), value.to_owned());
+        }
+        let stored = CrossoverSetting::Hertz(40);
+        setup.crossovers = BTreeMap::from([(CrossoverGroup::Front, stored)]);
+        tell_setup_value(&mut model, SetupValueKind::SubwooferOutput, output);
+        if is_answered {
+            answer_speaker_queries(&mut model, &[SetupQuery::SubwooferOutputX3600h]);
+        }
+        let mut harness = harness(vec![model], WIDE);
+        open_speaker_setup(&mut harness);
+        let full_band = harness.query_by_label(english(Text::FullBand)).is_some();
+        assert_eq!(full_band, plays_full_band, "{output} {is_answered}");
+        let offers_a_choice = harness
+            .get_all_by_role(Role::ComboBox)
+            .filter_map(|node| node.accesskit_node().value())
+            .any(|value| value == "40 Hz");
+        assert_eq!(offers_a_choice, !plays_full_band, "{output} {is_answered}");
+    }
+}
+
 /// The X3600H's crossover menu has no 70 Hz (its page lists 40, 60 and 80 to 250 Hz); the dialog
 /// offered every receiver the X3800H's 70 Hz.
 #[test]

@@ -7,7 +7,7 @@ use std::ops::RangeInclusive;
 
 use crate::change::{Channel, KnownChannel};
 use crate::level::{LEVEL_DIGITS, LEVEL_ZERO};
-use crate::{Capabilities, ChannelLevel, LEVEL_LIMIT_DECIBELS, XmlElement};
+use crate::{Capabilities, ChannelLevel, LEVEL_LIMIT_DECIBELS, SUBWOOFER_OUTPUT_LFE, XmlElement};
 
 /// The crossover and tactile low-pass choices of the X3800H's Web Control app (`speakers` 6),
 /// the widest list known; its `0` has no known meaning and is left out.
@@ -404,14 +404,18 @@ impl SpeakerSetup {
     /// The crossovers the speakers play with. A Large group has none while no subwoofer is set:
     /// Denon's manual gives a Large speaker a crossover only with the subwoofer mode
     /// "LFE+Main", which needs a subwoofer, and the X3600H's Web Control page then shows
-    /// Full Band beside the stored `SSCFRFRO 040` (recording 2026-12-17). With a subwoofer the
-    /// mode decides (`SetupValueKind::SubwooferOutput`); it is not weighed in here, so the
-    /// stored value stands.
-    pub fn effective_crossovers(&self) -> BTreeMap<CrossoverGroup, CrossoverSetting> {
+    /// Full Band beside the stored `SSCFRFRO 040` (recording 2026-12-17). With a subwoofer
+    /// `subwoofer_output` decides, the value of `SetupValueKind::SubwooferOutput`; where it is
+    /// not known, the stored value stands.
+    pub fn effective_crossovers(
+        &self,
+        subwoofer_output: Option<&str>,
+    ) -> BTreeMap<CrossoverGroup, CrossoverSetting> {
         let without_subwoofer = self
             .configuration
             .get(SUBWOOFER)
             .is_some_and(|subwoofer| ABSENT_VALUES.contains(&subwoofer.as_str()));
+        let without_crossover = without_subwoofer || subwoofer_output == Some(SUBWOOFER_OUTPUT_LFE);
         let is_large = |group: CrossoverGroup| {
             self.configuration
                 .get(group.token())
@@ -420,7 +424,7 @@ impl SpeakerSetup {
         self.crossovers
             .iter()
             .map(|(group, setting)| {
-                let full_band = without_subwoofer && is_large(*group);
+                let full_band = without_crossover && is_large(*group);
                 let effective = if full_band {
                     CrossoverSetting::FullBand
                 } else {
@@ -431,11 +435,12 @@ impl SpeakerSetup {
             .collect()
     }
 
-    /// `effective_crossovers` of the groups with a speaker in the layout; without a layout every
+    /// The `effective_crossovers` of the groups with a speaker in the layout; without a layout every
     /// reported group. The receiver stores a crossover for speakers it does not have, too.
     pub fn present_crossovers(
         &self,
         layout: Option<&SpeakerLayout>,
+        subwoofer_output: Option<&str>,
     ) -> BTreeMap<CrossoverGroup, CrossoverSetting> {
         let is_present = |group: CrossoverGroup| {
             layout.is_none_or(|layout| {
@@ -445,7 +450,7 @@ impl SpeakerSetup {
                     .any(|channel| layout.channels.contains(channel))
             })
         };
-        let mut crossovers = self.effective_crossovers();
+        let mut crossovers = self.effective_crossovers(subwoofer_output);
         crossovers.retain(|group, _| is_present(*group));
         crossovers
     }

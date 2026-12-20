@@ -473,6 +473,10 @@ pub fn starts_all_zone_stereo(kind: SetupValueKind, value: &str) -> bool {
     kind == SetupValueKind::AllZoneStereo && switch(value) == Some(true)
 }
 
+/// `SetupValueKind::SubwooferOutput`: the subwoofer plays the LFE channel and the bass of the
+/// Small speakers, not that of the Large ones.
+pub const SUBWOOFER_OUTPUT_LFE: &str = "LFE";
+
 /// The sound mode the receiver reports while All Zone Stereo runs. Its menu does not list it and
 /// no set of it was tried, so it stays out of the known modes.
 pub const ALL_ZONE_STEREO_MODE: &str = "ALL ZONE STEREO";

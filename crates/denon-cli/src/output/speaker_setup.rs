@@ -86,6 +86,11 @@ impl SpeakerSetupReport {
                 }
             })
             .collect();
+        let output = SetupValueKind::SubwooferOutput;
+        let subwoofer_output = setup_values
+            .get(&output)
+            .filter(|_| is_answered(read, output))
+            .and_then(SetupValue::single);
         let tactile = setup.tactile_transducer;
         Self {
             unit: layout.map(|layout| layout.unit.symbol()),
@@ -93,7 +98,7 @@ impl SpeakerSetupReport {
             surround_back_count: setup.surround_back_count.clone(),
             speakers,
             crossovers: setup
-                .present_crossovers(layout)
+                .present_crossovers(layout, subwoofer_output)
                 .into_iter()
                 .map(|(group, setting)| (group.token(), CrossoverReport::from(setting)))
                 .collect(),
@@ -325,6 +330,44 @@ mod tests {
         let report: serde_json::Value = serde_json::from_slice(&json).unwrap();
         assert_eq!(report["crossovers"]["FRO"], "full_band");
         assert_eq!(report["crossovers"]["CEN"], 80);
+    }
+
+    /// With the subwoofer output on LFE a Large speaker plays Full Band although a subwoofer is
+    /// there. An output the read did not answer may be out of date.
+    #[test]
+    fn a_large_front_is_reported_as_the_subwoofer_output_lets_it_play() {
+        let mut setup = SpeakerSetup::default();
+        for (name, value) in [("FRO", "LAR"), ("SWF", "1SP")] {
+            let configuration = &mut setup.configuration;
+            configuration.insert(name.to_owned(), value.to_owned());
+        }
+        let stored = CrossoverSetting::Hertz(40);
+        setup.crossovers.insert(CrossoverGroup::Front, stored);
+        let output = SetupQuery::SubwooferOutputX3600h;
+        for (told, answered, json_value, text_value) in [
+            (
+                "LFE",
+                vec![output],
+                serde_json::json!("full_band"),
+                "full_band",
+            ),
+            ("L+M", vec![output], serde_json::json!(40), "40 Hz"),
+            ("LFE", vec![], serde_json::json!(40), "40 Hz"),
+        ] {
+            let told = SetupValue::Single(told.to_owned());
+            let values = BTreeMap::from([(SetupValueKind::SubwooferOutput, told)]);
+            let mut read = read(None);
+            read.answered = answered.into_iter().map(QueryTarget::SetupValues).collect();
+            let mut json = Vec::new();
+            write_speaker_setup(&mut json, &setup, &values, &read, true).unwrap();
+            let report: serde_json::Value = serde_json::from_slice(&json).unwrap();
+            assert_eq!(report["crossovers"]["FRO"], json_value, "{values:?}");
+            let mut text = Vec::new();
+            write_speaker_setup(&mut text, &setup, &values, &read, false).unwrap();
+            let text = String::from_utf8(text).unwrap();
+            let line = text.lines().find(|line| line.contains("Crossover FRO"));
+            assert!(line.is_some_and(|line| line.contains(text_value)), "{text}");
+        }
     }
 
     /// The X3600H stores a crossover for every group (recording 2026-12-17), also for speakers it

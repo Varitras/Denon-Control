@@ -19,6 +19,7 @@ use crate::model::device::{DeviceModel, SpeakerSetupDetails};
 use crate::model::speaker_setup::{
     EQUALIZER_BANDS, SectionRow, SectionValue, SpeakerRow, configuration_rows, crossover_name,
     dirac_warning, distance_step, distance_text, is_read, speaker_rows, speaker_sections,
+    subwoofer_output,
 };
 use crate::model::steps;
 use crate::text::{Language, Text, decibels, tr};
@@ -123,7 +124,8 @@ fn setup_sections(
     section_label(ui, tr(language, Text::Crossovers));
     let crossovers_read = is_read(read, SpeakerSetupKind::Crossovers);
     let offered = offered_crossover_hertz(model.capabilities.as_ref());
-    for (group, setting) in setup.present_crossovers(layout) {
+    let subwoofer_output = subwoofer_output(&model.state, read);
+    for (group, setting) in setup.present_crossovers(layout, subwoofer_output) {
         let name = crossover_name(group).text(language);
         if !crossovers_read {
             not_read_row(ui, language, &name);

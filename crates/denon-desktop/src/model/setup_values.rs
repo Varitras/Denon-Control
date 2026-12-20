@@ -2,8 +2,8 @@
 //! on. Those a receiver was seen to take a set for offer choices; the others are shown only.
 
 use denon_core::{
-    QueryTarget, ReceiverState, SetupValue, SetupValueKind, settable_setup_tokens, setup_volume,
-    starts_all_zone_stereo,
+    QueryTarget, ReceiverState, SUBWOOFER_OUTPUT_LFE, SetupValue, SetupValueKind,
+    settable_setup_tokens, setup_volume, starts_all_zone_stereo,
 };
 
 use super::action::Action;
@@ -56,7 +56,6 @@ const OFF: &str = "OFF";
 /// The X3600H tells the main zone's limit with three digits, a form never tried as a set.
 const SETTABLE_LIMIT_DIGITS: usize = 2;
 const ZONE2_VOLUME_VARIABLE: &str = "VAR";
-const SUBWOOFER_OUTPUT_LFE: &str = "LFE";
 const TRIGGER_MAIN_ZONE: &str = "ZMA";
 const TRIGGER_ZONE2: &str = "Z2S";
 const TRIGGER_HDMI_OUTPUT_PREFIX: &str = "MO";
