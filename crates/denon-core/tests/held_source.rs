@@ -748,10 +748,9 @@ async fn a_lost_echo_of_all_zone_stereo_is_followed_by_one_question() {
     }
 }
 
-/// Measured 2026-12-20 on the X3800H: the main zone going off ends All Zone Stereo without a line
-/// that says so.
+/// Measured 2026-12-20 on the X3800H: `MNZST OFF` came 0.83 s after `ZMOFF`.
 #[tokio::test(start_paused = true)]
-async fn all_zone_stereo_ended_by_switching_off_is_asked_about_once() {
+async fn all_zone_stereo_ended_by_switching_off_is_told_and_not_asked_about() {
     for off in [power(Zone::Main, false), Command::SystemPower { on: false }] {
         let (receiver, handle) = start().await;
         let mode_before = handle.snapshot().state.audio.sound_mode;
@@ -761,7 +760,58 @@ async fn all_zone_stereo_ended_by_switching_off_is_asked_about_once() {
         tokio::time::sleep(SOURCE_SETTLE).await;
         assert!(!shows_all_zone_stereo(&handle), "{off:?}");
         assert_eq!(handle.snapshot().state.audio.sound_mode, mode_before);
-        assert_eq!(all_zone_stereo_questions(&receiver), asked + 1, "{off:?}");
+        assert_eq!(all_zone_stereo_questions(&receiver), asked, "{off:?}");
+    }
+}
+
+/// No line names the end: the setting would show "on" and keep the sound mode locked.
+#[tokio::test(start_paused = true)]
+async fn all_zone_stereo_ended_without_a_line_is_asked_about_once() {
+    for off in ["ZMOFF", "PWSTANDBY"] {
+        let (receiver, handle) = start().await;
+        handle.send(all_zone_stereo(true)).await.expect("started");
+        let asked = all_zone_stereo_questions(&receiver);
+        receiver.change_in_setup_menu("MNZST", "OFF");
+        receiver.inject_line(off);
+        tokio::time::sleep(SOURCE_SETTLE).await;
+        assert!(!shows_all_zone_stereo(&handle), "{off}");
+        assert_eq!(all_zone_stereo_questions(&receiver), asked + 1, "{off}");
+    }
+}
+
+/// The echo of the start comes after the main zone went off and ended it, and nothing corrects it.
+#[tokio::test(start_paused = true)]
+async fn a_start_echoed_after_the_main_zone_went_off_is_asked_about_once() {
+    let (receiver, handle) = start().await;
+    let mode_before = handle.snapshot().state.audio.sound_mode;
+    let asked = all_zone_stereo_questions(&receiver);
+    let started = send_in_background(&handle, all_zone_stereo(true)).await;
+    handle.send(power(Zone::Main, false)).await.expect("off");
+    let started = started.await.expect("task");
+    assert!(started.is_ok(), "{started:?}");
+    tokio::time::sleep(SOURCE_SETTLE).await;
+    assert!(!shows_all_zone_stereo(&handle));
+    assert_eq!(handle.snapshot().state.audio.sound_mode, mode_before);
+    assert_eq!(all_zone_stereo_questions(&receiver), asked + 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lost_echo_is_asked_about_once_also_when_the_main_zone_goes_off_meanwhile() {
+    for (on, line) in [(true, START_LINE), (false, "MNZST OFF")] {
+        let (receiver, handle) = start().await;
+        if !on {
+            handle.send(all_zone_stereo(true)).await.expect("started");
+        }
+        let asked = all_zone_stereo_questions(&receiver);
+        receiver.set_unanswered(&[line]);
+        let sent = send_in_background(&handle, all_zone_stereo(on)).await;
+        receiver.change_in_setup_menu("MNZST", "OFF");
+        receiver.inject_line("ZMOFF");
+        let answer = sent.await.expect("task");
+        assert!(answer.is_err(), "{answer:?}");
+        tokio::time::sleep(SOURCE_SETTLE).await;
+        assert!(!shows_all_zone_stereo(&handle), "{line}");
+        assert_eq!(all_zone_stereo_questions(&receiver), asked + 1, "{line}");
     }
 }
 

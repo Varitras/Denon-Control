@@ -131,6 +131,9 @@ const SETUP_LIST_TAIL: Duration = Duration::from_millis(400);
 /// 2.1-2.5 s in others; the sound mode, zone 2's source and the echo follow 2.07-2.34 s after the
 /// set. `MNZST OFF` answers at once.
 const ALL_ZONE_STEREO_START_TAIL: Duration = Duration::from_millis(2190);
+/// Measured 2026-12-20 on the X3800H: after `ZMOFF` the end of All Zone Stereo came with zone 2's
+/// old source and the old sound mode.
+const ALL_ZONE_STEREO_STANDBY_END: Duration = Duration::from_millis(830);
 const ALL_ZONE_STEREO_START: &str = "MNZST ON";
 const ALL_ZONE_STEREO_STOP: &str = "MNZST OFF";
 const SETUP_LIST_QUERIES: [&str; 4] = ["SSLEV ?", "SSSDE ?", "SSCFR ?", "SSTTR ?"];
@@ -263,12 +266,18 @@ impl TelnetSide {
         }
         let filters_valid = self.dirac_filters_valid.load(Ordering::SeqCst);
         let falls_off = !filters_valid && inner.state.is_direct_dirac_switch(&line);
+        let all_zone_stereo_ran = inner.state.all_zone_stereo_runs();
         let lines = inner.state.handle_command(&line);
+        let ended = all_zone_stereo_ran && !inner.state.all_zone_stereo_runs();
         if lines.is_empty() || inner.silently_taken.contains(&line) {
             return;
         }
         if falls_off {
             self.follow_with_dirac_off();
+        }
+        if ended && line != ALL_ZONE_STEREO_STOP {
+            let tail = inner.state.all_zone_stereo_standby_end_lines();
+            self.send_later(tail, ALL_ZONE_STEREO_STANDBY_END);
         }
         if let Some(pair) = volume_limit_pair(&line) {
             let real_limit = inner.state.maximum_volume_line();
@@ -333,10 +342,14 @@ impl TelnetSide {
     fn send_slowly(self: &Arc<Self>, mut lines: Vec<String>, tail_after: Duration) {
         let tail = lines.split_off(1);
         self.clients.broadcast(&encode(&lines));
+        self.send_later(tail, tail_after);
+    }
+
+    fn send_later(self: &Arc<Self>, lines: Vec<String>, after: Duration) {
         let side = Arc::clone(self);
         tokio::spawn(async move {
-            tokio::time::sleep(tail_after).await;
-            side.clients.broadcast(&encode(&tail));
+            tokio::time::sleep(after).await;
+            side.clients.broadcast(&encode(&lines));
         });
     }
 
@@ -968,8 +981,8 @@ impl TelnetState {
         self.before_all_zone_stereo.is_some()
     }
 
-    /// Measured 2026-12-20: `ZMOFF` puts the whole receiver into standby then, and no line names
-    /// the end of All Zone Stereo, only the answer to its query.
+    /// Measured 2026-12-20: `ZMOFF` puts the whole receiver into standby then. The lines of
+    /// `all_zone_stereo_standby_end_lines` follow.
     fn end_all_zone_stereo_with_the_main_zone(&mut self, line: &str) -> Vec<String> {
         self.restore_before_all_zone_stereo();
         self.replace_static(&format!("{ALL_ZONE_STEREO} "), ALL_ZONE_STEREO_STOP);
@@ -977,6 +990,17 @@ impl TelnetState {
         // The line of the command comes first.
         lines.sort_by_key(|answer| answer != line);
         lines
+    }
+
+    fn all_zone_stereo_standby_end_lines(&self) -> Vec<String> {
+        [
+            self.source_line(Zone::Zone2),
+            Some(ALL_ZONE_STEREO_STOP.to_owned()),
+            self.sound_mode_line(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 
     fn all_zone_stereo_lines(&self, echo: &str) -> Vec<String> {

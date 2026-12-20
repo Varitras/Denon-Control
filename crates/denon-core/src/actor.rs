@@ -67,8 +67,8 @@ pub const EVENT_CHANNEL_CAPACITY: usize = 256;
 /// the main zone is switched on. No line before the 98 says what caused it, so a 98 is taken only
 /// when no other limit follows within this time.
 const WRONG_VOLUME_LIMIT_HOLD: Duration = Duration::from_secs(6);
-/// How long after the main zone went off the receiver is asked whether All Zone Stereo ended: the
-/// lines of the standby, 0.27 s in all, are through by then (X3800H, 2026-12-20).
+/// How long after the main zone went off the receiver is asked whether All Zone Stereo ended,
+/// unless it said so by then: `MNZST OFF` came 0.83 s after `ZMOFF` (X3800H, 2026-12-20).
 const ALL_ZONE_STEREO_SETTLE: Duration = Duration::from_secs(1);
 const SPEAKER_SETUP_AREA: &str = "speakers";
 /// The Web Control distances page: unit and present speakers.
@@ -1549,6 +1549,9 @@ impl Actor {
             let due = Instant::now() + ALL_ZONE_STEREO_SETTLE;
             self.all_zone_stereo_query_due.get_or_insert(due);
         }
+        if is_all_zone_stereo_told(&changed) && !self.all_zone_stereo_is_known_to_run() {
+            self.all_zone_stereo_query_due = None;
+        }
         // The first report after connecting is no switch.
         if main_source_changed && source_was_known {
             self.await_dirac_slot(Instant::now());
@@ -1589,8 +1592,9 @@ impl Actor {
         }
     }
 
-    /// Measured 2026-12-20 on the X3800H: the main zone going off ends All Zone Stereo without a
-    /// line that says so; zone 2 going off and a sound mode set do not end it.
+    /// Measured 2026-12-20 on the X3800H: the main zone going off ends All Zone Stereo; zone 2 going
+    /// off and a sound mode set do not. A start told while the main zone is off already is the late
+    /// echo of one that this ended.
     fn may_have_ended_all_zone_stereo(&self, changed: &Changed) -> bool {
         let main_zone_went_off = matches!(
             changed,
@@ -1600,12 +1604,16 @@ impl Actor {
                     on: false
                 }
         );
+        let main_zone_is_off = self.snapshot.borrow().state.main.power == Some(false);
+        let told_too_late = main_zone_is_off && is_all_zone_stereo_told(changed);
+        (main_zone_went_off || told_too_late) && self.all_zone_stereo_is_known_to_run()
+    }
+
+    fn all_zone_stereo_is_known_to_run(&self) -> bool {
         let state = &self.snapshot.borrow().state;
         let told = state.setup_values.get(&SetupValueKind::AllZoneStereo);
-        let is_known_to_run = told
-            .and_then(SetupValue::single)
-            .is_some_and(|value| starts_all_zone_stereo(SetupValueKind::AllZoneStereo, value));
-        main_zone_went_off && is_known_to_run
+        told.and_then(SetupValue::single)
+            .is_some_and(|value| starts_all_zone_stereo(SetupValueKind::AllZoneStereo, value))
     }
 
     /// The answer brings a burst of sound lines, and any sound mode line confirms a step, so the
@@ -2711,6 +2719,13 @@ async fn sleep_until(wake_at: Option<Instant>) {
         Some(wake_at) => tokio::time::sleep_until(wake_at).await,
         None => std::future::pending().await,
     }
+}
+
+fn is_all_zone_stereo_told(changed: &Changed) -> bool {
+    matches!(
+        changed,
+        Changed::SetupValue(SetupValueKind::AllZoneStereo, _)
+    )
 }
 
 /// The receiver's top volume, which it reports as the limit after many sets (every probe of
