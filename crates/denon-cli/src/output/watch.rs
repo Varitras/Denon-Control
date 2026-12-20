@@ -1,10 +1,10 @@
 use std::io::{self, Write};
 
-use chrono::{DateTime, Local, SecondsFormat};
 use denon_core::{
     Changed, Colorimetry, ColourSpace, Event, HdmiSignal, HdmiTelevision, HeosPlayback, InOut,
     PixelDepth, SleepTimer, SoundDetailKind, SoundModeMenu, Zone,
 };
+use jiff::ZonedDateTime;
 
 use super::media::{playback_mode_text, playback_state_name, progress_text};
 use serde::Serialize;
@@ -22,6 +22,8 @@ use super::status::{StatusReport, connection_name};
 use super::zone2_setting::zone2_setting_text;
 
 const CLOCK_FORMAT: &str = "%H:%M:%S%.3f";
+/// RFC 3339; without the zone name that the type's own text form adds.
+const TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S%.3f%:z";
 const SEPARATOR: &str = "  ";
 const SYNCHRONISING_EVENT: &str = "synchronising";
 const CONNECTION_EVENT: &str = "connection";
@@ -80,9 +82,9 @@ impl WatchLine {
         line
     }
 
-    pub fn stamped(mut self, device: &str, now: DateTime<Local>) -> Self {
-        self.time = now.to_rfc3339_opts(SecondsFormat::Millis, false);
-        self.clock = now.format(CLOCK_FORMAT).to_string();
+    pub fn stamped(mut self, device: &str, now: &ZonedDateTime) -> Self {
+        self.time = now.strftime(TIME_FORMAT).to_string();
+        self.clock = now.strftime(CLOCK_FORMAT).to_string();
         self.device = device.to_owned();
         self
     }
@@ -490,7 +492,6 @@ mod tests {
     use std::collections::BTreeMap;
     use std::time::Duration;
 
-    use chrono::TimeZone;
     use denon_core::{
         Availability, ChannelLevel, Colorimetry, ColourSpace, ConnectionState, Connector,
         ConnectorKind, CrossoverGroup, DeviceDetail, DeviceServices, HdmiSignal, InOut,
@@ -814,7 +815,7 @@ mod tests {
         report.main.power = Some(true);
         report.main.volume_db = Some(-30.0);
         report.main.source = Some("TV".to_owned());
-        let line = WatchLine::state(&report).stamped("Living", fixed_time());
+        let line = WatchLine::state(&report).stamped("Living", &fixed_time());
         assert_eq!(
             line.value,
             "power on, volume -30.0 dB, muted -, source TV, sound mode -"
@@ -825,32 +826,34 @@ mod tests {
         assert_eq!(value["event"], "state");
         assert_eq!(value["state"]["main"]["volume_db"], -30.0);
         assert_eq!(value["state"]["device"], "Living");
-        let plain = WatchLine::lagged(1).stamped("Living", fixed_time());
+        let plain = WatchLine::lagged(1).stamped("Living", &fixed_time());
         let mut json = Vec::new();
         plain.write(&mut json, true, false).unwrap();
         assert!(!String::from_utf8(json).unwrap().contains("\"state\""));
     }
 
-    fn fixed_time() -> DateTime<Local> {
-        Local.with_ymd_and_hms(2026, 10, 21, 8, 5, 3).unwrap()
+    fn fixed_time() -> ZonedDateTime {
+        jiff::civil::date(2026, 10, 21)
+            .at(8, 5, 3, 0)
+            .to_zoned_datetime(jiff::tz::offset(2).to_time_zone())
+            .unwrap()
     }
 
-    /// Scripts read this: milliseconds always, the offset as digits.
+    /// Scripts read this: milliseconds always, the offset as digits, also without one.
     #[test]
     fn stamped_time_has_milliseconds_and_a_numeric_offset() {
-        let line = WatchLine::lagged(1).stamped("Living", fixed_time());
-        let (time, offset) = line.time.split_at("2026-10-21T08:05:03.000".len());
-        assert_eq!(time, "2026-10-21T08:05:03.000");
-        let digits = offset.trim_start_matches(['+', '-']);
-        assert_eq!((offset.len(), digits.len()), (6, 5), "{offset}");
-        assert_eq!(digits.find(':'), Some(2), "{offset}");
+        let line = WatchLine::lagged(1).stamped("Living", &fixed_time());
+        assert_eq!(line.time, "2026-10-21T08:05:03.000+02:00");
         assert_eq!(line.clock, "08:05:03.000");
+        let without_offset = fixed_time().with_time_zone(jiff::tz::TimeZone::UTC);
+        let line = WatchLine::lagged(1).stamped("Living", &without_offset);
+        assert_eq!(line.time, "2026-10-21T06:05:03.000+00:00");
     }
 
     #[test]
     fn text_layout_shows_the_device_only_on_request() {
         let line = WatchLine::new("zone_volume", Some(Zone::Main), "-30.0 dB")
-            .stamped("Living", fixed_time());
+            .stamped("Living", &fixed_time());
         let mut text = Vec::new();
         line.write(&mut text, false, false).unwrap();
         line.write(&mut text, false, true).unwrap();
@@ -863,7 +866,7 @@ mod tests {
 
     #[test]
     fn json_line_has_a_null_zone_when_there_is_none() {
-        let line = WatchLine::lagged(1).stamped("Living", fixed_time());
+        let line = WatchLine::lagged(1).stamped("Living", &fixed_time());
         let mut json = Vec::new();
         line.write(&mut json, true, false).unwrap();
         let text = String::from_utf8(json).unwrap();

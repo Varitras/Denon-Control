@@ -1000,7 +1000,7 @@ async fn watch_json_lines_carry_device_and_local_time() {
     assert_eq!(value["zone"], "main");
     assert_eq!(value["value"], "-35.0 dB");
     let time = value["time"].as_str().unwrap();
-    assert!(chrono::DateTime::parse_from_rfc3339(time).is_ok(), "{time}");
+    assert!(time.parse::<jiff::Timestamp>().is_ok(), "{time}");
 }
 
 /// Sent by the receiver itself after a change of the speaker layout.
