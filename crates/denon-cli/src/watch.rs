@@ -3,8 +3,8 @@
 use std::future::Future;
 use std::io::{self, Write};
 
-use chrono::Local;
 use denon_core::{Event, ReceiverHandle, Startup};
+use jiff::ZonedDateTime;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -99,7 +99,7 @@ fn write_lines(
     stdout: &mut impl Write,
 ) -> io::Result<()> {
     for line in lines {
-        line.stamped(device, Local::now())
+        line.stamped(device, &ZonedDateTime::now())
             .write(stdout, json, show_device)?;
     }
     Ok(())

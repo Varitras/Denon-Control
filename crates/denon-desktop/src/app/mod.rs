@@ -644,8 +644,8 @@ impl eframe::App for DenonApp {
 
 /// The time of day the history shows for a change sent now.
 fn history_clock() -> String {
-    chrono::Local::now()
-        .format(HISTORY_CLOCK_FORMAT)
+    jiff::ZonedDateTime::now()
+        .strftime(HISTORY_CLOCK_FORMAT)
         .to_string()
 }
 

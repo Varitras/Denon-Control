@@ -10,7 +10,8 @@ publish = false
 license = "MIT"
 
 [workspace.dependencies]
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# Local time for display; Windows has no zone data of its own, so it comes with the program there.
+jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 tokio = { version = "1.54", features = ["net", "io-util", "rt", "macros", "time", "sync"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

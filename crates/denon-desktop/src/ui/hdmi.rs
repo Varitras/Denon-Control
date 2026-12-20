@@ -261,7 +261,8 @@ pub fn setting_row(
 }
 
 fn local_time(time: SystemTime) -> String {
-    chrono::DateTime::<chrono::Local>::from(time)
-        .format(LOCAL_TIME_FORMAT)
-        .to_string()
+    jiff::ZonedDateTime::try_from(time).map_or_else(
+        |_| UNKNOWN_VALUE.to_owned(),
+        |local| local.strftime(LOCAL_TIME_FORMAT).to_string(),
+    )
 }
