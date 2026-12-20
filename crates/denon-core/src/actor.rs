@@ -34,8 +34,8 @@ use tracing::Instrument;
 
 pub use self::hdmi_round::{HdmiOffered, HdmiRead};
 use self::hdmi_round::{HdmiReads, HdmiRound};
-pub use self::overtaking::waits_behind_source;
 use self::overtaking::{Dropping, SwitchedOff, Waiting};
+pub use self::overtaking::{waits_behind_all_zone_stereo, waits_behind_source};
 use self::patience::Patience;
 use self::pending::{Confirmations, Reply, Resolved, answer};
 pub use self::pending::{
@@ -1720,7 +1720,8 @@ impl Actor {
     /// while the main zone is off: a round left unanswered in standby would mark the model as
     /// lacking these reads until the next try ten minutes later.
     fn request_hdmi_round(&mut self, now: Instant) {
-        if !self.may_reread() {
+        let main_zone_on = self.snapshot.borrow().state.main.power == Some(true);
+        if !(self.may_reread() && main_zone_on) {
             return;
         }
         match &mut self.hdmi_reads {
@@ -1734,9 +1735,7 @@ impl Actor {
     }
 
     fn may_reread(&self) -> bool {
-        let online = self.machine.state() == ConnectionState::Online;
-        let main_zone_on = self.snapshot.borrow().state.main.power == Some(true);
-        self.startup == Startup::Full && online && main_zone_on
+        self.startup == Startup::Full && self.machine.state() == ConnectionState::Online
     }
 
     /// A round that may not start now is dropped: whoever still looks at the values asks again.

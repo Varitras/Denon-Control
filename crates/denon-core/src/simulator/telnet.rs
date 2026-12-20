@@ -772,7 +772,7 @@ impl TelnetState {
                     .collect(),
             );
         }
-        if !line.starts_with(MENU_KEY_PREFIX) {
+        if !line.starts_with(MENU_KEY_PREFIX) || line.starts_with(ALL_ZONE_STEREO) {
             return None;
         }
         let closes = line == MENU_BACK || line == MENU_LEFT;
@@ -788,12 +788,18 @@ impl TelnetState {
         let main_is_on = self.zone(Zone::Main).is_on();
         let menu = self.sound_mode_menu.as_mut()?;
         let mut trial = menu.clone();
-        let lines = trial.apply(line)?;
+        let mut lines = trial.apply(line)?;
         if !main_is_on {
             return Some(Vec::new());
         }
         *menu = trial;
-        self.sound_mode = Some(SoundMode::from_token(&menu.active_token()));
+        let all_zone_stereo = SoundMode::from_token(ALL_ZONE_STEREO_MODE);
+        let mode = SoundMode::from_token(&menu.active_token());
+        // The menu keeps its active entry meanwhile, so choosing that one changes the mode too.
+        if lines.is_empty() && self.sound_mode == Some(all_zone_stereo) {
+            lines.push(format!("{SOUND_MODE}{mode}"));
+        }
+        self.sound_mode = Some(mode);
         Some(lines)
     }
 

@@ -12,7 +12,7 @@ use tokio::sync::oneshot;
 use tokio::time::Instant;
 
 use super::Confirmation;
-use super::overtaking::{EVERY_ZONE, moves_besides, moves_volume_besides};
+use super::overtaking::{EVERY_ZONE, is_all_zone_stereo, moves_besides, moves_volume_besides};
 use crate::error::Error;
 
 pub(crate) const COMMAND_CONFIRM_DEADLINE: Duration = Duration::from_secs(1);
@@ -161,6 +161,9 @@ pub(crate) fn confirm_deadline(command: &Command) -> Duration {
     );
     if is_speaker_preset {
         return SPEAKER_PRESET_CONFIRM_DEADLINE;
+    }
+    if is_all_zone_stereo(command) {
+        return ALL_ZONE_STEREO_CONFIRM_DEADLINE;
     }
     if matches!(command, Command::OnScreenMenu { .. }) {
         return ON_SCREEN_MENU_CONFIRM_DEADLINE;
@@ -429,6 +432,11 @@ impl Confirmations {
         running.chain(self.just_echoed(now)).any(|command| {
             matches!(command, Command::QuickSelectRecall { zone: recalled, .. } if *recalled == zone)
         })
+    }
+
+    pub fn all_zone_stereo_runs(&self) -> bool {
+        let mut running = self.awaited.iter().map(|awaited| &awaited.command);
+        running.any(is_all_zone_stereo)
     }
 
     /// True while a sent command for another value could move the one `change` describes, or

@@ -26,7 +26,8 @@ pub use actor::{
     Confirmation, EVENT_CHANNEL_CAPACITY, Event, HELD_SOURCE_ANSWER_DEADLINE, HdmiOffered,
     HdmiRead, InputSetupRead, LONGEST_CONFIRM_DEADLINE, NOT_ON_HEOS_SOURCE, Receiver,
     ReceiverHandle, SOURCE_SETUP_LISTS, SWITCH_ANSWER_DEADLINE, Snapshot, SpeakerSetupRead,
-    Startup, is_asked_about, is_speaker_setup_value, selection_deadline, waits_behind_source,
+    Startup, is_asked_about, is_speaker_setup_value, selection_deadline,
+    waits_behind_all_zone_stereo, waits_behind_source,
 };
 #[cfg(feature = "test-support")]
 pub use auxiliary::setup_overview_offered_with_ports;
@@ -71,7 +72,7 @@ pub use denon_protocol::{
     ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2AutoStandby, Zone2Channel,
     Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind, Zone2Settings, ZoneState,
     is_directly_settable, is_settable_setup_value, menu_sound_mode, offered_crossover_hertz,
-    settable_setup_tokens, setup_volume,
+    settable_setup_tokens, setup_volume, starts_all_zone_stereo,
 };
 #[cfg(feature = "test-support")]
 pub use devices::discover_via_heos_with_port;
