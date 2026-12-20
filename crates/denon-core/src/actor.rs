@@ -23,9 +23,10 @@ use denon_protocol::{
     InputDefaults, InputSetupPage, KnownSoundModeCategory, KnownSource, LibraryItem, LibraryPage,
     LibraryRequest, LibrarySection, MAXIMUM_SET_VOLUME, MusicSource, NowPlaying, OverviewArea,
     OverviewPage, PlaybackCommand, QueryTarget, QueueCommand, QueueEntry, QueueMode, ReceiverNames,
-    ReceiverState, ResolutionEntry, SearchCriterion, SetupQuery, SetupValueKind, SoundDetailKind,
-    Source, SpeakerLayout, SpeakerMap, SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement,
-    Zone, Zone2SettingKind, encode, encode_with_maximum_volume, parse_line, parse_speaker_layout,
+    ReceiverState, ResolutionEntry, SearchCriterion, SetupQuery, SetupValue, SetupValueKind,
+    SoundDetailKind, Source, SpeakerLayout, SpeakerMap, SpeakerSetupKind, StateChange,
+    VolumeDisplay, XmlElement, Zone, Zone2SettingKind, encode, encode_with_maximum_volume,
+    is_all_zone_stereo_mode, parse_line, parse_speaker_layout, starts_all_zone_stereo,
     unread_value_query,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
@@ -66,6 +67,9 @@ pub const EVENT_CHANNEL_CAPACITY: usize = 256;
 /// before the 98 says which set caused it, so a 98 is taken only when no other limit follows
 /// within this time.
 const WRONG_VOLUME_LIMIT_HOLD: Duration = Duration::from_secs(3);
+/// A stop of All Zone Stereo names itself 0.17 s after its first line (X3800H, 2026-12-20); one
+/// that did not within this time may have ended untold.
+const ALL_ZONE_STEREO_SETTLE: Duration = Duration::from_secs(1);
 const SPEAKER_SETUP_AREA: &str = "speakers";
 /// The Web Control distances page: unit and present speakers.
 const SPEAKER_DISTANCES_KIND: u16 = 4;
@@ -338,6 +342,7 @@ impl Receiver {
             dirac_slot_from_list: false,
             dirac_slot_awaited: false,
             dirac_slot_query_due: None,
+            all_zone_stereo_query_due: None,
             requests: request_receiver,
             events: events.clone(),
             snapshot,
@@ -398,11 +403,10 @@ pub struct ReceiverHandle {
 impl ReceiverHandle {
     /// Queues `command` and waits until the receiver confirmed it or its confirmation deadline
     /// passed (1 s; 3 s for source and quick select in either zone, zone 2 power-on, sound mode
-    /// commands, speaker setup lists, the speaker preset and the on-screen menu set). A menu key,
-    /// which the receiver never answers, resolves once written. A source or speaker preset
-    /// without an echo is asked about, and the receiver's answer decides
-    /// (`SWITCH_ANSWER_DEADLINE`). Fails at once while the receiver
-    /// is not online. A set whose value the receiver has not reported yet (the command startup
+    /// commands, All Zone Stereo, speaker setup lists, the speaker preset and the on-screen menu
+    /// set). A menu key, which the receiver never answers, resolves once written. A source or
+    /// speaker preset without an echo is asked about, and the receiver's answer decides
+    /// (`SWITCH_ANSWER_DEADLINE`). Fails at once while the receiver is not online. A set whose value the receiver has not reported yet (the command startup
     /// reads only power and volume) reads that value first: the receiver sends no echo for a value
     /// it already has, so the set could only end unconfirmed. A set the receiver does not echo
     /// (`Command::query_after`) is followed by that query.
@@ -1032,6 +1036,8 @@ struct Actor {
     dirac_slot_awaited: bool,
     /// When the receiver is asked for the new source's slot that neither it nor its list told.
     dirac_slot_query_due: Option<Instant>,
+    /// When the receiver is asked whether All Zone Stereo still runs.
+    all_zone_stereo_query_due: Option<Instant>,
     requests: mpsc::Receiver<Request>,
     events: broadcast::Sender<Event>,
     /// The single copy of the state: the actor mutates it in place, handles clone it.
@@ -1171,6 +1177,7 @@ impl Actor {
             self.app_command_patience.paused_until(),
             self.dirac_list_due,
             self.dirac_slot_query_due,
+            self.all_zone_stereo_query_due,
             self.hdmi_wait_until(),
             self.held_volume_limit
                 .as_ref()
@@ -1373,6 +1380,10 @@ impl Actor {
         if is_other_limit {
             self.held_volume_limit = None;
         }
+        if matches!(&change, StateChange::SetupValue(line) if line.kind == SetupValueKind::AllZoneStereo)
+        {
+            self.all_zone_stereo_query_due = None;
+        }
         if !is_held {
             self.apply(change.clone());
             self.take_kept_dirac_slot(&change);
@@ -1537,6 +1548,10 @@ impl Actor {
                     | Changed::DiracSlotFilterLoaded { .. }
                     | Changed::DiracSlotFilterType { .. }
             );
+        if self.may_have_ended_all_zone_stereo(&changed) {
+            let due = Instant::now() + ALL_ZONE_STEREO_SETTLE;
+            self.all_zone_stereo_query_due.get_or_insert(due);
+        }
         // The first report after connecting is no switch.
         if main_source_changed && source_was_known {
             self.await_dirac_slot(Instant::now());
@@ -1575,6 +1590,35 @@ impl Actor {
         if main_zone_switched_on && online {
             self.read_unpushed(QueryTarget::OnScreenMenu);
         }
+    }
+
+    /// Zone 2 off or another sound mode while All Zone Stereo is known to run. A start or stop of
+    /// this program tells its result itself.
+    fn may_have_ended_all_zone_stereo(&self, changed: &Changed) -> bool {
+        let is_contradiction = match changed {
+            Changed::ZonePower { zone, on } => *zone == Zone::Zone2 && !on,
+            Changed::SoundMode(mode) => !is_all_zone_stereo_mode(mode),
+            _ => false,
+        };
+        let state = &self.snapshot.borrow().state;
+        let told = state.setup_values.get(&SetupValueKind::AllZoneStereo);
+        let is_known_to_run = told
+            .and_then(SetupValue::single)
+            .is_some_and(|value| starts_all_zone_stereo(SetupValueKind::AllZoneStereo, value));
+        is_contradiction && is_known_to_run && !self.confirmations.all_zone_stereo_runs()
+    }
+
+    /// The answer brings a burst of sound lines, and any sound mode line confirms a step, so the
+    /// question waits for a sound mode command under way.
+    fn ask_for_all_zone_stereo(&mut self, now: Instant) {
+        if self.confirmations.all_zone_stereo_runs() {
+            return;
+        }
+        if self.confirmations.sound_mode_command_runs() {
+            self.all_zone_stereo_query_due = Some(now + ALL_ZONE_STEREO_SETTLE);
+            return;
+        }
+        self.read_unpushed(QueryTarget::SetupValues(SetupQuery::AllZoneStereo));
     }
 
     /// The Telnet digit maps only tell that the channels changed; their order is unverified,
@@ -2311,8 +2355,12 @@ impl Actor {
         for query in self.confirmations.ask_again(now) {
             self.enqueue(Command::Query(query), Priority::Application, Vec::new());
         }
+        let all_zone_stereo_ran = self.confirmations.all_zone_stereo_runs();
         for resolved in self.confirmations.expire(now) {
             self.on_resolved(resolved, now);
+        }
+        if all_zone_stereo_ran && !self.confirmations.all_zone_stereo_runs() {
+            self.all_zone_stereo_query_due = Some(now);
         }
         if self
             .device_info_retry_at
@@ -2336,6 +2384,13 @@ impl Actor {
             .is_some()
         {
             self.ask_for_unknown_dirac_slot();
+        }
+        if self
+            .all_zone_stereo_query_due
+            .take_if(|due| now >= *due)
+            .is_some()
+        {
+            self.ask_for_all_zone_stereo(now);
         }
         let held_is_due = self
             .held_volume_limit
@@ -2568,6 +2623,7 @@ impl Actor {
         self.dirac_slot_from_list = false;
         self.dirac_slot_awaited = false;
         self.dirac_slot_query_due = None;
+        self.all_zone_stereo_query_due = None;
         self.publish_dirac_slot_wait();
         self.hdmi_reads = HdmiReads::default();
         self.synchronisation = None;

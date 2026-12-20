@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use denon_protocol::{
-    ChannelLevel, DeviceDetail, DeviceDetailKind, HdmiTelevisionField, QueryTarget,
-    SETTABLE_DEVICE_DETAILS, SETTABLE_SETUP_VALUES, SETTABLE_SOUND_DETAILS,
+    ALL_ZONE_STEREO_MODE, ChannelLevel, DeviceDetail, DeviceDetailKind, HdmiTelevisionField,
+    QueryTarget, SETTABLE_DEVICE_DETAILS, SETTABLE_SETUP_VALUES, SETTABLE_SOUND_DETAILS,
     SETTABLE_ZONE2_SETTINGS, SOURCE_NAME_LIMIT, SetupLine, SetupValueKind, SoundDetailKind,
     SoundMode, Source, SpeakerSetupLine, StateChange, Volume, Zone, Zone2Setting, parse_line,
 };
@@ -132,7 +132,6 @@ const SETUP_LIST_TAIL: Duration = Duration::from_millis(400);
 const ALL_ZONE_STEREO_START_TAIL: Duration = Duration::from_millis(2190);
 const ALL_ZONE_STEREO_START: &str = "MNZST ON";
 const ALL_ZONE_STEREO_STOP: &str = "MNZST OFF";
-const ALL_ZONE_STEREO_MODE: &str = "ALL ZONE STEREO";
 const SETUP_LIST_QUERIES: [&str; 4] = ["SSLEV ?", "SSSDE ?", "SSCFR ?", "SSTTR ?"];
 const SOURCE_NAME_FAMILY: &str = "SSFUN";
 const SOURCE_USAGE_FAMILY: &str = "SSSOD";

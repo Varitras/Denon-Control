@@ -128,14 +128,17 @@ fn starts_all_zone_stereo(command: &Command) -> bool {
 /// carries that out over two seconds and would move the command's value after it.
 pub fn waits_behind_all_zone_stereo(command: &Command) -> bool {
     let (zones, order) = place(command);
-    let sets_sound_mode = matches!(
+    let switches_zone2 = zones.contains(&Zone::Zone2) && order != Order::Any;
+    sets_sound_mode(command) || switches_zone2
+}
+
+pub(super) fn sets_sound_mode(command: &Command) -> bool {
+    matches!(
         command,
         Command::SelectSoundMode(_)
             | Command::SelectSoundModeCategory(_)
             | Command::StepSoundMode { .. }
-    );
-    let switches_zone2 = zones.contains(&Zone::Zone2) && order != Order::Any;
-    sets_sound_mode || switches_zone2
+    )
 }
 
 /// Besides these, the Dirac slot, Bass Sync (`PCBSC`) and, by the owner's manual, Auto Lip Sync.

@@ -4,7 +4,8 @@
 use denon_core::{
     Channel, DynamicCompression, DynamicVolumeLevel, KnownDynamicCompression,
     KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory, MultEqMode,
-    NowPlaying, SoundMode, SoundModeCategory, SoundModeMenu, menu_sound_mode,
+    NowPlaying, SoundMode, SoundModeCategory, SoundModeMenu, is_all_zone_stereo_mode,
+    menu_sound_mode,
 };
 use eframe::egui::{Id, Label, PopupCloseBehavior, RichText, Ui};
 
@@ -19,8 +20,8 @@ use super::widgets::{
 };
 use crate::model::action::{Action, ControlId};
 use crate::model::device::{
-    DeviceModel, is_all_zone_stereo, menu_sound_mode_text, settable_sound_mode_groups,
-    sound_mode_menu_view, sound_mode_text,
+    DeviceModel, menu_sound_mode_text, settable_sound_mode_groups, sound_mode_menu_view,
+    sound_mode_text,
 };
 use crate::model::layout::{ChannelKey, CustomKey, ItemId};
 use crate::model::sound_details::{
@@ -85,7 +86,7 @@ fn sound_mode_menu_row(
     actions: &mut Vec<Action>,
 ) {
     let current = model.state.audio.sound_mode.as_ref();
-    let all_zone_stereo = current.is_some_and(is_all_zone_stereo);
+    let all_zone_stereo = current.is_some_and(is_all_zone_stereo_mode);
     let current_text =
         menu_sound_mode_text(language, menu, current).unwrap_or_else(|| UNKNOWN_VALUE.to_owned());
     let receiver = match &menu.category {

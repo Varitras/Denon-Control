@@ -12,8 +12,9 @@ use denon_core::{
     MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, PlayState, Progress, QUICK_SELECT_SLOTS,
     QueryTarget, QuietRefusal, ReceiverState, SetupQuery, SetupValue, SetupValueKind, Snapshot,
     SoundMode, SoundModeCategory, SoundModeMenu, Source, SpeakerPreset, SpeakerSetupRead, Volume,
-    Zone, Zone2Channel, Zone2Setting, Zone2Settings, is_asked_about, is_directly_settable,
-    menu_sound_mode, selection_deadline, waits_behind_all_zone_stereo, waits_behind_source,
+    Zone, Zone2Channel, Zone2Setting, Zone2Settings, is_all_zone_stereo_mode, is_asked_about,
+    is_directly_settable, menu_sound_mode, selection_deadline, waits_behind_all_zone_stereo,
+    waits_behind_source,
 };
 
 use super::action::{
@@ -2556,16 +2557,8 @@ const SOUND_MODE_GROUPS: &[SoundModeGroup] = &[
     (Text::SoundGroupOther, OTHER_MODES),
 ];
 
-/// The sound mode the receiver reports while All Zone Stereo runs. Its menu does not list it and
-/// no set of it was tried, so it stays out of the known modes.
-const ALL_ZONE_STEREO_MODE: &str = "ALL ZONE STEREO";
-
-pub fn is_all_zone_stereo(mode: &SoundMode) -> bool {
-    matches!(mode, SoundMode::Unknown(token) if token == ALL_ZONE_STEREO_MODE)
-}
-
 pub fn sound_mode_text(language: Language, mode: &SoundMode) -> String {
-    if is_all_zone_stereo(mode) {
+    if is_all_zone_stereo_mode(mode) {
         return tr(language, Text::AllZoneStereo).to_owned();
     }
     mode.to_string()
@@ -2581,7 +2574,7 @@ pub fn menu_sound_mode_text(
 ) -> Option<String> {
     let names_reported = |name: &str| match reported {
         Some(SoundMode::Known(mode)) => menu_sound_mode(name).is_none_or(|it| it.mode == *mode),
-        Some(other) => !is_all_zone_stereo(other),
+        Some(other) => !is_all_zone_stereo_mode(other),
         None => true,
     };
     let active = menu.entries.iter().find(|entry| entry.active);

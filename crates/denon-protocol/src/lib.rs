@@ -92,8 +92,9 @@ pub use setup_overview::{
     OverviewArea, OverviewEntry, OverviewGroup, OverviewPage, parse_overview_page,
 };
 pub use setup_value::{
-    SETTABLE_SETUP_VALUES, SetupEntry, SetupLine, SetupQuery, SetupValue, SetupValueKind,
-    is_settable_setup_value, settable_setup_tokens, setup_volume, starts_all_zone_stereo,
+    ALL_ZONE_STEREO_MODE, SETTABLE_SETUP_VALUES, SetupEntry, SetupLine, SetupQuery, SetupValue,
+    SetupValueKind, is_all_zone_stereo_mode, is_settable_setup_value, settable_setup_tokens,
+    setup_volume, starts_all_zone_stereo,
 };
 pub use sound_detail::{
     AUDIO_DELAY_MILLISECONDS, AuroMaticMode, AuroMaticPreset, BASS_SYNC_LEVELS,

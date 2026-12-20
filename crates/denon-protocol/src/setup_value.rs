@@ -6,7 +6,7 @@
 use std::ops::RangeInclusive;
 
 use crate::Capabilities;
-use crate::change::{Source, StateChange};
+use crate::change::{SoundMode, Source, StateChange};
 use crate::telnet::switch;
 
 /// One setting; a list holds one value per speaker group, source or zone.
@@ -463,6 +463,14 @@ pub fn is_settable_setup_value(
 /// Whether this set starts All Zone Stereo: zone 2 switches on and plays the main zone's source.
 pub fn starts_all_zone_stereo(kind: SetupValueKind, value: &str) -> bool {
     kind == SetupValueKind::AllZoneStereo && switch(value) == Some(true)
+}
+
+/// The sound mode the receiver reports while All Zone Stereo runs. Its menu does not list it and
+/// no set of it was tried, so it stays out of the known modes.
+pub const ALL_ZONE_STEREO_MODE: &str = "ALL ZONE STEREO";
+
+pub fn is_all_zone_stereo_mode(mode: &SoundMode) -> bool {
+    matches!(mode, SoundMode::Unknown(token) if token == ALL_ZONE_STEREO_MODE)
 }
 
 /// The prefix of the set line of `kind` and the query that reads it; `None` for a list. The
