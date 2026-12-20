@@ -6,8 +6,8 @@ use std::time::Duration;
 use denon_core::{
     Command, Confirmation, ConnectionState, DeviceConfiguration, DeviceDetail, Error, Event,
     KnownSoundMode, KnownSource, PlaybackCommand, QuietRefusal, Receiver, ReceiverHandle,
-    SetupValueKind, SimulatedReceiver, SimulatorProfile, SoundDetail, SoundMode, Source, Startup,
-    Volume, Zone,
+    SetupValue, SetupValueKind, SimulatedReceiver, SimulatorProfile, SoundDetail, SoundMode,
+    Source, Startup, Volume, Zone,
 };
 use tokio::task::JoinHandle;
 
@@ -696,33 +696,115 @@ fn all_zone_stereo(on: bool) -> Command {
 }
 
 const START_LINE: &str = "MNZST ON";
+const BETWEEN_LINES: Duration = Duration::from_millis(50);
 /// The receiver echoes the start 2.2 s after the set.
 const START_ECHO: Duration = Duration::from_millis(2100);
 
-/// `MNZST?` would be answered with a burst of sound lines, and is not asked after a lost echo
-/// either.
+/// How often the receiver was asked for All Zone Stereo, which it answers with a burst of sound
+/// lines.
+fn all_zone_stereo_questions(receiver: &SimulatedReceiver) -> usize {
+    let lines = receiver.sent_lines();
+    lines.iter().filter(|(_, line)| line == "MNZST?").count()
+}
+
+fn shows_all_zone_stereo(handle: &ReceiverHandle) -> bool {
+    let state = handle.snapshot().state;
+    let told = state.setup_values.get(&SetupValueKind::AllZoneStereo);
+    told.and_then(SetupValue::single) == Some("ON")
+}
+
 #[tokio::test(start_paused = true)]
 async fn all_zone_stereo_waits_for_its_late_echo_and_asks_nothing() {
-    for is_echoed in [true, false] {
+    let (receiver, handle) = start().await;
+    let asked = all_zone_stereo_questions(&receiver);
+    handle.send(all_zone_stereo(true)).await.expect("started");
+    let state = handle.snapshot().state;
+    assert_eq!(state.zone2.power, Some(true));
+    assert_eq!(state.zone2.source, state.main.source);
+    tokio::time::sleep(SOURCE_SETTLE).await;
+    handle.send(all_zone_stereo(false)).await.expect("stopped");
+    tokio::time::sleep(SOURCE_SETTLE).await;
+    assert_eq!(all_zone_stereo_questions(&receiver), asked);
+}
+
+/// The value known before would stay, and picking the true one would be dropped as already set.
+#[tokio::test(start_paused = true)]
+async fn a_lost_echo_of_all_zone_stereo_is_followed_by_one_question() {
+    for on in [true, false] {
         let (receiver, handle) = start().await;
-        if !is_echoed {
-            receiver.set_unanswered(&[START_LINE]);
+        if !on {
+            handle.send(all_zone_stereo(true)).await.expect("started");
         }
-        let before = receiver.sent_lines().len();
-        let answer = handle.send(all_zone_stereo(true)).await;
-        if is_echoed {
-            assert!(answer.is_ok(), "{answer:?}");
-            let state = handle.snapshot().state;
-            assert_eq!(state.zone2.power, Some(true));
-            assert_eq!(state.zone2.source, state.main.source);
-        } else {
-            assert!(matches!(answer, Err(Error::Unconfirmed { .. })));
-        }
+        let asked = all_zone_stereo_questions(&receiver);
+        receiver.set_silently_taken(&[START_LINE, "MNZST OFF"]);
+        let answer = handle.send(all_zone_stereo(on)).await;
+        assert!(
+            matches!(answer, Err(Error::Unconfirmed { .. })),
+            "{answer:?}"
+        );
+        assert_eq!(all_zone_stereo_questions(&receiver), asked, "not before");
         tokio::time::sleep(SOURCE_SETTLE).await;
-        let lines = &receiver.sent_lines()[before..];
-        let asks = lines.iter().any(|(_, line)| line == "MNZST?");
-        assert!(!asks, "{lines:?}");
+        assert_eq!(shows_all_zone_stereo(&handle), on);
+        assert_eq!(all_zone_stereo_questions(&receiver), asked + 1, "{on}");
     }
+}
+
+/// Whether the receiver tells such an end was not measured.
+#[tokio::test(start_paused = true)]
+async fn all_zone_stereo_ended_by_something_else_is_asked_about_once() {
+    let direct = Command::SelectSoundMode(SoundMode::Known(KnownSoundMode::Direct));
+    for command in [
+        power(Zone::Zone2, false),
+        direct,
+        Command::SystemPower { on: false },
+    ] {
+        for ends in [true, false] {
+            let (receiver, handle) = start().await;
+            handle.send(all_zone_stereo(true)).await.expect("started");
+            let asked = all_zone_stereo_questions(&receiver);
+            if ends {
+                receiver.change_in_setup_menu("MNZST", "OFF");
+            }
+            handle.send(command.clone()).await.expect("confirmed");
+            tokio::time::sleep(SOURCE_SETTLE).await;
+            assert_eq!(shows_all_zone_stereo(&handle), !ends, "{command:?}");
+            let questions = all_zone_stereo_questions(&receiver) - asked;
+            assert_eq!(questions, 1, "{command:?}");
+        }
+    }
+}
+
+/// A stop at the receiver names itself right after zone 2 and the sound mode.
+#[tokio::test(start_paused = true)]
+async fn a_stop_the_receiver_tells_is_not_asked_about() {
+    let (receiver, handle) = start().await;
+    handle.send(all_zone_stereo(true)).await.expect("started");
+    let asked = all_zone_stereo_questions(&receiver);
+    for line in ["Z2OFF", "MSSTEREO", "MNZST OFF"] {
+        receiver.inject_line(line);
+        tokio::time::sleep(BETWEEN_LINES).await;
+    }
+    tokio::time::sleep(SOURCE_SETTLE).await;
+    assert!(!shows_all_zone_stereo(&handle));
+    receiver.inject_line("MSDIRECT");
+    tokio::time::sleep(SOURCE_SETTLE).await;
+    assert_eq!(all_zone_stereo_questions(&receiver), asked);
+}
+
+/// Any sound mode line confirms a step, and the answer to the question repeats the mode from
+/// before it.
+#[tokio::test(start_paused = true)]
+async fn the_question_about_all_zone_stereo_confirms_no_pending_sound_mode_step() {
+    let (receiver, handle) = start().await;
+    handle.send(all_zone_stereo(true)).await.expect("started");
+    let asked = all_zone_stereo_questions(&receiver);
+    receiver.set_unanswered(&["MSRIGHT"]);
+    receiver.inject_line("Z2OFF");
+    tokio::time::sleep(IN_FLIGHT).await;
+    let step = handle.send(Command::StepSoundMode { forward: true }).await;
+    assert!(matches!(step, Err(Error::Unconfirmed { .. })), "{step:?}");
+    tokio::time::sleep(SOURCE_SETTLE).await;
+    assert_eq!(all_zone_stereo_questions(&receiver), asked + 1);
 }
 
 /// Sent before the start is through, these would be overwritten by it or undone.
