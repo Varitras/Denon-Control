@@ -835,6 +835,18 @@ mod tests {
         Local.with_ymd_and_hms(2026, 10, 21, 8, 5, 3).unwrap()
     }
 
+    /// Scripts read this: milliseconds always, the offset as digits.
+    #[test]
+    fn stamped_time_has_milliseconds_and_a_numeric_offset() {
+        let line = WatchLine::lagged(1).stamped("Living", fixed_time());
+        let (time, offset) = line.time.split_at("2026-10-21T08:05:03.000".len());
+        assert_eq!(time, "2026-10-21T08:05:03.000");
+        let digits = offset.trim_start_matches(['+', '-']);
+        assert_eq!((offset.len(), digits.len()), (6, 5), "{offset}");
+        assert_eq!(digits.find(':'), Some(2), "{offset}");
+        assert_eq!(line.clock, "08:05:03.000");
+    }
+
     #[test]
     fn text_layout_shows_the_device_only_on_request() {
         let line = WatchLine::new("zone_volume", Some(Zone::Main), "-30.0 dB")
