@@ -127,8 +127,9 @@ const WRONG_LIMIT_LINE: &str = "MVMAX 98";
 /// Measured 2026-10-25: a speaker setup list arrives over ~0.4 s (`SSLEV ?` 4.001 s, `SSLEV END`
 /// 4.424 s); the simulator sends the first line at once and the rest after this.
 const SETUP_LIST_TAIL: Duration = Duration::from_millis(400);
-/// Measured 2026-12-20 on the X3800H: `MNZST ON` switches zone 2 on at once; the sound mode, zone
-/// 2's source and the echo follow 2.07-2.19 s after the set. `MNZST OFF` answers at once.
+/// Measured 2026-12-20 on the X3800H: `MNZST ON` switched zone 2 on at once in one run, after
+/// 2.1-2.5 s in others; the sound mode, zone 2's source and the echo follow 2.07-2.34 s after the
+/// set. `MNZST OFF` answers at once.
 const ALL_ZONE_STEREO_START_TAIL: Duration = Duration::from_millis(2190);
 const ALL_ZONE_STEREO_START: &str = "MNZST ON";
 const ALL_ZONE_STEREO_STOP: &str = "MNZST OFF";
