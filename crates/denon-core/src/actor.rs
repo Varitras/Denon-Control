@@ -62,10 +62,11 @@ use crate::volume_guard::{QuietRefusal, check_step, check_volume, zone_volume};
 /// A subscriber that falls further behind gets `Lagged` and resynchronises from `snapshot()`.
 pub const EVENT_CHANNEL_CAPACITY: usize = 256;
 /// Measured 2026-10-25: distance, crossover, speaker preset and most read value sets are followed
-/// by `MVMAX 98` and the real limit 0.27-1.85 s later; sets close together share one pair. No line
-/// before the 98 says which set caused it, so a 98 is taken only when no other limit follows
-/// within this time.
-const WRONG_VOLUME_LIMIT_HOLD: Duration = Duration::from_secs(3);
+/// by `MVMAX 98` and the real limit 0.27-1.85 s later; sets close together share one pair. Measured
+/// 2026-12-15 to 2026-12-20: up to 3.5 s later when All Zone Stereo starts and up to 5.31 s when
+/// the main zone is switched on. No line before the 98 says what caused it, so a 98 is taken only
+/// when no other limit follows within this time.
+const WRONG_VOLUME_LIMIT_HOLD: Duration = Duration::from_secs(6);
 /// How long after the main zone went off the receiver is asked whether All Zone Stereo ended: the
 /// lines of the standby, 0.27 s in all, are through by then (X3800H, 2026-12-20).
 const ALL_ZONE_STEREO_SETTLE: Duration = Duration::from_secs(1);

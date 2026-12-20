@@ -2758,6 +2758,9 @@ async fn speaker_setup_without_web_control_has_no_layout() {
     .await;
 }
 
+/// Longer than a lone `MVMAX 98` is held back.
+const PAST_THE_LIMIT_HOLD: Duration = Duration::from_secs(7);
+
 fn saw_volume_limit(events: &mut broadcast::Receiver<Event>, limit: Volume) -> bool {
     let mut seen = false;
     while let Ok(event) = events.try_recv() {
@@ -2778,7 +2781,7 @@ async fn crossover_set_does_not_lift_the_volume_limit() {
         })
         .await
         .expect("confirmed");
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    tokio::time::sleep(PAST_THE_LIMIT_HOLD).await;
     assert!(!saw_volume_limit(&mut events, volume("98")));
     assert_eq!(handle.snapshot().state.maximum_volume, before);
 }
@@ -2806,7 +2809,7 @@ async fn read_value_set_does_not_lift_the_volume_limit() {
         .send(Command::SetDeviceDetail(DeviceDetail::Upscaler(true)))
         .await
         .expect("confirmed");
-    tokio::time::sleep(Duration::from_secs(4)).await;
+    tokio::time::sleep(PAST_THE_LIMIT_HOLD).await;
     assert!(!saw_volume_limit(&mut events, volume("98")));
     assert_eq!(handle.snapshot().state.maximum_volume, before);
 }
@@ -2894,7 +2897,7 @@ async fn lip_sync_set_does_not_lift_the_volume_limit() {
         .send(setup_set(SetupValueKind::AutoLipSync, "OFF"))
         .await
         .expect("confirmed");
-    tokio::time::sleep(Duration::from_secs(4)).await;
+    tokio::time::sleep(PAST_THE_LIMIT_HOLD).await;
     assert!(!saw_volume_limit(&mut events, volume("98")));
     assert_eq!(handle.snapshot().state.maximum_volume, before);
 }
@@ -2907,7 +2910,7 @@ async fn hdmi_control_set_does_not_lift_the_volume_limit() {
     for kind in [SetupValueKind::HdmiControl, SetupValueKind::HdmiPowerSaving] {
         handle.send(setup_set(kind, "ON")).await.expect("confirmed");
     }
-    tokio::time::sleep(Duration::from_secs(4)).await;
+    tokio::time::sleep(PAST_THE_LIMIT_HOLD).await;
     assert!(!saw_volume_limit(&mut events, volume("98")));
     assert_eq!(handle.snapshot().state.maximum_volume, before);
 }
@@ -2935,15 +2938,43 @@ async fn pushed_wrong_volume_limit_without_setup_line_is_held() {
     assert!(!saw_volume_limit(&mut events, volume("98")));
 }
 
+/// Measured 2026-12-15 to 2026-12-20 on the X3800H: the real limit came up to 3.5 s after the 98
+/// when All Zone Stereo started and up to 5.31 s after it when the main zone was switched on. The
+/// volume sent meanwhile passed the real limit.
+#[tokio::test(start_paused = true)]
+async fn a_real_volume_limit_seconds_after_the_wrong_one_still_bounds_a_set() {
+    for gap in [3500, 5310].map(Duration::from_millis) {
+        let (receiver, handle, mut events) = start_online_settled(SimulatorProfile::X3800h).await;
+        receiver.inject_line("MVMAX 70");
+        wait_for_snapshot(&handle, |snapshot| {
+            snapshot.state.maximum_volume == Some(volume("70"))
+        })
+        .await;
+        receiver.inject_line("MVMAX 98");
+        tokio::time::sleep(gap).await;
+        let above = Command::SetVolume {
+            zone: Zone::Main,
+            volume: volume("75"),
+        };
+        let set = handle.send(above).await;
+        assert!(matches!(set, Err(Error::OutOfRange(_))), "{gap:?}: {set:?}");
+        receiver.inject_line("MVMAX 70");
+        tokio::time::sleep(PAST_THE_LIMIT_HOLD).await;
+        assert!(!saw_volume_limit(&mut events, volume("98")), "{gap:?}");
+        assert_eq!(handle.snapshot().state.maximum_volume, Some(volume("70")));
+    }
+}
+
 /// A receiver whose limit really is 98 reports it alone; it is taken once nothing follows.
 #[tokio::test(start_paused = true)]
 async fn volume_limit_of_98_alone_is_taken_after_the_hold() {
     let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let before = handle.snapshot().state.maximum_volume;
     receiver.inject_line("MVMAX 98");
-    wait_for_snapshot(&handle, |snapshot| {
-        snapshot.state.maximum_volume == Some(volume("98"))
-    })
-    .await;
+    tokio::time::sleep(Duration::from_millis(5310)).await;
+    assert_eq!(handle.snapshot().state.maximum_volume, before, "held");
+    tokio::time::sleep(PAST_THE_LIMIT_HOLD).await;
+    assert_eq!(handle.snapshot().state.maximum_volume, Some(volume("98")));
 }
 
 #[tokio::test(start_paused = true)]
