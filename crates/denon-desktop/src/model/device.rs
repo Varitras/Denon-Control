@@ -6461,10 +6461,38 @@ mod tests {
         assert_eq!(during, Outcome::Dropped);
         assert!(model.sound_mode_menu_waits());
 
-        tell(&mut model, SetupValueKind::AllZoneStereo, "ON");
-        model.on_result(request, Ok(()));
+        model.on_result(request, Err(Error::Shutdown));
         let after = model.submit(&entry, Origin::Click, 5.0, CLOCK, false);
         assert!(after.request().is_some(), "{after:?}");
+    }
+
+    /// The receiver does not take a sound mode then: it repeats `MSALL ZONE STEREO` (X3800H,
+    /// 2026-12-20).
+    #[test]
+    fn no_sound_mode_is_sent_or_taken_back_while_all_zone_stereo_runs() {
+        let reason = Text::ReasonAllZoneStereoRuns;
+        let stereo = Action::SoundMode(KnownSoundMode::Stereo);
+        let direct = Action::SoundMode(KnownSoundMode::Direct);
+        let told: fn(&mut DeviceModel) = |model| tell(model, SetupValueKind::AllZoneStereo, "ON");
+        let by_its_mode: fn(&mut DeviceModel) =
+            |model| model.state.audio.sound_mode = Some(SoundMode::from_token("ALL ZONE STEREO"));
+        for runs in [told, by_its_mode] {
+            let mut model = with_main_zone_on();
+            model.state.audio.sound_mode_menu = Some(pcm_menu("MOV", "Multi Ch In"));
+            let change = (stereo.clone(), direct.clone());
+            let entry = per_source_change(&mut model, tv(), &change, 1.0);
+            assert!(matches!(plan(&model, entry, true), UndoPlan::Send(_)));
+            runs(&mut model);
+            for choice in [stereo.clone(), movie_entry("Mono Movie")] {
+                let outcome = model.submit(&choice, Origin::Click, 60.0, CLOCK, false);
+                assert_eq!(outcome, Outcome::Refused, "{choice:?}");
+                assert_eq!(model.notice().map(Notice::text), Some(reason));
+            }
+            assert_eq!(plan(&model, entry, true), UndoPlan::Blocked(reason));
+            let rows = model.history_rows(Language::English, VolumeScale::Decibels, None);
+            let row = rows.last().expect("the change");
+            assert_eq!(row.undo, Err(tr(Language::English, reason).to_owned()));
+        }
     }
 
     #[test]

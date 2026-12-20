@@ -2160,33 +2160,33 @@ fn sound_mode_shows_the_active_menu_name() {
     );
 }
 
-/// All Zone Stereo is no entry of the menu, which may still mark the mode before it.
+/// The receiver takes no sound mode then, and the menu does not list All Zone Stereo.
 #[test]
-fn all_zone_stereo_is_shown_by_its_name_and_never_offered() {
-    let name = english(Text::AllZoneStereo);
+fn the_sound_mode_is_greyed_with_a_hint_while_all_zone_stereo_runs() {
+    let hint = english(Text::ReasonAllZoneStereoRuns);
     let running = |mut device: DeviceModel| {
         device.state.audio.sound_mode = Some(SoundMode::from_token("ALL ZONE STEREO"));
         device
     };
-    let without_menu = device(LIVING_ROOM, 2, true, playing_state());
-    for (device, offered) in [(with_sound_mode_menu(), "Stereo"), (without_menu, "STEREO")] {
-        let mut harness = harness(vec![running(device)], WIDE);
-        let label = english(Text::SoundMode);
-        let shown = harness
-            .get_all_by_role(Role::ComboBox)
-            .find(|node| {
-                node.accesskit_node()
-                    .label()
-                    .is_some_and(|text| text == label)
-            })
-            .and_then(|node| node.accesskit_node().value());
-        assert_eq!(shown.as_deref(), Some(name));
-        open_sound_mode_picker(&mut harness);
-        assert!(
-            harness.query_by_label(offered).is_some(),
-            "the picker is open"
-        );
-        assert!(harness.query_by_label(name).is_none());
+    for tab in [Text::TabListen, Text::TabSound] {
+        for device in [with_sound_mode_menu(), living_room()] {
+            let stopped = harness_on(tab, vec![device.clone()], WIDE);
+            let is_greyed = |harness: &Harness<'_, Fixture>| {
+                let label = english(Text::SoundMode);
+                let combo = harness.get_by_role_and_label(Role::ComboBox, label);
+                combo.accesskit_node().is_disabled()
+            };
+            assert!(!is_greyed(&stopped), "{tab:?}");
+            let mut harness = harness_on(tab, vec![running(device)], WIDE);
+            let name = english(Text::AllZoneStereo);
+            assert_eq!(shown_sound_mode(&harness).as_deref(), Some(name));
+            assert!(is_greyed(&harness), "{tab:?}");
+            harness
+                .get_by_role_and_label(Role::ComboBox, english(Text::SoundMode))
+                .hover();
+            harness.run_steps(SETTLE_FRAMES);
+            assert!(harness.query_by_label(hint).is_some(), "{tab:?}");
+        }
     }
 }
 
@@ -2231,31 +2231,6 @@ fn a_menu_older_than_the_sound_mode_does_not_name_it() {
         shown_sound_mode(&unmapped).as_deref(),
         Some("Mehrkanal Stereo")
     );
-}
-
-#[test]
-fn every_entry_can_be_chosen_while_all_zone_stereo_runs() {
-    let entry = Action::SoundModeEntry {
-        category: KnownSoundModeCategory::Movie,
-        name: "Multi In + DSurr".to_owned(),
-    };
-    let marked = Action::SoundMode(KnownSoundMode::MultiChannelStereo);
-    for (name, expected) in [("Multi Ch Stereo", marked), ("Multi In + DSurr", entry)] {
-        let mut harness = harness(
-            vec![with_the_menu_of_all_zone_stereo("ALL ZONE STEREO")],
-            WIDE,
-        );
-        open_sound_mode_picker(&mut harness);
-        let listed = harness.get_by_label(name);
-        assert_ne!(listed.accesskit_node().toggled(), Some(Toggled::True));
-        listed.click();
-        harness.run_steps(SETTLE_FRAMES);
-        let sent = harness.state().actions.clone();
-        assert_eq!(sent, [(LIVING_ROOM.to_owned(), expected)]);
-        let outcome =
-            harness.state_mut().devices[0].submit(&sent[0].1, Origin::Click, 0.0, CLOCK, false);
-        assert!(outcome.request().is_some(), "{outcome:?}");
-    }
 }
 
 /// The menu shown is the old source's until the new one's arrived. The fixed list names modes

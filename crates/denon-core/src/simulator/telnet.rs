@@ -1602,11 +1602,37 @@ mod tests {
             ["Z2ON", "MSALL ZONE STEREO", "Z2TV", "MNZST ON"]
         );
         assert!(answer(&mut state, "MNZST ON").is_empty());
+        assert_eq!(answer(&mut state, "MSSTEREO"), ["MSALL ZONE STEREO"]);
         assert_eq!(answer(&mut state, "MNZST OFF").len(), 4);
         assert_eq!(
             [answer(&mut state, "Z2?"), answer(&mut state, "MS?")],
             before
         );
+    }
+
+    /// Measured 2026-12-20 on the X3800H.
+    #[test]
+    fn all_zone_stereo_outlasts_zone2_but_not_the_main_zone() {
+        for (off, lines, told) in [
+            ("Z2OFF", vec!["Z2OFF"], "MNZST ON"),
+            ("ZMOFF", vec!["ZMOFF", "PWSTANDBY", "Z2OFF"], "MNZST OFF"),
+            (
+                "PWSTANDBY",
+                vec!["PWSTANDBY", "ZMOFF", "Z2OFF"],
+                "MNZST OFF",
+            ),
+        ] {
+            let mut state = state(SimulatorProfile::X3800h);
+            let before = answer(&mut state, "MS?");
+            answer(&mut state, "MNZST ON");
+            assert_eq!(answer(&mut state, off), lines);
+            assert_eq!(answer(&mut state, "MNZST?")[0], told, "{off}");
+            let stop = answer(&mut state, "MNZST OFF");
+            assert_eq!(stop.contains(&"MNZST OFF".to_owned()), off == "Z2OFF");
+            assert!(!stop.contains(&"Z2OFF".to_owned()), "already off");
+            assert_eq!(answer(&mut state, "MS?"), before, "{off}");
+            assert_eq!(answer(&mut state, "Z2?")[1], "Z2SOURCE", "{off}");
+        }
     }
 
     /// Measured 2026-10-25: a level set echoes both channels, also with zone 2 off.
