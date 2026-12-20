@@ -347,7 +347,17 @@ mod tests {
         if zone == Zone::Main {
             commands.extend(per_source_sets());
         }
+        commands.extend([true, false].map(all_zone_stereo));
         commands
+    }
+
+    fn setup_set(kind: SetupValueKind, value: &str) -> Command {
+        let value = value.to_owned();
+        Command::SetSetupValue { kind, value }
+    }
+
+    fn all_zone_stereo(on: bool) -> Command {
+        setup_set(SetupValueKind::AllZoneStereo, if on { "ON" } else { "OFF" })
     }
 
     fn per_source_sets() -> Vec<Command> {
@@ -515,7 +525,7 @@ mod tests {
             }
             let others = bound_to_source(other)
                 .into_iter()
-                .filter(|command| *command != Command::SystemPower { on: true });
+                .filter(|command| !bound_to_source(held).contains(command));
             let free = others
                 .chain(free_of_volume(held))
                 .chain(free_in(other))
@@ -626,7 +636,18 @@ mod tests {
             .filter(|command| matches!(expected(command), Some(StateChange::SpeakerSetup(_))))
             .collect();
         preset_values.push(Command::DiracSlot(Some(1)));
+        let moved_by_all_zone_stereo = || {
+            let sound_mode = Command::SelectSoundMode(SoundMode::Known(KnownSoundMode::Direct));
+            let zone2 = vec![zone_power(Zone::Zone2), select(Zone::Zone2), sound_mode];
+            with_volume(Zone::Zone2, zone2)
+        };
         let cases = [
+            (all_zone_stereo(true), moved_by_all_zone_stereo()),
+            (all_zone_stereo(false), moved_by_all_zone_stereo()),
+            (
+                setup_set(SetupValueKind::Zone2VolumeLevel, "40"),
+                with_volume(Zone::Zone2, Vec::new()),
+            ),
             (select(Zone::Main), per_source_sets()),
             (
                 select(Zone::Zone2),

@@ -1,12 +1,13 @@
-//! What other commands may do while a source request waits for a quick select recall, against
-//! the simulator on tokio's paused clock.
+//! What other commands may do while a source request waits for a quick select recall or while All
+//! Zone Stereo starts, against the simulator on tokio's paused clock.
 
 use std::time::Duration;
 
 use denon_core::{
     Command, Confirmation, ConnectionState, DeviceConfiguration, DeviceDetail, Error, Event,
     KnownSoundMode, KnownSource, PlaybackCommand, QuietRefusal, Receiver, ReceiverHandle,
-    SimulatedReceiver, SimulatorProfile, SoundDetail, SoundMode, Source, Startup, Volume, Zone,
+    SetupValueKind, SimulatedReceiver, SimulatorProfile, SoundDetail, SoundMode, Source, Startup,
+    Volume, Zone,
 };
 use tokio::task::JoinHandle;
 
@@ -648,6 +649,7 @@ async fn a_step_up_is_refused_until_the_power_on_volume_is_reported() {
         ),
         (system(false), system(true), main),
         (system(false), system(true), zone_2),
+        (power(Zone::Zone2, false), all_zone_stereo(true), zone_2),
     ] {
         let zone = quiet.zone;
         let (receiver, handle) = start_quiet(quiet).await;
@@ -684,4 +686,141 @@ async fn a_step_up_after_switching_on_goes_out_where_the_volume_is_settled_or_lo
     handle.send(tuner).await.expect("source");
     handle.send(step(Zone::Main, true)).await.expect("step");
     assert!(position(&receiver, main.up_line).is_some());
+}
+
+fn all_zone_stereo(on: bool) -> Command {
+    Command::SetSetupValue {
+        kind: SetupValueKind::AllZoneStereo,
+        value: if on { "ON" } else { "OFF" }.to_owned(),
+    }
+}
+
+const START_LINE: &str = "MNZST ON";
+/// The receiver echoes the start 2.2 s after the set.
+const START_ECHO: Duration = Duration::from_millis(2100);
+
+/// `MNZST?` would be answered with a burst of sound lines, and is not asked after a lost echo
+/// either.
+#[tokio::test(start_paused = true)]
+async fn all_zone_stereo_waits_for_its_late_echo_and_asks_nothing() {
+    for is_echoed in [true, false] {
+        let (receiver, handle) = start().await;
+        if !is_echoed {
+            receiver.set_unanswered(&[START_LINE]);
+        }
+        let before = receiver.sent_lines().len();
+        let answer = handle.send(all_zone_stereo(true)).await;
+        if is_echoed {
+            assert!(answer.is_ok(), "{answer:?}");
+            let state = handle.snapshot().state;
+            assert_eq!(state.zone2.power, Some(true));
+            assert_eq!(state.zone2.source, state.main.source);
+        } else {
+            assert!(matches!(answer, Err(Error::Unconfirmed { .. })));
+        }
+        tokio::time::sleep(SOURCE_SETTLE).await;
+        let lines = &receiver.sent_lines()[before..];
+        let asks = lines.iter().any(|(_, line)| line == "MNZST?");
+        assert!(!asks, "{lines:?}");
+    }
+}
+
+/// Sent before the start is through, these would be overwritten by it or undone.
+#[tokio::test(start_paused = true)]
+async fn what_the_start_of_all_zone_stereo_moves_waits_for_its_echo() {
+    let direct = || Command::SelectSoundMode(SoundMode::Known(KnownSoundMode::Direct));
+    for (command, line) in [
+        (source(Zone::Zone2, KnownSource::Tuner), "Z2TUNER"),
+        (power(Zone::Zone2, false), "Z2OFF"),
+        (Command::SystemPower { on: false }, "PWSTANDBY"),
+        (
+            Command::QuickSelectRecall {
+                zone: Zone::Zone2,
+                slot: SLOT,
+            },
+            "Z2QUICK3",
+        ),
+        (direct(), "MSDIRECT"),
+        (all_zone_stereo(false), "MNZST OFF"),
+    ] {
+        let (receiver, handle) = start().await;
+        handle.send(direct()).await.expect("mode");
+        let first = receiver.sent_lines().len();
+        let started = send_in_background(&handle, all_zone_stereo(true)).await;
+        let later = send_in_background(&handle, command.clone()).await;
+        started.await.expect("task").expect("started");
+        let answer = later.await.expect("task").expect("confirmed");
+        assert!(answer.sent, "{command:?}");
+        let lines = &receiver.sent_lines()[first..];
+        let sent_at = |wanted: &str| {
+            let sent = lines.iter().find(|(_, line)| line == wanted);
+            sent.unwrap_or_else(|| panic!("{wanted} not sent")).0
+        };
+        let waited = sent_at(line) - sent_at(START_LINE);
+        assert!(waited >= START_ECHO, "{line} after {waited:?}");
+    }
+}
+
+/// What the start does not touch does not wait.
+#[tokio::test(start_paused = true)]
+async fn the_main_volume_does_not_wait_for_all_zone_stereo() {
+    let (_receiver, handle) = start().await;
+    let started = send_in_background(&handle, all_zone_stereo(true)).await;
+    let set = tokio::time::timeout(AT_ONCE, handle.send(volume(Zone::Main))).await;
+    assert!(matches!(set, Ok(Ok(_))), "{set:?}");
+    started.await.expect("task").expect("started");
+}
+
+/// Zone 2 plays the main zone's source, so the start belongs to the source asked for before it.
+#[tokio::test(start_paused = true)]
+async fn all_zone_stereo_keeps_its_place_behind_a_held_source() {
+    let (receiver, handle) = start().await;
+    let held = hold_source(&handle, Zone::Main).await;
+    let started = send_in_background(&handle, all_zone_stereo(true)).await;
+    let mute = Command::Mute {
+        zone: Zone::Zone2,
+        muted: true,
+    };
+    let muted = send_in_background(&handle, mute).await;
+    let zone2 = send_in_background(&handle, source(Zone::Zone2, KnownSource::Cd)).await;
+    for sent in [held, started, zone2] {
+        sent.await.expect("task").expect("confirmed");
+    }
+    assert!(muted.await.expect("task").is_ok(), "zone 2 was on by then");
+    let order = ["SITUNER", START_LINE, "Z2CD"].map(|line| position(&receiver, line));
+    assert!(order.is_sorted() && order[0].is_some(), "{order:?}");
+}
+
+/// Switching the main zone off drops the source the start would have played in zone 2; a stop is
+/// still meant.
+#[tokio::test(start_paused = true)]
+async fn switching_off_drops_a_start_held_behind_a_source_but_no_stop() {
+    for (on, line) in [(true, START_LINE), (false, "MNZST OFF")] {
+        let (receiver, handle) = start().await;
+        if !on {
+            handle.send(all_zone_stereo(true)).await.expect("started");
+        }
+        hold_source(&handle, Zone::Main).await;
+        send_in_background(&handle, all_zone_stereo(on)).await;
+        handle.send(power(Zone::Main, false)).await.expect("off");
+        tokio::time::sleep(SOURCE_SETTLE).await;
+        assert_eq!(position(&receiver, line).is_some(), !on, "{line}");
+    }
+}
+
+/// What zone 2's volume is once its level is fixed was not measured.
+#[tokio::test(start_paused = true)]
+async fn a_step_up_is_refused_after_the_level_of_zone_2_was_set() {
+    let quiet = &QUIET_ZONES[1];
+    let (_receiver, handle) = start_quiet(quiet).await;
+    let level = Command::SetSetupValue {
+        kind: SetupValueKind::Zone2VolumeLevel,
+        value: "40".to_owned(),
+    };
+    handle.send(level).await.expect("set");
+    let early = handle.send(step(Zone::Zone2, true)).await;
+    assert_eq!(early, Err(UNKNOWN_VOLUME));
+    tokio::time::sleep(NO_VOLUME_FOLLOWS).await;
+    let later = handle.send(step(Zone::Zone2, true)).await;
+    assert!(!matches!(later, Err(Error::QuietLimit(_))), "{later:?}");
 }

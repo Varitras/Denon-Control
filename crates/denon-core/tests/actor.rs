@@ -2519,20 +2519,18 @@ async fn an_unanswered_setup_reread_keeps_the_value_and_overlaps_no_other() {
     assert_eq!(handle.snapshot().state.setup_values, before);
 }
 
+/// The receiver answered every query of these values in standby (X3800H, 2026-12-20).
 #[tokio::test(start_paused = true)]
-async fn setup_values_are_not_read_again_while_the_main_zone_is_off() {
+async fn setup_values_are_read_again_in_standby_too() {
     let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
     tokio::time::sleep(REREAD_QUIET).await;
     let query = SetupQuery::MainVolume;
     let before = sent_count(&receiver, query.query());
-    for (on, expected) in [(false, before), (true, before + 1)] {
-        let zone = Zone::Main;
-        let switch = Command::ZonePower { zone, on };
-        handle.send(switch).await.expect("switched");
-        refresh_setup_values(&handle, [query]).await;
-        tokio::time::sleep(REREAD_QUIET).await;
-        assert_eq!(sent_count(&receiver, query.query()), expected, "{on}");
-    }
+    let standby = Command::SystemPower { on: false };
+    handle.send(standby).await.expect("switched");
+    refresh_setup_values(&handle, [query]).await;
+    tokio::time::sleep(REREAD_QUIET).await;
+    assert_eq!(sent_count(&receiver, query.query()), before + 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -2899,6 +2897,27 @@ async fn lip_sync_set_does_not_lift_the_volume_limit() {
     tokio::time::sleep(Duration::from_secs(4)).await;
     assert!(!saw_volume_limit(&mut events, volume("98")));
     assert_eq!(handle.snapshot().state.maximum_volume, before);
+}
+
+/// Measured 2026-12-20: the HDMI control sets are followed by `MVMAX 98` and the real limit, too.
+#[tokio::test(start_paused = true)]
+async fn hdmi_control_set_does_not_lift_the_volume_limit() {
+    let (_receiver, handle, mut events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let before = handle.snapshot().state.maximum_volume;
+    for kind in [SetupValueKind::HdmiControl, SetupValueKind::HdmiPowerSaving] {
+        handle.send(setup_set(kind, "ON")).await.expect("confirmed");
+    }
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(!saw_volume_limit(&mut events, volume("98")));
+    assert_eq!(handle.snapshot().state.maximum_volume, before);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_main_volume_limit_moves_the_maximum_volume() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let limit = setup_set(SetupValueKind::VolumeLimit, "70");
+    handle.send(limit).await.expect("confirmed");
+    assert_eq!(handle.snapshot().state.maximum_volume, Some(volume("70")));
 }
 
 /// Another client's set gives no line the core could key on; `MVMAX 98` followed by a real limit

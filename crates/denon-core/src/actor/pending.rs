@@ -36,6 +36,8 @@ pub(crate) const SPEAKER_PRESET_CONFIRM_DEADLINE: Duration = Duration::from_secs
 /// The on-screen menu echoed its set after 0.17-0.21 s, but after 1.68 s during a state burst
 /// (X3800H probes 2026-12-13).
 pub(crate) const ON_SCREEN_MENU_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
+/// All Zone Stereo echoes its start after 2.19 s, its stop after 0.17 s (X3800H, 2026-12-20).
+pub(crate) const ALL_ZONE_STEREO_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
 /// How long after its echo a requested Dirac slot is watched for the drop to Off. The receiver
 /// echoes a slot it does not take and then sends `PSDIRAC OFF`: 0.2 s later in the probes of
 /// 2026-12-13, 0.65 s later on another occasion, so the window is set well above the slower one.
@@ -501,7 +503,7 @@ pub(super) fn answer(replies: Vec<Reply>, result: &Result<Confirmation, Error>) 
 
 #[cfg(test)]
 mod tests {
-    use denon_protocol::{Volume, Zone};
+    use denon_protocol::{SetupValueKind, Volume, Zone};
 
     use super::*;
 
@@ -566,6 +568,23 @@ mod tests {
         let upscaler = Command::SetDeviceDetail(DeviceDetail::Upscaler(true));
         assert_eq!(confirm_deadline(&upscaler), COMMAND_CONFIRM_DEADLINE);
         assert!(SPEAKER_PRESET_CONFIRM_DEADLINE <= LONGEST_CONFIRM_DEADLINE);
+    }
+
+    /// The receiver echoes `MNZST ON` after 2.19 s.
+    #[test]
+    fn all_zone_stereo_gets_its_own_deadline() {
+        for (kind, expected) in [
+            (
+                SetupValueKind::AllZoneStereo,
+                ALL_ZONE_STEREO_CONFIRM_DEADLINE,
+            ),
+            (SetupValueKind::ScreenSaver, COMMAND_CONFIRM_DEADLINE),
+        ] {
+            let value = "ON".to_owned();
+            let command = Command::SetSetupValue { kind, value };
+            assert_eq!(confirm_deadline(&command), expected, "{kind:?}");
+        }
+        assert!(ALL_ZONE_STEREO_CONFIRM_DEADLINE <= LONGEST_CONFIRM_DEADLINE);
     }
 
     fn volume_set(digits: &str) -> Command {
