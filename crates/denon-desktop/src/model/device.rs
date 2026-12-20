@@ -13,7 +13,7 @@ use denon_core::{
     QueryTarget, QuietRefusal, ReceiverState, SetupQuery, SetupValue, SetupValueKind, Snapshot,
     SoundMode, SoundModeCategory, SoundModeMenu, Source, SpeakerPreset, SpeakerSetupRead, Volume,
     Zone, Zone2Channel, Zone2Setting, Zone2Settings, is_asked_about, is_directly_settable,
-    menu_sound_mode, selection_deadline, waits_behind_source,
+    menu_sound_mode, selection_deadline, waits_behind_all_zone_stereo, waits_behind_source,
 };
 
 use super::action::{
@@ -1186,15 +1186,13 @@ impl DeviceModel {
     }
 
     /// Called for a frame that drew the setup menu values `drawn`: the queries behind them whose
-    /// last read is `HDMI_PERIODIC` ago. None in standby, where the receiver may leave them
-    /// unanswered.
+    /// last read is `HDMI_PERIODIC` ago, in standby too.
     pub fn due_setup_queries(
         &mut self,
         drawn: &BTreeSet<SetupValueKind>,
         now: f64,
     ) -> BTreeSet<SetupQuery> {
-        let online = self.connection == ConnectionState::Online;
-        let allowed = online && self.state.main.power == Some(true);
+        let allowed = self.connection == ConnectionState::Online;
         self.setup_periodic
             .iter_mut()
             .filter(|(query, _)| drawn.iter().any(|kind| query.reads(*kind)))
@@ -1777,7 +1775,8 @@ impl DeviceModel {
     /// until the recall settled, and what belongs to that source waits behind it, so the answer
     /// may come later than any other. A volume waits only behind a recall that waits itself,
     /// which takes a source request of its zone before it; which of the two the core sent first
-    /// is not known here, so both on their way count as held.
+    /// is not known here, so both on their way count as held. What All Zone Stereo moves waits in
+    /// the core while it starts or stops.
     fn pending_timeout(&self, command: &Command) -> f64 {
         let recalls = [
             (Zone::Main, ControlId::QuickSelect, ControlId::Source),
@@ -1795,7 +1794,10 @@ impl DeviceModel {
             let recall_holds = !is_volume || self.pending.is_pending(source);
             self.pending.is_pending(recall) && recall_holds && waits_behind_source(command, zone)
         });
-        if is_held {
+        let all_zone_stereo = ControlId::SetupValue(SetupValueKind::AllZoneStereo);
+        let is_behind_all_zone_stereo =
+            self.pending.is_pending(all_zone_stereo) && waits_behind_all_zone_stereo(command);
+        if is_held || is_behind_all_zone_stereo {
             return HELD_SOURCE_PENDING_TIMEOUT_SECONDS;
         }
         if is_asked_about(command) {

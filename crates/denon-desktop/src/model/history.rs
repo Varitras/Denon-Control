@@ -381,6 +381,9 @@ impl History {
         if restores_source_of_zone2_not_on(entry, model) {
             return UndoPlan::Blocked(Text::HistoryReasonZone2Off);
         }
+        if let Some(reason) = setup_value_refused_now(entry, model) {
+            return UndoPlan::Blocked(reason);
+        }
         let words = Words {
             language,
             scale,
@@ -624,6 +627,22 @@ fn restores_source_of_zone2_not_on(entry: &Entry, model: &DeviceModel) -> bool {
     restores_zone2_source && !model.takes_zone2_source()
 }
 
+/// Why the receiver would not take a setup menu value of the entry back now.
+fn setup_value_refused_now(entry: &Entry, model: &DeviceModel) -> Option<Text> {
+    let restores = entry.changes.iter().filter_map(|change| {
+        let Restore::Set(restore) = &change.restore else {
+            return None;
+        };
+        Some(restore)
+    });
+    restores.flatten().find_map(|action| {
+        let Action::SetSetupValue { kind, value } = action else {
+            return None;
+        };
+        setup_values::refusal_now(&model.state, *kind, value)
+    })
+}
+
 /// Whether a change of the entry belongs to another speaker preset or Dirac filter now; both
 /// are known without a read.
 fn on_other_preset_or_filter(entry: &Entry, model: &DeviceModel) -> bool {
@@ -851,7 +870,8 @@ impl Words<'_> {
             .or_else(|| {
                 restores_source_of_zone2_not_on(entry, self.model)
                     .then_some(Text::HistoryReasonZone2Off)
-            });
+            })
+            .or_else(|| setup_value_refused_now(entry, self.model));
         match reason {
             Some(reason) => Err(self.tr(reason)),
             None => Ok(()),
@@ -975,7 +995,7 @@ impl Words<'_> {
             ControlId::SoundDetail(kind) => self.tr(sound_details::label(kind)),
             ControlId::Zone2Setting(kind) => self.zone(zone2_label(kind), Zone::Zone2),
             ControlId::DeviceDetail(kind) => self.tr(device_details::label(kind)),
-            ControlId::SetupValue(kind) if setup_values::ZONE2_KINDS.contains(&kind) => {
+            ControlId::SetupValue(kind) if setup_values::shares_name_with_main_zone(kind) => {
                 self.zone(setup_values::label(kind), Zone::Zone2)
             }
             ControlId::SetupValue(kind) => self.tr(setup_values::label(kind)),

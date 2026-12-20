@@ -3,6 +3,7 @@
 
 use denon_core::{
     QueryTarget, ReceiverState, SetupValue, SetupValueKind, settable_setup_tokens, setup_volume,
+    starts_all_zone_stereo,
 };
 
 use super::action::Action;
@@ -12,11 +13,11 @@ use crate::text::{Language, Text, measure, on_count, tr};
 
 /// Here and below, what can be changed stands before what is only shown.
 pub(crate) const ZONE2_KINDS: [SetupValueKind; 5] = [
+    SetupValueKind::Zone2VolumeLevel,
     SetupValueKind::Zone2VolumeLimit,
     SetupValueKind::Zone2PowerOnVolume,
     SetupValueKind::Zone2MuteLevel,
     SetupValueKind::AllZoneStereo,
-    SetupValueKind::Zone2VolumeLevel,
 ];
 pub(crate) const VOLUME_KINDS: [SetupValueKind; 4] = [
     SetupValueKind::VolumeScale,
@@ -24,15 +25,14 @@ pub(crate) const VOLUME_KINDS: [SetupValueKind; 4] = [
     SetupValueKind::MuteLevel,
     SetupValueKind::VolumeLimit,
 ];
-/// In the order of the receiver's menu.
 pub(crate) const HDMI_CONTROL_KINDS: [SetupValueKind; 8] = [
     SetupValueKind::HdmiControl,
-    SetupValueKind::HdmiArc,
     SetupValueKind::TvAudioSwitching,
     SetupValueKind::HdmiPowerOffControl,
+    SetupValueKind::HdmiPowerSaving,
+    SetupValueKind::HdmiArc,
     SetupValueKind::HdmiPassThrough,
     SetupValueKind::HdmiPassThroughSource,
-    SetupValueKind::HdmiPowerSaving,
     SetupValueKind::RemoteSourceSelect,
 ];
 pub(crate) const ON_SCREEN_KINDS: [SetupValueKind; 6] = [
@@ -53,12 +53,25 @@ pub(crate) const DEVICE_KINDS: [SetupValueKind; 4] = [
 
 const ON: &str = "ON";
 const OFF: &str = "OFF";
+/// The X3600H tells the main zone's limit with three digits, a form never tried as a set.
+const SETTABLE_LIMIT_DIGITS: usize = 2;
 const SUBWOOFER_OUTPUT_LFE: &str = "LFE";
 const TRIGGER_MAIN_ZONE: &str = "ZMA";
 const TRIGGER_ZONE2: &str = "Z2S";
 const TRIGGER_HDMI_OUTPUT_PREFIX: &str = "MO";
 const HDMI_INPUT_PREFIX: &str = "HD";
 const CENTIMETRES_PER_METRE: f32 = 100.0;
+
+/// Whether the name of `kind` needs the zone beside it where the card does not tell it: the main
+/// zone has a setting of the same name.
+pub fn shares_name_with_main_zone(kind: SetupValueKind) -> bool {
+    matches!(
+        kind,
+        SetupValueKind::Zone2VolumeLimit
+            | SetupValueKind::Zone2PowerOnVolume
+            | SetupValueKind::Zone2MuteLevel
+    )
+}
 
 pub fn label(kind: SetupValueKind) -> Text {
     match kind {
@@ -130,12 +143,45 @@ pub fn value_text(model: &DeviceModel, language: Language, kind: SetupValueKind)
     ))
 }
 
+fn is_set_to(state: &ReceiverState, kind: SetupValueKind, token: &str) -> bool {
+    let value = state.setup_values.get(&kind);
+    value.and_then(SetupValue::single) == Some(token)
+}
+
+pub fn switches_hdmi_control_on(kind: SetupValueKind, value: &str) -> bool {
+    kind == SetupValueKind::HdmiControl && value == ON
+}
+
+/// Why `kind` cannot be set to `value` now although this model takes it; an unknown state counts
+/// as the wrong one.
+pub fn refusal_now(state: &ReceiverState, kind: SetupValueKind, value: &str) -> Option<Text> {
+    let (takes_it, reason) = match kind {
+        SetupValueKind::TvAudioSwitching
+        | SetupValueKind::HdmiPowerOffControl
+        | SetupValueKind::HdmiPowerSaving => (
+            is_set_to(state, SetupValueKind::HdmiControl, ON),
+            Text::ReasonHdmiControlOff,
+        ),
+        SetupValueKind::AllZoneStereo => (
+            !starts_all_zone_stereo(kind, value) || state.main.power == Some(true),
+            Text::ReasonMainZoneOff,
+        ),
+        SetupValueKind::VolumeLimit => {
+            let told = state.setup_values.get(&kind).and_then(SetupValue::single);
+            let has_known_form = told.is_some_and(|told| {
+                let is_number = setup_volume(told).is_some();
+                told == OFF || (is_number && told.len() == SETTABLE_LIMIT_DIGITS)
+            });
+            (has_known_form, Text::NoticeUnsupported)
+        }
+        _ => return None,
+    };
+    (!takes_it).then_some(reason)
+}
+
 /// Why the receiver stores `kind` without applying it now. An unknown state gives no reason.
 pub fn no_effect_reason(state: &ReceiverState, kind: SetupValueKind) -> Option<Text> {
-    let is_set_to = |setting: SetupValueKind, token: &str| {
-        let value = state.setup_values.get(&setting);
-        value.and_then(SetupValue::single) == Some(token)
-    };
+    let is_set_to = |setting: SetupValueKind, token: &str| is_set_to(state, setting, token);
     let control_off = is_set_to(SetupValueKind::HdmiControl, OFF);
     let (stored_only, reason) = match kind {
         SetupValueKind::TvAudioSwitching
@@ -154,14 +200,17 @@ pub fn no_effect_reason(state: &ReceiverState, kind: SetupValueKind) -> Option<T
     stored_only.then_some(reason)
 }
 
-/// The choices of a setting the receiver takes a set for, each named by its token; empty for a
+/// The choices of a setting the receiver takes a set for now, each named by its token; empty for a
 /// value that is only shown or was never told.
 pub fn setup_choices(model: &DeviceModel, kind: SetupValueKind) -> Vec<Choice<String>> {
-    let mut tokens = settable_setup_tokens(kind, model.capabilities.as_ref()).to_vec();
-    let told = reported(&model.state, kind).and_then(SetupValue::single);
-    let Some(current) = told.filter(|_| !tokens.is_empty()) else {
+    let Some(current) = reported(&model.state, kind).and_then(SetupValue::single) else {
         return Vec::new();
     };
+    let mut tokens = settable_setup_tokens(kind, model.capabilities.as_ref()).to_vec();
+    tokens.retain(|token| *token == current || refusal_now(&model.state, kind, token).is_none());
+    if tokens.iter().all(|token| *token == current) {
+        return Vec::new();
+    }
     // Set at the receiver to a value the app does not offer: between its neighbours.
     if !tokens.contains(&current) {
         let volume = setup_volume(current);

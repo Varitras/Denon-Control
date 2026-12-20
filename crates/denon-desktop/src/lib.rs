@@ -24,7 +24,7 @@ use denon_core::{InputDefaults, KnownSource, LibrarySection, SetupValueKind};
 use eframe::egui::{Context, Key, KeyboardShortcut, Modifiers, Popup, Theme, Ui};
 
 use crate::appearance::{ThemeChoice, clamped_zoom, percent_of};
-use crate::model::action::{Action, Origin, Request, UndoRequest};
+use crate::model::action::{Action, Origin, Question, Request, UndoRequest};
 use crate::model::auto_columns::spread_if;
 use crate::model::customisation::{
     Customisation, can_hide, can_remove_copy, hides_home, hides_tab, reported_model, shown_layout,
@@ -187,37 +187,42 @@ struct HeldAction {
 }
 
 impl HeldAction {
-    fn new(model: &DeviceModel, language: Language, action: Action, origin: Origin) -> Self {
+    /// `None` for an action that is sent without a question.
+    fn new(
+        model: &DeviceModel,
+        language: Language,
+        action: Action,
+        origin: Origin,
+    ) -> Option<Self> {
         let change = |kind: HdmiSettingKind, source: KnownSource, token: &str| {
             let value = value_text(language, kind, token);
             hdmi_change_question(language, kind, &model.source_name(source.token()), &value)
         };
-        let (question, confirm) = match &action {
-            Action::SetHdcp { source, setting } => (
-                change(HdmiSettingKind::Hdcp, *source, setting.token()),
+        let fixed = |question: Text| tr(language, question).to_owned();
+        let (question, confirm) = match action.question()? {
+            Question::Hdcp(source, setting) => (
+                change(HdmiSettingKind::Hdcp, source, setting.token()),
                 Text::ChangeHdmiSetting,
             ),
-            Action::SetSignalFormat { source, format } => (
-                change(HdmiSettingKind::SignalFormat, *source, format.token()),
+            Question::SignalFormat(source, format) => (
+                change(HdmiSettingKind::SignalFormat, source, format.token()),
                 Text::ChangeHdmiSetting,
             ),
-            Action::SystemPower { .. } => (
-                tr(language, Text::ConfirmSwitchReceiverOff).to_owned(),
-                Text::SwitchOff,
-            ),
-            _ => (
-                tr(language, Text::ConfirmSpeakerPreset).to_owned(),
-                Text::LoadPreset,
-            ),
+            Question::ReceiverOff => (fixed(Text::ConfirmSwitchReceiverOff), Text::SwitchOff),
+            Question::SpeakerPreset => (fixed(Text::ConfirmSpeakerPreset), Text::LoadPreset),
+            Question::AllZoneStereo => {
+                (fixed(Text::ConfirmAllZoneStereo), Text::StartAllZoneStereo)
+            }
+            Question::HdmiControl => (fixed(Text::ConfirmHdmiControl), Text::SwitchOn),
         };
-        Self {
+        Some(Self {
             device: model.name.clone(),
             action,
             origin,
             question,
             confirm,
             decided: DecidedValues::default(),
-        }
+        })
     }
 }
 
@@ -429,8 +434,7 @@ impl Dashboard {
         let (held, actions): (Vec<Action>, Vec<Action>) =
             actions.into_iter().partition(Action::needs_confirmation);
         if let Some(action) = held.into_iter().last() {
-            let held = HeldAction::new(model, self.view.language, action, Origin::Click);
-            self.confirming = Some(held);
+            self.confirming = HeldAction::new(model, self.view.language, action, Origin::Click);
         }
         let mut requests: Vec<Request> = actions
             .into_iter()
@@ -1402,7 +1406,7 @@ impl Dashboard {
         }
     }
 
-    /// An undo goes out unless its action asks first (a speaker preset, an HDMI setting, standby):
+    /// An undo goes out unless its action asks first (`Action::question`):
     /// that one is held for the same question as a click. Such an action is always filed as an
     /// entry's only change, so it is the undo's only action; the model sends the actions after
     /// the first without asking.
@@ -1413,11 +1417,10 @@ impl Dashboard {
         actions: Vec<Action>,
         decided: DecidedValues,
     ) {
+        let origin = Origin::Undo(entry);
         if let [action] = actions.as_slice()
-            && (action.needs_confirmation() || action.switches_receiver_off())
+            && let Some(held) = HeldAction::new(model, self.view.language, action.clone(), origin)
         {
-            let origin = Origin::Undo(entry);
-            let held = HeldAction::new(model, self.view.language, action.clone(), origin);
             self.confirming = Some(HeldAction { decided, ..held });
             return;
         }

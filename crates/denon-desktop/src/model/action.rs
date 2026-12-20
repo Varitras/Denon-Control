@@ -11,7 +11,7 @@ use denon_core::{
     SETTABLE_ZONE2_SETTINGS, SetupValueKind, SignalFormat, SoundDetail, SoundDetailKind, SoundMode,
     Source, SourceName, TACTILE_LEVEL_DECIBELS, Volume, ZONE2_BASS_TREBLE_DECIBELS,
     ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2Channel, Zone2Setting, Zone2SettingKind, check_step,
-    check_volume, is_settable_setup_value, offered_crossover_hertz,
+    check_volume, is_settable_setup_value, offered_crossover_hertz, starts_all_zone_stereo,
 };
 
 use super::device::DeviceModel;
@@ -20,6 +20,7 @@ use super::history::DecidedValues;
 use super::inputs::InputValue;
 use super::library::LibraryChange;
 use super::pending::RequestId;
+use super::setup_values::{refusal_now, switches_hdmi_control_on};
 use crate::text::Text;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -300,15 +301,27 @@ impl Action {
         }
     }
 
-    /// A preset switch replaces the whole speaker setup, possibly without the Dirac filter, and
-    /// an HDCP or 4K/8K format change can black out the picture, so the dashboard asks first.
+    /// What the user is asked before the action goes out; `None` for one that is sent at once.
+    pub fn question(&self) -> Option<Question<'_>> {
+        let question = match self {
+            Self::SetDeviceDetail(DeviceDetail::SpeakerPreset(_)) => Question::SpeakerPreset,
+            Self::SetHdcp { source, setting } => Question::Hdcp(*source, setting),
+            Self::SetSignalFormat { source, format } => Question::SignalFormat(*source, format),
+            Self::SetSetupValue { kind, value } if starts_all_zone_stereo(*kind, value) => {
+                Question::AllZoneStereo
+            }
+            Self::SetSetupValue { kind, value } if switches_hdmi_control_on(*kind, value) => {
+                Question::HdmiControl
+            }
+            Self::SystemPower { on: false } => Question::ReceiverOff,
+            _ => return None,
+        };
+        Some(question)
+    }
+
+    /// Whether the dashboard holds a click until its question is answered.
     pub fn needs_confirmation(&self) -> bool {
-        matches!(
-            self,
-            Self::SetDeviceDetail(DeviceDetail::SpeakerPreset(_))
-                | Self::SetHdcp { .. }
-                | Self::SetSignalFormat { .. }
-        )
+        self.question().is_some() && !self.switches_receiver_off()
     }
 
     /// Whether the action puts the whole receiver into standby. The header button asks first
@@ -323,6 +336,22 @@ impl Action {
     pub fn ignores_pending(&self) -> bool {
         matches!(self, Self::SetVolume { .. })
     }
+}
+
+/// Why an action is asked about first.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Question<'a> {
+    /// The picture can go black.
+    Hdcp(KnownSource, &'a HdcpSetting),
+    /// The picture can go black.
+    SignalFormat(KnownSource, &'a SignalFormat),
+    /// Replaces the whole speaker setup, possibly without the Dirac filter.
+    SpeakerPreset,
+    /// Zone 2 switches on and starts playing.
+    AllZoneStereo,
+    /// The TV can switch on or off or change its source.
+    HdmiControl,
+    ReceiverOff,
 }
 
 /// Who asked for an action; the history files an Inputs apply as one entry and an undo as the
@@ -674,6 +703,9 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
         Action::SetSetupValue { kind, value } => {
             let receiver = model.capabilities.as_ref();
             require_settable(is_settable_setup_value(*kind, value, receiver))?;
+            if let Some(reason) = refusal_now(&model.state, *kind, value) {
+                return Err(Refusal::NotNow(reason));
+            }
             Command::SetSetupValue {
                 kind: *kind,
                 value: value.clone(),

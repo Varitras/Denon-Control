@@ -284,6 +284,8 @@ pub fn restore_for(model: &DeviceModel, action: &Action) -> Restore {
     }
 }
 
+const ALL_ZONE_STEREO: ControlId = ControlId::SetupValue(SetupValueKind::AllZoneStereo);
+
 /// The controls whose commands move the value of `key` besides their own: by switching the
 /// source it belongs to, or the power or volume it describes. While such a command is on its
 /// way, the reported value says nothing about where the receiver ends up.
@@ -300,8 +302,15 @@ pub fn moved_by(key: &GroupKey) -> &'static [ControlId] {
             ControlId::SystemPower,
             ControlId::DeviceDetail(DeviceDetailKind::SpeakerPreset),
         ],
+        ControlId::SoundMode => &[
+            ControlId::Source,
+            ControlId::QuickSelect,
+            ControlId::Library,
+            ControlId::ZonePower(Zone::Main),
+            ControlId::SystemPower,
+            ALL_ZONE_STEREO,
+        ],
         ControlId::Source
-        | ControlId::SoundMode
         | ControlId::SoundDetail(SoundDetailKind::BassSync)
         | ControlId::DeviceDetail(DeviceDetailKind::Upscaler)
         | ControlId::SetupValue(SetupValueKind::AutoLipSync) => &[
@@ -315,11 +324,16 @@ pub fn moved_by(key: &GroupKey) -> &'static [ControlId] {
             ControlId::Zone2QuickSelect,
             ControlId::ZonePower(Zone::Zone2),
             ControlId::SystemPower,
+            ALL_ZONE_STEREO,
         ],
         ControlId::Volume(Zone::Main) => &[ControlId::QuickSelect],
-        ControlId::Volume(Zone::Zone2) => &[ControlId::Zone2QuickSelect],
+        ControlId::Volume(Zone::Zone2) => &[ControlId::Zone2QuickSelect, ALL_ZONE_STEREO],
         ControlId::ZonePower(Zone::Main) => &[ControlId::SystemPower],
-        ControlId::ZonePower(Zone::Zone2) => &[ControlId::SystemPower, ControlId::Zone2Source],
+        ControlId::ZonePower(Zone::Zone2) => &[
+            ControlId::SystemPower,
+            ControlId::Zone2Source,
+            ALL_ZONE_STEREO,
+        ],
         ControlId::SystemPower => &[
             ControlId::ZonePower(Zone::Main),
             ControlId::ZonePower(Zone::Zone2),
@@ -345,6 +359,7 @@ pub fn moves_others(action: &Action) -> bool {
         | Action::ZonePower { .. }
         | Action::SystemPower { .. } => true,
         Action::SetDeviceDetail(detail) => detail.kind() == DeviceDetailKind::SpeakerPreset,
+        Action::SetSetupValue { kind, .. } => *kind == SetupValueKind::AllZoneStereo,
         _ => false,
     }
 }
