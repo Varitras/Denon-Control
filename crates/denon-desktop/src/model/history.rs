@@ -381,7 +381,7 @@ impl History {
         if restores_source_of_zone2_not_on(entry, model) {
             return UndoPlan::Blocked(Text::HistoryReasonZone2Off);
         }
-        if let Some(reason) = setup_value_refused_now(entry, model) {
+        if let Some(reason) = refused_now(entry, model) {
             return UndoPlan::Blocked(reason);
         }
         let words = Words {
@@ -627,19 +627,22 @@ fn restores_source_of_zone2_not_on(entry: &Entry, model: &DeviceModel) -> bool {
     restores_zone2_source && !model.takes_zone2_source()
 }
 
-/// Why the receiver would not take a setup menu value of the entry back now.
-fn setup_value_refused_now(entry: &Entry, model: &DeviceModel) -> Option<Text> {
+/// Why the receiver would not take a sound mode or setup menu value of the entry back now.
+fn refused_now(entry: &Entry, model: &DeviceModel) -> Option<Text> {
     let restores = entry.changes.iter().filter_map(|change| {
         let Restore::Set(restore) = &change.restore else {
             return None;
         };
         Some(restore)
     });
-    restores.flatten().find_map(|action| {
-        let Action::SetSetupValue { kind, value } = action else {
-            return None;
-        };
-        setup_values::refusal_now(&model.state, *kind, value)
+    restores.flatten().find_map(|action| match action {
+        Action::SetSetupValue { kind, value } => {
+            setup_values::refusal_now(&model.state, *kind, value)
+        }
+        Action::SoundMode(_) | Action::SoundModeEntry { .. } => model
+            .all_zone_stereo_runs()
+            .then_some(Text::ReasonAllZoneStereoRuns),
+        _ => None,
     })
 }
 
@@ -871,7 +874,7 @@ impl Words<'_> {
                 restores_source_of_zone2_not_on(entry, self.model)
                     .then_some(Text::HistoryReasonZone2Off)
             })
-            .or_else(|| setup_value_refused_now(entry, self.model));
+            .or_else(|| refused_now(entry, self.model));
         match reason {
             Some(reason) => Err(self.tr(reason)),
             None => Ok(()),

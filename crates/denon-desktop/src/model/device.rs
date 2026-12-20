@@ -13,8 +13,8 @@ use denon_core::{
     QueryTarget, QuietRefusal, ReceiverState, SetupQuery, SetupValue, SetupValueKind, Snapshot,
     SoundMode, SoundModeCategory, SoundModeMenu, Source, SpeakerPreset, SpeakerSetupRead, Volume,
     Zone, Zone2Channel, Zone2Setting, Zone2Settings, is_all_zone_stereo_mode, is_asked_about,
-    is_directly_settable, menu_sound_mode, selection_deadline, waits_behind_all_zone_stereo,
-    waits_behind_source,
+    is_directly_settable, menu_sound_mode, selection_deadline, starts_all_zone_stereo,
+    waits_behind_all_zone_stereo, waits_behind_source,
 };
 
 use super::action::{
@@ -734,6 +734,17 @@ impl DeviceModel {
     /// before, and the core decides on it whether anything has to be sent.
     pub fn sound_mode_menu_waits(&self) -> bool {
         self.may_still_move(&GroupKey::Control(ControlId::SoundMode))
+    }
+
+    /// Whether All Zone Stereo runs, during which the receiver takes no sound mode (X3800H,
+    /// 2026-12-20). The sound mode tells it on a receiver not asked for the setting yet.
+    pub fn all_zone_stereo_runs(&self) -> bool {
+        let told = self.state.setup_values.get(&SetupValueKind::AllZoneStereo);
+        let is_told = told
+            .and_then(SetupValue::single)
+            .is_some_and(|value| starts_all_zone_stereo(SetupValueKind::AllZoneStereo, value));
+        let mode = self.state.audio.sound_mode.as_ref();
+        is_told || mode.is_some_and(is_all_zone_stereo_mode)
     }
 
     /// Whether the receiver can lose its Dirac filters with the next power cut: the layout of the
@@ -1702,6 +1713,13 @@ impl DeviceModel {
         }
         if matches!(action, Action::Zone2Source(_)) && !self.takes_zone2_source() {
             self.notice = Some(Notice::Refused(Refusal::Zone2Off));
+            return Outcome::Refused;
+        }
+        if matches!(action, Action::SoundMode(_) | Action::SoundModeEntry { .. })
+            && self.all_zone_stereo_runs()
+        {
+            let refusal = Refusal::NotNow(Text::ReasonAllZoneStereoRuns);
+            self.notice = Some(Notice::Refused(refusal));
             return Outcome::Refused;
         }
         if let Action::SoundModeEntry { category, name } = action {

@@ -2181,11 +2181,14 @@ fn the_sound_mode_is_greyed_with_a_hint_while_all_zone_stereo_runs() {
             let name = english(Text::AllZoneStereo);
             assert_eq!(shown_sound_mode(&harness).as_deref(), Some(name));
             assert!(is_greyed(&harness), "{tab:?}");
+            // The hint also names the row for screen readers, so it is there without the pointer.
+            let hints = |harness: &Harness<'_, Fixture>| harness.query_all_by_label(hint).count();
+            let before = hints(&harness);
             harness
                 .get_by_role_and_label(Role::ComboBox, english(Text::SoundMode))
                 .hover();
             harness.run_steps(SETTLE_FRAMES);
-            assert!(harness.query_by_label(hint).is_some(), "{tab:?}");
+            assert!(hints(&harness) > before, "{tab:?}");
         }
     }
 }
