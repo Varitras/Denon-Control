@@ -1798,10 +1798,16 @@ fn every_query_is_confirmed_by_a_line_it_asks_for() {
         "SSDSS END",
         "SSVDO END",
     ];
-    let setup_answers = include_str!("fixtures/telnet/x3600h_setup_values.txt");
+    let setup_answers = [
+        include_str!("fixtures/telnet/x3800h.txt"),
+        include_str!("fixtures/telnet/x3800h_setup_values.txt"),
+    ];
     for target in all_query_targets() {
         let query = Command::Query(target);
-        let mut lines = answers.iter().copied().chain(setup_answers.lines());
+        let mut lines = answers
+            .iter()
+            .copied()
+            .chain(setup_answers.iter().flat_map(|answer| answer.lines()));
         let answered = lines.any(|line| confirms(&query, line));
         assert!(answered, "no answer confirms {target:?}");
     }
