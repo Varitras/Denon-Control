@@ -99,6 +99,9 @@ struct Fixture {
     input_setups_closed: Vec<String>,
     /// The same for the speaker setup read.
     speaker_setups_closed: Vec<String>,
+    /// The setup value reads the dashboard asked for and no test answered yet, each started by
+    /// its model in the same frame, after the ended ones, as the app does.
+    setup_value_reads: Vec<(SetupValueKind, u64)>,
     /// Each test's own state folder: the window remembers its tab there, and a shared folder
     /// would carry one test's tab into the next.
     _state_folder: Option<tempfile::TempDir>,
@@ -231,6 +234,7 @@ fn harness_in(
         undos: Vec::new(),
         input_setups_closed: Vec::new(),
         speaker_setups_closed: Vec::new(),
+        setup_value_reads: Vec::new(),
         _state_folder: None,
     };
     let mut harness = Harness::builder().with_size(size).build_ui_state(
@@ -293,14 +297,22 @@ fn harness_in(
                 }
                 fixture.speaker_setups_closed.push(device);
             }
-            for device in fixture.dashboard.take_setup_value_read_ends() {
+            for (device, kind) in fixture.dashboard.take_setup_value_read_ends() {
                 let model = fixture
                     .devices
                     .iter_mut()
                     .find(|model| model.name == device);
                 if let Some(model) = model {
-                    model.forget_setup_value_read();
+                    model.forget_setup_value_read(kind);
                 }
+            }
+            if let Some((device, kind)) = fixture.dashboard.take_setup_value_read_request() {
+                let model = fixture
+                    .devices
+                    .iter_mut()
+                    .find(|model| model.name == device);
+                let read = model.expect("the device").start_setup_value_read(kind);
+                fixture.setup_value_reads.push((kind, read));
             }
         },
         fixture,
@@ -12622,22 +12634,17 @@ fn with_setup_value_change(kind: SetupValueKind, before: &str, after: &str) -> D
     model
 }
 
-/// What the app does with the setup value read the undo asked for; `value` is the receiver's
-/// answer.
+/// The receiver answers the oldest setup value read with `value`, or not at all.
 fn answer_setup_value(
     harness: &mut Harness<'_, Fixture>,
     kind: SetupValueKind,
     value: Option<&str>,
 ) {
-    let asked = harness
-        .state_mut()
-        .dashboard
-        .take_setup_value_read_request();
-    assert_eq!(asked, Some((LIVING_ROOM.to_owned(), kind)));
-    let model = &mut harness.state_mut().devices[0];
-    let read = model.start_setup_value_read(kind);
+    let (asked, read) = harness.state_mut().setup_value_reads.remove(0);
+    assert_eq!(asked, kind);
+    let sent_before = sent_undos(harness).len();
     harness.run_steps(SETTLE_FRAMES);
-    assert!(sent_undos(harness).is_empty(), "not before the answer");
+    assert_eq!(sent_undos(harness).len(), sent_before, "not yet answered");
     let model = &mut harness.state_mut().devices[0];
     if let Some(value) = value {
         tell_setup_value(model, kind, value);
@@ -12673,6 +12680,103 @@ fn history_an_undo_of_a_setup_value_reads_first_and_asks_about_a_change_at_the_r
             assert_eq!(sent, if asks { Vec::new() } else { back }, "{answer:?}");
         }
     }
+}
+
+/// Three settings of the receiver's menu, each with its value before and after a change.
+const THREE_SETUP_CHANGES: [(SetupValueKind, &str, &str); 3] = [
+    (SetupValueKind::ScreenSaver, "OFF", "ON"),
+    (SetupValueKind::MenuLanguage, "DEU", "ENG"),
+    (SetupValueKind::OnScreenInformation, "ON", "OFF"),
+];
+
+fn with_three_setup_changes() -> DeviceModel {
+    let mut model = device(LIVING_ROOM, 2, true, playing_state());
+    for (kind, before, after) in THREE_SETUP_CHANGES {
+        tell_setup_value(&mut model, kind, before);
+        confirmed_change(&mut model, &setup_set(kind, after), 0.0);
+        tell_setup_value(&mut model, kind, after);
+    }
+    model
+}
+
+fn shows_a_read(harness: &Harness<'_, Fixture>) -> bool {
+    let reading = harness.query_by_label(english(Text::HistoryUndoReading));
+    reading.is_some()
+}
+
+/// A later undo takes the place of one still reading. The end of the earlier read dropped the
+/// later one's answer, and its row stayed on "Reading…".
+#[test]
+fn history_undos_of_other_setup_values_meanwhile_leave_the_last_one_its_read() {
+    let mut harness = harness(vec![with_three_setup_changes()], WIDE);
+    open_history(&mut harness);
+    // Newest first; the row that reads has no button.
+    for position in [0, 0, 1] {
+        click_undo(&mut harness, position);
+    }
+    let [oldest, middle, newest] = THREE_SETUP_CHANGES;
+    for (kind, _, value) in [newest, middle] {
+        answer_setup_value(&mut harness, kind, Some(value));
+        assert!(shows_a_read(&harness), "the last one waits for its own");
+    }
+    assert!(sent_undos(&harness).is_empty());
+    let (kind, before, after) = oldest;
+    answer_setup_value(&mut harness, kind, Some(after));
+    let back = vec![(LIVING_ROOM.to_owned(), vec![setup_set(kind, before)])];
+    assert_eq!(sent_undos(&harness), back);
+    assert!(!shows_a_read(&harness));
+}
+
+/// Ctrl+Z pressed on: the next undo reads while the one before is still on its way to the
+/// receiver. Its confirmation dropped the next one's answer.
+#[test]
+fn history_an_undo_confirmed_meanwhile_leaves_the_next_one_its_read() {
+    let mut harness = harness(vec![with_three_setup_changes()], WIDE);
+    press_ctrl_z(&mut harness);
+    let newest_first = THREE_SETUP_CHANGES.into_iter().rev();
+    for (kind, before, after) in newest_first {
+        answer_setup_value(&mut harness, kind, Some(after));
+        let (_, actions, outcome) = harness.state_mut().undos.pop().expect("an undo");
+        assert_eq!(actions, [setup_set(kind, before)]);
+        press_ctrl_z(&mut harness);
+        let request = outcome.and_then(|outcome| outcome.request());
+        let model = &mut harness.state_mut().devices[0];
+        tell_setup_value(model, kind, before);
+        model.on_result(request.expect("sent"), Ok(()));
+        harness.run_steps(SETTLE_FRAMES);
+    }
+    assert!(harness.state().setup_value_reads.is_empty());
+    assert_eq!(harness.state().devices[0].newest_to_undo(), None);
+}
+
+/// The new model counts its reads from the start again.
+#[test]
+fn history_an_undo_reads_again_after_the_models_were_replaced() {
+    let mut harness = harness(vec![with_three_setup_changes()], WIDE);
+    let [_, (kind, before, after), (newest, _, newest_after)] = THREE_SETUP_CHANGES;
+    press_ctrl_z(&mut harness);
+    answer_setup_value(&mut harness, newest, Some(newest_after));
+    press_ctrl_z(&mut harness);
+    let fixture = harness.state_mut();
+    assert_eq!(fixture.setup_value_reads.pop().expect("a read").0, kind);
+    fixture.undos.clear();
+
+    let history = fixture.devices[0].take_history();
+    let state = fixture.devices[0].state.clone();
+    let mut replacement = device(LIVING_ROOM, 2, true, state);
+    replacement.continue_history(history);
+    fixture.devices[0] = replacement;
+    fixture.dashboard.forget_undos();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.state().setup_value_reads.is_empty());
+
+    open_history(&mut harness);
+    assert!(!shows_a_read(&harness));
+    let offered = undo_buttons(&harness);
+    click_undo(&mut harness, offered - 2);
+    answer_setup_value(&mut harness, kind, Some(after));
+    let back = vec![(LIVING_ROOM.to_owned(), vec![setup_set(kind, before)])];
+    assert_eq!(sent_undos(&harness), back);
 }
 
 /// HDMI Control asks before it is switched on, in a second question: the unanswered read the undo

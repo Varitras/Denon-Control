@@ -333,7 +333,7 @@ struct UndoRun {
 /// The read of one setup value; `answered` stays `None` while it is under way.
 #[derive(Debug, Clone, Copy)]
 struct SetupValueRead {
-    kind: SetupValueKind,
+    number: u64,
     answered: Option<bool>,
 }
 
@@ -349,8 +349,9 @@ pub struct DeviceModel {
     input_setup_reads: u64,
     input_setup_answered: u64,
     setup_value_reads: u64,
-    /// The setup value an undo reads, until that undo ended.
-    setup_value_read: Option<SetupValueRead>,
+    /// The last read of each setup value an undo reads, until that undo ended: the next undo can
+    /// read another value while the one before is on its way.
+    setup_value_read: BTreeMap<SetupValueKind, SetupValueRead>,
     /// A reconnect emptied the source lists of a read input setup; see
     /// `take_input_setup_reread`.
     input_setup_reread: bool,
@@ -449,7 +450,7 @@ impl DeviceModel {
             input_setup: None,
             input_setup_reads: 0,
             setup_value_reads: 0,
-            setup_value_read: None,
+            setup_value_read: BTreeMap::new(),
             input_setup_answered: 0,
             input_setup_reread: false,
             speaker_setup_reread: false,
@@ -867,10 +868,11 @@ impl DeviceModel {
     /// Starts the read of one setup value; returns its number.
     pub fn start_setup_value_read(&mut self, kind: SetupValueKind) -> u64 {
         self.setup_value_reads += 1;
-        self.setup_value_read = Some(SetupValueRead {
-            kind,
+        let read = SetupValueRead {
+            number: self.setup_value_reads,
             answered: None,
-        });
+        };
+        self.setup_value_read.insert(kind, read);
         self.setup_value_reads
     }
 
@@ -879,32 +881,32 @@ impl DeviceModel {
         self.setup_value_reads
     }
 
-    /// Whether the last setup value read ended, with or without the receiver's answer.
-    pub fn setup_value_read_ended(&self) -> bool {
+    /// Whether the last read of `kind` ended, with or without the receiver's answer.
+    pub fn setup_value_read_ended(&self, kind: SetupValueKind) -> bool {
         self.setup_value_read
+            .get(&kind)
             .is_some_and(|read| read.answered.is_some())
     }
 
     /// The end of read `read`; that of an older read or of a forgotten one is dropped.
     pub fn answer_setup_value_read(&mut self, read: u64, answered: bool) {
-        if read != self.setup_value_reads {
-            return;
-        }
-        if let Some(value_read) = &mut self.setup_value_read {
+        let mut reads = self.setup_value_read.values_mut();
+        if let Some(value_read) = reads.find(|value_read| value_read.number == read) {
             value_read.answered = Some(answered);
         }
     }
 
-    /// The undo that read a setup value ended.
-    pub fn forget_setup_value_read(&mut self) {
-        self.setup_value_read = None;
+    /// The undo that read `kind` ended.
+    pub fn forget_setup_value_read(&mut self, kind: SetupValueKind) {
+        self.setup_value_read.remove(&kind);
     }
 
     /// Whether the receiver left the last read of `kind` unanswered: the value held here may be
     /// out of date.
     fn setup_value_unanswered(&self, kind: SetupValueKind) -> bool {
         self.setup_value_read
-            .is_some_and(|read| read.kind == kind && read.answered == Some(false))
+            .get(&kind)
+            .is_some_and(|read| read.answered == Some(false))
     }
 
     /// The state of the Inputs read.
@@ -6499,7 +6501,7 @@ mod tests {
         assert_eq!(plan(&model, id, false), read);
 
         let number = model.start_setup_value_read(kind);
-        assert!(!model.setup_value_read_ended());
+        assert!(!model.setup_value_read_ended(kind));
         model.answer_setup_value_read(number, true);
         assert_eq!(plan(&model, id, true), UndoPlan::Send(back.clone()));
 
@@ -6533,7 +6535,7 @@ mod tests {
             let outcome = model.start_undo(id, actions, decided, 5.0, CLOCK, false);
             let sent = outcome.and_then(|outcome| outcome.request());
             assert!(sent.is_some(), "{shown}");
-            model.forget_setup_value_read();
+            model.forget_setup_value_read(kind);
             assert!(model.take_paused_undos().is_empty());
         }
     }
@@ -6545,10 +6547,10 @@ mod tests {
         let first = model.start_setup_value_read(kind);
         let second = model.start_setup_value_read(kind);
         model.answer_setup_value_read(first, true);
-        assert!(!model.setup_value_read_ended());
-        model.forget_setup_value_read();
+        assert!(!model.setup_value_read_ended(kind));
+        model.forget_setup_value_read(kind);
         model.answer_setup_value_read(second, false);
-        assert!(!model.setup_value_read_ended());
+        assert!(!model.setup_value_read_ended(kind));
     }
 
     /// The receiver tells its start and stop by itself, and its query brings a burst of lines.

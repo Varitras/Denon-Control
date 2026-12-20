@@ -117,8 +117,8 @@ pub struct Dashboard {
     input_setup_read_requested: Option<String>,
     /// The setup value an undo asked to read, with its device; the app answers it.
     setup_value_read_requested: Option<(String, SetupValueKind)>,
-    /// The devices whose undo with a setup value read ended this frame.
-    setup_value_reads_ended: Vec<String>,
+    /// The setup value reads whose undo ended this frame, by device.
+    setup_value_reads_ended: Vec<(String, SetupValueKind)>,
     /// A factory reset confirmed in the Inputs window, with its device; the app sends it.
     input_defaults_requested: Option<(String, InputDefaults)>,
     /// The devices whose Inputs reads ended this frame; the app forgets their details. Several
@@ -1004,8 +1004,8 @@ impl Dashboard {
         self.setup_value_read_requested.take()
     }
 
-    /// The devices whose undo with a setup value read ended since the last call.
-    pub fn take_setup_value_read_ends(&mut self) -> Vec<String> {
+    /// The setup value reads whose undo ended since the last call, by device.
+    pub fn take_setup_value_read_ends(&mut self) -> Vec<(String, SetupValueKind)> {
         std::mem::take(&mut self.setup_value_reads_ended)
     }
 
@@ -1541,7 +1541,10 @@ impl Dashboard {
                     None | Some(SpeakerSetupDetails::Reading)
                 ),
             ),
-            UndoRead::SetupValue(_) => (model.setup_value_reads(), model.setup_value_read_ended()),
+            UndoRead::SetupValue(kind) => (
+                model.setup_value_reads(),
+                model.setup_value_read_ended(kind),
+            ),
         };
         if started > pending.read_number {
             self.drop_pending_undo();
@@ -1589,7 +1592,7 @@ impl Dashboard {
             match read {
                 UndoRead::SourceSetup => self.input_setup_closed.push(device),
                 UndoRead::SpeakerSetup => self.speaker_setup_closed.push(device),
-                UndoRead::SetupValue(_) => self.setup_value_reads_ended.push(device),
+                UndoRead::SetupValue(kind) => self.setup_value_reads_ended.push((device, kind)),
             }
         }
     }

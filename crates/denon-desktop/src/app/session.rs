@@ -345,10 +345,10 @@ impl Session {
         }
     }
 
-    /// The undo that read a setup value ended.
-    pub fn forget_setup_value_read(&mut self, device: &str) {
+    /// The undo that read `kind` ended.
+    pub fn forget_setup_value_read(&mut self, device: &str, kind: SetupValueKind) {
         if let Some(model) = model_named(&mut self.models, device) {
-            model.forget_setup_value_read();
+            model.forget_setup_value_read(kind);
         }
     }
 
@@ -1749,7 +1749,7 @@ Connection: close
             fixture.simulator.change_in_setup_menu("SSVCTZMAPON", value);
             fixture.session.read_setup_value(DEVICE, kind);
             fixture
-                .receive_until(|session| session.models()[0].setup_value_read_ended())
+                .receive_until(|session| session.models()[0].setup_value_read_ended(kind))
                 .await;
             let read = told(&fixture.session);
             assert_eq!(read, Some(SetupValue::Single(value.to_owned())));
