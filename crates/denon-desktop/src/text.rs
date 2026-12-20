@@ -650,7 +650,7 @@ texts! {
     OverviewControlInterface => ("CI-Menü", "CI menu"),
     HistorySetupWindowOpen => ("Erst das Fenster Eingänge oder Lautsprecher-Setup schließen", "Close the Inputs or speaker setup window first"),
     AllZoneStereo => ("All Zone Stereo", "All Zone Stereo"),
-    Zone2VolumeLevel => ("Pegel Zone 2", "Zone 2 level"),
+    Zone2VolumeLevel => ("Lautstärke fest oder variabel", "Volume fixed or variable"),
     VolumeVariable => ("Variabel", "Variable"),
     VolumeLimitSetting => ("Lautstärke-Grenze (Einstellung)", "Volume limit (setting)"),
     PowerOnVolume => ("Einschaltlautstärke", "Power-on volume"),

@@ -99,7 +99,7 @@ unreachable). Each receiver's dashboard has these tabs:
 | **Listen** | The incoming signal, the main zone, a zone 2 line, sound mode and Dirac slot, what is playing (with cover, progress bar and playback buttons) and the HEOS queue. |
 | **Sound** | Sound mode, Dirac slot, tone, subwoofer and channel levels, Audyssey values and the sound details of the current mode, with Auto Lip Sync. |
 | **Signal and picture** | Input format, sample rate, channels, resolutions, HDMI and video settings, input signal and active speakers, the TV and HDMI card, and the receiver's HDMI control settings. |
-| **Zone 2** | Receivers with a second zone: power, volume, mute, source, quick select, sleep timer, the zone 2 settings, the zone's level mode, volume limit, power-on volume and mute level, and All Zone Stereo (starting it asks first). |
+| **Zone 2** | Receivers with a second zone: power, volume, mute, source, quick select, sleep timer, the zone 2 settings, the zone's fixed or variable volume, volume limit, power-on volume and mute level, and All Zone Stereo (starting it asks first). |
 | **Device** | Display brightness, auto standby, Bluetooth transmitter, speaker preset, the receiver's menu language, read-only device settings, and the volume and on-screen display settings of the receiver's setup menu. Most of these can be changed; the TV format is shown only, and so is the main zone's volume limit on the AVR-X3600H. |
 
 Controls that do not apply right now are left out, for example bass and treble while tone

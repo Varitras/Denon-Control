@@ -62,15 +62,9 @@ const TRIGGER_HDMI_OUTPUT_PREFIX: &str = "MO";
 const HDMI_INPUT_PREFIX: &str = "HD";
 const CENTIMETRES_PER_METRE: f32 = 100.0;
 
-/// Whether the name of `kind` needs the zone beside it where the card does not tell it: the main
-/// zone has a setting of the same name.
-pub fn shares_name_with_main_zone(kind: SetupValueKind) -> bool {
-    matches!(
-        kind,
-        SetupValueKind::Zone2VolumeLimit
-            | SetupValueKind::Zone2PowerOnVolume
-            | SetupValueKind::Zone2MuteLevel
-    )
+/// Whether the name of `kind` needs the zone beside it outside the zone 2 card.
+pub fn needs_zone_2_named(kind: SetupValueKind) -> bool {
+    kind != SetupValueKind::AllZoneStereo && ZONE2_KINDS.contains(&kind)
 }
 
 pub fn label(kind: SetupValueKind) -> Text {

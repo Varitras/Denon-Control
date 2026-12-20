@@ -995,7 +995,7 @@ impl Words<'_> {
             ControlId::SoundDetail(kind) => self.tr(sound_details::label(kind)),
             ControlId::Zone2Setting(kind) => self.zone(zone2_label(kind), Zone::Zone2),
             ControlId::DeviceDetail(kind) => self.tr(device_details::label(kind)),
-            ControlId::SetupValue(kind) if setup_values::shares_name_with_main_zone(kind) => {
+            ControlId::SetupValue(kind) if setup_values::needs_zone_2_named(kind) => {
                 self.zone(setup_values::label(kind), Zone::Zone2)
             }
             ControlId::SetupValue(kind) => self.tr(setup_values::label(kind)),
@@ -1231,7 +1231,12 @@ mod tests {
             ),
             (Kind::MenuLanguage, "ENG", "Menu language", "English"),
             (Kind::AllZoneStereo, "ON", "All Zone Stereo", "On"),
-            (Kind::Zone2VolumeLevel, "VAR", "Zone 2 level", "Variable"),
+            (
+                Kind::Zone2VolumeLevel,
+                "VAR",
+                "Volume fixed or variable Zone 2",
+                "Variable",
+            ),
             (Kind::HdmiPowerOffControl, "ALL", "Power-off control", "All"),
         ] {
             let mut change = mute_change(true);
