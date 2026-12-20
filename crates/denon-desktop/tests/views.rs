@@ -2202,6 +2202,34 @@ fn the_sound_mode_is_greyed_with_a_hint_while_all_zone_stereo_runs() {
     }
 }
 
+#[test]
+fn the_zone2_source_is_greyed_with_a_hint_while_all_zone_stereo_stops() {
+    let kind = SetupValueKind::AllZoneStereo;
+    let hint = english(Text::HistoryUndoWaiting);
+    let mut model = living_room();
+    tell_setup_value(&mut model, kind, "ON");
+    for stops in [false, true] {
+        if stops {
+            let stop = setup_set(kind, "OFF");
+            let outcome = model.submit(&stop, Origin::Click, 0.0, CLOCK, false);
+            assert!(outcome.request().is_some());
+        }
+        let mut harness = harness_on(Text::TabZone2, vec![model.clone()], WIDE);
+        let source = |harness: &Harness<'_, Fixture>| {
+            let label = english(Text::Source);
+            let combo = harness.get_by_role_and_label(Role::ComboBox, label);
+            (combo.accesskit_node().is_disabled(), combo.rect().center())
+        };
+        let (is_greyed, place) = source(&harness);
+        assert_eq!(is_greyed, stops);
+        let hints = |harness: &Harness<'_, Fixture>| harness.query_all_by_label(hint).count();
+        let before = hints(&harness);
+        harness.hover_at(place);
+        harness.run_steps(SETTLE_FRAMES);
+        assert_eq!(hints(&harness) > before, stops);
+    }
+}
+
 /// The menu the receiver sends while All Zone Stereo runs marks "Multi Ch Stereo".
 fn with_the_menu_of_all_zone_stereo(reported: &str) -> DeviceModel {
     let mut device = with_sound_mode_menu();

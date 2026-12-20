@@ -27,8 +27,8 @@ use super::history::{
     is_speaker_setup, is_up_to_date, other_source, other_speaker_setup, takes_ctrl_z, undo_now,
 };
 use super::history_values::{
-    GroupKey, Reported, Restore, group_key, kept_per_source, moved_by, moves_others, records,
-    reported, restore_for, sent_value, source_restore,
+    ALL_ZONE_STEREO, GroupKey, Reported, Restore, group_key, kept_per_source, moved_by,
+    moves_others, records, reported, restore_for, sent_value, source_restore,
 };
 use super::inputs::{FieldKey, InputValue, field_list, moved_by_write, source_row};
 use super::library::LibraryView;
@@ -1760,7 +1760,8 @@ impl DeviceModel {
         // Into an unknown preset or source: the switch's report tells where a write would land.
         let place_unknown = self.waits_for_speaker_setup_switch(&group_key(action))
             || (matches!(action, Action::Dirac(_)) && self.dirac_waits())
-            || (matches!(action, Action::SoundModeEntry { .. }) && self.sound_mode_menu_waits());
+            || (matches!(action, Action::SoundModeEntry { .. }) && self.sound_mode_menu_waits())
+            || (matches!(action, Action::Zone2Source(_)) && self.zone2_source_waits());
         if !self.can_control()
             || waiting
             || menu_unavailable
@@ -1871,9 +1872,8 @@ impl DeviceModel {
             let recall_holds = !is_volume || self.pending.is_pending(source);
             self.pending.is_pending(recall) && recall_holds && waits_behind_source(command, zone)
         });
-        let all_zone_stereo = ControlId::SetupValue(SetupValueKind::AllZoneStereo);
         let is_behind_all_zone_stereo =
-            self.pending.is_pending(all_zone_stereo) && waits_behind_all_zone_stereo(command);
+            self.pending.is_pending(ALL_ZONE_STEREO) && waits_behind_all_zone_stereo(command);
         if is_held || is_behind_all_zone_stereo {
             return HELD_SOURCE_PENDING_TIMEOUT_SECONDS;
         }
@@ -1887,6 +1887,12 @@ impl DeviceModel {
     /// switches zone 2 on, so only one known to be on takes it.
     pub fn takes_zone2_source(&self) -> bool {
         self.zone_is_on(Zone::Zone2) == Some(true)
+    }
+
+    /// Whether a source choice for zone 2 has to wait: the stop of All Zone Stereo switches the
+    /// zone off, and a source sent then would switch it on again.
+    pub fn zone2_source_waits(&self) -> bool {
+        self.own_switches.contains_key(&ALL_ZONE_STEREO)
     }
 
     /// The receiver answers nothing when asked for the sound mode it already has, so such a
@@ -6655,6 +6661,37 @@ mod tests {
         assert_waits(&model, entry, "the start is under way");
         model.on_result(request, Err(Error::Shutdown));
         assert!(matches!(plan(&model, entry, true), UndoPlan::Send(_)));
+    }
+
+    /// The stop switches zone 2 off, which the zone's power does not tell yet: the source would
+    /// switch it on again. The receiver reported `Z2OFF` before `MNZST OFF` and after it (X3800H,
+    /// 2026-12-20).
+    #[test]
+    fn no_zone2_source_is_sent_while_all_zone_stereo_starts_or_stops() {
+        let kind = SetupValueKind::AllZoneStereo;
+        let choice = Action::Zone2Source("CD".to_owned());
+        for (before, after) in [("OFF", "ON"), ("ON", "OFF")] {
+            for zone2_stays_on in [true, false] {
+                let mut model = with_main_zone_on();
+                model.state.zone2.power = Some(true);
+                tell(&mut model, kind, before);
+                let request = request_of(&mut model, &setup_set(kind, after), 1.0);
+                let during = model.submit(&choice, Origin::Click, 1.1, CLOCK, false);
+                assert_eq!(during.request(), None, "{after}");
+
+                let mut now = snapshot(ConnectionState::Online, 2);
+                now.state = model.state.clone();
+                let told = SetupValue::Single(after.to_owned());
+                now.state.setup_values.insert(kind, told);
+                now.state.zone2.power = Some(zone2_stays_on);
+                model.on_result(request, Ok(()));
+                let unreported = model.submit(&choice, Origin::Click, 1.2, CLOCK, false);
+                assert_eq!(unreported.request(), None, "{after}");
+                model.resync(now);
+                let settled = model.submit(&choice, Origin::Click, 1.3, CLOCK, false);
+                assert_eq!(settled.request().is_some(), zone2_stays_on, "{after}");
+            }
+        }
     }
 
     /// The core sends it only after the start, so its answer comes as late.

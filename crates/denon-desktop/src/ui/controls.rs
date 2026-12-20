@@ -423,13 +423,20 @@ pub(crate) fn zone2_source_row(
     choices.extend(model.zone2_sources());
     let current = model.state.zone2.source.as_ref().map(ToString::to_string);
     let current_name = zone2_source_name(model, language);
-    let pending = model.pending().is_pending(ControlId::Zone2Source);
+    let waits = model.zone2_source_waits();
+    let pending = waits || model.pending().is_pending(ControlId::Zone2Source);
     let shown = with_source_icon(ui, current.as_deref(), &current_name);
     let label = RowLabel::with_icon(icons::SOURCE, tr(language, Text::Source));
-    let chosen = combo_row(ui, label, "zone2-source", shown, pending, |ui| {
-        source_choices(ui, language, &choices, current.as_deref())
+    let row = ui.scope(|ui| {
+        combo_row(ui, label, "zone2-source", shown, pending, |ui| {
+            source_choices(ui, language, &choices, current.as_deref())
+        })
     });
-    if let Some(token) = chosen {
+    if waits {
+        let hint = tr(language, Text::HistoryUndoWaiting);
+        row.response.on_hover_text(hint);
+    }
+    if let Some(token) = row.inner {
         actions.push(Action::Zone2Source(token));
     }
 }

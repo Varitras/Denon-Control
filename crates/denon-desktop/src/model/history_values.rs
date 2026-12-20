@@ -284,7 +284,7 @@ pub fn restore_for(model: &DeviceModel, action: &Action) -> Restore {
     }
 }
 
-const ALL_ZONE_STEREO: ControlId = ControlId::SetupValue(SetupValueKind::AllZoneStereo);
+pub const ALL_ZONE_STEREO: ControlId = ControlId::SetupValue(SetupValueKind::AllZoneStereo);
 
 /// The controls whose commands move the value of `key` besides their own: by switching the
 /// source it belongs to, or the power or volume it describes. While such a command is on its
