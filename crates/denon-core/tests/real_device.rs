@@ -401,7 +401,7 @@ const SETUP_VALUES_TRIED: [(SetupValueKind, &[&str]); 5] = [
     (SetupValueKind::Zone2VolumeLevel, &["40", "VAR"]),
 ];
 /// All Zone Stereo switches zone 2 on, HDMI control lets the TV switch and change its source, and
-/// the others take a set only while HDMI control is on.
+/// the others were set only while HDMI control was on.
 const SETUP_VALUES_LEFT_OUT: [SetupValueKind; 5] = [
     SetupValueKind::AllZoneStereo,
     SetupValueKind::HdmiControl,
@@ -416,6 +416,8 @@ const RESTORE_ATTEMPTS: usize = 3;
 /// Longer than the pauses between the connection attempts.
 const RECONNECT_DEADLINE: Duration = Duration::from_secs(60);
 const ONLINE_POLL: Duration = Duration::from_millis(200);
+/// `Z2?` answers power, source and volume within 0.13 s.
+const ZONE2_ANSWER: Duration = Duration::from_secs(1);
 
 /// The settable values of the receiver's setup menu but for `SETUP_VALUES_LEFT_OUT`, each returned
 /// to its start, also after a failed step. The limit and zone 2's level could move a volume, so the
@@ -469,7 +471,9 @@ async fn real_receiver_sets_and_restores_setup_values() {
         kind,
         value: value.to_owned(),
     };
+    let zone2_volume = start.state.zone2.volume;
     // For putting a value back by hand should the test not manage to.
+    println!("start zone 2 volume: {zone2_volume:?}");
     for (kind, before, _) in &plan {
         println!("start {}: {before}", kind.slug());
     }
@@ -516,12 +520,17 @@ async fn real_receiver_sets_and_restores_setup_values() {
         last_read = read_once_online(&handle).await;
     }
     let left = differing();
-    let maximum_volume = handle.snapshot().state.maximum_volume;
+    let zone2_read = handle.send(Command::Query(QueryTarget::Zone2)).await;
+    // The first line of the answer confirms the query; the volume follows behind it.
+    tokio::time::sleep(ZONE2_ANSWER).await;
+    let end = handle.snapshot().state;
     handle.shutdown().await;
     assert!(left.is_empty(), "not restored: {left:?}; {failures:?}");
     assert!(last_read.is_ok(), "{last_read:?}; {failures:?}");
     assert!(failures.is_empty(), "{failures:?}");
-    assert_eq!(maximum_volume, start.state.maximum_volume);
+    assert_eq!(end.maximum_volume, start.state.maximum_volume);
+    assert!(zone2_read.is_ok(), "{zone2_read:?}");
+    assert_eq!(end.zone2.volume, zone2_volume, "zone 2's volume moved");
 }
 
 /// Reads the setup values, after a reconnect if the connection was lost.
