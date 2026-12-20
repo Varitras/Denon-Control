@@ -2880,11 +2880,40 @@ async fn a_refused_setup_value_set_ends_with_the_receivers_own_value() {
     assert_eq!(setup_value(&handle.snapshot(), kind), Some("TOP"));
 }
 
-/// The receiver sends no echo for a value it already has.
+/// The value held may be out of date: the receiver's menu changes it without a line. Taken for
+/// already set, the receiver kept its other value.
 #[tokio::test(start_paused = true)]
-async fn a_setup_value_the_receiver_already_has_is_not_sent() {
+async fn a_setup_value_held_here_but_changed_at_the_receiver_is_sent() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let kind = SetupValueKind::MenuLanguage;
+    change_at_the_receiver(&receiver, "SSLAN ENG").await;
+    assert_eq!(setup_value(&handle.snapshot(), kind), Some("DEU"), "stale");
+    let set = handle.send(setup_set(kind, "DEU")).await;
+    assert!(set.is_ok_and(|set| set.sent));
+    let sent = sent(&receiver);
+    assert!(sent.ends_with(&["SSLAN DEU".to_owned(), "SSLAN ?".to_owned()]));
+}
+
+/// Like a setup value, a source's level is echoed for the playing source only.
+#[tokio::test(start_paused = true)]
+async fn a_set_followed_by_its_query_is_confirmed_when_the_receiver_has_the_value() {
     let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
-    let set = handle.send(setup_set(SetupValueKind::MenuLanguage, "DEU"));
+    handle.read_input_setup().await.expect("read");
+    let level = Command::SetSourceLevel {
+        source: Source::from_token("AUX2"),
+        decibels: 0,
+    };
+    for set in [setup_set(SetupValueKind::MenuLanguage, "DEU"), level] {
+        let confirmation = handle.send(set).await;
+        assert!(confirmation.is_ok_and(|confirmation| confirmation.sent));
+    }
+}
+
+/// All Zone Stereo has no query behind its set, and the receiver tells it by itself.
+#[tokio::test(start_paused = true)]
+async fn all_zone_stereo_already_reported_is_not_sent() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let set = handle.send(setup_set(SetupValueKind::AllZoneStereo, "OFF"));
     assert!(!set.await.expect("already current").sent);
 }
 

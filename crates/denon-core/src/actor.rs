@@ -2530,16 +2530,16 @@ impl Actor {
     /// at the cost of a paced slot. Not while a sent command of the same kind still waits,
     /// because the receiver may yet move away from the value. Quick select recall and the
     /// sleep timer are actions, not value setters: recalling the current slot reapplies its
-    /// settings and setting the timer restarts it, so they are always sent. The on-screen menu
-    /// also changes by timeout and from the physical remote without a line, so the state held
-    /// for it may be stale; its set is always sent and followed by its query.
+    /// settings and setting the timer restarts it, so they are always sent. So is a set followed
+    /// by its query (`Command::query_after`): the receiver does not tell every change of those values
+    /// (the on-screen menu closes by timeout, its own menu changes a setup value), so the one held
+    /// may be stale.
     fn is_reported(&self, command: &Command, rule: &ConfirmationRule) -> bool {
-        if matches!(
+        let is_action = matches!(
             command,
-            Command::QuickSelectRecall { .. }
-                | Command::Sleep { .. }
-                | Command::OnScreenMenu { .. }
-        ) {
+            Command::QuickSelectRecall { .. } | Command::Sleep { .. }
+        );
+        if is_action || command.query_after().is_some() {
             return false;
         }
         let ConfirmationRule::Exact(expected) = rule else {
