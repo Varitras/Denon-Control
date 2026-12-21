@@ -1,7 +1,7 @@
 use denon_protocol::{
     AuroMaticMode, AuroMaticPreset, Availability, Changed, ImaxAudio, ImaxMode,
     ImaxSubwooferOutput, Intensity, MAXIMUM_APP_COMMANDS_PER_REQUEST, QueryTarget, ReceiverState,
-    SOUND_DETAIL_AVAILABILITY, SoundDetail, SoundDetailKind, StateChange,
+    SETTABLE_SOUND_DETAILS, SOUND_DETAIL_AVAILABILITY, SoundDetail, SoundDetailKind, StateChange,
     parse_app_command_response, parse_line, parse_sound_detail_availability,
     sound_detail_availability_requests,
 };
@@ -283,4 +283,52 @@ fn requests_list_every_command_once_on_its_own_lines() {
 fn unknown_control_value_is_left_out() {
     let xml = "<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n<rx>\n<cmd>\n<name>GetAudioDelay</name>\n<list>\n<param name=\"audiodelay\" control=\"7\">0</param>\n</list>\n</cmd>\n</rx>\n";
     assert_eq!(availability_of(xml).get(&SoundDetailKind::AudioDelay), None);
+}
+
+/// Dolby TrueHD on the X3800H (write probe 2026-12-21): every value was echoed and read back.
+#[test]
+fn surround_parameters_can_be_set() {
+    for (line, name) in [
+        ("PSDRC OFF", "dynamic_compression"),
+        ("PSDRC AUTO", "dynamic_compression"),
+        ("PSDRC LOW", "dynamic_compression"),
+        ("PSDRC MID", "dynamic_compression"),
+        ("PSDRC HI", "dynamic_compression"),
+        ("PSCINEMA EQ.ON", "cinema_eq"),
+        ("PSCINEMA EQ.OFF", "cinema_eq"),
+        ("PSLOM ON", "loudness_management"),
+        ("PSLOM OFF", "loudness_management"),
+    ] {
+        let Some(parsed) = detail(line) else {
+            panic!("{line} is no sound detail");
+        };
+        assert_eq!(parsed.kind().slug(), name, "{line}");
+        assert!(SETTABLE_SOUND_DETAILS.contains(&parsed.kind()), "{line}");
+        assert_eq!(parsed.to_telnet(), line);
+    }
+}
+
+/// The same three with PCM multichannel (`control="0"` for two of them) and with Dolby TrueHD.
+#[test]
+fn surround_parameter_availability_follows_the_signal() {
+    let dolby = "<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n<rx>\n<cmd>\n<name>GetSurroundParameter</name>\n<list>\n<param name=\"cinemaeq\" control=\"2\">0</param>\n<param name=\"loudness\" control=\"2\">1</param>\n<param name=\"dyncomp\" control=\"2\">0</param>\n</list>\n</cmd>\n</rx>\n";
+    let named = |xml: &str| -> Vec<(&'static str, Availability)> {
+        availability_of(xml)
+            .into_iter()
+            .map(|(kind, availability)| (kind.slug(), availability))
+            .collect()
+    };
+    let pcm = named(AVAILABILITY_FIXTURE);
+    let bitstream = named(dolby);
+    for (name, with_pcm) in [
+        ("cinema_eq", Availability::Available),
+        ("loudness_management", Availability::NotAvailable),
+        ("dynamic_compression", Availability::NotAvailable),
+    ] {
+        assert!(pcm.contains(&(name, with_pcm)), "{name}: {pcm:?}");
+        assert!(
+            bitstream.contains(&(name, Availability::Available)),
+            "{name}: {bitstream:?}"
+        );
+    }
 }
