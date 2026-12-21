@@ -2099,6 +2099,29 @@ async fn sound_detail_availability_is_read_again_after_a_sound_mode_change() {
     .await;
 }
 
+/// Compression and Loudness Management are offered with Dolby but not with PCM, and the sound mode
+/// can stay the same when the signal changes.
+#[tokio::test(start_paused = true)]
+async fn sound_detail_availability_is_read_again_after_a_signal_change() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.audio.sound_details.len() == SoundDetailKind::ALL.len()
+            && availability_was_read(&snapshot.state)
+    })
+    .await;
+    receiver.replace_app_command(AVAILABILITY_COMMAND, DIALOGUE_ENHANCER_AVAILABLE.to_owned());
+    receiver.inject_line("SYSDA Dolby Audio - TrueHD");
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot
+            .state
+            .audio
+            .sound_detail_availability
+            .get(&SoundDetailKind::DialogueEnhancer)
+            == Some(&Availability::Available)
+    })
+    .await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn surround_parameters_are_set_and_confirmed() {
     let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
