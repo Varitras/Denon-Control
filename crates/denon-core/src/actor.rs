@@ -1524,15 +1524,16 @@ impl Actor {
                 changed,
                 Changed::ActiveSpeakers(_) | Changed::InputChannels(_)
             );
-        // What a sound detail applies to depends on the mode and the room correction, and may
-        // depend on other details (unmeasured). The detail reads after connecting fall into the
-        // debounce of the first availability read.
+        // Whether a sound detail applies depends on the mode, the signal and the room correction,
+        // and may depend on other details (unmeasured). The detail reads after connecting fall
+        // into the debounce of the first availability read.
         let availability_may_change = matches!(
             changed,
             Changed::SoundMode(_)
                 | Changed::SoundModeMenu(_)
                 | Changed::DiracActiveSlot(_)
                 | Changed::MultEq(_)
+                | Changed::InputFormat(_)
                 | Changed::SoundDetail(_)
         );
         // The slot loaded for each source may have changed with any of these, which the receiver
