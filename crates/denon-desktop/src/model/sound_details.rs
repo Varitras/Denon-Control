@@ -4,8 +4,8 @@ use std::ops::{Add, RangeInclusive, Sub};
 
 use denon_core::{
     AUDIO_DELAY_MILLISECONDS, AudioState, AuroMaticMode, AuroMaticPreset, Availability,
-    BASS_SYNC_LEVELS, DELAY_TIME_MILLISECONDS, EFFECT_LEVEL_DECIBELS, IMAX_HIGH_PASS_HERTZ,
-    IMAX_LOW_PASS_HERTZ, ImaxAudio, ImaxMode, ImaxSubwooferOutput, Intensity,
+    BASS_SYNC_LEVELS, DELAY_TIME_MILLISECONDS, DynamicCompression, EFFECT_LEVEL_DECIBELS,
+    IMAX_HIGH_PASS_HERTZ, IMAX_LOW_PASS_HERTZ, ImaxAudio, ImaxMode, ImaxSubwooferOutput, Intensity,
     SETTABLE_SOUND_DETAILS, SoundDetail, SoundDetailKind,
 };
 
@@ -77,6 +77,13 @@ fn sound_choices(detail: SoundDetail) -> Vec<Choice<SoundDetailText>> {
             Intensity::ALL.map(SoundDetail::DialogueEnhancer).to_vec()
         }
         SoundDetail::Restorer(_) => Intensity::ALL.map(SoundDetail::Restorer).to_vec(),
+        SoundDetail::DynamicCompression(_) => DynamicCompression::ALL
+            .map(SoundDetail::DynamicCompression)
+            .to_vec(),
+        SoundDetail::LoudnessManagement(_) => {
+            SWITCH_STATES.map(SoundDetail::LoudnessManagement).to_vec()
+        }
+        SoundDetail::CinemaEq(_) => SWITCH_STATES.map(SoundDetail::CinemaEq).to_vec(),
         SoundDetail::CenterSpread(_) => SWITCH_STATES.map(SoundDetail::CenterSpread).to_vec(),
         SoundDetail::GraphicEq(_) => SWITCH_STATES.map(SoundDetail::GraphicEq).to_vec(),
         SoundDetail::SpeakerVirtualizer(_) => {
@@ -142,6 +149,9 @@ fn sound_step(detail: SoundDetail) -> Option<Step> {
         | SoundDetail::GraphicEq(_)
         | SoundDetail::HeadphoneEq(_)
         | SoundDetail::Restorer(_)
+        | SoundDetail::DynamicCompression(_)
+        | SoundDetail::LoudnessManagement(_)
+        | SoundDetail::CinemaEq(_)
         | SoundDetail::AudysseyLfc(_)
         | SoundDetail::ContainmentAmount(_)
         | SoundDetail::CenterSpread(_)
@@ -174,6 +184,9 @@ pub fn label(kind: SoundDetailKind) -> Text {
         SoundDetailKind::GraphicEq => Text::GraphicEq,
         SoundDetailKind::HeadphoneEq => Text::HeadphoneEq,
         SoundDetailKind::Restorer => Text::Restorer,
+        SoundDetailKind::DynamicCompression => Text::DynamicCompression,
+        SoundDetailKind::LoudnessManagement => Text::LoudnessManagement,
+        SoundDetailKind::CinemaEq => Text::CinemaEq,
         SoundDetailKind::AudysseyLfc => Text::AudysseyLfc,
         SoundDetailKind::ContainmentAmount => Text::ContainmentAmount,
         SoundDetailKind::CenterSpread => Text::CenterSpread,
@@ -210,7 +223,16 @@ pub(crate) fn value(detail: &SoundDetail) -> SoundDetailText {
         | SoundDetail::ContainmentAmount(number)
         | SoundDetail::DialogControl(number)
         | SoundDetail::AuroMaticStrength(number) => SoundDetailText::Number(u16::from(*number)),
+        SoundDetail::DynamicCompression(level) => SoundDetailText::Fixed(match level {
+            DynamicCompression::Off => Text::Off,
+            DynamicCompression::Auto => Text::Automatic,
+            DynamicCompression::Low => Text::CompressionLow,
+            DynamicCompression::Medium => Text::CompressionMiddle,
+            DynamicCompression::High => Text::CompressionHigh,
+        }),
         SoundDetail::GraphicEq(on)
+        | SoundDetail::LoudnessManagement(on)
+        | SoundDetail::CinemaEq(on)
         | SoundDetail::HeadphoneEq(on)
         | SoundDetail::AudysseyLfc(on)
         | SoundDetail::CenterSpread(on)
@@ -278,7 +300,7 @@ pub(super) mod tests {
     use crate::model::setting_control::Step;
 
     /// A value of every kind, in the order of `SoundDetailKind::ALL`.
-    pub fn one_of_each() -> [SoundDetail; 22] {
+    pub fn one_of_each() -> [SoundDetail; 25] {
         [
             SoundDetail::DialogueEnhancer(Intensity::Off),
             SoundDetail::AudioDelay(0),
@@ -286,6 +308,9 @@ pub(super) mod tests {
             SoundDetail::GraphicEq(false),
             SoundDetail::HeadphoneEq(false),
             SoundDetail::Restorer(Intensity::Off),
+            SoundDetail::DynamicCompression(DynamicCompression::Off),
+            SoundDetail::LoudnessManagement(true),
+            SoundDetail::CinemaEq(false),
             SoundDetail::AudysseyLfc(false),
             SoundDetail::ContainmentAmount(1),
             SoundDetail::CenterSpread(false),
@@ -518,6 +543,36 @@ pub(super) mod tests {
             rows[1].choices[0].action,
             Action::SetSoundDetail(SoundDetail::CenterSpread(true))
         );
+    }
+
+    /// Write probe 2026-12-21: taken with Dolby TrueHD, where AppCommand0300 offers all three.
+    #[test]
+    fn compression_loudness_and_cinema_eq_offer_choices() {
+        let audio = audio_with(&[
+            SoundDetail::DynamicCompression(DynamicCompression::Off),
+            SoundDetail::LoudnessManagement(true),
+            SoundDetail::CinemaEq(false),
+        ]);
+        let rows = sound_detail_rows(&audio);
+        let texts: Vec<SoundDetailText> =
+            rows[0].choices.iter().map(|choice| choice.text).collect();
+        assert_eq!(
+            texts,
+            [
+                Text::Off,
+                Text::Automatic,
+                Text::CompressionLow,
+                Text::CompressionMiddle,
+                Text::CompressionHigh
+            ]
+            .map(SoundDetailText::Fixed)
+        );
+        assert_eq!(
+            rows[0].choices[4].action,
+            Action::SetSoundDetail(SoundDetail::DynamicCompression(DynamicCompression::High))
+        );
+        assert_eq!(rows[1].choices.len(), 2);
+        assert_eq!(rows[2].choices.len(), 2);
     }
 
     #[test]

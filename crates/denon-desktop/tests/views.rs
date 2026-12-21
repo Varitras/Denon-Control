@@ -12,15 +12,14 @@ use denon_core::{
     ConnectionState, CrossoverGroup, CrossoverSetting, DeviceDetail, DeviceDetailKind, DimmerLevel,
     DiracChannel, DiracSlot, DiracSlotState, DistanceUnit, DynamicCompression, DynamicVolumeLevel,
     EcoMode, FeetRatio, HdmiAudioOutput, HeosPlayback, HistoryKind, Identity, Intensity,
-    KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownDynamicCompression,
-    KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory,
-    KnownSource, LibraryIds, LibraryItem, LibraryItemKind, LibraryPage, LibrarySection,
-    MAXIMUM_SET_DECIBELS, MediaKind, MultEqMode, NowPlaying, PlayMode, PlayState, PlaybackCommand,
-    Progress, QueueCommand, QueueEntry, ReceiverState, Repeat, SetupEntry, SetupQuery, SetupValue,
-    SetupValueKind, Snapshot, SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory,
-    SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SpeakerLayout, SpeakerMap,
-    SpeakerPreset, VideoProcessing, Volume, VolumeDisplay, Zone, Zone2Channels, Zone2HdmiAudio,
-    Zone2Setting,
+    KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownDynamicVolumeLevel, KnownEcoMode,
+    KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory, KnownSource, LibraryIds, LibraryItem,
+    LibraryItemKind, LibraryPage, LibrarySection, MAXIMUM_SET_DECIBELS, MediaKind, MultEqMode,
+    NowPlaying, PlayMode, PlayState, PlaybackCommand, Progress, QueueCommand, QueueEntry,
+    ReceiverState, Repeat, SetupEntry, SetupQuery, SetupValue, SetupValueKind, Snapshot,
+    SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry,
+    Source, SourceInfo, SpeakerLayout, SpeakerMap, SpeakerPreset, VideoProcessing, Volume,
+    VolumeDisplay, Zone, Zone2Channels, Zone2HdmiAudio, Zone2Setting,
 };
 use denon_core::{
     BrowseContainer, BrowseEntry, BrowseEntryKind, BrowseLocation, MusicSource, MusicSourceKind,
@@ -1240,8 +1239,12 @@ fn zone2_card_shows_hdmi_audio_through() {
 fn sound_shows_lfe_compression_and_loudness_management() {
     let mut state = playing_state();
     state.audio.lfe = Some(-3);
-    state.audio.dynamic_compression = Some(DynamicCompression::Known(KnownDynamicCompression::Low));
-    state.audio.loudness_management = Some(true);
+    for detail in [
+        SoundDetail::DynamicCompression(DynamicCompression::Low),
+        SoundDetail::LoudnessManagement(true),
+    ] {
+        state.audio.sound_details.insert(detail.kind(), detail);
+    }
     let harness = harness_on(
         Text::TabSound,
         vec![device(LIVING_ROOM, 2, true, state)],
@@ -1253,11 +1256,6 @@ fn sound_shows_lfe_compression_and_loudness_management() {
     assert!(
         harness
             .query_by_label(english(Text::DynamicCompression))
-            .is_some()
-    );
-    assert!(
-        harness
-            .query_by_label(english(Text::CompressionLow))
             .is_some()
     );
     assert!(
@@ -1560,6 +1558,22 @@ fn dialogue_enhancer_choice_sends_the_value() {
             LIVING_ROOM.to_owned(),
             Action::SetSoundDetail(SoundDetail::DialogueEnhancer(Intensity::Low))
         )]
+    );
+}
+
+#[test]
+fn compression_choice_sends_the_value() {
+    let model = with_sound_detail(SoundDetail::DynamicCompression(DynamicCompression::Off));
+    let mut harness = harness_on(Text::TabSound, vec![model], WIDE);
+    pick_in_row(
+        &mut harness,
+        english(Text::DynamicCompression),
+        english(Text::CompressionHigh),
+    );
+    let high = SoundDetail::DynamicCompression(DynamicCompression::High);
+    assert_eq!(
+        harness.state().actions,
+        vec![(LIVING_ROOM.to_owned(), Action::SetSoundDetail(high))]
     );
 }
 
@@ -6554,7 +6568,9 @@ const SCROLL_FRAMES: usize = 60;
 /// Released over the header, a part moved behind a row that was scrolled out of sight there.
 #[test]
 fn a_part_released_over_the_header_stays_where_it_is() {
-    let mut harness = harness_on(Text::TabSound, vec![living_room()], SMALLEST_WINDOW);
+    // Enough rows that the first one can be scrolled up to the tab row.
+    let model = with_every_row(false);
+    let mut harness = harness_on(Text::TabSound, vec![model], SMALLEST_WINDOW);
     start_customising(&mut harness);
     let tabs = harness
         .get_by_role_and_label(Role::Tab, english(Text::TabSound))
@@ -8140,8 +8156,6 @@ fn with_every_row(has_dirac: bool) -> DeviceModel {
     audio.tone_control = Some(true);
     audio.subwoofer_mode = Some(true);
     audio.lfe = Some(-10);
-    audio.cinema_eq = Some(true);
-    audio.loudness_management = Some(true);
     audio.subwoofer_levels = BTreeMap::from([
         (1, ChannelLevel::from_decibels(-10.5).expect("valid level")),
         (2, ChannelLevel::from_decibels(0.0).expect("valid level")),
@@ -8153,6 +8167,9 @@ fn with_every_row(has_dirac: bool) -> DeviceModel {
         SoundDetail::GraphicEq(true),
         SoundDetail::HeadphoneEq(true),
         SoundDetail::Restorer(Intensity::Medium),
+        SoundDetail::DynamicCompression(DynamicCompression::Medium),
+        SoundDetail::LoudnessManagement(true),
+        SoundDetail::CinemaEq(true),
         SoundDetail::AudysseyLfc(true),
         SoundDetail::ContainmentAmount(7),
         SoundDetail::CenterSpread(true),

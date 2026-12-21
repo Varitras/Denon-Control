@@ -56,6 +56,21 @@ pub const SOUND_DETAIL_AVAILABILITY: &[(&str, &str, SoundDetailKind)] = &[
         "containamount",
         SoundDetailKind::ContainmentAmount,
     ),
+    (
+        "GetSurroundParameter",
+        "dyncomp",
+        SoundDetailKind::DynamicCompression,
+    ),
+    (
+        "GetSurroundParameter",
+        "loudness",
+        SoundDetailKind::LoudnessManagement,
+    ),
+    (
+        "GetSurroundParameter",
+        "cinemaeq",
+        SoundDetailKind::CinemaEq,
+    ),
     ("GetSurroundParameter", "dtsneux", SoundDetailKind::NeuralX),
     (
         "GetSurroundParameter",

@@ -2,9 +2,8 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
 use crate::change::{
-    AutoStandby, Changed, Channel, DimmerLevel, DynamicCompression, DynamicVolumeLevel, EcoMode,
-    MultEqMode, SleepTimer, SoundMode, SoundModeMenu, SoundModeMenuEntry, Source, StateChange,
-    Zone, shortened,
+    AutoStandby, Changed, Channel, DimmerLevel, DynamicVolumeLevel, EcoMode, MultEqMode,
+    SleepTimer, SoundMode, SoundModeMenu, SoundModeMenuEntry, Source, StateChange, Zone, shortened,
 };
 use crate::device_detail::{DeviceDetail, DeviceDetailKind, SpeakerPreset};
 use crate::device_services::DeviceServices;
@@ -148,9 +147,6 @@ pub struct AudioState {
     pub subwoofer_levels: BTreeMap<u8, ChannelLevel>,
     pub channel_volumes: BTreeMap<Channel, ChannelLevel>,
     pub lfe: Option<i8>,
-    pub dynamic_compression: Option<DynamicCompression>,
-    pub cinema_eq: Option<bool>,
-    pub loudness_management: Option<bool>,
     pub sound_details: BTreeMap<SoundDetailKind, SoundDetail>,
     /// From AppCommand0300; a kind missing here is unknown, a kind without a 0300 parameter
     /// stays unknown.
@@ -326,15 +322,6 @@ impl ReceiverState {
             StateChange::Lfe(level) => {
                 update(&mut self.audio.lfe, level).then_some(Changed::Lfe(level))
             }
-            StateChange::DynamicCompression(level) => {
-                update(&mut self.audio.dynamic_compression, level.clone())
-                    .then_some(Changed::DynamicCompression(level))
-            }
-            StateChange::CinemaEq(on) => {
-                update(&mut self.audio.cinema_eq, on).then_some(Changed::CinemaEq(on))
-            }
-            StateChange::LoudnessManagement(on) => update(&mut self.audio.loudness_management, on)
-                .then_some(Changed::LoudnessManagement(on)),
             StateChange::Eco(mode) => {
                 update(&mut self.device.eco, mode.clone()).then_some(Changed::Eco(mode))
             }

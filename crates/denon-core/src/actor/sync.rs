@@ -7,7 +7,7 @@ use denon_protocol::{QueryTarget, Zone};
 /// Firmware comes first: its multi-line answer must be complete before the round ends, and
 /// the identity it completes exists by then. Queries the model does not support (zone 2,
 /// Dirac) are refused by the encoder and skipped.
-pub(super) const SYNCHRONISATION_QUERIES: [QueryTarget; 39] = [
+pub(super) const SYNCHRONISATION_QUERIES: [QueryTarget; 36] = [
     QueryTarget::Firmware,
     QueryTarget::SystemPower,
     QueryTarget::MainZonePower,
@@ -30,10 +30,7 @@ pub(super) const SYNCHRONISATION_QUERIES: [QueryTarget; 39] = [
     QueryTarget::DynamicVolume,
     QueryTarget::MultEq,
     QueryTarget::ReferenceLevel,
-    QueryTarget::CinemaEq,
-    QueryTarget::LoudnessManagement,
     QueryTarget::Lfe,
-    QueryTarget::DynamicCompression,
     QueryTarget::Eco,
     QueryTarget::Dimmer,
     QueryTarget::AutoStandby,

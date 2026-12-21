@@ -14,12 +14,12 @@ use denon_protocol::{
     DeviceDetailKind, DeviceServices, DimmerLevel, DistanceUnit, DynamicCompression,
     DynamicVolumeLevel, EcoMode, HdcpSetting, HdmiAudioOutput, HdmiOutput, HdmiState,
     InputDefaults, Intensity, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
-    KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
-    KnownSoundMode, KnownSoundModeCategory, KnownSource, MenuKey, MultEqMode, QueryTarget,
-    ReceiverState, SetupQuery, SetupValueKind, SoundDetail, SoundDetailKind, SoundMode,
-    SoundModeCategory, SoundModeMenu, Source, SourceInputMode, SpeakerPreset, SpeakerSetupKind,
-    Volume, VolumeDisplay, Zone, Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio,
-    Zone2Setting, Zone2SettingKind, Zone2Settings,
+    KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory,
+    KnownSource, MenuKey, MultEqMode, QueryTarget, ReceiverState, SetupQuery, SetupValueKind,
+    SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, Source,
+    SourceInputMode, SpeakerPreset, SpeakerSetupKind, Volume, VolumeDisplay, Zone,
+    Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind,
+    Zone2Settings,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -252,7 +252,7 @@ async fn synchronises_then_online() {
 
 #[tokio::test(start_paused = true)]
 async fn synchronisation_reads_audyssey_cinema_eq_and_loudness() {
-    let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
     let audio = handle.snapshot().state.audio;
     assert_eq!(audio.dynamic_eq, Some(false));
     assert_eq!(
@@ -261,8 +261,16 @@ async fn synchronisation_reads_audyssey_cinema_eq_and_loudness() {
     );
     assert_eq!(audio.mult_eq, Some(MultEqMode::Known(KnownMultEqMode::Off)));
     assert_eq!(audio.reference_level, Some(0));
-    assert_eq!(audio.cinema_eq, Some(false));
-    assert_eq!(audio.loudness_management, Some(true));
+    assert_eq!(
+        audio.sound_details.get(&SoundDetailKind::CinemaEq),
+        Some(&SoundDetail::CinemaEq(false))
+    );
+    assert_eq!(
+        audio
+            .sound_details
+            .get(&SoundDetailKind::LoudnessManagement),
+        Some(&SoundDetail::LoudnessManagement(true))
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -271,8 +279,11 @@ async fn synchronisation_reads_device_settings_lfe_and_zone2_quick_select() {
     let state = handle.snapshot().state;
     assert_eq!(state.audio.lfe, Some(0));
     assert_eq!(
-        state.audio.dynamic_compression,
-        Some(DynamicCompression::Known(KnownDynamicCompression::Off))
+        state
+            .audio
+            .sound_details
+            .get(&SoundDetailKind::DynamicCompression),
+        Some(&SoundDetail::DynamicCompression(DynamicCompression::Off))
     );
     assert_eq!(state.device.eco, Some(EcoMode::Known(KnownEcoMode::Auto)));
     assert_eq!(
@@ -1999,11 +2010,13 @@ async fn sound_details_are_queried_after_the_synchronisation_round() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn receiver_without_sound_details_still_goes_online() {
+async fn receiver_with_one_sound_detail_still_goes_online() {
     let (receiver, handle, mut events) = start_online(SimulatorProfile::X3600h).await;
     wait_for_sent(&receiver, "PSAUROMODE ?").await;
     tokio::time::sleep(EVENT_DEADLINE / 10).await;
-    assert!(handle.snapshot().state.audio.sound_details.is_empty());
+    let details = handle.snapshot().state.audio.sound_details;
+    let expected = SoundDetail::DynamicCompression(DynamicCompression::Medium);
+    assert_eq!(details.into_values().collect::<Vec<_>>(), [expected]);
     assert_eq!(handle.snapshot().connection, ConnectionState::Online);
     while let Ok(event) = events.try_recv() {
         let lost = matches!(event, Event::Connection(ConnectionState::Waiting { .. }));
@@ -2084,6 +2097,23 @@ async fn sound_detail_availability_is_read_again_after_a_sound_mode_change() {
             == Some(&Availability::Available)
     })
     .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn surround_parameters_are_set_and_confirmed() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    for detail in [
+        SoundDetail::DynamicCompression(DynamicCompression::High),
+        SoundDetail::LoudnessManagement(false),
+        SoundDetail::CinemaEq(true),
+    ] {
+        handle
+            .send(Command::SetSoundDetail(detail))
+            .await
+            .unwrap_or_else(|error| panic!("{detail:?}: {error}"));
+        let audio = handle.snapshot().state.audio;
+        assert_eq!(audio.sound_details.get(&detail.kind()), Some(&detail));
+    }
 }
 
 /// Center Spread availability follows the sound mode at once; that change is

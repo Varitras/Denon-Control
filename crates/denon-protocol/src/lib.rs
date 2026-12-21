@@ -98,9 +98,9 @@ pub use setup_value::{
 };
 pub use sound_detail::{
     AUDIO_DELAY_MILLISECONDS, AuroMaticMode, AuroMaticPreset, BASS_SYNC_LEVELS,
-    DELAY_TIME_MILLISECONDS, EFFECT_LEVEL_DECIBELS, IMAX_HIGH_PASS_HERTZ, IMAX_LOW_PASS_HERTZ,
-    ImaxAudio, ImaxMode, ImaxSubwooferOutput, Intensity, SETTABLE_SOUND_DETAILS, SoundDetail,
-    SoundDetailKind,
+    DELAY_TIME_MILLISECONDS, DynamicCompression, EFFECT_LEVEL_DECIBELS, IMAX_HIGH_PASS_HERTZ,
+    IMAX_LOW_PASS_HERTZ, ImaxAudio, ImaxMode, ImaxSubwooferOutput, Intensity,
+    SETTABLE_SOUND_DETAILS, SoundDetail, SoundDetailKind,
 };
 pub use sound_detail_availability::{
     Availability, SOUND_DETAIL_AVAILABILITY, parse_sound_detail_availability,
@@ -130,11 +130,10 @@ pub use zone2_setting::{
 };
 
 pub use change::{
-    AutoStandby, Changed, Channel, DeviceIdentifier, DimmerLevel, DynamicCompression,
-    DynamicVolumeLevel, EcoMode, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
-    KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
-    KnownSoundMode, KnownSoundModeCategory, KnownSource, MultEqMode, SleepTimer, SoundMode,
-    SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source, StateChange, Zone,
+    AutoStandby, Changed, Channel, DeviceIdentifier, DimmerLevel, DynamicVolumeLevel, EcoMode,
+    KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownDynamicVolumeLevel, KnownEcoMode,
+    KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory, KnownSource, MultEqMode, SleepTimer,
+    SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source, StateChange, Zone,
 };
 pub use command::{ChangeFamily, CoalescingKey, Command, ConfirmationRule, MenuKey, QueryTarget};
 pub use error::ProtocolError;

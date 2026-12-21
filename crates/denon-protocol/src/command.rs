@@ -252,10 +252,7 @@ pub enum QueryTarget {
     DynamicVolume,
     MultEq,
     ReferenceLevel,
-    CinemaEq,
-    LoudnessManagement,
     Lfe,
-    DynamicCompression,
     SoundDetail(SoundDetailKind),
     DeviceDetail(DeviceDetailKind),
     Zone2Setting(Zone2SettingKind),
@@ -314,10 +311,7 @@ pub enum ChangeFamily {
     DynamicVolume,
     MultEq,
     ReferenceLevel,
-    CinemaEq,
-    LoudnessManagement,
     Lfe,
-    DynamicCompression,
     Eco,
     Dimmer,
     AutoStandby,
@@ -396,10 +390,7 @@ impl ChangeFamily {
             | (Self::DynamicVolume, StateChange::DynamicVolume(_))
             | (Self::MultEq, StateChange::MultEq(_))
             | (Self::ReferenceLevel, StateChange::ReferenceLevel(_))
-            | (Self::CinemaEq, StateChange::CinemaEq(_))
-            | (Self::LoudnessManagement, StateChange::LoudnessManagement(_))
             | (Self::Lfe, StateChange::Lfe(_))
-            | (Self::DynamicCompression, StateChange::DynamicCompression(_))
             | (Self::Eco, StateChange::Eco(_))
             | (Self::Dimmer, StateChange::Dimmer(_))
             | (Self::AutoStandby, StateChange::AutoStandby(_))
@@ -533,10 +524,7 @@ impl QueryTarget {
             Self::DynamicVolume => ChangeFamily::DynamicVolume,
             Self::MultEq => ChangeFamily::MultEq,
             Self::ReferenceLevel => ChangeFamily::ReferenceLevel,
-            Self::CinemaEq => ChangeFamily::CinemaEq,
-            Self::LoudnessManagement => ChangeFamily::LoudnessManagement,
             Self::Lfe => ChangeFamily::Lfe,
-            Self::DynamicCompression => ChangeFamily::DynamicCompression,
             Self::Eco => ChangeFamily::Eco,
             Self::Dimmer => ChangeFamily::Dimmer,
             Self::AutoStandby => ChangeFamily::AutoStandby,

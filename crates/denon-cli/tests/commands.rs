@@ -1172,7 +1172,7 @@ async fn read_snapshot_reports_sound_details_with_availability() {
     let details = snapshot["audio"]["sound_details"]
         .as_array()
         .expect("sound details");
-    assert_eq!(details.len(), 22);
+    assert_eq!(details.len(), 25);
     let detail = |name: &str| {
         details
             .iter()
@@ -1184,6 +1184,12 @@ async fn read_snapshot_reports_sound_details_with_availability() {
     assert_eq!(detail("dialogue_enhancer")["value"], "off");
     assert_eq!(detail("dialogue_enhancer")["availability"], "not_available");
     assert_eq!(detail("restorer")["availability"], "not_adjustable");
+    assert_eq!(detail("dynamic_compression")["value"], "off");
+    assert_eq!(
+        detail("dynamic_compression")["availability"],
+        "not_available"
+    );
+    assert_eq!(detail("cinema_eq")["availability"], "available");
     assert_eq!(detail("imax_high_pass")["value"], "80 Hz");
     assert_eq!(detail("imax_subwoofer_output")["value"], "lfe");
     assert!(detail("headphone_eq")["availability"].is_null());

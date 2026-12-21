@@ -102,6 +102,9 @@ fn every_kind_has_a_query_whose_answer_is_that_kind() {
         "PSGEQ OFF",
         "PSHEQ OFF",
         "PSRSTR OFF",
+        "PSDRC OFF",
+        "PSLOM ON",
+        "PSCINEMA EQ.OFF",
         "PSLFC OFF",
         "PSCNTAMT 04",
         "PSCES OFF",
@@ -122,8 +125,12 @@ fn every_kind_has_a_query_whose_answer_is_that_kind() {
     assert_eq!(SoundDetailKind::ALL.len(), answers.len());
     for (kind, answer) in SoundDetailKind::ALL.into_iter().zip(answers) {
         assert_eq!(QueryTarget::SoundDetail(kind).telnet(), kind.query());
-        let prefix = answer.split(' ').next().unwrap_or_default();
-        assert_eq!(kind.query(), format!("{prefix} ?"), "{kind:?}");
+        assert!(answer.starts_with(kind.prefix()), "{kind:?}");
+        assert_eq!(
+            kind.query(),
+            format!("{} ?", kind.prefix().trim_end()),
+            "{kind:?}"
+        );
         assert_eq!(detail(answer).map(|parsed| parsed.kind()), Some(kind));
     }
 }

@@ -1,8 +1,8 @@
 //! Text for the sound details, shared by `read snapshot` and `watch`.
 
 use denon_core::{
-    AuroMaticMode, AuroMaticPreset, Availability, ImaxAudio, ImaxMode, ImaxSubwooferOutput,
-    Intensity, SoundDetail,
+    AuroMaticMode, AuroMaticPreset, Availability, DynamicCompression, ImaxAudio, ImaxMode,
+    ImaxSubwooferOutput, Intensity, SoundDetail,
 };
 
 /// Choices in lower snake case, numbers with the receiver's unit.
@@ -20,7 +20,17 @@ pub fn sound_detail_text(detail: &SoundDetail) -> String {
         | SoundDetail::ContainmentAmount(number)
         | SoundDetail::DialogControl(number)
         | SoundDetail::AuroMaticStrength(number) => number.to_string(),
+        SoundDetail::DynamicCompression(level) => match level {
+            DynamicCompression::Off => "off",
+            DynamicCompression::Auto => "auto",
+            DynamicCompression::Low => "low",
+            DynamicCompression::Medium => "medium",
+            DynamicCompression::High => "high",
+        }
+        .to_owned(),
         SoundDetail::GraphicEq(on)
+        | SoundDetail::LoudnessManagement(on)
+        | SoundDetail::CinemaEq(on)
         | SoundDetail::HeadphoneEq(on)
         | SoundDetail::AudysseyLfc(on)
         | SoundDetail::CenterSpread(on)

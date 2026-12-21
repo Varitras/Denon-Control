@@ -257,18 +257,6 @@ token_enumeration!(
 );
 
 token_enumeration!(
-    /// `PSDRC` dynamic range compression setting.
-    DynamicCompression,
-    KnownDynamicCompression {
-        Off => "OFF",
-        Auto => "AUTO",
-        Low => "LOW",
-        Middle => "MID",
-        High => "HI",
-    }
-);
-
-token_enumeration!(
     /// `ECO` mode setting; the device sends no separator (`ECOAUTO`).
     EcoMode,
     KnownEcoMode {
@@ -395,9 +383,6 @@ pub enum StateChange {
     },
     /// LFE level in decibels, 0 or negative (device value 10 = -10 dB).
     Lfe(i8),
-    DynamicCompression(DynamicCompression),
-    CinemaEq(bool),
-    LoudnessManagement(bool),
     SoundDetail(SoundDetail),
     DeviceDetail(DeviceDetail),
     Zone2Setting(Zone2Setting),
@@ -591,9 +576,6 @@ pub enum Changed {
         level: ChannelLevel,
     },
     Lfe(i8),
-    DynamicCompression(DynamicCompression),
-    CinemaEq(bool),
-    LoudnessManagement(bool),
     SoundDetail(SoundDetail),
     DeviceDetail(DeviceDetail),
     DeviceServices(DeviceServices),

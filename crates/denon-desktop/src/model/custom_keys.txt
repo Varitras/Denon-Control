@@ -77,6 +77,9 @@ item.sound_detail.bass_sync
 item.sound_detail.graphic_eq
 item.sound_detail.headphone_eq
 item.sound_detail.restorer
+item.sound_detail.dynamic_compression
+item.sound_detail.loudness_management
+item.sound_detail.cinema_eq
 item.sound_detail.audyssey_lfc
 item.sound_detail.containment_amount
 item.sound_detail.center_spread

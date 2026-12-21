@@ -2,9 +2,8 @@
 //! audio states, sound details and channel levels) and of what HEOS plays.
 
 use denon_core::{
-    Channel, DynamicCompression, DynamicVolumeLevel, KnownDynamicCompression,
-    KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory, MultEqMode,
-    NowPlaying, SoundMode, SoundModeCategory, SoundModeMenu,
+    Channel, DynamicVolumeLevel, KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode,
+    KnownSoundModeCategory, MultEqMode, NowPlaying, SoundMode, SoundModeCategory, SoundModeMenu,
 };
 use eframe::egui::{Id, Label, PopupCloseBehavior, RichText, Ui};
 
@@ -435,22 +434,6 @@ fn mult_eq_text(language: Language, mode: Option<&MultEqMode>) -> String {
     tr(language, text).to_owned()
 }
 
-fn dynamic_compression_text(
-    language: Language,
-    compression: Option<&DynamicCompression>,
-) -> String {
-    let text = match compression {
-        None => return UNKNOWN_VALUE.to_owned(),
-        Some(DynamicCompression::Unknown(raw)) => return raw.clone(),
-        Some(DynamicCompression::Known(KnownDynamicCompression::Off)) => Text::Off,
-        Some(DynamicCompression::Known(KnownDynamicCompression::Auto)) => Text::Automatic,
-        Some(DynamicCompression::Known(KnownDynamicCompression::Low)) => Text::CompressionLow,
-        Some(DynamicCompression::Known(KnownDynamicCompression::Middle)) => Text::CompressionMiddle,
-        Some(DynamicCompression::Known(KnownDynamicCompression::High)) => Text::CompressionHigh,
-    };
-    tr(language, text).to_owned()
-}
-
 /// Shown only: the receiver does not accept these over the network.
 pub(crate) fn audyssey_value_rows(ui: &mut Ui, model: &DeviceModel, language: Language) {
     let audio = &model.state.audio;
@@ -469,15 +452,6 @@ pub(crate) fn audyssey_value_rows(ui: &mut Ui, model: &DeviceModel, language: La
         ),
         (Text::MultEq, mult_eq_text(language, audio.mult_eq.as_ref())),
         (Text::ReferenceLevel, reference_level),
-        (Text::CinemaEq, on_off(language, audio.cinema_eq).to_owned()),
-        (
-            Text::DynamicCompression,
-            dynamic_compression_text(language, audio.dynamic_compression.as_ref()),
-        ),
-        (
-            Text::LoudnessManagement,
-            on_off(language, audio.loudness_management).to_owned(),
-        ),
     ];
     for (label, value) in rows {
         value_row(ui, RowLabel::of(language, label), &value);
