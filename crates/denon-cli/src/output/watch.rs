@@ -529,6 +529,19 @@ mod tests {
     }
 
     #[test]
+    fn describe_change_names_the_bt2020_colour_space() {
+        let signal = HdmiSignal {
+            colour_space: InOut {
+                input: ColourSpace::from_code(9),
+                output: None,
+            },
+            ..HdmiSignal::default()
+        };
+        let line = describe_change(&Changed::HdmiSignal(signal));
+        assert_eq!(line.value, "colour_space in BT.2020");
+    }
+
+    #[test]
     fn describe_change_source_setup() {
         let aux2 = Source::from_token("AUX2");
         let connector = describe_change(&Changed::SourceConnector {

@@ -612,6 +612,24 @@ mod tests {
         assert_eq!(shown[0].0, HdmiOutput::Two);
     }
 
+    /// The X3600H sent `SSINFSIGCOS 99` with an HDR10 film, which its own page names BT.2020
+    /// (2026-12-22).
+    #[test]
+    fn colour_space_code_nine_reads_as_bt2020() {
+        let signal = HdmiSignal {
+            colour_space: InOut {
+                input: ColourSpace::from_code(9),
+                output: ColourSpace::from_code(9),
+            },
+            ..HdmiSignal::default()
+        };
+        let name = Some("BT.2020".to_owned());
+        assert_eq!(
+            signal_value_text(Language::German, HdmiSignalRow::ColourSpace, &signal),
+            (name.clone(), name)
+        );
+    }
+
     #[test]
     fn signal_codes_read_as_words() {
         let signal = HdmiSignal {
