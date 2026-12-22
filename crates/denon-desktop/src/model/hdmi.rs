@@ -237,6 +237,7 @@ fn colour_space_text(language: Language, space: ColourSpace) -> String {
         ColourSpace::YCbCr444 => "YCbCr 4:4:4".to_owned(),
         ColourSpace::Rgb => "RGB".to_owned(),
         ColourSpace::YCbCr420 => "YCbCr 4:2:0".to_owned(),
+        ColourSpace::Bt2020 => "BT.2020".to_owned(),
         ColourSpace::Other(code) => unnamed_code(language, code),
     }
 }

@@ -128,6 +128,8 @@ pub enum ColourSpace {
     YCbCr444,
     Rgb,
     YCbCr420,
+    /// The X3600H names BT.2020 here, in place of the format, the X3800H as colorimetry.
+    Bt2020,
     Other(u8),
 }
 
@@ -140,6 +142,7 @@ impl ColourSpace {
             2 => Some(Self::YCbCr444),
             3 => Some(Self::Rgb),
             8 => Some(Self::YCbCr420),
+            9 => Some(Self::Bt2020),
             other => Some(Self::Other(other)),
         }
     }
