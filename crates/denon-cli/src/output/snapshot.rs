@@ -254,9 +254,6 @@ struct AudioReport {
     bass_db: Option<f32>,
     treble_db: Option<f32>,
     lfe_db: Option<f32>,
-    dynamic_compression: Option<String>,
-    cinema_eq: Option<bool>,
-    loudness_management: Option<bool>,
     subwoofer_levels_db: BTreeMap<u8, f32>,
     channel_volumes_db: BTreeMap<String, f32>,
     dirac_slots: BTreeMap<u8, DiracSlotStateReport>,
@@ -282,9 +279,6 @@ impl AudioReport {
             bass_db: audio.bass.map(f32::from),
             treble_db: audio.treble.map(f32::from),
             lfe_db: audio.lfe.map(f32::from),
-            dynamic_compression: audio.dynamic_compression.as_ref().map(ToString::to_string),
-            cinema_eq: audio.cinema_eq,
-            loudness_management: audio.loudness_management,
             subwoofer_levels_db: audio
                 .subwoofer_levels
                 .iter()
@@ -439,12 +433,6 @@ impl AudioReport {
             decibel_row("Bass", self.bass_db),
             decibel_row("Treble", self.treble_db),
             decibel_row("LFE", self.lfe_db),
-            row(
-                "Dynamic compression",
-                or_unknown(self.dynamic_compression.clone()),
-            ),
-            flag_row("Cinema EQ", self.cinema_eq),
-            flag_row("Loudness management", self.loudness_management),
         ];
         for (index, level) in &self.subwoofer_levels_db {
             rows.push(row(format!("Subwoofer {index} level"), decibels(*level)));

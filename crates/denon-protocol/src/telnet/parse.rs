@@ -2,9 +2,8 @@ use std::str::FromStr;
 
 use super::ignored::IGNORED_FAMILIES;
 use crate::change::{
-    AutoStandby, Channel, DeviceIdentifier, DimmerLevel, DynamicCompression, DynamicVolumeLevel,
-    EcoMode, MultEqMode, SleepTimer, SoundMode, SoundModeCategory, SoundModeMenuEntry, Source,
-    StateChange, Zone,
+    AutoStandby, Channel, DeviceIdentifier, DimmerLevel, DynamicVolumeLevel, EcoMode, MultEqMode,
+    SleepTimer, SoundMode, SoundModeCategory, SoundModeMenuEntry, Source, StateChange, Zone,
 };
 use crate::device_detail::{DeviceDetail, SpeakerPreset};
 use crate::hdmi_info::{
@@ -139,14 +138,13 @@ const RULES: &[(&str, Rule)] = &[
     }),
     ("PSLFE ", lfe),
     ("PSDRC ", |value| {
-        non_empty(value)
-            .map(|level| StateChange::DynamicCompression(DynamicCompression::from_token(level)))
+        sound_detail(SoundDetailKind::DynamicCompression, value)
     }),
     ("PSCINEMA EQ.", |value| {
-        switch(value).map(StateChange::CinemaEq)
+        sound_detail(SoundDetailKind::CinemaEq, value)
     }),
     ("PSLOM ", |value| {
-        switch(value).map(StateChange::LoudnessManagement)
+        sound_detail(SoundDetailKind::LoudnessManagement, value)
     }),
     ("PSDIRAC ", dirac_active_slot),
     ("ECO", |value| {

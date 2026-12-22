@@ -34,8 +34,9 @@ const THREE_DIGITS: usize = 3;
 /// AppCommand0300 offers them. The probe of 2026-10-27 (upmixers set over Web Control) added
 /// Restorer, offered there, and Center Spread in Dolby Surround. Graphic EQ only without room
 /// correction (probe 2026-11-15: echoed with Dirac and MultEQ off, ignored with a Dirac slot
-/// active). The others got no echo in any mode and kept their value.
-pub const SETTABLE_SOUND_DETAILS: [SoundDetailKind; 14] = [
+/// active). Dynamic Compression, Loudness Management and Cinema EQ with Dolby TrueHD (probe
+/// 2026-12-21), ignored with stereo PCM. The others got no echo in any mode and kept their value.
+pub const SETTABLE_SOUND_DETAILS: [SoundDetailKind; 17] = [
     SoundDetailKind::DialogueEnhancer,
     SoundDetailKind::AudioDelay,
     SoundDetailKind::BassSync,
@@ -49,6 +50,9 @@ pub const SETTABLE_SOUND_DETAILS: [SoundDetailKind; 14] = [
     SoundDetailKind::EffectLevel,
     SoundDetailKind::DelayTime,
     SoundDetailKind::Restorer,
+    SoundDetailKind::DynamicCompression,
+    SoundDetailKind::LoudnessManagement,
+    SoundDetailKind::CinemaEq,
     SoundDetailKind::CenterSpread,
 ];
 
@@ -60,6 +64,9 @@ pub enum SoundDetailKind {
     GraphicEq,
     HeadphoneEq,
     Restorer,
+    DynamicCompression,
+    LoudnessManagement,
+    CinemaEq,
     AudysseyLfc,
     ContainmentAmount,
     CenterSpread,
@@ -79,13 +86,16 @@ pub enum SoundDetailKind {
 }
 
 impl SoundDetailKind {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 25] = [
         Self::DialogueEnhancer,
         Self::AudioDelay,
         Self::BassSync,
         Self::GraphicEq,
         Self::HeadphoneEq,
         Self::Restorer,
+        Self::DynamicCompression,
+        Self::LoudnessManagement,
+        Self::CinemaEq,
         Self::AudysseyLfc,
         Self::ContainmentAmount,
         Self::CenterSpread,
@@ -104,7 +114,7 @@ impl SoundDetailKind {
         Self::AuroMaticMode,
     ];
 
-    /// The Telnet line prefix including its separating space.
+    /// The Telnet line prefix including its separator.
     pub fn prefix(self) -> &'static str {
         match self {
             Self::DialogueEnhancer => "PSDEH ",
@@ -113,6 +123,9 @@ impl SoundDetailKind {
             Self::GraphicEq => "PSGEQ ",
             Self::HeadphoneEq => "PSHEQ ",
             Self::Restorer => "PSRSTR ",
+            Self::DynamicCompression => "PSDRC ",
+            Self::LoudnessManagement => "PSLOM ",
+            Self::CinemaEq => "PSCINEMA EQ.",
             Self::AudysseyLfc => "PSLFC ",
             Self::ContainmentAmount => "PSCNTAMT ",
             Self::CenterSpread => "PSCES ",
@@ -140,6 +153,9 @@ impl SoundDetailKind {
             Self::GraphicEq => "PSGEQ ?",
             Self::HeadphoneEq => "PSHEQ ?",
             Self::Restorer => "PSRSTR ?",
+            Self::DynamicCompression => "PSDRC ?",
+            Self::LoudnessManagement => "PSLOM ?",
+            Self::CinemaEq => "PSCINEMA EQ. ?",
             Self::AudysseyLfc => "PSLFC ?",
             Self::ContainmentAmount => "PSCNTAMT ?",
             Self::CenterSpread => "PSCES ?",
@@ -168,6 +184,9 @@ impl SoundDetailKind {
             Self::GraphicEq => "graphic_eq",
             Self::HeadphoneEq => "headphone_eq",
             Self::Restorer => "restorer",
+            Self::DynamicCompression => "dynamic_compression",
+            Self::LoudnessManagement => "loudness_management",
+            Self::CinemaEq => "cinema_eq",
             Self::AudysseyLfc => "audyssey_lfc",
             Self::ContainmentAmount => "containment_amount",
             Self::CenterSpread => "center_spread",
@@ -200,6 +219,11 @@ impl SoundDetailKind {
             Self::GraphicEq => SoundDetail::GraphicEq(switch(value)?),
             Self::HeadphoneEq => SoundDetail::HeadphoneEq(switch(value)?),
             Self::Restorer => SoundDetail::Restorer(Intensity::from_restorer(value)?),
+            Self::DynamicCompression => {
+                SoundDetail::DynamicCompression(DynamicCompression::from_token(value)?)
+            }
+            Self::LoudnessManagement => SoundDetail::LoudnessManagement(switch(value)?),
+            Self::CinemaEq => SoundDetail::CinemaEq(switch(value)?),
             Self::AudysseyLfc => SoundDetail::AudysseyLfc(switch(value)?),
             Self::ContainmentAmount => {
                 SoundDetail::ContainmentAmount(number(value, TWO_DIGITS, &CONTAINMENT_AMOUNT_READ)?)
@@ -248,6 +272,9 @@ pub enum SoundDetail {
     GraphicEq(bool),
     HeadphoneEq(bool),
     Restorer(Intensity),
+    DynamicCompression(DynamicCompression),
+    LoudnessManagement(bool),
+    CinemaEq(bool),
     AudysseyLfc(bool),
     ContainmentAmount(u8),
     CenterSpread(bool),
@@ -275,6 +302,9 @@ impl SoundDetail {
             Self::GraphicEq(_) => SoundDetailKind::GraphicEq,
             Self::HeadphoneEq(_) => SoundDetailKind::HeadphoneEq,
             Self::Restorer(_) => SoundDetailKind::Restorer,
+            Self::DynamicCompression(_) => SoundDetailKind::DynamicCompression,
+            Self::LoudnessManagement(_) => SoundDetailKind::LoudnessManagement,
+            Self::CinemaEq(_) => SoundDetailKind::CinemaEq,
             Self::AudysseyLfc(_) => SoundDetailKind::AudysseyLfc,
             Self::ContainmentAmount(_) => SoundDetailKind::ContainmentAmount,
             Self::CenterSpread(_) => SoundDetailKind::CenterSpread,
@@ -311,7 +341,10 @@ impl SoundDetail {
         let value = match *self {
             Self::DialogueEnhancer(intensity) => intensity.enhancer_token().to_owned(),
             Self::Restorer(intensity) => intensity.restorer_token().to_owned(),
+            Self::DynamicCompression(level) => level.token().to_owned(),
             Self::GraphicEq(on)
+            | Self::LoudnessManagement(on)
+            | Self::CinemaEq(on)
             | Self::HeadphoneEq(on)
             | Self::AudysseyLfc(on)
             | Self::CenterSpread(on)
@@ -371,6 +404,34 @@ impl Intensity {
 
     fn from_restorer(token: &str) -> Option<Self> {
         find_token(&Self::ALL, Self::restorer_token, token)
+    }
+}
+
+/// `PSDRC` dynamic range compression.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DynamicCompression {
+    Off,
+    Auto,
+    Low,
+    Medium,
+    High,
+}
+
+impl DynamicCompression {
+    pub const ALL: [Self; 5] = [Self::Off, Self::Auto, Self::Low, Self::Medium, Self::High];
+
+    fn token(self) -> &'static str {
+        match self {
+            Self::Off => "OFF",
+            Self::Auto => "AUTO",
+            Self::Low => "LOW",
+            Self::Medium => "MID",
+            Self::High => "HI",
+        }
+    }
+
+    fn from_token(token: &str) -> Option<Self> {
+        find_token(&Self::ALL, Self::token, token)
     }
 }
 

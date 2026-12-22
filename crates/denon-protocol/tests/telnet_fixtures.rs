@@ -4,10 +4,10 @@ use std::path::PathBuf;
 use denon_protocol::{
     AutoStandby, Changed, Channel, ChannelLevel, DeviceIdentifier, DimmerLevel, DynamicCompression,
     DynamicVolumeLevel, EcoMode, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
-    KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
-    KnownSoundMode, KnownSoundModeCategory, KnownSource, MultEqMode, ReceiverState, SleepTimer,
-    SoundMode, SoundModeCategory, SoundModeMenuEntry, Source, SpeakerPreset, StateChange, Volume,
-    Zone, Zone2AutoStandby, Zone2Setting, parse_line,
+    KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory,
+    KnownSource, MultEqMode, ReceiverState, SleepTimer, SoundDetail, SoundMode, SoundModeCategory,
+    SoundModeMenuEntry, Source, SpeakerPreset, StateChange, Volume, Zone, Zone2AutoStandby,
+    Zone2Setting, parse_line,
 };
 
 /// The preset switch burst (write probe 2026-10-25, `SPPR 2`) carries setup families no other
@@ -345,12 +345,16 @@ fn zone_and_setting_families() {
         ("PSLFE 10", StateChange::Lfe(-10)),
         (
             "PSDRC MID",
-            StateChange::DynamicCompression(DynamicCompression::Known(
-                KnownDynamicCompression::Middle,
-            )),
+            StateChange::SoundDetail(SoundDetail::DynamicCompression(DynamicCompression::Medium)),
         ),
-        ("PSCINEMA EQ.OFF", StateChange::CinemaEq(false)),
-        ("PSLOM ON", StateChange::LoudnessManagement(true)),
+        (
+            "PSCINEMA EQ.OFF",
+            StateChange::SoundDetail(SoundDetail::CinemaEq(false)),
+        ),
+        (
+            "PSLOM ON",
+            StateChange::SoundDetail(SoundDetail::LoudnessManagement(true)),
+        ),
         (
             "CVSW2 50",
             StateChange::ChannelVolume {
@@ -635,7 +639,7 @@ fn device_settings_are_applied_once() {
 fn dynamic_compression_auto_is_known() {
     assert_eq!(
         parsed("PSDRC AUTO"),
-        StateChange::DynamicCompression(DynamicCompression::Known(KnownDynamicCompression::Auto))
+        StateChange::SoundDetail(SoundDetail::DynamicCompression(DynamicCompression::Auto))
     );
 }
 

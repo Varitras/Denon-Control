@@ -219,10 +219,7 @@ fn requirement(command: &Command) -> Option<Requirement> {
             | QueryTarget::DynamicVolume
             | QueryTarget::MultEq
             | QueryTarget::ReferenceLevel
-            | QueryTarget::CinemaEq
-            | QueryTarget::LoudnessManagement
             | QueryTarget::Lfe
-            | QueryTarget::DynamicCompression
             | QueryTarget::Eco
             | QueryTarget::Dimmer
             | QueryTarget::AutoStandby
@@ -337,10 +334,7 @@ impl QueryTarget {
             Self::DynamicVolume => "PSDYNVOL ?",
             Self::MultEq => "PSMULTEQ: ?",
             Self::ReferenceLevel => "PSREFLEV ?",
-            Self::CinemaEq => "PSCINEMA EQ. ?",
-            Self::LoudnessManagement => "PSLOM ?",
             Self::Lfe => "PSLFE ?",
-            Self::DynamicCompression => "PSDRC ?",
             Self::Eco => "ECO?",
             Self::Dimmer => "DIM ?",
             Self::AutoStandby => "STBY?",

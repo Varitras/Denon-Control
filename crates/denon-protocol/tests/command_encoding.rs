@@ -550,10 +550,7 @@ fn queries_use_measured_syntax() {
         (QueryTarget::DynamicVolume, "PSDYNVOL ?"),
         (QueryTarget::MultEq, "PSMULTEQ: ?"),
         (QueryTarget::ReferenceLevel, "PSREFLEV ?"),
-        (QueryTarget::CinemaEq, "PSCINEMA EQ. ?"),
-        (QueryTarget::LoudnessManagement, "PSLOM ?"),
         (QueryTarget::Lfe, "PSLFE ?"),
-        (QueryTarget::DynamicCompression, "PSDRC ?"),
         (QueryTarget::Eco, "ECO?"),
         (QueryTarget::Dimmer, "DIM ?"),
         (QueryTarget::AutoStandby, "STBY?"),
@@ -582,6 +579,18 @@ fn queries_use_measured_syntax() {
         (
             QueryTarget::SoundDetail(SoundDetailKind::Restorer),
             "PSRSTR ?",
+        ),
+        (
+            QueryTarget::SoundDetail(SoundDetailKind::DynamicCompression),
+            "PSDRC ?",
+        ),
+        (
+            QueryTarget::SoundDetail(SoundDetailKind::LoudnessManagement),
+            "PSLOM ?",
+        ),
+        (
+            QueryTarget::SoundDetail(SoundDetailKind::CinemaEq),
+            "PSCINEMA EQ. ?",
         ),
         (
             QueryTarget::SoundDetail(SoundDetailKind::AudysseyLfc),
@@ -915,10 +924,7 @@ const QUERY_PROTOTYPES: &[QueryTarget] = &[
     QueryTarget::DynamicVolume,
     QueryTarget::MultEq,
     QueryTarget::ReferenceLevel,
-    QueryTarget::CinemaEq,
-    QueryTarget::LoudnessManagement,
     QueryTarget::Lfe,
-    QueryTarget::DynamicCompression,
     QueryTarget::Eco,
     QueryTarget::Dimmer,
     QueryTarget::AutoStandby,
@@ -1024,10 +1030,7 @@ fn query_samples(prototype: QueryTarget) -> Vec<QueryTarget> {
         | QueryTarget::DynamicVolume
         | QueryTarget::MultEq
         | QueryTarget::ReferenceLevel
-        | QueryTarget::CinemaEq
-        | QueryTarget::LoudnessManagement
         | QueryTarget::Lfe
-        | QueryTarget::DynamicCompression
         | QueryTarget::Eco
         | QueryTarget::Dimmer
         | QueryTarget::AutoStandby

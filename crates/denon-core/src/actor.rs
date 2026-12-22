@@ -571,7 +571,7 @@ impl ReceiverHandle {
     }
 
     /// Sends every query at once and waits for all of them: awaited one by one, a model without
-    /// answers cost one confirmation deadline per query (22 sound details, about 24 s). A query
+    /// answers cost one confirmation deadline per query (about 24 s for 22 sound details). A query
     /// the model does not answer is no error, and one it cannot take (zone 2 on a one-zone
     /// model) is not sent, as in the round after going online. Returns the queries the receiver
     /// answered.
@@ -1524,15 +1524,16 @@ impl Actor {
                 changed,
                 Changed::ActiveSpeakers(_) | Changed::InputChannels(_)
             );
-        // What a sound detail applies to depends on the mode and the room correction, and may
-        // depend on other details (unmeasured). The detail reads after connecting fall into the
-        // debounce of the first availability read.
+        // Whether a sound detail applies depends on the mode, the signal and the room correction,
+        // and may depend on other details (unmeasured). The detail reads after connecting fall
+        // into the debounce of the first availability read.
         let availability_may_change = matches!(
             changed,
             Changed::SoundMode(_)
                 | Changed::SoundModeMenu(_)
                 | Changed::DiracActiveSlot(_)
                 | Changed::MultEq(_)
+                | Changed::InputFormat(_)
                 | Changed::SoundDetail(_)
         );
         // The slot loaded for each source may have changed with any of these, which the receiver

@@ -7,12 +7,12 @@ use denon_core::{
     AudioState, Capabilities, Changed, Channel, ChannelCell, ChannelLevel, ChannelPresence,
     Command, Configuration, ConnectionState, DeviceConfiguration, DeviceIdentifier, Devices,
     DiracChannel, DiracSlot, DiracSlotState, DynamicCompression, DynamicVolumeLevel, Error, Event,
-    HeosPlayer, Identity, KnownChannel, KnownDynamicCompression, KnownDynamicVolumeLevel,
-    KnownMultEqMode, KnownSoundMode, KnownSource, MenuKey, MultEqMode, NowPlaying, ProtocolError,
-    QueryTarget, Receiver, ReceiverState, SignalState, SimulatedReceiver, SimulatorProfile,
-    SleepTimer, Snapshot, SoundMode, Source, SourceInfo, SpeakerMap, Startup, Volume,
-    VolumeDisplay, XmlElement, Zone, Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio,
-    Zone2Settings, ZoneState, discover_via_heos, discover_via_heos_with_port,
+    HeosPlayer, Identity, KnownChannel, KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode,
+    KnownSource, MenuKey, MultEqMode, NowPlaying, ProtocolError, QueryTarget, Receiver,
+    ReceiverState, SignalState, SimulatedReceiver, SimulatorProfile, SleepTimer, Snapshot,
+    SoundDetail, SoundMode, Source, SourceInfo, SpeakerMap, Startup, Volume, VolumeDisplay,
+    XmlElement, Zone, Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2Settings,
+    ZoneState, discover_via_heos, discover_via_heos_with_port,
 };
 use denon_core::{
     CrossoverGroup, CrossoverSetting, DistanceUnit, SpeakerLayout, SpeakerSetup, TactileTransducer,
@@ -35,7 +35,7 @@ fn read_everything(snapshot: &Snapshot) {
     let _: Option<&SoundMode> = audio.sound_mode.as_ref();
     let _: Option<&DynamicVolumeLevel> = audio.dynamic_volume.as_ref();
     let _: Option<&MultEqMode> = audio.mult_eq.as_ref();
-    let _: Option<&DynamicCompression> = audio.dynamic_compression.as_ref();
+    let _: Option<&SoundDetail> = audio.sound_details.values().next();
     let _: Option<&DiracSlotState> = audio.dirac_slots.values().next();
     let _: Option<(&Channel, &ChannelLevel)> = audio.channel_volumes.iter().next();
     let signal: &SignalState = &state.signal;
@@ -79,8 +79,8 @@ fn describe(changed: &Changed) -> &'static str {
             let _: &KnownMultEqMode = mode;
             "MultEQ"
         }
-        Changed::DynamicCompression(DynamicCompression::Known(level)) => {
-            let _: &KnownDynamicCompression = level;
+        Changed::SoundDetail(SoundDetail::DynamicCompression(level)) => {
+            let _: &DynamicCompression = level;
             "compression"
         }
         Changed::ChannelVolume {

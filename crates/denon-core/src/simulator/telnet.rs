@@ -34,9 +34,11 @@ const EQUALIZER_SPEAKERS: &str = "SSGEQSPS";
 /// Measured 2026-12-19 on the X3800H only: `SSGEQSPS ?` answers with the whole list of curves
 /// behind its own line.
 const EQUALIZER_CURVES: &str = "SSAEQLRS";
-/// Audio Delay and Bass Sync sets are not followed by the `MVMAX` pair (measured 2026-10-25).
-const LIMIT_REPORTING_SOUND_DETAILS: [SoundDetailKind; 7] = [
+/// Audio Delay and Bass Sync sets are not followed by the `MVMAX` pair (measured 2026-10-25), nor
+/// are Dynamic Compression and Cinema EQ (2026-12-21).
+const LIMIT_REPORTING_SOUND_DETAILS: [SoundDetailKind; 8] = [
     SoundDetailKind::DialogueEnhancer,
+    SoundDetailKind::LoudnessManagement,
     SoundDetailKind::SpeakerVirtualizer,
     SoundDetailKind::Imax,
     SoundDetailKind::ImaxAudio,
@@ -214,7 +216,7 @@ impl TelnetSide {
                 .unwrap_or_default()
         };
         let mut state = TelnetState::from_fixture(fixture);
-        state.sound_details = lines_of(sound_details);
+        state.hold_sound_details(lines_of(sound_details));
         state.device_details = lines_of(device_details);
         state.static_lines.extend(lines_of(zone2_settings));
         state.static_lines.extend(lines_of(speaker_setup));
@@ -513,7 +515,12 @@ impl TelnetState {
             current_run = Some(run);
             let (_, is_first_run) = run;
             let is_new = !state.static_lines.iter().any(|known| known == line);
-            if is_first_run && is_new && !is_core(&parse_line(line.as_bytes())) {
+            let change = parse_line(line.as_bytes());
+            if matches!(change, StateChange::SoundDetail(_)) {
+                if is_first_run {
+                    state.hold_sound_details(vec![(*line).to_owned()]);
+                }
+            } else if is_first_run && is_new && !is_core(&change) {
                 state.static_lines.push((*line).to_owned());
             }
         }
@@ -603,7 +610,7 @@ impl TelnetState {
         } else if stem == SOUND_MODE {
             let burst = SOUND_MODE_BURST
                 .iter()
-                .flat_map(|family| self.static_answer(family))
+                .flat_map(|family| self.burst_answer(family))
                 .map(Some);
             std::iter::once(self.sound_mode_line())
                 .chain(burst)
@@ -611,7 +618,7 @@ impl TelnetState {
         } else if stem == ALL_ZONE_STEREO {
             let burst = ALL_ZONE_STEREO_BURST
                 .iter()
-                .flat_map(|family| self.static_answer(family));
+                .flat_map(|family| self.burst_answer(family));
             self.static_answer(stem)
                 .into_iter()
                 .chain(self.sound_mode_line())
@@ -681,6 +688,22 @@ impl TelnetState {
                     StateChange::DiracActiveSlot(Some(active)) if active != requested
                 )
             })
+    }
+
+    /// One line per kind: the recorded session and the detail probe both list some of them.
+    fn hold_sound_details(&mut self, lines: Vec<String>) {
+        for line in lines {
+            let change = parse_line(line.as_bytes());
+            replace_same_kind(&mut self.sound_details, &change, &line);
+        }
+    }
+
+    /// The lines of a burst are held as read values or as replayed lines.
+    fn burst_answer(&self, prefix: &str) -> Vec<String> {
+        let mut lines = self.static_answer(prefix);
+        let details = self.sound_details.iter();
+        lines.extend(details.filter(|line| line.starts_with(prefix)).cloned());
+        lines
     }
 
     fn static_answer(&self, prefix: &str) -> Vec<String> {
@@ -1589,7 +1612,7 @@ mod tests {
                 .unwrap_or_default()
         };
         let mut state = TelnetState::from_fixture(fixtures.telnet);
-        state.sound_details = lines(fixtures.sound_details);
+        state.hold_sound_details(lines(fixtures.sound_details));
         state.device_details = lines(fixtures.device_details);
         state.static_lines.extend(lines(fixtures.zone2_settings));
         state
