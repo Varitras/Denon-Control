@@ -2054,6 +2054,75 @@ fn dirac_details_are_requested_and_shown() {
     );
 }
 
+/// The dialog behind the header button or menu entry `open`, in the smallest window.
+fn dialog_in_the_smallest_window(model: DeviceModel, open: Text) -> Harness<'static, Fixture> {
+    let mut harness = harness(vec![model], SMALLEST_WINDOW);
+    if harness.query_by_label(english(open)).is_none() {
+        harness.get_by_label(english(Text::DeviceMenu)).click();
+        harness.run_steps(SETTLE_FRAMES);
+    }
+    harness.get_by_label(english(open)).scroll_to_me();
+    harness.run_steps(SCROLL_FRAMES);
+    harness.get_by_label(english(open)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness
+}
+
+fn close_button_is_inside(harness: &Harness<'_, Fixture>, case: &str) {
+    let window = Rect::from_min_size(Pos2::ZERO, SMALLEST_WINDOW);
+    let close = harness
+        .get_by_role_and_label(Role::Button, english(Text::Close))
+        .rect();
+    assert!(window.contains_rect(close), "{case}: {close:?}");
+}
+
+/// The speaker setup's list alone was higher than the smallest window: Close was cut off.
+#[test]
+fn speaker_setup_fits_the_smallest_window() {
+    let model = with_speaker_setup(Some(speaker_layout()));
+    let harness = dialog_in_the_smallest_window(model, Text::SpeakerSetup);
+    close_button_is_inside(&harness, "speaker setup");
+}
+
+#[test]
+fn dirac_details_fit_the_smallest_window() {
+    let channel = |index| DiracChannel {
+        index,
+        gain_db: -1.5,
+        delay_ms: 2.25,
+    };
+    let slot = DiracSlot {
+        index: 1,
+        name: "Movie".to_owned(),
+        filter_type: "Bass Control".to_owned(),
+        gains_delays: (0..30).map(channel).collect(),
+    };
+    let mut model = living_room();
+    model.dirac_details = Some(DiracDetails::Read(vec![slot]));
+    let harness = dialog_in_the_smallest_window(model, Text::DiracDetails);
+    close_button_is_inside(&harness, "Dirac details");
+}
+
+#[test]
+fn library_fits_the_smallest_window() {
+    let names: Vec<String> = (0..40).map(|place| format!("Station {place}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut model = living_room();
+    model.library = Some(read_favourites(&names));
+    let mut harness = dialog_in_the_smallest_window(model, Text::Library);
+    close_button_is_inside(&harness, "favourites");
+
+    let entries = names
+        .iter()
+        .map(|name| browse_entry(name, BrowseEntryKind::Station))
+        .collect();
+    let fixture = harness.state_mut();
+    fixture.devices[0].library = None;
+    fixture.devices[0].sources = Some(read_level(tunein(), entries, 40));
+    harness.run_steps(SETTLE_FRAMES);
+    close_button_is_inside(&harness, "sources");
+}
+
 /// The same sentence above the tabs and in the Dirac details.
 #[test]
 fn filters_at_risk_are_named_on_the_dashboard_and_in_the_dirac_details() {
