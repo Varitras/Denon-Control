@@ -106,6 +106,7 @@ const SPEAKER_DISTANCE_PREFIX: &str = "SSSDE";
 const CROSSOVER_PREFIX: &str = "SSCFR";
 const LIP_SYNC_PREFIX: &str = "OPALS";
 const TACTILE_PREFIX: &str = "SSTTR";
+const TACTILE_SWITCH_PREFIX: &str = "SSTTR O";
 const TACTILE_LEVEL_PREFIX: &str = "SSTTRLEV ";
 const TACTILE_LOW_PASS_PREFIX: &str = "SSTTRLPF ";
 /// Measured 2026-10-25 (from the set to `MVMAX 98`, and to the real limit): after a distance or
@@ -1136,6 +1137,10 @@ impl TelnetState {
                 self.replace_static(&format!("{CROSSOVER_PREFIX}{} ", group.token()), line);
                 Some(vec![line.to_owned()])
             }
+            SpeakerSetupLine::TactileTransducerOn(_) => {
+                self.replace_static(TACTILE_SWITCH_PREFIX, line);
+                Some(self.static_answer(TACTILE_PREFIX))
+            }
             SpeakerSetupLine::TactileTransducerLevel(_) => {
                 self.replace_static(TACTILE_LEVEL_PREFIX, line);
                 Some(self.static_answer(TACTILE_PREFIX))
@@ -1144,9 +1149,7 @@ impl TelnetState {
                 self.replace_static(TACTILE_LOW_PASS_PREFIX, line);
                 Some(self.static_answer(TACTILE_PREFIX))
             }
-            SpeakerSetupLine::Configuration { .. }
-            | SpeakerSetupLine::SurroundBackCount(_)
-            | SpeakerSetupLine::TactileTransducerOn(_) => None,
+            SpeakerSetupLine::Configuration { .. } | SpeakerSetupLine::SurroundBackCount(_) => None,
         }
     }
 

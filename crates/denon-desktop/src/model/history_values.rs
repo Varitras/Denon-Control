@@ -109,6 +109,7 @@ fn recorded_key(action: &Action) -> Option<GroupKey> {
         | Action::SpeakerLevel { .. }
         | Action::SpeakerDistance { .. }
         | Action::Crossover { .. }
+        | Action::TactileTransducer(_)
         | Action::TactileTransducerLevel(_)
         | Action::TactileTransducerLowPass(_)
         | Action::SetSoundDetail(_)
@@ -216,6 +217,10 @@ pub fn restore_for(model: &DeviceModel, action: &Action) -> Restore {
                 hertz,
             })
         }
+        Action::TactileTransducer(_) => set_from(
+            state.speaker_setup.tactile_transducer.on,
+            Action::TactileTransducer,
+        ),
         Action::TactileTransducerLevel(_) => set_from(
             state.speaker_setup.tactile_transducer.level,
             Action::TactileTransducerLevel,
@@ -393,7 +398,9 @@ pub fn sent_value(action: &Action) -> Option<Reported> {
     let value = match action {
         Action::ZonePower { on, .. } | Action::SystemPower { on } => Reported::Flag(*on),
         Action::Mute { muted, .. } => Reported::Flag(*muted),
-        Action::ToneControl(on) | Action::SubwooferMode(on) => Reported::Flag(*on),
+        Action::ToneControl(on) | Action::SubwooferMode(on) | Action::TactileTransducer(on) => {
+            Reported::Flag(*on)
+        }
         Action::SetVolume { decibels, .. } => {
             Reported::Volume(Volume::from_decibels(*decibels).ok()?)
         }
@@ -503,6 +510,7 @@ fn control_reported(state: &ReceiverState, control: ControlId) -> Option<Reporte
             .get(&group)
             .copied()
             .map(Reported::Crossover),
+        ControlId::TactileTransducer => setup.tactile_transducer.on.map(Reported::Flag),
         ControlId::TactileTransducerLevel => setup.tactile_transducer.level.map(Reported::Decibels),
         ControlId::TactileTransducerLowPass => {
             setup.tactile_transducer.low_pass.map(Reported::Hertz)
@@ -1200,6 +1208,7 @@ mod tests {
         setup
             .crossovers
             .insert(CrossoverGroup::Front, CrossoverSetting::Hertz(80));
+        setup.tactile_transducer.on = Some(false);
         setup.tactile_transducer.level = Some(0);
         setup.tactile_transducer.low_pass = Some(80);
         state.device.dimmer = Some(denon_core::DimmerLevel::Known(KnownDimmerLevel::Bright));
@@ -1316,6 +1325,9 @@ mod tests {
             Action::Crossover { group, hertz } => {
                 let setting = CrossoverSetting::Hertz(*hertz);
                 state.speaker_setup.crossovers.insert(*group, setting);
+            }
+            Action::TactileTransducer(on) => {
+                state.speaker_setup.tactile_transducer.on = Some(*on);
             }
             Action::TactileTransducerLevel(decibels) => {
                 state.speaker_setup.tactile_transducer.level = Some(*decibels);
@@ -1547,6 +1559,7 @@ mod tests {
                 },
                 Set,
             ),
+            (Action::TactileTransducer(true), Set),
             (Action::TactileTransducerLevel(4), Set),
             (Action::TactileTransducerLowPass(120), Set),
             (Action::SetSoundDetail(SoundDetail::AudioDelay(40)), Set),

@@ -736,9 +736,9 @@ fn read_list(key: &GroupKey) -> Option<QueryTarget> {
         ControlId::SpeakerLevel(_) => speaker(SpeakerSetupKind::Levels),
         ControlId::SpeakerDistance(_) => speaker(SpeakerSetupKind::Distances),
         ControlId::Crossover(_) => speaker(SpeakerSetupKind::Crossovers),
-        ControlId::TactileTransducerLevel | ControlId::TactileTransducerLowPass => {
-            speaker(SpeakerSetupKind::TactileTransducer)
-        }
+        ControlId::TactileTransducer
+        | ControlId::TactileTransducerLevel
+        | ControlId::TactileTransducerLowPass => speaker(SpeakerSetupKind::TactileTransducer),
         ControlId::SetupValue(SetupValueKind::AllZoneStereo) => None,
         ControlId::SetupValue(kind) => Some(QueryTarget::SetupValue(*kind)),
         _ => None,
@@ -1004,6 +1004,7 @@ impl Words<'_> {
                 self.named(Text::SpeakerDistance, channel.token())
             }
             ControlId::Crossover(group) => self.named(Text::Crossovers, group.token()),
+            ControlId::TactileTransducer => self.tr(Text::TactileTransducer),
             ControlId::TactileTransducerLevel => self.named(
                 Text::TactileTransducer,
                 tr(self.language, Text::SpeakerLevel),

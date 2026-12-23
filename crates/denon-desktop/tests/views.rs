@@ -2621,7 +2621,10 @@ fn speaker_setup_dialog_switches_the_tactile_transducer() {
         .expect("a switch for the tactile transducer");
     switch.click();
     harness.run_steps(SETTLE_FRAMES);
-    assert_eq!(harness.state().actions.len(), 1);
+    assert_eq!(
+        harness.state().actions,
+        vec![(LIVING_ROOM.to_owned(), Action::TactileTransducer(true))]
+    );
 }
 
 #[test]

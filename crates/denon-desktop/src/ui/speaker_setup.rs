@@ -12,7 +12,7 @@ use eframe::egui::{Context, Id, Label, Modal, RichText, ScrollArea, Ui};
 use super::theme::Tokens;
 use super::widgets::{
     RowLabel, SECTION_GAP, StepperLimits, UNKNOWN_VALUE, combo_row, dialog_notice,
-    limited_stepper_row, notice_line, section_label, value_row, value_rows_marked,
+    limited_stepper_row, notice_line, section_label, toggle_row, value_row, value_rows_marked,
 };
 use crate::model::action::{Action, ControlId};
 use crate::model::device::{DeviceModel, SpeakerSetupDetails};
@@ -293,6 +293,25 @@ fn distance_row(
     }
 }
 
+/// Without a reported state there is nothing to switch from.
+fn tactile_switch(
+    ui: &mut Ui,
+    language: Language,
+    model: &DeviceModel,
+    on: Option<bool>,
+    actions: &mut Vec<Action>,
+) {
+    let label = tr(language, Text::TactileTransducer);
+    let Some(on) = on else {
+        value_row(ui, label, UNKNOWN_VALUE);
+        return;
+    };
+    let pending = model.pending().is_pending(ControlId::TactileTransducer);
+    if let Some(on) = toggle_row(ui, label, on, pending) {
+        actions.push(Action::TactileTransducer(on));
+    }
+}
+
 fn tactile_transducer(
     ui: &mut Ui,
     language: Language,
@@ -301,10 +320,7 @@ fn tactile_transducer(
 ) {
     let tactile = model.state.speaker_setup.tactile_transducer;
     section_label(ui, tr(language, Text::TactileTransducer));
-    let switch = tactile.on.map_or(UNKNOWN_VALUE, |on| {
-        tr(language, if on { Text::On } else { Text::Off })
-    });
-    value_row(ui, tr(language, Text::TactileTransducer), switch);
+    tactile_switch(ui, language, model, tactile.on, actions);
     let value_text = tactile.level.map_or_else(
         || UNKNOWN_VALUE.to_owned(),
         |level| decibels(language, f32::from(level)),

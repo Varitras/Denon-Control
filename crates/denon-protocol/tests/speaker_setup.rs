@@ -272,6 +272,8 @@ fn encodes_speaker_setup_sets() {
         }),
         "SSCFRFRO 090"
     );
+    assert_eq!(encoded(Command::TactileTransducer(true)), "SSTTR ON");
+    assert_eq!(encoded(Command::TactileTransducer(false)), "SSTTR OFF");
     assert_eq!(encoded(Command::TactileTransducerLevel(-10)), "SSTTRLEV 40");
     assert_eq!(
         encoded(Command::TactileTransducerLowPass(90)),

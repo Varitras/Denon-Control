@@ -118,6 +118,9 @@ pub enum Command {
         group: CrossoverGroup,
         hertz: u16,
     },
+    /// Whether the speaker setup has one. Taken on 2026-12-24 without a change to the Dirac filters,
+    /// unlike the presence of a speaker.
+    TactileTransducer(bool),
     /// Decibels relative to flat.
     TactileTransducerLevel(i8),
     TactileTransducerLowPass(u16),
@@ -615,6 +618,9 @@ impl Command {
                     group: *group,
                     setting: CrossoverSetting::Hertz(*hertz),
                 })
+            }
+            Self::TactileTransducer(on) => {
+                StateChange::SpeakerSetup(SpeakerSetupLine::TactileTransducerOn(*on))
             }
             Self::TactileTransducerLevel(decibels) => {
                 StateChange::SpeakerSetup(SpeakerSetupLine::TactileTransducerLevel(*decibels))

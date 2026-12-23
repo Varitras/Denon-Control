@@ -108,6 +108,10 @@ pub fn unread_value_query(state: &ReceiverState, command: &Command) -> Option<Qu
             state.speaker_setup.crossovers.contains_key(group),
             SpeakerSetupKind::Crossovers,
         ),
+        Command::TactileTransducer(_) => speaker(
+            state.speaker_setup.tactile_transducer.on.is_some(),
+            SpeakerSetupKind::TactileTransducer,
+        ),
         Command::TactileTransducerLevel(_) => speaker(
             state.speaker_setup.tactile_transducer.level.is_some(),
             SpeakerSetupKind::TactileTransducer,

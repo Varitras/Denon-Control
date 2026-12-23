@@ -79,6 +79,7 @@ fn place(command: &Command) -> (&'static [Zone], Order) {
         | Command::SpeakerLevel { .. }
         | Command::SpeakerDistance { .. }
         | Command::Crossover { .. }
+        | Command::TactileTransducer(_)
         | Command::TactileTransducerLevel(_)
         | Command::TactileTransducerLowPass(_)
         | Command::SetDeviceDetail(_)
@@ -528,6 +529,7 @@ mod tests {
                 group: CrossoverGroup::ALL[0],
                 hertz: 80,
             },
+            Command::TactileTransducer(true),
             Command::TactileTransducerLevel(1),
             Command::TactileTransducerLowPass(80),
             Command::SetDeviceDetail(DeviceDetail::SpeakerPreset(SpeakerPreset::Two)),

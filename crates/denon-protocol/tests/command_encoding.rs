@@ -1132,6 +1132,7 @@ fn set_command_prototypes() -> Vec<Command> {
             group: CrossoverGroup::Front,
             hertz: 80,
         },
+        Command::TactileTransducer(true),
         Command::TactileTransducerLevel(0),
         Command::TactileTransducerLowPass(80),
         Command::SetSoundDetail(SoundDetail::BassSync(0)),
@@ -1273,6 +1274,7 @@ fn command_samples(prototype: &Command) -> Vec<Command> {
                 hertz,
             })
             .to_vec(),
+        Command::TactileTransducer(_) => [true, false].map(Command::TactileTransducer).to_vec(),
         Command::TactileTransducerLevel(_) => {
             [-10, 0, 10].map(Command::TactileTransducerLevel).to_vec()
         }
