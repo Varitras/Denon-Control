@@ -2608,6 +2608,22 @@ fn crossover_choices_follow_the_receivers_model() {
 }
 
 /// The speaker setup can be changed under Dirac, with a warning.
+/// The X3800H took both states on 2026-12-24 and kept its Dirac filters.
+#[test]
+fn speaker_setup_dialog_switches_the_tactile_transducer() {
+    let mut model = with_speaker_setup(Some(speaker_layout()));
+    model.state.speaker_setup.tactile_transducer.on = Some(false);
+    let mut harness = harness(vec![model], WIDE);
+    open_speaker_setup(&mut harness);
+    let label = english(Text::TactileTransducer);
+    let switch = harness
+        .query_by_role_and_label(Role::Switch, label)
+        .expect("a switch for the tactile transducer");
+    switch.click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(harness.state().actions.len(), 1);
+}
+
 #[test]
 fn speaker_setup_dialog_warns_under_dirac() {
     let mut harness = harness(vec![with_speaker_setup(Some(speaker_layout()))], WIDE);

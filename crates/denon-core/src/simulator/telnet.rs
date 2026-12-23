@@ -1604,6 +1604,15 @@ mod tests {
         assert_eq!(answer(&mut state, "SSLEVFL 50")[0], "SSLEVFL 50");
     }
 
+    /// Measured 2026-12-24 on the X3800H.
+    #[test]
+    fn a_tactile_transducer_switch_answers_the_whole_block() {
+        let mut state = state(SimulatorProfile::X3800h);
+        let block = |on| [on, "SSTTRLEV 50", "SSTTRLPF 080", "SSTTR END"];
+        assert_eq!(answer(&mut state, "SSTTR ON"), block("SSTTR ON"));
+        assert_eq!(answer(&mut state, "SSTTR OFF"), block("SSTTR OFF"));
+    }
+
     fn state_with_details(profile: SimulatorProfile) -> TelnetState {
         let fixtures = profile.fixtures();
         let lines = |fixture: Option<&str>| -> Vec<String> {
