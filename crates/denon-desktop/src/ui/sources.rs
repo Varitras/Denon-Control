@@ -2,9 +2,10 @@
 //! the model and reports what the user asked for, never sends.
 
 use denon_core::{BrowseEntry, BrowseLocation, QueueMode, SearchCriterion, is_heos_source};
-use eframe::egui::{ComboBox, Id, Key, ScrollArea, TextEdit, Ui};
+use eframe::egui::{ComboBox, Id, Key, TextEdit, Ui};
 
-use super::library::{LIST_MAXIMUM_HEIGHT, LibraryResponse};
+use super::dialog_list;
+use super::library::{LIST_MAXIMUM_HEIGHT, LibraryResponse, MODAL_ID};
 use super::widgets::text_field;
 use crate::model::action::ControlId;
 use crate::model::device::DeviceModel;
@@ -151,29 +152,27 @@ fn entries(
     }
     let on_heos = is_heos_source(model.state.main.source.as_ref());
     let pending = model.pending().is_pending(ControlId::Library);
-    ScrollArea::vertical()
-        .max_height(LIST_MAXIMUM_HEIGHT)
-        .show(ui, |ui| {
-            ui.add_enabled_ui(!pending, |ui| {
-                for (index, entry) in entries.iter().enumerate() {
-                    ui.push_id(index, |ui| {
-                        ui.horizontal(|ui| {
-                            if ui.button(&entry.name).clicked() {
-                                answer(SourcesClick::of(location, entry, on_heos), response);
-                            }
-                            queue_menu(ui, entry, on_heos, language, response);
-                        });
+    dialog_list::list(ui, MODAL_ID, LIST_MAXIMUM_HEIGHT, |ui| {
+        ui.add_enabled_ui(!pending, |ui| {
+            for (index, entry) in entries.iter().enumerate() {
+                ui.push_id(index, |ui| {
+                    ui.horizontal(|ui| {
+                        if ui.button(&entry.name).clicked() {
+                            answer(SourcesClick::of(location, entry, on_heos), response);
+                        }
+                        queue_menu(ui, entry, on_heos, language, response);
                     });
-                }
-            });
-            if *remaining > 0 {
-                ui.label(format!("+ {remaining} {}", tr(language, Text::QueueMore)));
-            }
-            let next = view.more();
-            if next.is_some() && ui.button(tr(language, Text::SourcesLoadMore)).clicked() {
-                response.sources = next;
+                });
             }
         });
+        if *remaining > 0 {
+            ui.label(format!("+ {remaining} {}", tr(language, Text::QueueMore)));
+        }
+        let next = view.more();
+        if next.is_some() && ui.button(tr(language, Text::SourcesLoadMore)).clicked() {
+            response.sources = next;
+        }
+    });
 }
 
 fn queue_menu(

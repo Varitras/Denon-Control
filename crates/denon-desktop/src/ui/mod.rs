@@ -9,6 +9,7 @@ pub mod detail_rows;
 pub mod device_dialog;
 pub mod device_info;
 pub mod device_settings;
+mod dialog_list;
 pub mod dirac_details;
 pub mod discovery;
 pub mod hdmi;

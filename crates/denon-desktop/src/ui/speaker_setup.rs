@@ -7,8 +7,9 @@ use denon_core::{
     ChannelLevel, CrossoverSetting, SpeakerLayout, SpeakerSetup, SpeakerSetupKind,
     SpeakerSetupRead, offered_crossover_hertz,
 };
-use eframe::egui::{Context, Id, Label, Modal, RichText, ScrollArea, Ui};
+use eframe::egui::{Context, Label, RichText, Ui};
 
+use super::dialog_list;
 use super::theme::Tokens;
 use super::widgets::{
     RowLabel, SECTION_GAP, StepperLimits, UNKNOWN_VALUE, combo_row, dialog_notice,
@@ -38,7 +39,7 @@ pub struct SpeakerSetupResponse {
 /// Draws the dialog over the window.
 pub fn show(ctx: &Context, language: Language, model: &DeviceModel) -> SpeakerSetupResponse {
     let mut actions = Vec::new();
-    let modal = Modal::new(Id::unique(MODAL_ID)).show(ctx, |ui| {
+    let modal = dialog_list::show(ctx, MODAL_ID, |ui| {
         ui.set_min_width(MODAL_MINIMUM_WIDTH);
         ui.strong(&model.name);
         ui.add_space(SECTION_GAP);
@@ -56,13 +57,11 @@ pub fn show(ctx: &Context, language: Language, model: &DeviceModel) -> SpeakerSe
                 ui.label(tr(language, Text::SpeakerSetupUnavailable));
             }
             Some(SpeakerSetupDetails::Read(read)) => {
-                ScrollArea::vertical()
-                    .max_height(LIST_MAXIMUM_HEIGHT)
-                    .show(ui, |ui| {
-                        ui.add_enabled_ui(editable, |ui| {
-                            setup_sections(ui, language, model, read, &mut actions);
-                        });
+                dialog_list::list(ui, MODAL_ID, LIST_MAXIMUM_HEIGHT, |ui| {
+                    ui.add_enabled_ui(editable, |ui| {
+                        setup_sections(ui, language, model, read, &mut actions);
                     });
+                });
             }
         }
         dialog_notice(ui, language, model.notice_text());

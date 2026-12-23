@@ -2,8 +2,9 @@
 //! or refreshed. Draws the model and reports what the user asked for, never sends.
 
 use denon_core::{HistoryKind, LibraryPage, LibrarySection, is_heos_source};
-use eframe::egui::{Button, Context, Id, Modal, ScrollArea, Ui};
+use eframe::egui::{Button, Context, Ui};
 
+use super::dialog_list;
 use super::header::{Answer, Question, confirm as ask};
 use super::widgets::{SECTION_GAP, STANDARD_MODAL_MINIMUM_WIDTH, dialog_notice, notice_line};
 use crate::model::action::{Action, ControlId};
@@ -12,7 +13,7 @@ use crate::model::library::{LibraryClick, LibraryFailure, LibraryQuestion, Libra
 use crate::model::sources::{SourcesRead, SourcesView};
 use crate::text::{Language, Text, tr};
 
-const MODAL_ID: &str = "heos-library";
+pub(super) const MODAL_ID: &str = "heos-library";
 const SWITCH_CONFIRMATION_ID: &str = "heos-library-switch";
 const REMOVE_CONFIRMATION_ID: &str = "heos-library-remove";
 /// Up to 100 entries do not fit the window; the list scrolls.
@@ -51,7 +52,7 @@ pub fn show(ctx: &Context, language: Language, model: &DeviceModel) -> LibraryRe
         .map_or(LibrarySection::Favourites, LibraryView::section);
     // The session keeps only the tab last asked for, so the other one is `None`.
     let sources_shown = model.library.is_none() && model.sources.is_some();
-    let modal = Modal::new(Id::unique(MODAL_ID)).show(ctx, |ui| {
+    let modal = dialog_list::show(ctx, MODAL_ID, |ui| {
         ui.set_min_width(STANDARD_MODAL_MINIMUM_WIDTH);
         ui.strong(&model.name);
         if let Some(reason) = model.unavailable_reason() {
@@ -185,35 +186,33 @@ fn list(
     let on_heos = is_heos_source(model.state.main.source.as_ref());
     let pending = model.pending().is_pending(ControlId::Library);
     let removable = section == LibrarySection::Favourites;
-    ScrollArea::vertical()
-        .max_height(LIST_MAXIMUM_HEIGHT)
-        .show(ui, |ui| {
-            ui.add_enabled_ui(!pending, |ui| {
-                for (index, item) in page.items.iter().enumerate() {
-                    ui.push_id(index, |ui| {
-                        ui.horizontal(|ui| {
-                            if ui.button(&item.name).clicked() {
-                                match LibraryClick::of(item, on_heos) {
-                                    LibraryClick::Play(action) => response.actions.push(action),
-                                    LibraryClick::Ask(question) => {
-                                        response.question = Some(question);
-                                    }
+    dialog_list::list(ui, MODAL_ID, LIST_MAXIMUM_HEIGHT, |ui| {
+        ui.add_enabled_ui(!pending, |ui| {
+            for (index, item) in page.items.iter().enumerate() {
+                ui.push_id(index, |ui| {
+                    ui.horizontal(|ui| {
+                        if ui.button(&item.name).clicked() {
+                            match LibraryClick::of(item, on_heos) {
+                                LibraryClick::Play(action) => response.actions.push(action),
+                                LibraryClick::Ask(question) => {
+                                    response.question = Some(question);
                                 }
                             }
-                            // HEOS removes a favourite by its media id.
-                            let remove = removable
-                                && item.ids.media_id.is_some()
-                                && ui.button(tr(language, Text::RemoveFavourite)).clicked();
-                            if remove {
-                                response.question = Some(LibraryQuestion::Remove(item.clone()));
-                            }
-                        });
+                        }
+                        // HEOS removes a favourite by its media id.
+                        let remove = removable
+                            && item.ids.media_id.is_some()
+                            && ui.button(tr(language, Text::RemoveFavourite)).clicked();
+                        if remove {
+                            response.question = Some(LibraryQuestion::Remove(item.clone()));
+                        }
                     });
-                }
-            });
-            let more = page.total.saturating_sub(page.items.len());
-            if more > 0 {
-                ui.label(format!("+ {more} {}", tr(language, Text::QueueMore)));
+                });
             }
         });
+        let more = page.total.saturating_sub(page.items.len());
+        if more > 0 {
+            ui.label(format!("+ {more} {}", tr(language, Text::QueueMore)));
+        }
+    });
 }
