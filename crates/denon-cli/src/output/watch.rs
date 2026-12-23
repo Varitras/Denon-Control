@@ -240,6 +240,7 @@ fn colour_space_text(space: ColourSpace) -> String {
         ColourSpace::YCbCr444 => "YCbCr 4:4:4".to_owned(),
         ColourSpace::Rgb => "RGB".to_owned(),
         ColourSpace::YCbCr420 => "YCbCr 4:2:0".to_owned(),
+        ColourSpace::Bt2020 => "BT.2020".to_owned(),
         ColourSpace::Other(code) => format!("code {code}"),
     }
 }
@@ -526,6 +527,19 @@ mod tests {
         );
         let silent = describe_change(&Changed::HdmiSignal(HdmiSignal::default()));
         assert_eq!(silent.value, "no signal");
+    }
+
+    #[test]
+    fn describe_change_names_the_bt2020_colour_space() {
+        let signal = HdmiSignal {
+            colour_space: InOut {
+                input: ColourSpace::from_code(9),
+                output: None,
+            },
+            ..HdmiSignal::default()
+        };
+        let line = describe_change(&Changed::HdmiSignal(signal));
+        assert_eq!(line.value, "colour_space in BT.2020");
     }
 
     #[test]
