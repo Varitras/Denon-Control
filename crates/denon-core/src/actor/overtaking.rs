@@ -53,7 +53,7 @@ fn place(command: &Command) -> (&'static [Zone], Order) {
             (MAIN, Order::PerSource)
         }
         Command::SetSetupValue {
-            kind: SetupValueKind::AutoLipSync,
+            kind: SetupValueKind::AutoLipSync | SetupValueKind::VideoSelect,
             ..
         } => (MAIN, Order::PerSource),
         _ if starts_all_zone_stereo(command) => (EVERY_ZONE, Order::PerSource),
@@ -352,7 +352,12 @@ fn is_per_source_value(change: &StateChange) -> bool {
         StateChange::SoundMode(_) | StateChange::DiracActiveSlot(_) => true,
         StateChange::SoundDetail(detail) => detail.kind() == SoundDetailKind::BassSync,
         StateChange::DeviceDetail(detail) => is_kept_per_source(detail.kind()),
-        StateChange::SetupValue(line) => line.kind == SetupValueKind::AutoLipSync,
+        StateChange::SetupValue(line) => matches!(
+            line.kind,
+            SetupValueKind::AutoLipSync
+                | SetupValueKind::VideoSelect
+                | SetupValueKind::VideoSelectSource
+        ),
         _ => false,
     }
 }
@@ -443,6 +448,10 @@ mod tests {
             Command::SetSetupValue {
                 kind: SetupValueKind::AutoLipSync,
                 value: "ON".to_owned(),
+            },
+            Command::SetSetupValue {
+                kind: SetupValueKind::VideoSelect,
+                value: "MPLAY".to_owned(),
             },
         ]
     }

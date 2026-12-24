@@ -75,6 +75,22 @@ fn parses_every_single_value() {
         ("SVON", Kind::VideoSelect, "ON"),
         ("SVSAT/CBL", Kind::VideoSelectSource, "SAT/CBL"),
         ("SVDVD", Kind::VideoSelectSource, "DVD"),
+        // With the source NET, with TV, and digits of a shape never seen.
+        (
+            "OPSTS 0000000000000022020002222020",
+            Kind::VideoSelectOffer,
+            "ON",
+        ),
+        (
+            "OPSTS 0000000000000022020002220020",
+            Kind::VideoSelectOffer,
+            "OFF",
+        ),
+        (
+            "OPSTS 00000000000000220200022220200",
+            Kind::VideoSelectOffer,
+            "OFF",
+        ),
         ("SSHOSCON OFF", Kind::HdmiControl, "OFF"),
         ("SSHOSCONARC ON", Kind::HdmiArc, "ON"),
         ("SSHOSPAS OFF", Kind::HdmiPassThrough, "OFF"),
@@ -132,6 +148,7 @@ fn an_end_line_is_no_entry() {
         ("SSSCO END", SetupQuery::SpeakerOutputs),
         ("SSDSS END", SetupQuery::DolbySpeakerDistance),
         ("SSVDO END", SetupQuery::AnalogVideoInputs),
+        ("OPVSELAST AVL", SetupQuery::VideoSelectInputs),
     ] {
         assert_eq!(parsed(line), StateChange::SetupListEnd(query), "{line}");
         assert!(query.has_end_marker(), "{query:?}");
@@ -139,7 +156,7 @@ fn an_end_line_is_no_entry() {
     let with_end = SetupQuery::ALL
         .into_iter()
         .filter(|query| query.has_end_marker());
-    assert_eq!(with_end.count(), 8);
+    assert_eq!(with_end.count(), 9);
 }
 
 #[test]
@@ -364,6 +381,87 @@ fn the_video_select_source_does_not_switch_it_on() {
     }
     let source_only = state_after(&["SVSAT/CBL"]);
     assert_eq!(value(&source_only, SetupValueKind::VideoSelect), None);
+}
+
+/// The source follows on or off, after a set it also comes before (X3800H, 2026-12-24). The one
+/// stored before may be another main source's: it was shown until the new one came.
+#[test]
+fn video_select_is_the_source_shown_while_it_is_on() {
+    let shown = |lines: &[&str]| {
+        let state = state_after(lines);
+        value(&state, SetupValueKind::VideoSelect).map(str::to_owned)
+    };
+    let off = ["SVOFF", "SVSAT/CBL"];
+    for (lines, expected) in [
+        (vec!["SVON"], "ON"),
+        (vec!["SVMPLAY", "SVON", "SVMPLAY"], "MPLAY"),
+        (vec!["SVON", "SVMPLAY"], "MPLAY"),
+        (vec!["SVMPLAY"], "OFF"),
+        (vec!["SVON", "SVMPLAY", "SVBD"], "BD"),
+        (vec!["SVON", "SVMPLAY", "SVON"], "MPLAY"),
+        (vec!["SVON", "SVMPLAY", "SVOFF", "SVMPLAY"], "OFF"),
+    ] {
+        let lines = [&off[..], &lines].concat();
+        assert_eq!(shown(&lines).as_deref(), Some(expected), "{lines:?}");
+    }
+}
+
+/// The list has no `END`; its last line ends in a word of unknown meaning.
+#[test]
+fn the_sources_video_select_can_show_are_a_list() {
+    let lines = ["OPVSESAT/CBL ON", "OPVSETV OFF", "OPVSELAST AVL"];
+    let kind = SetupValueKind::VideoSelectInputs;
+    let expected = [("SAT/CBL", "ON"), ("TV", "OFF")];
+    assert_eq!(entries(&state_after(&lines), kind), expected);
+    let rule = query(SetupQuery::VideoSelectInputs).confirmation();
+    assert!(!rule.is_confirmed_by(&parsed("OPVSETV OFF")));
+    assert!(rule.is_confirmed_by(&parsed("OPVSELAST NSA")));
+}
+
+/// An undo reads first: on or off alone would tell the source shown before.
+#[test]
+fn a_read_of_video_select_ends_with_its_source() {
+    let read = Command::Query(QueryTarget::SetupValue(SetupValueKind::VideoSelect));
+    assert!(!read.confirmation().is_confirmed_by(&parsed("SVON")));
+    assert!(read.confirmation().is_confirmed_by(&parsed("SVBD")));
+}
+
+/// Set on the X3800H only.
+#[test]
+fn video_select_is_set_by_its_source_on_the_tried_model() {
+    let x3800h = Capabilities {
+        model: "AVC-X3800H".to_owned(),
+        ..capabilities(2)
+    };
+    for (value, line) in [
+        ("MPLAY", Some("SVMPLAY")),
+        ("SAT/CBL", Some("SVSAT/CBL")),
+        ("OFF", Some("SVOFF")),
+        ("ON", None),
+        ("NET", None),
+        ("GAME2", None),
+        ("", None),
+    ] {
+        let command = set(SetupValueKind::VideoSelect, value);
+        let sent = encode(&command, Some(&x3800h)).ok();
+        assert_eq!(sent.as_deref(), line, "{value}");
+        for other in [None, Some(x3600h())] {
+            assert!(encode(&command, other.as_ref()).is_err(), "{value}");
+        }
+    }
+    let picture = set(SetupValueKind::VideoSelect, "MPLAY");
+    let rule = picture.confirmation();
+    let shown = |source| single(SetupValueKind::VideoSelect, source);
+    assert!(rule.is_confirmed_by(&shown("MPLAY")));
+    assert!(!rule.is_confirmed_by(&shown("BD")));
+    assert!(
+        !rule.is_confirmed_by(&parsed("SVMPLAY")),
+        "also the stored source"
+    );
+    let query = QueryTarget::SetupValues(SetupQuery::VideoSelect);
+    assert_eq!(picture.query_after(), Some(query));
+    let off = set(SetupValueKind::VideoSelect, "OFF").confirmation();
+    assert!(off.is_confirmed_by(&parsed("SVOFF")));
 }
 
 /// The X3600H answers `SSPAA ?` with `SSSPC` lines too; they belong to the speaker setup.

@@ -1,9 +1,11 @@
 //! Names and values of the settings of the receiver's own setup menu, and the card each is shown
 //! on. Those a receiver was seen to take a set for offer choices; the others are shown only.
 
+use std::iter;
+
 use denon_core::{
     QueryTarget, ReceiverState, SUBWOOFER_OUTPUT_LFE, SetupValue, SetupValueKind,
-    settable_setup_tokens, setup_volume, starts_all_zone_stereo,
+    is_settable_setup_value, settable_setup_tokens, setup_volume, starts_all_zone_stereo,
 };
 
 use super::action::Action;
@@ -78,7 +80,10 @@ pub fn label(kind: SetupValueKind) -> Text {
         SetupValueKind::AutoLipSync => Text::AutoLipSync,
         SetupValueKind::EqualizerSpeakers => Text::EqualizerSpeakers,
         SetupValueKind::EqualizerCurves => Text::EqualizerCurves,
-        SetupValueKind::VideoSelect | SetupValueKind::VideoSelectSource => Text::VideoSelect,
+        SetupValueKind::VideoSelect
+        | SetupValueKind::VideoSelectSource
+        | SetupValueKind::VideoSelectInputs
+        | SetupValueKind::VideoSelectOffer => Text::VideoSelect,
         SetupValueKind::HdmiControl => Text::HdmiControl,
         SetupValueKind::HdmiArc => Text::Arc,
         SetupValueKind::HdmiPassThrough => Text::HdmiPassThrough,
@@ -124,17 +129,21 @@ pub fn value_text(model: &DeviceModel, language: Language, kind: SetupValueKind)
         let on = entries.iter().filter(|entry| entry.value == ON).count();
         return Some(on_count(language, on, entries.len()));
     };
-    let shows_source = kind == SetupValueKind::VideoSelect && token == ON;
-    let source = model
-        .state
-        .setup_values
-        .get(&SetupValueKind::VideoSelectSource)
-        .and_then(SetupValue::single)
-        .filter(|_| shows_source);
-    Some(source.map_or_else(
-        || token_text(language, kind, token),
-        |source| model.source_name(source),
-    ))
+    Some(token_name(model, language, kind, token))
+}
+
+/// Like [`token_text`], with a source by the user's name for it.
+pub fn token_name(
+    model: &DeviceModel,
+    language: Language,
+    kind: SetupValueKind,
+    token: &str,
+) -> String {
+    let is_source = kind == SetupValueKind::VideoSelect && token != ON && token != OFF;
+    if is_source {
+        return model.source_name(token);
+    }
+    token_text(language, kind, token)
 }
 
 fn is_set_to(state: &ReceiverState, kind: SetupValueKind, token: &str) -> bool {
@@ -171,6 +180,10 @@ pub fn refusal_now(state: &ReceiverState, kind: SetupValueKind, value: &str) -> 
         SetupValueKind::Zone2VolumeLimit | SetupValueKind::Zone2PowerOnVolume => {
             (!has_fixed_zone2_volume(state), Text::ReasonZone2VolumeFixed)
         }
+        SetupValueKind::VideoSelect => (
+            is_set_to(state, SetupValueKind::VideoSelectOffer, ON),
+            Text::ReasonVideoSelectNotOffered,
+        ),
         SetupValueKind::VolumeLimit => {
             let told = state.setup_values.get(&kind).and_then(SetupValue::single);
             let has_known_form = told.is_some_and(|told| {
@@ -214,7 +227,7 @@ pub fn setup_choices(model: &DeviceModel, kind: SetupValueKind) -> Vec<Choice<St
     let Some(current) = reported(&model.state, kind).and_then(SetupValue::single) else {
         return Vec::new();
     };
-    let mut tokens = settable_setup_tokens(kind, model.capabilities.as_ref()).to_vec();
+    let mut tokens = offered_tokens(model, kind);
     tokens.retain(|token| *token == current || refusal_now(&model.state, kind, token).is_none());
     if tokens.iter().all(|token| *token == current) {
         return Vec::new();
@@ -231,6 +244,21 @@ pub fn setup_choices(model: &DeviceModel, kind: SetupValueKind) -> Vec<Choice<St
             value: token.to_owned(),
         }
     })
+}
+
+/// What this receiver takes for `kind`; the sources of Video Select are told by itself.
+fn offered_tokens(model: &DeviceModel, kind: SetupValueKind) -> Vec<&str> {
+    let receiver = model.capabilities.as_ref();
+    if kind != SetupValueKind::VideoSelect {
+        return settable_setup_tokens(kind, receiver).to_vec();
+    }
+    let inputs = reported(&model.state, SetupValueKind::VideoSelectInputs);
+    let inputs = inputs.map(SetupValue::entries).unwrap_or_default();
+    let shown = inputs.iter().filter(|input| input.value == ON);
+    iter::once(OFF)
+        .chain(shown.map(|input| input.name.as_str()))
+        .filter(|token| is_settable_setup_value(kind, token, receiver))
+        .collect()
 }
 
 /// The entries behind a value that only counts them, one per line; `None` for every other value.
@@ -714,8 +742,8 @@ mod tests {
             (Some("OFF"), None, Some("Off")),
             (Some("OFF"), Some("BD"), Some("Off")),
             (Some("ON"), None, Some("On")),
-            (Some("ON"), Some("BD"), Some("Player")),
-            (Some("ON"), Some("DVD"), Some("DVD")),
+            (Some("BD"), Some("BD"), Some("Player")),
+            (Some("DVD"), Some("DVD"), Some("DVD")),
         ] {
             let mut receiver = ReceiverState::default();
             receiver.sources.insert("BD".to_owned(), blu_ray.clone());
@@ -730,6 +758,64 @@ mod tests {
             let kind = SetupValueKind::VideoSelect;
             let text = value_text(&model(receiver), Language::English, kind);
             assert_eq!(text.as_deref(), shown, "{state:?} {source:?}");
+        }
+    }
+
+    const VIDEO_INPUTS: [(&str, &str); 4] = [
+        ("SAT/CBL", "ON"),
+        ("BD", "ON"),
+        ("TV", "OFF"),
+        ("XYZ", "ON"),
+    ];
+
+    fn with_video_select(name: &str, shown: &str, offer: Option<&str>) -> DeviceModel {
+        let mut model = receiver(name, SetupValueKind::VideoSelect, single(shown));
+        let inputs = (SetupValueKind::VideoSelectInputs, list(&VIDEO_INPUTS));
+        model.state.setup_values.extend([inputs]);
+        let offer = offer.map(|offer| (SetupValueKind::VideoSelectOffer, single(offer)));
+        model.state.setup_values.extend(offer);
+        model
+    }
+
+    /// The receiver tells which sources it can show and whether it does with the one playing.
+    #[test]
+    fn video_select_offers_the_sources_the_receiver_names_while_it_takes_one() {
+        let kind = SetupValueKind::VideoSelect;
+        for (name, shown, offer, expected) in [
+            (
+                "AVC-X3800H",
+                "OFF",
+                Some("ON"),
+                vec!["OFF", "SAT/CBL", "BD"],
+            ),
+            ("AVC-X3800H", "BD", Some("ON"), vec!["OFF", "SAT/CBL", "BD"]),
+            (
+                "AVC-X3800H",
+                "TV",
+                Some("ON"),
+                vec!["OFF", "SAT/CBL", "BD", "TV"],
+            ),
+            ("AVC-X3800H", "OFF", Some("OFF"), vec![]),
+            ("AVC-X3800H", "OFF", None, vec![]),
+            ("AVR-X3600H", "OFF", Some("ON"), vec![]),
+        ] {
+            let model = with_video_select(name, shown, offer);
+            assert_eq!(offered(&model, kind), expected, "{name} {shown} {offer:?}");
+        }
+    }
+
+    /// An undo asks the same: a set the receiver ignores would only fail.
+    #[test]
+    fn video_select_is_refused_with_a_source_that_does_not_offer_it() {
+        let kind = SetupValueKind::VideoSelect;
+        for value in ["OFF", "BD"] {
+            for (offer, reason) in [
+                ("ON", None),
+                ("OFF", Some(Text::ReasonVideoSelectNotOffered)),
+            ] {
+                let model = with_video_select("AVC-X3800H", "SAT/CBL", Some(offer));
+                assert_eq!(refusal_now(&model.state, kind, value), reason, "{value}");
+            }
         }
     }
 

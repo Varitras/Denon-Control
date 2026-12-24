@@ -11,7 +11,10 @@ use crate::hdmi_info::{
     HdmiOutput, HdmiSignal, HdmiState, HdmiTelevision, InOut, ResolutionEntry, SignalSide,
 };
 use crate::receiver_names::ReceiverNames;
-use crate::setup_value::{SetupEntry, SetupLine, SetupQuery, SetupValue, SetupValueKind};
+use crate::setup_value::{
+    SetupEntry, SetupLine, SetupQuery, SetupValue, SetupValueKind, VIDEO_SELECT_OFF,
+    VIDEO_SELECT_ON,
+};
 use crate::sound_detail::{SoundDetail, SoundDetailKind};
 use crate::sound_detail_availability::{Availability, center_spread_availability};
 use crate::source_setup::{Connector, ConnectorKind, HdcpSetting, SignalFormat, SourceInputMode};
@@ -531,7 +534,7 @@ impl ReceiverState {
                 .then_some(Changed::SpeakerSetup(line)),
             StateChange::SetupValue(SetupLine { kind, entry, value }) => {
                 let Some(name) = entry else {
-                    return self.store_setup_value(kind, SetupValue::Single(value));
+                    return self.store_single_setup_value(kind, value);
                 };
                 self.stage_setup_entry(kind, SetupEntry { name, value });
                 None
@@ -705,6 +708,40 @@ impl ReceiverState {
             .find(|kind| query.reads(*kind))?;
         let entries = self.setup_lists_incoming.remove(&kind)?;
         self.store_setup_value(kind, SetupValue::List(entries))
+    }
+
+    fn store_single_setup_value(&mut self, kind: SetupValueKind, value: String) -> Option<Changed> {
+        match kind {
+            SetupValueKind::VideoSelect => self.store_video_select(value),
+            SetupValueKind::VideoSelectSource => self.store_video_select_source(value),
+            _ => self.store_setup_value(kind, SetupValue::Single(value)),
+        }
+    }
+
+    /// The source follows in a line of its own. The one stored before may belong to another main
+    /// source, so it does not stand in for it.
+    fn store_video_select(&mut self, word: String) -> Option<Changed> {
+        if word == VIDEO_SELECT_ON && self.video_select_is_on() {
+            return None;
+        }
+        self.store_setup_value(SetupValueKind::VideoSelect, SetupValue::Single(word))
+    }
+
+    fn video_select_is_on(&self) -> bool {
+        let shown = self.setup_values.get(&SetupValueKind::VideoSelect);
+        shown
+            .and_then(SetupValue::single)
+            .is_some_and(|shown| shown != VIDEO_SELECT_OFF)
+    }
+
+    fn store_video_select_source(&mut self, source: String) -> Option<Changed> {
+        let source = SetupValue::Single(source);
+        let stored = self.store_setup_value(SetupValueKind::VideoSelectSource, source.clone());
+        if !self.video_select_is_on() {
+            return stored;
+        }
+        self.store_setup_value(SetupValueKind::VideoSelect, source)
+            .or(stored)
     }
 
     fn store_setup_value(&mut self, kind: SetupValueKind, value: SetupValue) -> Option<Changed> {

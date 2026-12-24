@@ -767,6 +767,14 @@ fn queries_use_measured_syntax() {
             "SSAEQLRS ?",
         ),
         (QueryTarget::SetupValues(SetupQuery::VideoSelect), "SV?"),
+        (
+            QueryTarget::SetupValues(SetupQuery::VideoSelectInputs),
+            "OPVSE ?",
+        ),
+        (
+            QueryTarget::SetupValues(SetupQuery::VideoSelectOffer),
+            "OPSTS ?",
+        ),
         (QueryTarget::MenuMask(MenuMask::Audio), "SSAUDSTS ?"),
         (
             QueryTarget::MenuMask(MenuMask::SurroundParameters),

@@ -8,7 +8,7 @@ use super::widgets::{RowLabel, UNKNOWN_VALUE, choice_row, value_row};
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
 use crate::model::device_details::DetailRow;
-use crate::model::setup_values::{label, setup_choices, token_text, value_text};
+use crate::model::setup_values::{label, setup_choices, token_name, value_text};
 use crate::text::{Language, Text, tr};
 
 /// Draws `rows` and adds what the user picked to `actions`.
@@ -47,6 +47,6 @@ pub fn setup_value(
     let value = value_text(model, language, kind);
     let value = value.as_deref().unwrap_or(UNKNOWN_VALUE);
     let pending = model.pending().is_pending(ControlId::SetupValue(kind));
-    let text = |token: &String| token_text(language, kind, token);
+    let text = |token: &String| token_name(model, language, kind, token);
     actions.extend(choice_row(ui, label, value, &choices, text, pending));
 }

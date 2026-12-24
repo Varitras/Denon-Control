@@ -30,9 +30,7 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
         "OPSML",
         "sound mode menu of the current category; the whole menu comes as OPSMLALL",
     ),
-    ("OPSTS ", "status bitmap without documented layout"),
     ("OPTXM ", "undocumented list"),
-    ("OPVSE", "video select setup per source"),
     (
         "OPZST",
         "zones taking part in All Zone Stereo; MNZST and the zone 2 lines carry the state",

@@ -104,6 +104,10 @@ const SPEAKER_LEVEL_PREFIX: &str = "SSLEV";
 const SPEAKER_LEVEL_MIRROR_PREFIX: &str = "SSTTL";
 const SPEAKER_DISTANCE_PREFIX: &str = "SSSDE";
 const CROSSOVER_PREFIX: &str = "SSCFR";
+const VIDEO_SELECT_PREFIX: &str = "SV";
+const VIDEO_SELECT_ON_LINE: &str = "SVON";
+const VIDEO_SELECT_OFF_LINE: &str = "SVOFF";
+const OPTION_MENU_PREFIX: &str = "OPSTS ";
 const LIP_SYNC_PREFIX: &str = "OPALS";
 const TACTILE_PREFIX: &str = "SSTTR";
 const TACTILE_SWITCH_PREFIX: &str = "SSTTR O";
@@ -864,9 +868,15 @@ impl TelnetState {
         ]
         .iter()
         .any(|lines| lines.iter().any(|held| held == line));
+        // The stored source of Video Select also switches it on.
         let is_value_set = !matches!(
             change,
-            StateChange::SpeakerSetup(_) | StateChange::QuickSelect { .. }
+            StateChange::SpeakerSetup(_)
+                | StateChange::QuickSelect { .. }
+                | StateChange::SetupValue(SetupLine {
+                    kind: SetupValueKind::VideoSelectSource,
+                    ..
+                })
         );
         if already_held && is_value_set {
             return Some(Vec::new());
@@ -944,6 +954,12 @@ impl TelnetState {
     /// Measured 2026-12-19/20: a setup menu set is echoed, a lip sync set with its whole block. A
     /// receiver that tells the value in another spelling is not known to take the set.
     fn apply_setup_value(&mut self, setup: &SetupLine, line: &str) -> Option<Vec<String>> {
+        if matches!(
+            setup.kind,
+            SetupValueKind::VideoSelect | SetupValueKind::VideoSelectSource
+        ) {
+            return self.apply_video_select(line);
+        }
         let (name, _) = line.rsplit_once(' ')?;
         let prefix = format!("{name} ");
         let (_, offered) = SETTABLE_SETUP_VALUES
@@ -968,6 +984,49 @@ impl TelnetState {
             }
             SetupValueKind::AllZoneStereo => self.start_all_zone_stereo(),
             _ => vec![line.to_owned()],
+        })
+    }
+
+    /// Measured 2026-12-24: a source switches it on, also the stored one, and so does `SVON`; off
+    /// keeps the source. A new source is told before the switch, too. With a main source that does not
+    /// offer it nothing happens and no line comes.
+    fn apply_video_select(&mut self, line: &str) -> Option<Vec<String>> {
+        let offered =
+            StateChange::SetupValue(SetupLine::single(SetupValueKind::VideoSelectOffer, "ON"));
+        let menu = self.static_answer(OPTION_MENU_PREFIX);
+        if !menu
+            .iter()
+            .any(|known| parse_line(known.as_bytes()) == offered)
+        {
+            return None;
+        }
+        let is_switch = |line: &str| [VIDEO_SELECT_ON_LINE, VIDEO_SELECT_OFF_LINE].contains(&line);
+        let before = self.static_answer(VIDEO_SELECT_PREFIX);
+        let source = before.iter().find(|known| !is_switch(known))?.clone();
+        let source = if is_switch(line) {
+            source
+        } else {
+            line.to_owned()
+        };
+        let switch = match line {
+            VIDEO_SELECT_OFF_LINE => VIDEO_SELECT_OFF_LINE,
+            _ => VIDEO_SELECT_ON_LINE,
+        };
+        for known in &mut self.static_lines {
+            if is_switch(known) {
+                *known = switch.to_owned();
+            } else if known.starts_with(VIDEO_SELECT_PREFIX) {
+                known.clone_from(&source);
+            }
+        }
+        let switch = switch.to_owned();
+        let was_switched = !before.contains(&switch);
+        let is_new_source = !before.contains(&source);
+        Some(match (is_new_source, was_switched) {
+            (true, true) => vec![source.clone(), switch, source],
+            (true, false) => vec![source],
+            (false, true) => vec![switch, source],
+            (false, false) => Vec::new(),
         })
     }
 

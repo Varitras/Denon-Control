@@ -7,7 +7,7 @@ use crate::command::{Command, MenuKey, QueryTarget};
 use crate::device_detail::SETTABLE_DEVICE_DETAILS;
 use crate::hdmi_info::{HdmiOutput, HdmiSignalField, HdmiTelevisionField};
 use crate::level::LEVEL_ZERO;
-use crate::setup_value::{SetupLine, is_settable_setup_value, set_form};
+use crate::setup_value::{is_settable_setup_value, set_form, set_line};
 use crate::sound_detail::SETTABLE_SOUND_DETAILS;
 use crate::sound_mode_menu::is_directly_settable;
 use crate::source_setup::ConnectorKind;
@@ -596,7 +596,7 @@ fn encode_line(
         }
         Command::SetSetupValue { kind, value } => {
             let is_settable = is_settable_setup_value(*kind, value, capabilities);
-            let change = StateChange::SetupValue(SetupLine::single(*kind, value));
+            let change = StateChange::SetupValue(set_line(*kind, value));
             answer_form(is_settable, change, || {
                 let prefix = set_form(*kind).map_or("", |(prefix, _)| prefix);
                 format!("{prefix}{value}")
