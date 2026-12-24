@@ -721,9 +721,10 @@ mod tests {
     use std::time::Instant;
 
     use denon_core::{
-        Capabilities, Configuration, ConnectionState, DeviceConfiguration, KnownSource,
-        LibraryPage, LibrarySection, MacAddress, OverviewArea, QuietRefusal, ReceiverState,
-        SetupValue, SimulatedReceiver, SimulatorProfile, Snapshot, Source, Volume, Zone,
+        Capabilities, Configuration, ConnectionState, DeviceConfiguration, EqualizerCurve,
+        EqualizerSpeakers, EqualizerTarget, KnownChannel, KnownSource, LibraryPage, LibrarySection,
+        MacAddress, OverviewArea, QuietRefusal, ReceiverState, SetupValue, SimulatedReceiver,
+        SimulatorProfile, Snapshot, Source, Volume, Zone,
     };
     use tokio::sync::mpsc;
 
@@ -731,13 +732,14 @@ mod tests {
     use crate::appearance::VolumeScale;
     use crate::model::action::{Action, ControlId, Refusal};
     use crate::model::cover::CoverState;
+    use crate::model::graphic_eq::{GraphicEqView, GraphicEqWindow};
     use crate::model::history::{EntryKind, UndoPlan};
     use crate::model::library::{LibraryFailure, LibraryView};
     use crate::model::overview_cards::testing::lines;
     use crate::model::pending::PENDING_TIMEOUT_SECONDS;
     use crate::model::setup_overview::{OverviewSection, SectionState, SetupOverview};
     use crate::model::sources::{ReadState, SourcesRead, SourcesView};
-    use crate::text::Language;
+    use crate::text::{Language, Text};
 
     const DEVICE: &str = "Living room";
     const WAIT_DEADLINE: Duration = Duration::from_secs(30);
@@ -1754,6 +1756,97 @@ Connection: close
             let read = told(&fixture.session);
             assert_eq!(read, Some(SetupValue::Single(value.to_owned())));
         }
+    }
+
+    /// Asked by the name of its list, the read ended with the first of its lines.
+    #[tokio::test]
+    async fn an_undos_read_of_a_curve_ends_with_the_whole_list() {
+        let kind = SetupValueKind::EqualizerCurvesOfEach;
+        const LAST_OF_THE_LIST: EqualizerTarget =
+            EqualizerTarget::Channel(KnownChannel::CenterHeight);
+        let mut fixture = Fixture::online().await;
+        let raised = "500:500:500:500:510:500:500:500:500";
+        fixture.simulator.change_in_setup_menu("SSAEQEACCH", raised);
+        fixture.session.read_setup_value(DEVICE, kind);
+        fixture
+            .receive_until(|session| session.models()[0].setup_value_read_ended(kind))
+            .await;
+        let state = &fixture.session.models()[0].state;
+        let curve = state.equalizer_curve(LAST_OF_THE_LIST).expect("read");
+        assert_eq!(curve.tenths, [0, 0, 0, 0, 10, 0, 0, 0, 0]);
+    }
+
+    fn graphic_eq(session: &Session) -> GraphicEqView {
+        GraphicEqWindow::default().view(&session.models()[0])
+    }
+
+    /// Opens the graphic EQ's window with Dirac off, its curves read.
+    async fn with_graphic_eq() -> Fixture {
+        let mut fixture = Fixture::online().await;
+        let off = vec![Request::click(DEVICE, Action::Dirac(None))];
+        fixture.session.dispatch(off, FIRST_SEND, CLOCK, false);
+        fixture
+            .receive_until(|session| session.models()[0].dirac_slot() == Some(None))
+            .await;
+        fixture.session.open_graphic_eq(DEVICE);
+        assert_eq!(
+            graphic_eq(&fixture.session).note,
+            Some(Text::EqualizerReading)
+        );
+        fixture
+            .receive_until(|session| graphic_eq(session).usable)
+            .await;
+        fixture
+    }
+
+    /// Steps in quick succession: the first is sent, of the others the last.
+    #[tokio::test]
+    async fn quick_equalizer_steps_end_with_the_newest_curve() {
+        let mut fixture = with_graphic_eq().await;
+        let view = graphic_eq(&fixture.session);
+        let target = view.target.expect("a speaker");
+        for tenths in [5, 10, 15, 20] {
+            let curve = EqualizerCurve {
+                target,
+                tenths: [tenths; 9],
+            };
+            let step = vec![Request::click(DEVICE, Action::SetEqualizerCurve(curve))];
+            fixture.session.dispatch(step, FIRST_SEND, CLOCK, false);
+        }
+        fixture.session.close_graphic_eq(DEVICE);
+        let told = move |session: &Session| {
+            let state = &session.models()[0].state;
+            state.equalizer_curve(target).map(|curve| curve.tenths)
+        };
+        fixture
+            .receive_until(|session| told(session) == Some([5; 9]))
+            .await;
+        fixture.session.tick(AFTER_INTERVAL, CLOCK, false);
+        fixture
+            .receive_until(|session| told(session) == Some([20; 9]))
+            .await;
+        let sent = fixture.simulator.sent_lines();
+        let of_a_curve = |line: &str| line.starts_with("SSAEQ") && !line.ends_with('?');
+        let sets = sent.iter().filter(|(_, line)| of_a_curve(line)).count();
+        assert_eq!(sets, 2);
+    }
+
+    #[tokio::test]
+    async fn another_equalizer_setting_reads_its_curves() {
+        let mut fixture = with_graphic_eq().await;
+        let each = Action::SetSetupValue {
+            kind: SetupValueKind::EqualizerSpeakers,
+            value: "EAC".to_owned(),
+        };
+        let request = vec![Request::click(DEVICE, each)];
+        fixture.session.dispatch(request, FIRST_SEND, CLOCK, false);
+        assert!(!graphic_eq(&fixture.session).usable);
+        fixture
+            .receive_until(|session| graphic_eq(session).usable)
+            .await;
+        let view = graphic_eq(&fixture.session);
+        assert_eq!(view.speakers, Some(EqualizerSpeakers::Each));
+        assert!(matches!(view.target, Some(EqualizerTarget::Channel(_))));
     }
 
     /// The core sends nothing for the value the receiver already has. Listed as a change, it hid

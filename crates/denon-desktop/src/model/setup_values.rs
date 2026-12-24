@@ -446,6 +446,13 @@ mod tests {
             ),
             (Kind::VolumeScale, "REL", "Relativ (dB)", "Relative (dB)"),
             (Kind::EqualizerSpeakers, "LRS", "Links/Rechts", "Left/right"),
+            (
+                Kind::EqualizerSpeakers,
+                "ALL",
+                "Alle Lautsprecher",
+                "All speakers",
+            ),
+            (Kind::EqualizerSpeakers, "EAC", "Einzeln", "Each speaker"),
             (Kind::HdmiPowerOffControl, "ALL", "Alle", "All"),
             (Kind::HdmiPowerOffControl, "VDO", "Video", "Video"),
             (
