@@ -1492,6 +1492,16 @@ mod tests {
         assert!(matches!(submit(&mut model, &pairs, 5.2), Outcome::Send(..)));
     }
 
+    /// The new source may bring curves of its own.
+    #[test]
+    fn no_curve_goes_out_behind_a_source_on_its_way() {
+        let (mut model, _) = opened(state());
+        let source = Action::Source("TV".to_owned());
+        let outcome = submit(&mut model, &source, 1.0);
+        assert!(matches!(outcome, Outcome::Send(..)), "{outcome:?}");
+        assert_eq!(submit(&mut model, &set(FRONT, 5), 1.1), Outcome::Dropped);
+    }
+
     #[test]
     fn another_receiver_keeps_its_own_curves() {
         let mut one = model();
