@@ -2734,7 +2734,6 @@ fn crossover_choices_follow_the_receivers_model() {
     }
 }
 
-/// The speaker setup can be changed under Dirac, with a warning.
 /// The X3800H took both states on 2026-12-24 and kept its Dirac filters.
 #[test]
 fn speaker_setup_dialog_switches_the_tactile_transducer() {
@@ -2754,6 +2753,7 @@ fn speaker_setup_dialog_switches_the_tactile_transducer() {
     );
 }
 
+/// The speaker setup can be changed under Dirac, with a warning.
 #[test]
 fn speaker_setup_dialog_warns_under_dirac() {
     let mut harness = harness(vec![with_speaker_setup(Some(speaker_layout()))], WIDE);
