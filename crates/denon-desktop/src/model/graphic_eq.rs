@@ -816,6 +816,56 @@ mod tests {
         }
     }
 
+    /// After skipped events only the state tells that the receiver switched.
+    #[test]
+    fn a_switch_whose_event_was_missed_reads_the_curves_again() {
+        type Change = fn(&mut ReceiverState);
+        let cases: [(&str, Change); 2] = [
+            ("preset", |state| {
+                let preset = DeviceDetail::SpeakerPreset(SpeakerPreset::Two);
+                state.device.details.insert(preset.kind(), preset);
+            }),
+            ("Dirac", |state| state.audio.dirac_active_slot = Some(None)),
+        ];
+        for (case, change) in cases {
+            let mut before = state();
+            if case == "Dirac" {
+                before.audio.dirac_active_slot = Some(Some(1));
+            }
+            let (mut model, mut window) = opened(before);
+            assert_eq!(model.take_graphic_eq_read(), None, "{case}");
+            report(&mut model, |_| {});
+            assert_eq!(
+                model.take_graphic_eq_read(),
+                None,
+                "{case}: nothing switched"
+            );
+            report(&mut model, change);
+            let view = window.view(&model);
+            assert_eq!(view.note, Some(Text::EqualizerReading), "{case}");
+            answer_read(&mut model);
+            assert!(window.view(&model).usable, "{case}");
+        }
+    }
+
+    /// A change would be dropped until the receiver reports the switch.
+    #[test]
+    fn the_sliders_wait_for_a_switch_on_its_way() {
+        let preset = DeviceDetail::SpeakerPreset(SpeakerPreset::Two);
+        let switches = [
+            Action::Source("TV".to_owned()),
+            Action::SetDeviceDetail(preset),
+        ];
+        for switch in switches {
+            let (mut model, mut window) = opened(state());
+            let outcome = submit(&mut model, &switch, 1.0);
+            assert!(outcome.request().is_some(), "{switch:?}: {outcome:?}");
+            let view = window.view(&model);
+            assert!(!view.usable, "{switch:?}");
+            assert_eq!(view.note, Some(Text::EqualizerReading), "{switch:?}");
+        }
+    }
+
     /// The receiver tells what it keeps for the new source only after a while.
     #[test]
     fn another_source_reads_the_curves_once_it_has_settled() {
