@@ -16,6 +16,7 @@ mod heos_playback;
 mod heos_queue;
 mod input_setup;
 mod level;
+mod menu_mask;
 mod receiver_names;
 mod setup_overview;
 mod setup_value;
@@ -85,6 +86,7 @@ pub use input_setup::{
     HIDE_SOURCES_TYPE, INPUT_ASSIGN_TYPE, INPUTS_AREA, InputDefaults, InputField, InputPageSource,
     InputSetupPage, SOURCE_RENAME_TYPE, input_defaults_request, parse_input_setup,
 };
+pub use menu_mask::{MenuMask, tells_menu_masks};
 pub use receiver_names::{
     QuickSelectName, ReceiverNames, parse_receiver_names, receiver_names_request,
 };

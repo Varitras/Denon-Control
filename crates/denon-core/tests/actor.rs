@@ -2086,7 +2086,7 @@ async fn sound_detail_availability_is_read_after_going_online() {
 async fn sound_detail_availability_is_read_again_after_a_sound_mode_change() {
     let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
     wait_for_snapshot(&handle, |snapshot| availability_was_read(&snapshot.state)).await;
-    receiver.replace_app_command(AVAILABILITY_COMMAND, DIALOGUE_ENHANCER_AVAILABLE.to_owned());
+    receiver.change_in_setup_menu("SSAUDSTS", AUDIO_MASK_WITHOUT_DIRAC);
     receiver.inject_line("MSSTEREO");
     wait_for_snapshot(&handle, |snapshot| {
         snapshot
@@ -2109,7 +2109,7 @@ async fn sound_detail_availability_is_read_again_after_a_signal_change() {
             && availability_was_read(&snapshot.state)
     })
     .await;
-    receiver.replace_app_command(AVAILABILITY_COMMAND, DIALOGUE_ENHANCER_AVAILABLE.to_owned());
+    receiver.change_in_setup_menu("SSAUDSTS", AUDIO_MASK_WITHOUT_DIRAC);
     receiver.inject_line("SYSDA Dolby Audio - TrueHD");
     wait_for_snapshot(&handle, |snapshot| {
         snapshot
@@ -2224,14 +2224,24 @@ async fn the_web_is_read_when_telnet_does_not_tell() {
     }
 }
 
-/// The digits were compared with the web on the X3800H and X3600H only.
-#[tokio::test(start_paused = true)]
-async fn another_model_is_read_over_the_web() {
+/// Online with a model whose digits were never compared with the web.
+async fn start_other_model() -> (
+    SimulatedReceiver,
+    ReceiverHandle,
+    broadcast::Receiver<Event>,
+) {
     let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
     let other_model = receiver.device_info().replace("AVC-X3800H", "AVR-X4800H");
     receiver.replace_device_info(other_model);
     let (handle, mut events) = spawn(&receiver);
     wait_for_connection(&mut events, ConnectionState::Online).await;
+    (receiver, handle, events)
+}
+
+/// The digits were compared with the web on the X3800H and X3600H only.
+#[tokio::test(start_paused = true)]
+async fn another_model_is_read_over_the_web() {
+    let (receiver, handle, _events) = start_other_model().await;
     wait_for_snapshot(&handle, |snapshot| availability_was_read(&snapshot.state)).await;
     assert_eq!(receiver.app_command_reads(AVAILABILITY_COMMAND), 1);
     assert_eq!(mask_queries_sent(&receiver), 0);
@@ -2270,7 +2280,7 @@ async fn sound_detail_availability_is_read_again_after_a_sound_detail_change() {
             && availability_was_read(&snapshot.state)
     })
     .await;
-    receiver.replace_app_command(AVAILABILITY_COMMAND, DIALOGUE_ENHANCER_AVAILABLE.to_owned());
+    receiver.change_in_setup_menu("SSAUDSTS", AUDIO_MASK_WITHOUT_DIRAC);
     receiver.inject_line("PSIMAX OFF");
     wait_for_snapshot(&handle, |snapshot| {
         snapshot
@@ -2283,8 +2293,8 @@ async fn sound_detail_availability_is_read_again_after_a_sound_detail_change() {
     .await;
 }
 
-/// The detail reads after going online report every detail; they must not cost a second
-/// availability read.
+/// The detail reads after going online report every detail; they must not cost further
+/// availability reads.
 #[tokio::test(start_paused = true)]
 async fn first_sound_detail_reports_read_availability_once() {
     let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
@@ -2293,12 +2303,15 @@ async fn first_sound_detail_reports_read_availability_once() {
     })
     .await;
     tokio::time::sleep(Duration::from_secs(5)).await;
-    assert_eq!(receiver.app_command_reads(AVAILABILITY_COMMAND), 1);
+    assert_eq!(receiver.app_command_reads(AVAILABILITY_COMMAND), 0);
+    // One round before and one after the details, each asking for both masks.
+    assert!(mask_queries_sent(&receiver) <= 2 * MASK_QUERIES.len());
 }
 
+/// On a model read over the web.
 #[tokio::test(start_paused = true)]
 async fn stepping_through_sound_modes_reads_availability_once() {
-    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let (receiver, handle, _events) = start_other_model().await;
     wait_for_snapshot(&handle, |snapshot| availability_was_read(&snapshot.state)).await;
     let before = receiver.app_command_reads(AVAILABILITY_COMMAND);
     for mode in ["MSSTEREO", "MSDIRECT", "MSMCH STEREO"] {
@@ -2330,7 +2343,7 @@ async fn failed_availability_read_leaves_it_unknown() {
 /// come up to ~1.2 s apart (echo 1.04-1.21 s after a send); one read must follow the last step.
 #[tokio::test(start_paused = true)]
 async fn a_stepped_menu_selection_reads_availability_once() {
-    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let (receiver, handle, _events) = start_other_model().await;
     wait_for_snapshot(&handle, |snapshot| availability_was_read(&snapshot.state)).await;
     let before = receiver.app_command_reads(AVAILABILITY_COMMAND);
     for mode in ["MSSTEREO", "MSDIRECT", "MSMCH STEREO"] {

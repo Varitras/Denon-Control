@@ -4,6 +4,7 @@ use crate::change::{
 };
 use crate::device_detail::{DeviceDetail, DeviceDetailKind};
 use crate::hdmi_info::{HdmiOutput, HdmiSignalField, HdmiTelevisionField};
+use crate::menu_mask::MenuMask;
 use crate::setup_value::{SetupLine, SetupQuery, SetupValueKind, set_form, starts_all_zone_stereo};
 use crate::sound_detail::{SoundDetail, SoundDetailKind};
 use crate::source_setup::{
@@ -260,6 +261,7 @@ pub enum QueryTarget {
     DeviceDetail(DeviceDetailKind),
     Zone2Setting(Zone2SettingKind),
     SpeakerSetup(SpeakerSetupKind),
+    MenuMask(MenuMask),
     SetupValues(SetupQuery),
     /// One setup value: the query that reads it, answered only by that value's own line.
     SetupValue(SetupValueKind),
@@ -325,6 +327,7 @@ pub enum ChangeFamily {
     SpeakerSetup(SpeakerSetupKind),
     SetupValues(SetupQuery),
     SetupValue(SetupValueKind),
+    MenuMask(MenuMask),
     /// The level of one channel, as listed after a channel step.
     ChannelLevel(KnownChannel),
     /// Completed by `OPSMLALL END`, so the whole list has arrived.
@@ -412,6 +415,7 @@ impl ChangeFamily {
             (Self::SpeakerSetup(kind), StateChange::SpeakerSetup(line)) => {
                 !kind.has_end_marker() && line.kind() == kind
             }
+            (Self::MenuMask(wanted), StateChange::MenuMask { mask, .. }) => *mask == wanted,
             (Self::SetupValues(query), StateChange::SetupListEnd(ended)) => *ended == query,
             (Self::SetupValues(query), StateChange::SetupValue(line)) => {
                 !query.has_end_marker() && query.reads(line.kind)
@@ -537,6 +541,7 @@ impl QueryTarget {
             Self::Zone2Setting(kind) => ChangeFamily::Zone2Setting(kind),
             Self::SpeakerSetup(kind) => ChangeFamily::SpeakerSetup(kind),
             Self::SetupValues(query) => ChangeFamily::SetupValues(query),
+            Self::MenuMask(mask) => ChangeFamily::MenuMask(mask),
             Self::SetupValue(kind) => ChangeFamily::SetupValue(kind),
             Self::Zone2QuickSelect => ChangeFamily::QuickSelect(Zone::Zone2),
             Self::SoundModeMenu => ChangeFamily::SoundModeMenu,
