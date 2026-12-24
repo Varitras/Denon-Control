@@ -7,15 +7,14 @@ use std::time::SystemTime;
 
 use denon_core::{
     Capabilities, Changed, Command, ConnectionState, Connector, DeviceDetail, DeviceDetailKind,
-    DiracSlot, DistanceUnit, EqualizerCurve, EqualizerSpeakers, EqualizerTarget, Error, Event,
-    HEOS_REPLY_DEADLINE, HdmiOffered, HdmiRead, Identity, InputSetupRead, KnownSoundMode,
-    KnownSoundModeCategory, KnownSource, LibrarySection, MAXIMUM_QUIET_DECIBELS,
-    MAXIMUM_SET_DECIBELS, PlayState, Progress, QUICK_SELECT_SLOTS, QueryTarget, QuietRefusal,
-    ReceiverState, SetupQuery, SetupValue, SetupValueKind, Snapshot, SoundMode, SoundModeCategory,
-    SoundModeMenu, Source, SpeakerPreset, SpeakerSetupRead, Volume, Zone, Zone2Channel,
-    Zone2Setting, Zone2Settings, is_all_zone_stereo_mode, is_asked_about, is_directly_settable,
-    menu_sound_mode, selection_deadline, starts_all_zone_stereo, waits_behind_all_zone_stereo,
-    waits_behind_source,
+    DiracSlot, DistanceUnit, EqualizerSpeakers, EqualizerTarget, Error, Event, HEOS_REPLY_DEADLINE,
+    HdmiOffered, HdmiRead, Identity, InputSetupRead, KnownSoundMode, KnownSoundModeCategory,
+    KnownSource, LibrarySection, MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, PlayState, Progress,
+    QUICK_SELECT_SLOTS, QueryTarget, QuietRefusal, ReceiverState, SetupQuery, SetupValue,
+    SetupValueKind, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, Source, SpeakerCurves,
+    SpeakerPreset, SpeakerSetupRead, Volume, Zone, Zone2Channel, Zone2Setting, Zone2Settings,
+    is_all_zone_stereo_mode, is_asked_about, is_directly_settable, menu_sound_mode,
+    selection_deadline, starts_all_zone_stereo, waits_behind_all_zone_stereo, waits_behind_source,
 };
 
 use super::action::{
@@ -332,10 +331,10 @@ struct UndoRun {
     move_awaited_until: Option<f64>,
 }
 
-/// The newest curve asked for while an earlier one for the same speakers is on its way.
+/// The newest curve asked for while an earlier one for the same target is on its way.
 #[derive(Debug, Clone)]
 struct WaitingCurve {
-    curve: EqualizerCurve,
+    curves: SpeakerCurves,
     clock: String,
 }
 
@@ -377,8 +376,8 @@ pub struct DeviceModel {
     speaker_read_during_switch: bool,
     /// The graphic EQ window's reads; nothing is read while it is closed.
     curve_reads: CurveReads,
-    /// The curves sent until the receiver reports them; see `equalizer_curve`.
-    sent_curves: BTreeMap<EqualizerTarget, AwaitedReport<EqualizerCurve>>,
+    /// The curves sent until the receiver reports them; see `speaker_curves`.
+    sent_curves: BTreeMap<EqualizerTarget, AwaitedReport<SpeakerCurves>>,
     waiting_curves: BTreeMap<EqualizerTarget, WaitingCurve>,
     /// The overview window's reads; nothing is read while it is closed.
     pub setup_overview: SetupOverview,
@@ -677,7 +676,8 @@ impl DeviceModel {
         }
     }
 
-    /// Another setting uses other curves. The first one told after connecting is no change.
+    /// Another remote chose how to set the curves, and may have set some. The first setting told
+    /// after connecting is no change.
     fn note_equalizer_speakers(&mut self, before: Option<EqualizerSpeakers>) {
         let now = self.state.equalizer_speakers();
         if before.is_some() && now.is_some() && before != now {
@@ -947,13 +947,15 @@ impl DeviceModel {
         self.curve_reads.answer(read, answer);
     }
 
-    /// The curve last asked for that the receiver has not reported yet, else the one it told.
-    pub fn equalizer_curve(&self, target: EqualizerTarget) -> Option<EqualizerCurve> {
-        let waiting = self.waiting_curves.get(&target).map(|it| it.curve);
-        let sent = self.sent_curves.get(&target).map(|sent| sent.value);
+    /// The curves of the speakers `target` covers: those last asked for that the receiver has not
+    /// reported yet, else the ones it told.
+    pub fn speaker_curves(&self, target: EqualizerTarget) -> Option<SpeakerCurves> {
+        let waiting = self.waiting_curves.get(&target).map(|it| &it.curves);
+        let sent = self.sent_curves.get(&target).map(|sent| &sent.value);
         waiting
             .or(sent)
-            .or_else(|| self.state.equalizer_curve(target))
+            .cloned()
+            .or_else(|| self.state.speaker_curves(target))
     }
 
     fn curve_is_on_its_way(&self, target: EqualizerTarget) -> bool {
@@ -961,30 +963,38 @@ impl DeviceModel {
         self.pending.is_pending(control) || self.sent_curves.contains_key(&target)
     }
 
+    /// Whether a value of the graphic EQ has to wait: any curve on its way may be for the same
+    /// speakers, and the way to address them stays until it arrived.
+    fn waits_for_a_curve(&self, key: &GroupKey) -> bool {
+        let is_any_on_its_way = !self.sent_curves.is_empty() || !self.waiting_curves.is_empty();
+        is_of_the_graphic_eq(key) && is_any_on_its_way
+    }
+
     /// Ends each confirmed curve the receiver now reports, as `end_reported_volumes`.
     fn end_reported_curves(&mut self) {
         let state = &self.state;
         self.sent_curves.retain(|target, sent| {
-            !sent.confirmed || state.equalizer_curve(*target) != Some(sent.value)
+            let told = state.speaker_curves(*target);
+            !sent.confirmed || !told.is_some_and(|told| told.holds(&sent.value))
         });
     }
 
     /// Keeps a curve that comes while an earlier one for its speakers is on its way, in place of
     /// one kept before: dropped, the last step of a wheel or a held key would be lost.
     fn keeps_curve_waiting(&mut self, action: &Action, clock: &str) -> bool {
-        let Action::SetEqualizerCurve(curve) = action else {
+        let Action::SetEqualizerCurves(curves) = action else {
             return false;
         };
         let is_taken = graphic_eq::refusal_now(&self.state).is_none()
             && !self.may_still_move(&group_key(action));
-        if !self.can_control() || !is_taken || !self.curve_is_on_its_way(curve.target) {
+        if !self.can_control() || !is_taken || !self.curve_is_on_its_way(curves.target) {
             return false;
         }
         let waiting = WaitingCurve {
-            curve: *curve,
+            curves: curves.clone(),
             clock: clock.to_owned(),
         };
-        self.waiting_curves.insert(curve.target, waiting);
+        self.waiting_curves.insert(curves.target, waiting);
         true
     }
 
@@ -995,22 +1005,12 @@ impl DeviceModel {
             .filter(|target| !self.curve_is_on_its_way(*target))
     }
 
-    /// The waiting curves whose predecessor the receiver reported.
-    fn flush_curves(&mut self, now: f64, loud: bool) -> Vec<(RequestId, Command)> {
-        let sendable: Vec<EqualizerTarget> = self.sendable_curves().collect();
-        let waiting: Vec<WaitingCurve> = sendable
-            .iter()
-            .filter_map(|target| self.waiting_curves.remove(target))
-            .collect();
-        let mut commands = Vec::new();
-        for WaitingCurve { curve, clock } in waiting {
-            let action = Action::SetEqualizerCurve(curve);
-            let outcome = self.submit(&action, Origin::Click, now, &clock, loud);
-            if let Outcome::Send(command, request) = outcome {
-                commands.push((request, command));
-            }
-        }
-        commands
+    /// Submits a waiting curve whose predecessor the receiver reported; `None` when there is none.
+    pub fn next_curve(&mut self, now: f64, loud: bool) -> Option<Outcome> {
+        let target = self.sendable_curves().next()?;
+        let WaitingCurve { curves, clock } = self.waiting_curves.remove(&target)?;
+        let action = Action::SetEqualizerCurves(curves);
+        Some(self.submit(&action, Origin::Click, now, &clock, loud))
     }
 
     /// Starts the read of one setup value; returns its number.
@@ -1267,7 +1267,7 @@ impl DeviceModel {
 
     /// Forgets the sent curves that were `not_taken`, each with the one waiting behind it: the
     /// sliders then show what the receiver has.
-    fn give_up_curves(&mut self, not_taken: impl Fn(&AwaitedReport<EqualizerCurve>) -> bool) {
+    fn give_up_curves(&mut self, not_taken: impl Fn(&AwaitedReport<SpeakerCurves>) -> bool) {
         let given_up: Vec<EqualizerTarget> = self
             .sent_curves
             .iter()
@@ -1349,8 +1349,8 @@ impl DeviceModel {
     }
 
     /// Call whenever time has passed. Marks requests nobody answered as unconfirmed and returns
-    /// the volumes whose throttle interval is over and the curves that waited; the caller sends them and reports each
-    /// result under the returned request id.
+    /// the volumes whose throttle interval is over; the caller sends them and reports each result
+    /// under the returned request id.
     pub fn tick(&mut self, now: f64, loud: bool) -> Vec<(RequestId, Command)> {
         self.hdmi_periodic.tick(now);
         for read in self.setup_periodic.values_mut() {
@@ -1367,12 +1367,10 @@ impl DeviceModel {
             self.notice = None;
         }
         let zones: Vec<Zone> = self.throttles.keys().copied().collect();
-        let mut due: Vec<(RequestId, Command)> = zones
+        zones
             .into_iter()
             .filter_map(|zone| self.flush_volume(zone, now, loud))
-            .collect();
-        due.extend(self.flush_curves(now, loud));
-        due
+            .collect()
     }
 
     /// The next time `tick` has something to do, for `request_repaint_after`; `None` when idle.
@@ -1682,12 +1680,6 @@ impl DeviceModel {
                 .is_some_and(|throttle| throttle.next_deadline().is_some()),
             _ => false,
         };
-        let curve_waiting = match control {
-            ControlId::EqualizerCurve(target) => {
-                self.curve_is_on_its_way(target) || self.waiting_curves.contains_key(&target)
-            }
-            _ => false,
-        };
         let undo_under_way = self.undo_runs.iter().any(|run| {
             run.in_flight
                 .iter()
@@ -1697,7 +1689,7 @@ impl DeviceModel {
         });
         self.pending.is_pending(control)
             || volume_waiting
-            || curve_waiting
+            || self.waits_for_a_curve(&change.key)
             || undo_under_way
             || self.may_still_move(&change.key)
     }
@@ -1734,7 +1726,8 @@ impl DeviceModel {
             return None;
         };
         let key = group_key(&first);
-        if self.changed_since_decided(&decided, &key) || self.may_still_move(&key) {
+        let is_moving = self.may_still_move(&key) || self.waits_for_a_curve(&key);
+        if is_moving || self.changed_since_decided(&decided, &key) {
             self.paused_undos.push(entry);
             return None;
         }
@@ -1949,6 +1942,7 @@ impl DeviceModel {
         let key = group_key(action);
         let place_unknown = self.waits_for_speaker_setup_switch(&key)
             || (is_of_the_graphic_eq(&key) && self.may_still_move(&key))
+            || (matches!(action, Action::SetSetupValue { .. }) && self.waits_for_a_curve(&key))
             || (matches!(action, Action::Dirac(_)) && self.dirac_waits())
             || (matches!(action, Action::SoundModeEntry { .. }) && self.sound_mode_menu_waits())
             || (matches!(action, Action::Zone2Source(_)) && self.zone2_source_waits());
@@ -1977,6 +1971,9 @@ impl DeviceModel {
         }
         if let Action::SoundModeEntry { category, name } = action {
             return self.submit_menu_entry(*category, name, now);
+        }
+        if let Action::SetEqualizerCurves(curves) = action {
+            return self.submit_curves(curves, now);
         }
         if let Some(change) = action.library_change() {
             let request =
@@ -2122,12 +2119,31 @@ impl DeviceModel {
                 let is_held = held.and_then(SetupValue::single) == Some(value);
                 is_held && is_up_to_date(self, &group_key(action))
             }
-            Action::SetEqualizerCurve(curve) => {
-                let held = self.state.equalizer_curve(curve.target);
-                held == Some(*curve) && is_up_to_date(self, &group_key(action))
+            Action::SetEqualizerCurves(curves) => {
+                let told = self.state.speaker_curves(curves.target);
+                let is_held = told.is_some_and(|told| told.holds(curves));
+                is_held && is_up_to_date(self, &group_key(action))
             }
             Action::SetZone2Setting(setting) => is_reported(&self.state.zone2_settings, *setting),
             _ => false,
+        }
+    }
+
+    /// Kept pending for as many sets as the core may send, one after another.
+    fn submit_curves(&mut self, curves: &SpeakerCurves, now: f64) -> Outcome {
+        if let Err(refusal) = graphic_eq::check_set(self) {
+            self.notice = Some(Notice::Refused(refusal));
+            return Outcome::Refused;
+        }
+        let sets = curves.sets_from(&self.state).len().max(1);
+        let timeout = PENDING_TIMEOUT_SECONDS * sets as f64;
+        let control = ControlId::EqualizerCurve(curves.target);
+        let request = self.pending.register_with_timeout(control, now, timeout);
+        let sent = AwaitedReport::new(request, curves.clone(), now + timeout);
+        self.sent_curves.insert(curves.target, sent);
+        Outcome::SetEqualizerCurves {
+            curves: curves.clone(),
+            request,
         }
     }
 
@@ -2163,10 +2179,6 @@ impl DeviceModel {
             Action::SetVolume { zone, decibels } => {
                 let sent = AwaitedReport::new(request_id, *decibels, ends_at);
                 self.sent_volumes.insert(*zone, sent);
-            }
-            Action::SetEqualizerCurve(curve) => {
-                let sent = AwaitedReport::new(request_id, *curve, ends_at);
-                self.sent_curves.insert(curve.target, sent);
             }
             Action::StepVolume { zone, .. } => {
                 self.sent_volumes.remove(zone);

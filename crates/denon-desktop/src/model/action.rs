@@ -4,19 +4,17 @@ use std::ops::RangeInclusive;
 
 use denon_core::{
     BrowseEntry, Channel, ChannelLevel, Command, CrossoverGroup, DeviceDetail, DeviceDetailKind,
-    EqualizerCurve, EqualizerTarget, Error, HdcpSetting, InputField, KnownAutoStandby,
-    KnownChannel, KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource,
-    LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, LibraryItem, MAXIMUM_DISTANCE_RAW, MenuKey,
-    PlaybackCommand, ProtocolError, QueueCommand, QueueMode, QuietRefusal, SETTABLE_DEVICE_DETAILS,
-    SETTABLE_SOUND_DETAILS, SETTABLE_ZONE2_SETTINGS, SetupValueKind, SignalFormat, SoundDetail,
-    SoundDetailKind, SoundMode, Source, SourceName, TACTILE_LEVEL_DECIBELS, Volume,
-    ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2Channel, Zone2Setting,
-    Zone2SettingKind, check_step, check_volume, is_settable_setup_value, offered_crossover_hertz,
-    starts_all_zone_stereo,
+    EqualizerTarget, Error, HdcpSetting, InputField, KnownAutoStandby, KnownChannel,
+    KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource, LEVEL_LIMIT_DECIBELS,
+    LFE_DECIBELS, LibraryItem, MAXIMUM_DISTANCE_RAW, MenuKey, PlaybackCommand, ProtocolError,
+    QueueCommand, QueueMode, QuietRefusal, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS,
+    SETTABLE_ZONE2_SETTINGS, SetupValueKind, SignalFormat, SoundDetail, SoundDetailKind, SoundMode,
+    Source, SourceName, SpeakerCurves, TACTILE_LEVEL_DECIBELS, Volume, ZONE2_BASS_TREBLE_DECIBELS,
+    ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2Channel, Zone2Setting, Zone2SettingKind, check_step,
+    check_volume, is_settable_setup_value, offered_crossover_hertz, starts_all_zone_stereo,
 };
 
 use super::device::DeviceModel;
-use super::graphic_eq;
 use super::hdmi::HdmiSettingKind;
 use super::history::DecidedValues;
 use super::inputs::InputValue;
@@ -115,8 +113,9 @@ pub enum Action {
         kind: SetupValueKind,
         value: String,
     },
-    /// Sets the whole curve of one group of speakers.
-    SetEqualizerCurve(EqualizerCurve),
+    /// Brings each of these speakers to its curve: the same for all of them, or from an undo the
+    /// ones they had before.
+    SetEqualizerCurves(SpeakerCurves),
     /// Opens the graphic EQ's window; handled as `OpenLibrary`.
     OpenGraphicEq,
     /// Controls the HEOS source; the core sends it over HEOS, never as a Telnet command.
@@ -296,7 +295,7 @@ impl Action {
             Self::SetSetupValue { kind, .. } | Self::RefreshSetupValue(kind) => {
                 ControlId::SetupValue(*kind)
             }
-            Self::SetEqualizerCurve(curve) => ControlId::EqualizerCurve(curve.target),
+            Self::SetEqualizerCurves(curves) => ControlId::EqualizerCurve(curves.target),
             Self::OpenGraphicEq => ControlId::SetupValue(SetupValueKind::EqualizerSpeakers),
             Self::Playback(_) => ControlId::Playback,
             Self::PlayLibraryItem { .. }
@@ -419,6 +418,12 @@ pub enum Outcome {
         name: String,
         request: RequestId,
     },
+    /// Graphic EQ curves, for which the core may send several commands; the id comes back with the
+    /// result of all.
+    SetEqualizerCurves {
+        curves: SpeakerCurves,
+        request: RequestId,
+    },
     /// A HEOS playback command; the id comes back with the HEOS reply.
     Playback {
         command: PlaybackCommand,
@@ -439,7 +444,8 @@ pub enum Outcome {
     },
     /// The next queue page; the id comes back with the revision that shows it.
     ExtendQueue { request: RequestId },
-    /// A volume that came too soon after the previous one; `DeviceModel::tick` hands it out later.
+    /// A volume that came too soon after the previous one, or a curve while one is on its way;
+    /// `DeviceModel::tick` or `next_curve` hands it out later.
     Deferred,
     /// The device cannot be controlled right now (a menu key also not while the main zone is
     /// off or unknown), or the control still awaits its confirmation.
@@ -457,6 +463,7 @@ impl Outcome {
         match self {
             Self::Send(_, request) => Some(*request),
             Self::SelectSoundModeEntry { request, .. }
+            | Self::SetEqualizerCurves { request, .. }
             | Self::Playback { request, .. }
             | Self::Library { request, .. }
             | Self::Queue { request, .. }
@@ -592,8 +599,9 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
             source: Source::from_token(token),
         },
         Action::SoundMode(mode) => Command::SelectSoundMode(SoundMode::Known(*mode)),
-        // `DeviceModel::submit` hands a menu entry to the core's selection, never as one command.
+        // `DeviceModel::submit` hands a menu entry or curves to the core, never as one command.
         Action::SoundModeEntry { .. }
+        | Action::SetEqualizerCurves(_)
         | Action::Playback(_)
         | Action::PlayLibraryItem { .. }
         | Action::PlayBrowseEntry { .. }
@@ -728,13 +736,6 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
                 kind: *kind,
                 value: value.clone(),
             }
-        }
-        Action::SetEqualizerCurve(curve) => {
-            require_settable(graphic_eq::is_adjustable(model))?;
-            if let Some(reason) = graphic_eq::refusal_now(&model.state) {
-                return Err(Refusal::NotNow(reason));
-            }
-            Command::SetEqualizerCurve(*curve)
         }
         Action::OnScreenMenu { open } => Command::OnScreenMenu { open: *open },
         Action::MenuKey(key) => Command::MenuKey(*key),

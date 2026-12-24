@@ -256,35 +256,27 @@ impl ReceiverState {
         is_usable.then_some(slot)
     }
 
-    /// Which curves the graphic EQ uses; `None` while the receiver has not told.
+    /// Which speakers a graphic EQ curve is set for at once; `None` while the receiver has not told.
     pub fn equalizer_speakers(&self) -> Option<EqualizerSpeakers> {
         let told = self.setup_values.get(&SetupValueKind::EqualizerSpeakers)?;
         EqualizerSpeakers::from_token(told.single()?)
     }
 
-    /// `None` while the receiver has not told this curve, or not in a form it could be set back in.
-    pub fn equalizer_curve(&self, target: EqualizerTarget) -> Option<EqualizerCurve> {
+    /// The curve of one speaker, the only thing the receiver stores. `None` while it has not told
+    /// it, or not in a form it could be set back in.
+    pub fn equalizer_curve(&self, channel: KnownChannel) -> Option<EqualizerBands> {
+        let target = EqualizerTarget::Channel(channel);
         let told = self.setup_values.get(&target.speakers().curves())?;
-        let value = match target.name() {
-            None => told.single()?,
-            Some(name) => {
-                let mut entries = told.entries().iter();
-                &entries.find(|entry| entry.name == name)?.value
-            }
-        };
-        EqualizerCurve::from_told(target, value)
-    }
-
-    pub(crate) fn equalizer_bands(&self, channel: KnownChannel) -> Option<EqualizerBands> {
-        let curve = self.equalizer_curve(EqualizerTarget::Channel(channel))?;
-        Some(curve.tenths)
+        let mut entries = told.entries().iter();
+        let entry = entries.find(|entry| Some(entry.name.as_str()) == target.name())?;
+        Some(EqualizerCurve::from_told(target, &entry.value)?.tenths)
     }
 
     /// The curves of the speakers `target` covers, from the receiver's list of single speakers:
     /// what it tells for a pair or all may be one speaker's curve only. `None` while it told none
     /// of them.
     pub fn speaker_curves(&self, target: EqualizerTarget) -> Option<SpeakerCurves> {
-        let told = |channel| Some((channel, self.equalizer_bands(channel)?));
+        let told = |channel| Some((channel, self.equalizer_curve(channel)?));
         let curves: Vec<_> = target.channels().into_iter().filter_map(told).collect();
         (!curves.is_empty()).then_some(SpeakerCurves { target, curves })
     }

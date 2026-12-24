@@ -571,13 +571,16 @@ impl Session {
         }
     }
 
-    /// Lets the models expire stale requests, send volumes whose throttle interval is over and
-    /// the next action of an undo whose previous one is confirmed. `clock` is the time of day
+    /// Lets the models expire stale requests, send volumes whose throttle interval is over, the
+    /// curves that waited and the next action of an undo whose previous one is confirmed. `clock` is the time of day
     /// the history shows.
     pub fn tick(&mut self, now: f64, clock: &str, loud: bool) {
         for model in &mut self.models {
             for (request, command) in model.tick(now, loud) {
                 send(&self.bridge, model, request, command, loud);
+            }
+            while let Some(outcome) = model.next_curve(now, loud) {
+                hand_outcome(&self.bridge, model, outcome, loud);
             }
             while let Some((request, command)) = model.next_undo(now, clock, loud) {
                 send(&self.bridge, model, request, command, loud);
@@ -687,6 +690,10 @@ fn hand_outcome(bridge: &Bridge, model: &mut DeviceModel, outcome: Outcome, loud
             name,
             request,
         } => select_entry(bridge, model, request, category, name),
+        Outcome::SetEqualizerCurves { curves, request } => {
+            let handed = bridge.set_equalizer_curves(&model.name, request, curves);
+            hand_over(model, request, handed);
+        }
         Outcome::Playback { command, request } => {
             control_playback(bridge, model, request, command);
         }
@@ -737,7 +744,7 @@ fn select_entry(
 
 fn hand_over(model: &mut DeviceModel, request: RequestId, handed: Result<(), SubmitError>) {
     if let Err(error) = handed {
-        tracing::warn!(device = %model.name, ?error, "queue request not handed to the bridge");
+        tracing::warn!(device = %model.name, ?error, "request not handed to the bridge");
         model.not_sent(request);
     }
 }

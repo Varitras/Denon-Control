@@ -23,13 +23,13 @@ pub enum SetupValueKind {
     PowerOnVolume,
     MuteLevel,
     AutoLipSync,
-    /// Which curves the graphic EQ uses, see `crate::EqualizerSpeakers`.
+    /// Which speakers a graphic EQ curve is set for at once, see `crate::EqualizerSpeakers`.
     EqualizerSpeakers,
-    /// List by speaker group: nine bands in tenths, 500 = 0 dB.
+    /// List by speaker group: nine bands in tenths, 500 = 0 dB, of the group's first speaker.
     EqualizerCurves,
-    /// The one curve for all speakers.
+    /// The curve of the first speaker, front left.
     EqualizerCurveOfAll,
-    /// List by speaker.
+    /// List by speaker, the curves the receiver stores.
     EqualizerCurvesOfEach,
     /// The source whose picture is shown to the sound of another one, or `OFF`. `ON` while its
     /// source is unknown.
@@ -218,7 +218,7 @@ pub enum SetupQuery {
     AutoLipSync,
     /// The X3600H's spelling of `AutoLipSync`.
     AutoLipSyncX3600h,
-    /// The X3800H also answers it with the curves of the setting it tells.
+    /// The X3800H also answers it with the list the setting names.
     EqualizerSpeakers,
     EqualizerCurves,
     EqualizerCurveOfAll,

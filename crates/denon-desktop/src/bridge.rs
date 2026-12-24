@@ -15,7 +15,7 @@ use denon_core::{
     Command, Configuration, Confirmation, Devices, DiracSlot, Error, Event, InputDefaults,
     InputSetupRead, KnownSoundModeCategory, LibraryPage, LibrarySection, OverviewPage,
     PlaybackCommand, QueryTarget, QueueCommand, ReceiverHandle, SetupQuery, SetupValueKind,
-    Snapshot, SpeakerSetupRead,
+    Snapshot, SpeakerCurves, SpeakerSetupRead,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -169,6 +169,10 @@ enum Work {
         category: KnownSoundModeCategory,
         name: String,
     },
+    SetEqualizerCurves {
+        request: RequestId,
+        curves: SpeakerCurves,
+    },
     Playback {
         request: RequestId,
         command: PlaybackCommand,
@@ -318,6 +322,17 @@ impl Bridge {
                 name,
             },
         )
+    }
+
+    /// Brings each speaker to its curve, in as many commands as the core needs; the outcome
+    /// arrives as `BridgeMessage::Result` carrying `request`.
+    pub fn set_equalizer_curves(
+        &self,
+        device: &str,
+        request: RequestId,
+        curves: SpeakerCurves,
+    ) -> Result<(), SubmitError> {
+        self.queue(device, Work::SetEqualizerCurves { request, curves })
     }
 
     /// Edits the HEOS queue; the outcome arrives as `BridgeMessage::QueueResult` carrying
@@ -574,13 +589,12 @@ async fn run_job(job: Job, outbox: Outbox) {
             request,
             result: send_as_permitted(&job.handle, command, loud)
                 .await
-                .map(|confirmation| {
-                    if confirmation.sent {
-                        Delivery::Sent
-                    } else {
-                        Delivery::AlreadySet
-                    }
-                }),
+                .map(|confirmation| delivery(confirmation.sent)),
+        },
+        Work::SetEqualizerCurves { request, curves } => BridgeMessage::Result {
+            device: job.device,
+            request,
+            result: job.handle.set_equalizer_curves(&curves).await.map(delivery),
         },
         Work::SelectSoundModeEntry {
             request,
@@ -709,6 +723,13 @@ async fn run_job(job: Job, outbox: Outbox) {
         },
     };
     outbox.post(message);
+}
+
+fn delivery(was_sent: bool) -> Delivery {
+    if was_sent {
+        return Delivery::Sent;
+    }
+    Delivery::AlreadySet
 }
 
 fn sent(result: Result<(), Error>) -> Result<Delivery, Error> {

@@ -114,7 +114,7 @@ pub struct DecidedValues {
 pub enum UndoRead {
     SourceSetup,
     SpeakerSetup,
-    /// The value, or every curve of a graphic EQ setting.
+    /// The value, or the graphic EQ's curve of every speaker.
     SetupValue(SetupValueKind),
 }
 
@@ -430,14 +430,17 @@ impl History {
             // The receiver drops a set of the value it has, so the undo would never go out.
             // A mode listed after the connector write of its source is set after that write, which
             // resets it: its value now says nothing.
-            let already_back = now.is_some()
-                && now == change.before
-                && !follows_connector_write(&change.key, &actions);
+            let is_still = |value: &Option<Reported>| match (&now, value) {
+                (Some(now), Some(value)) => now.is_still(value),
+                _ => false,
+            };
+            let already_back =
+                is_still(&change.before) && !follows_connector_write(&change.key, &actions);
             if already_back && !confirmed_by_the_core(&change.key) {
                 continue;
             }
             // Two unknown values are no proof that nothing changed.
-            let unchanged = already_back || (now.is_some() && now == change.after);
+            let unchanged = already_back || is_still(&change.after);
             if !unchanged {
                 lines.push(words.changed_since(change, now.as_ref()));
             }
@@ -658,7 +661,7 @@ fn refused_now(entry: &Entry, model: &DeviceModel) -> Option<Text> {
         Action::SetSetupValue { kind, value } => {
             setup_values::refusal_now(&model.state, *kind, value)
         }
-        Action::SetEqualizerCurve(_) => graphic_eq::refusal_now(&model.state),
+        Action::SetEqualizerCurves(_) => graphic_eq::refusal_now(&model.state),
         Action::SetSoundDetail(detail) => sound_details::refusal_now(&model.state, detail.kind()),
         Action::SoundMode(_) | Action::SoundModeEntry { .. } => model
             .all_zone_stereo_runs()
@@ -752,9 +755,10 @@ fn read_list(key: &GroupKey) -> Option<QueryTarget> {
         | ControlId::TactileTransducerLowPass => speaker(SpeakerSetupKind::TactileTransducer),
         ControlId::SetupValue(SetupValueKind::AllZoneStereo) => None,
         ControlId::SetupValue(kind) => Some(QueryTarget::SetupValue(*kind)),
-        ControlId::EqualizerCurve(target) => {
-            Some(QueryTarget::SetupValue(target.speakers().curves()))
-        }
+        // What the receiver tells for a pair or all may be one speaker's curve only.
+        ControlId::EqualizerCurve(_) => Some(QueryTarget::SetupValue(
+            SetupValueKind::EqualizerCurvesOfEach,
+        )),
         _ => None,
     }
 }
@@ -884,7 +888,7 @@ impl Words<'_> {
     }
 
     fn values(&self, change: &Change) -> String {
-        if let (Some(Reported::EqualizerCurve(before)), Some(Reported::EqualizerCurve(after))) =
+        if let (Some(Reported::EqualizerCurves(before)), Some(Reported::EqualizerCurves(after))) =
             (&change.before, &change.after)
         {
             return graphic_eq::change_text(self.language, before, after);
@@ -1089,7 +1093,7 @@ impl Words<'_> {
             Reported::SetupValue(kind, token) => {
                 setup_values::token_name(self.model, language, *kind, token)
             }
-            Reported::EqualizerCurve(curve) => graphic_eq::curve_text(language, curve),
+            Reported::EqualizerCurves(curves) => graphic_eq::curves_text(language, curves),
             Reported::SourceValue(value) => self.input_value(value),
             Reported::Hdcp(setting) => {
                 hdmi::value_text(language, HdmiSettingKind::Hdcp, setting.token())

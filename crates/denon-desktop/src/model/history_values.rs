@@ -4,10 +4,10 @@
 
 use denon_core::{
     AutoStandby, Channel, ChannelLevel, CrossoverSetting, DeviceDetail, DeviceDetailKind,
-    DimmerLevel, EqualizerCurve, HdcpSetting, InputField, KnownAutoStandby, KnownDimmerLevel,
-    KnownSource, ReceiverState, SetupValue, SetupValueKind, SignalFormat, SleepTimer, SoundDetail,
-    SoundDetailKind, SoundMode, SoundModeCategory, Source, Volume, Zone, Zone2Channel,
-    Zone2Setting, Zone2SettingKind, Zone2Settings, ZoneState, is_directly_settable,
+    DimmerLevel, HdcpSetting, InputField, KnownAutoStandby, KnownDimmerLevel, KnownSource,
+    ReceiverState, SetupValue, SetupValueKind, SignalFormat, SleepTimer, SoundDetail,
+    SoundDetailKind, SoundMode, SoundModeCategory, Source, SpeakerCurves, Volume, Zone,
+    Zone2Channel, Zone2Setting, Zone2SettingKind, Zone2Settings, ZoneState, is_directly_settable,
     is_settable_setup_value, menu_sound_mode,
 };
 
@@ -63,10 +63,21 @@ pub enum Reported {
     Zone2Setting(Zone2Setting),
     DeviceDetail(DeviceDetail),
     SetupValue(SetupValueKind, String),
-    EqualizerCurve(EqualizerCurve),
+    EqualizerCurves(SpeakerCurves),
     SourceValue(InputValue),
     Hdcp(HdcpSetting),
     SignalFormat(SignalFormat),
+}
+
+impl Reported {
+    /// Whether this is still `value`. Of curves the speakers named in `value` count: which ones
+    /// the receiver tells varies from read to read.
+    pub fn is_still(&self, value: &Self) -> bool {
+        match (self, value) {
+            (Self::EqualizerCurves(now), Self::EqualizerCurves(value)) => now.holds(value),
+            _ => self == value,
+        }
+    }
 }
 
 /// `None` for an action that changes nothing on the receiver.
@@ -118,7 +129,7 @@ fn recorded_key(action: &Action) -> Option<GroupKey> {
         | Action::SetZone2Setting(_)
         | Action::SetDeviceDetail(_)
         | Action::SetSetupValue { .. }
-        | Action::SetEqualizerCurve(_)
+        | Action::SetEqualizerCurves(_)
         | Action::Playback(_)
         | Action::PlayLibraryItem { .. }
         | Action::PlayBrowseEntry { .. }
@@ -256,9 +267,9 @@ pub fn restore_for(model: &DeviceModel, action: &Action) -> Restore {
             })
         }
         Action::SetSetupValue { kind, .. } => setup_value_restore(model, *kind),
-        Action::SetEqualizerCurve(curve) => set_from(
-            state.equalizer_curve(curve.target),
-            Action::SetEqualizerCurve,
+        Action::SetEqualizerCurves(curves) => set_from(
+            state.speaker_curves(curves.target),
+            Action::SetEqualizerCurves,
         ),
         Action::SetSourceValue { source, value } => {
             source_restore(*source, source_value(state, *source, value.field()))
@@ -450,7 +461,7 @@ pub fn sent_value(action: &Action) -> Option<Reported> {
         Action::SetZone2Setting(setting) => Reported::Zone2Setting(*setting),
         Action::SetDeviceDetail(detail) => Reported::DeviceDetail(*detail),
         Action::SetSetupValue { kind, value } => Reported::SetupValue(*kind, value.clone()),
-        Action::SetEqualizerCurve(curve) => Reported::EqualizerCurve(*curve),
+        Action::SetEqualizerCurves(curves) => Reported::EqualizerCurves(curves.clone()),
         Action::SetSourceValue {
             value: InputValue::Name(_),
             ..
@@ -555,7 +566,7 @@ fn control_reported(state: &ReceiverState, control: ControlId) -> Option<Reporte
             setup_token(state, kind).map(|value| Reported::SetupValue(kind, value.to_owned()))
         }
         ControlId::EqualizerCurve(target) => {
-            state.equalizer_curve(target).map(Reported::EqualizerCurve)
+            state.speaker_curves(target).map(Reported::EqualizerCurves)
         }
         ControlId::SourceSetup(source, field) => {
             source_value(state, source, field).map(Reported::SourceValue)

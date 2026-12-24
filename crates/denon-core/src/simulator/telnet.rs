@@ -687,7 +687,7 @@ impl TelnetState {
         lines
     }
 
-    /// Measured 2026-12-24: a curve is echoed, the setting also sends the curves it uses. Never
+    /// Measured 2026-12-24: a curve is echoed, the setting also sends the list it names. Never
     /// tried on the X3600H.
     fn apply_equalizer(&mut self, setup: &SetupLine, line: &str) -> Option<Vec<String>> {
         let (name, _) = line.rsplit_once(' ')?;

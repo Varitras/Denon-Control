@@ -30,12 +30,13 @@ const CHANNELS_WITHOUT_A_CURVE: [KnownChannel; 7] = [
     KnownChannel::FrontWideRight,
 ];
 
-/// The value of `SetupValueKind::EqualizerSpeakers`: which set of curves the receiver uses.
+/// The value of `SetupValueKind::EqualizerSpeakers`: which speakers the receiver's own menu sets a
+/// curve for. The receiver stores one curve per speaker whichever is chosen (X3800H, 2026-12-24).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum EqualizerSpeakers {
-    /// One curve for all speakers.
+    /// All speakers at once.
     All,
-    /// One curve per left and right pair.
+    /// A left and right pair at once.
     LeftRight,
     Each,
 }
@@ -57,7 +58,8 @@ impl EqualizerSpeakers {
             .find(|speakers| speakers.token() == token)
     }
 
-    /// The setup value that holds the curves of this setting.
+    /// The receiver's list for this way to address the speakers. For a pair or all it tells the
+    /// curve of the first of them, whatever the others have.
     pub fn curves(self) -> SetupValueKind {
         match self {
             Self::All => SetupValueKind::EqualizerCurveOfAll,
@@ -67,7 +69,7 @@ impl EqualizerSpeakers {
     }
 }
 
-/// The speakers one curve is for.
+/// The speakers one curve is set for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum EqualizerTarget {
     All,
@@ -77,7 +79,7 @@ pub enum EqualizerTarget {
 }
 
 impl EqualizerTarget {
-    /// The setting the receiver uses this curve with.
+    /// The way that addresses these speakers. The receiver takes each, whichever is chosen.
     pub fn speakers(self) -> EqualizerSpeakers {
         match self {
             Self::All => EqualizerSpeakers::All,
@@ -211,7 +213,7 @@ impl SpeakerCurves {
             return vec![EqualizerCurve { target, tenths }];
         }
         let is_set = |(channel, curve): &(KnownChannel, EqualizerBands)| {
-            now.equalizer_bands(*channel) == Some(*curve)
+            now.equalizer_curve(*channel) == Some(*curve)
         };
         let for_all = self
             .most_wanted()
@@ -268,16 +270,16 @@ fn band_tenths(digits: &str) -> Option<i16> {
     (EQUALIZER_TENTHS.contains(&tenths) && is_on_a_step(tenths)).then_some(tenths)
 }
 
-/// The curves for a speaker of the info screen's grid; `None` where the receiver has none.
+/// How to address a speaker of the info screen's grid; `None` where the receiver has no name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct EqualizerTargets {
-    /// Its curve with `EqualizerSpeakers::LeftRight`.
+    /// Set with its pair, `EqualizerSpeakers::LeftRight`.
     pub group: Option<EqualizerTarget>,
-    /// Its curve with `EqualizerSpeakers::Each`.
+    /// Set alone, `EqualizerSpeakers::Each`.
     pub channel: Option<EqualizerTarget>,
 }
 
-/// The curves for the speaker with this `ChannelCell::label`.
+/// How to address the speaker with this `ChannelCell::label`.
 pub fn equalizer_targets(label: &str) -> EqualizerTargets {
     let channel = KnownChannel::ALL
         .iter()
