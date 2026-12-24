@@ -2978,6 +2978,7 @@ fn ends_playback_continuity(event: &Event) -> bool {
 mod tests {
     use std::collections::BTreeSet;
 
+    use denon_core::{Availability, DynamicCompression, SoundDetail, SoundDetailKind};
     use denon_core::{
         Capabilities, Changed, ConnectionState, Error, Event, HeosPlayback, KnownSoundMode,
         KnownSoundModeCategory, MAXIMUM_SET_DECIBELS, MenuKey, PlayState, PlaybackCommand,
@@ -6815,6 +6816,70 @@ mod tests {
             assert_eq!(outcome, Some(Outcome::Refused), "{kind:?}");
             assert_eq!(model.notice().map(Notice::text), Some(reason));
         }
+    }
+
+    /// A confirmed change of a sound detail and the undo planned for it before anything else changed.
+    fn sound_detail_change(before: SoundDetail, after: SoundDetail) -> (DeviceModel, u64) {
+        let mut model = with_main_zone_on();
+        let change = (
+            Action::SetSoundDetail(before),
+            Action::SetSoundDetail(after),
+        );
+        let entry = per_source_change(&mut model, tv(), &change, 1.0);
+        (model, entry)
+    }
+
+    #[test]
+    fn an_undo_of_a_sound_detail_not_offered_now_says_why() {
+        let reason = Text::ReasonEqualizerNotOffered;
+        let changes = [
+            (
+                SoundDetail::DynamicCompression(DynamicCompression::Off),
+                SoundDetail::DynamicCompression(DynamicCompression::Low),
+            ),
+            (SoundDetail::BassSync(0), SoundDetail::BassSync(3)),
+        ];
+        for (before, after) in changes {
+            for offer in [Availability::NotAdjustable, Availability::NotAvailable] {
+                let (mut model, entry) = sound_detail_change(before, after);
+                let back = vec![Action::SetSoundDetail(before)];
+                assert_eq!(plan(&model, entry, true), UndoPlan::Send(back.clone()));
+                let decided = model.undo_decided(entry);
+
+                let offers = &mut model.state.audio.sound_detail_availability;
+                offers.insert(before.kind(), offer);
+                let case = format!("{before:?} {offer:?}");
+                assert_eq!(
+                    plan(&model, entry, true),
+                    UndoPlan::Blocked(reason),
+                    "{case}"
+                );
+                let rows = model.history_rows(Language::English, VolumeScale::Decibels, None);
+                let row = rows.last().expect("the change");
+                assert_eq!(row.undo, Err(tr(Language::English, reason).to_owned()));
+                let outcome = model.start_undo(entry, back.clone(), decided, 5.0, CLOCK, false);
+                assert_eq!(outcome, Some(Outcome::Refused), "{case}");
+                assert_eq!(model.notice().map(Notice::text), Some(reason));
+
+                let offers = &mut model.state.audio.sound_detail_availability;
+                offers.insert(before.kind(), Availability::Available);
+                assert_eq!(plan(&model, entry, true), UndoPlan::Send(back), "{case}");
+            }
+        }
+    }
+
+    /// The receiver offers no graphic EQ with Dirac on; that it is Dirac says more.
+    #[test]
+    fn an_undo_of_the_graphic_eq_keeps_its_own_reason() {
+        let (off, on) = (SoundDetail::GraphicEq(false), SoundDetail::GraphicEq(true));
+        let (mut model, entry) = sound_detail_change(off, on);
+        let audio = &mut model.state.audio;
+        audio.dirac_active_slot = Some(Some(1));
+        audio
+            .sound_detail_availability
+            .insert(SoundDetailKind::GraphicEq, Availability::NotAvailable);
+        let blocked = UndoPlan::Blocked(Text::ReasonEqualizerDirac);
+        assert_eq!(plan(&model, entry, true), blocked);
     }
 
     fn starting_all_zone_stereo(model: &mut DeviceModel) -> RequestId {
