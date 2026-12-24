@@ -396,13 +396,9 @@ fn different_curves_are_brought_back_with_few_sets() {
     let all = EqualizerTarget::All;
     let single = EqualizerTarget::Channel;
     type Speakers = &'static [(KnownChannel, i16)];
-    let cases: [(
-        &str,
-        EqualizerTarget,
-        Speakers,
-        Speakers,
-        &[(EqualizerTarget, i16)],
-    ); 7] = [
+    type Sets<'a> = &'a [(EqualizerTarget, i16)];
+    type Case<'a> = (&'a str, EqualizerTarget, Speakers, Speakers, Sets<'a>);
+    let cases: [Case<'_>; 7] = [
         (
             "one curve for all",
             all,

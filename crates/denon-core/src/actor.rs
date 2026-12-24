@@ -24,9 +24,9 @@ use denon_protocol::{
     LibraryPage, LibraryRequest, LibrarySection, MAXIMUM_SET_VOLUME, MenuMask, MusicSource,
     NowPlaying, OverviewArea, OverviewPage, PlaybackCommand, QueryTarget, QueueCommand, QueueEntry,
     QueueMode, ReceiverNames, ReceiverState, ResolutionEntry, SearchCriterion, SetupLine,
-    SetupQuery, SetupValue, SetupValueKind, SoundDetailKind, Source, SpeakerLayout, SpeakerMap,
-    SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind, encode,
-    encode_with_maximum_volume, imax_was_compared, parse_line, parse_speaker_layout,
+    SetupQuery, SetupValue, SetupValueKind, SoundDetailKind, Source, SpeakerCurves, SpeakerLayout,
+    SpeakerMap, SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind,
+    encode, encode_with_maximum_volume, imax_was_compared, parse_line, parse_speaker_layout,
     speaker_map_from_digits, starts_all_zone_stereo, tells_menu_masks, tells_speaker_digits,
     unread_value_query,
 };
@@ -697,6 +697,24 @@ impl ReceiverHandle {
         Ok(answered)
     }
 
+    /// Brings every speaker of `wanted` to its curve, one set after another, each sent once the one
+    /// before is confirmed. Returns whether anything had to be sent. The first set that fails ends
+    /// it, and so does a switch of what the curves belong to: the others would land elsewhere.
+    pub async fn set_equalizer_curves(&self, wanted: &SpeakerCurves) -> Result<bool, Error> {
+        let before = self.snapshot().state;
+        let place = EqualizerPlace::of(&before);
+        let mut was_sent = false;
+        for set in wanted.sets_from(&before) {
+            if EqualizerPlace::of(&self.snapshot.borrow().state) != place {
+                let command = set.telnet();
+                return Err(Error::Unconfirmed { command });
+            }
+            let set = self.send(Command::SetEqualizerCurve(set)).await?;
+            was_sent |= set.sent;
+        }
+        Ok(was_sent)
+    }
+
     /// The source setup: every Telnet source list, then the Web Control Inputs pages for what
     /// Telnet does not tell. A page that cannot be read (older model, unreachable) leaves
     /// `page` empty; the Telnet values arrive either way.
@@ -996,6 +1014,25 @@ impl ReceiverHandle {
         }
         // An actor that is already gone has nothing left to finish.
         let _ = finished.await;
+    }
+}
+
+/// What the receiver may keep curves of its own for; not measured.
+#[derive(PartialEq)]
+struct EqualizerPlace {
+    source: Option<Source>,
+    speaker_preset: Option<DeviceDetail>,
+    dirac_slot: Option<Option<u8>>,
+}
+
+impl EqualizerPlace {
+    fn of(state: &ReceiverState) -> Self {
+        let details = &state.device.details;
+        Self {
+            source: state.main.source.clone(),
+            speaker_preset: details.get(&DeviceDetailKind::SpeakerPreset).copied(),
+            dirac_slot: state.audio.dirac_active_slot,
+        }
     }
 }
 
