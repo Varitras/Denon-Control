@@ -520,6 +520,8 @@ fn queries_use_measured_syntax() {
         (QueryTarget::SubwooferMode, "PSSWR ?"),
         (QueryTarget::SampleRate, "SSINFAISFSV ?"),
         (QueryTarget::ChannelLayout, "SSINFAISFOR ?"),
+        (QueryTarget::InputChannels, "OPINFINS ?"),
+        (QueryTarget::ActiveSpeakers, "OPINFASP ?"),
         (QueryTarget::Resolution, "SSINFSIGRES ?"),
         (QueryTarget::SourceNames, "SSFUN ?"),
         (QueryTarget::SourceUsage, "SSSOD ?"),
@@ -928,6 +930,8 @@ const QUERY_PROTOTYPES: &[QueryTarget] = &[
     QueryTarget::DiracSlotsPerSource,
     QueryTarget::SampleRate,
     QueryTarget::ChannelLayout,
+    QueryTarget::InputChannels,
+    QueryTarget::ActiveSpeakers,
     QueryTarget::Resolution,
     QueryTarget::SourceNames,
     QueryTarget::SourceUsage,
@@ -1032,6 +1036,8 @@ fn query_samples(prototype: QueryTarget) -> Vec<QueryTarget> {
         | QueryTarget::DiracSlotsPerSource
         | QueryTarget::SampleRate
         | QueryTarget::ChannelLayout
+        | QueryTarget::InputChannels
+        | QueryTarget::ActiveSpeakers
         | QueryTarget::Resolution
         | QueryTarget::SourceNames
         | QueryTarget::SourceUsage

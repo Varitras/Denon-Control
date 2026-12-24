@@ -2,7 +2,8 @@
 //! decided and filtered in the model while the UI only draws.
 
 use denon_core::{
-    Channel, DeviceDetailKind, KnownChannel, SetupValueKind, SoundDetailKind, SpeakerMap, Zone,
+    Channel, DeviceDetail, DeviceDetailKind, KnownChannel, SetupValueKind, SoundDetailKind,
+    SpeakerMap, SpeakerSelection, Zone,
 };
 
 use super::dashboard::{
@@ -788,10 +789,15 @@ fn every_hdmi_item() -> impl Iterator<Item = ItemId> {
 const SPEAKER_SELECTION: ItemId = ItemId::DeviceDetail(DeviceDetailKind::SpeakerSelection);
 
 /// The receiver reports "Height + floor" even without height speakers, where the choice between
-/// playing with and without them means nothing. An unread speaker map hides nothing.
+/// playing with and without them means nothing. An unread speaker map hides nothing. While they
+/// are switched off the map may leave them out, and the way back must stay.
 fn speaker_selection_applies(model: &DeviceModel) -> bool {
-    let map = model.state.speaker_map.as_ref();
-    map.is_none_or(SpeakerMap::has_height_speakers)
+    let state = &model.state;
+    let kind = DeviceDetailKind::SpeakerSelection;
+    let floor = DeviceDetail::SpeakerSelection(SpeakerSelection::Floor);
+    let is_switched_off = state.device.details.get(&kind) == Some(&floor);
+    let map = state.speaker_map.as_ref();
+    is_switched_off || map.is_none_or(SpeakerMap::has_height_speakers)
 }
 
 /// The Device card shows its settings before its chips.
@@ -1570,16 +1576,29 @@ mod tests {
             })
         };
         let cases = [
-            (None, true),
-            (map(vec![front_left.clone(), front_wide]), false),
-            (map(vec![front_left, front_height.clone()]), true),
+            (None, SpeakerSelection::HeightAndFloor, true),
+            (
+                map(vec![front_left.clone(), front_wide.clone()]),
+                SpeakerSelection::HeightAndFloor,
+                false,
+            ),
+            (
+                map(vec![front_left.clone(), front_wide]),
+                SpeakerSelection::Floor,
+                true,
+            ),
+            (
+                map(vec![front_left, front_height.clone()]),
+                SpeakerSelection::HeightAndFloor,
+                true,
+            ),
         ];
-        for (speaker_map, listed) in cases {
+        for (speaker_map, selection, listed) in cases {
             let mut state = fixture_state();
             state.speaker_map = speaker_map.clone();
             state.device.details.insert(
                 DeviceDetailKind::SpeakerSelection,
-                DeviceDetail::SpeakerSelection(SpeakerSelection::HeightAndFloor),
+                DeviceDetail::SpeakerSelection(selection),
             );
             let model = model_with(2, true, state);
             let device = card(&model, DashboardTab::Device, SectionId::Device);

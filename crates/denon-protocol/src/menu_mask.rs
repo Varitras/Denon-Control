@@ -10,7 +10,7 @@ use crate::sound_detail::{ImaxAudio, ImaxMode, SoundDetail, SoundDetailKind};
 use crate::sound_detail_availability::Availability;
 
 /// Another model may order its menus differently.
-const COMPARED_MODELS: [&str; 2] = ["AVC-X3800H", "AVR-X3600H"];
+pub(crate) const COMPARED_MODELS: [&str; 2] = ["AVC-X3800H", "AVR-X3600H"];
 
 const AUDIO_DIGITS: usize = 16;
 /// The entries of the audio menu end here; what follows was always `0`.

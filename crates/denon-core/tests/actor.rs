@@ -1470,6 +1470,74 @@ async fn speaker_preset_switch_reads_the_speaker_map_again() {
     assert_eq!(receiver.ajax_reads(INFO_AREA, INFO_TYPE), before + 1);
 }
 
+/// The digits still told the speakers of the other preset, and the next signal put those back.
+#[tokio::test(start_paused = true)]
+async fn speaker_preset_switch_asks_for_the_speaker_digits_later() {
+    const SPEAKERS_QUERY: &str = "OPINFASP ?";
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let asked = |receiver: &SimulatedReceiver| {
+        let lines = sent(receiver);
+        lines.iter().filter(|line| *line == SPEAKERS_QUERY).count()
+    };
+    let before = asked(&receiver);
+    receiver.change_in_setup_menu("OPINFASP", "22002200000000000000000000000000");
+    receiver.inject_line("SPPR 2");
+    tokio::time::sleep(Duration::from_secs(11)).await;
+    assert_eq!(asked(&receiver), before + 1);
+    let map = handle.snapshot().state.speaker_map.expect("a map");
+    assert!(map.active_speakers.iter().all(|cell| cell.label != "SW"));
+}
+
+/// The page can still show the speakers of before; the digits then have nothing new to tell.
+#[tokio::test(start_paused = true)]
+async fn digits_already_known_correct_a_page_read_too_early() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let right = handle.snapshot().state.speaker_map.expect("a map");
+    let page = "<Audio><InputSignal><List/></InputSignal><ActiveSpeaker><List>\
+                <Speaker index=\"2\">2</Speaker></List></ActiveSpeaker></Audio>";
+    receiver.replace_ajax_page(INFO_AREA, INFO_TYPE, page.to_owned());
+    receiver.inject_line("SPPR 2");
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_ne!(handle.snapshot().state.speaker_map.as_ref(), Some(&right));
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(handle.snapshot().state.speaker_map, Some(right));
+}
+
+/// It has no info page, and pages it does not know have hung its web server (2026-12-17).
+#[tokio::test(start_paused = true)]
+async fn a_preset_switch_asks_the_older_receiver_for_no_page() {
+    let (receiver, _handle, _events) = start_online_settled(SimulatorProfile::X3600h).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    // The first report is no switch.
+    receiver.inject_line("SPPR 1");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    receiver.inject_line("SPPR 2");
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(receiver.ajax_reads(INFO_AREA, INFO_TYPE), 0);
+}
+
+/// The page asked for at the preset switch would put the speakers of before back.
+#[tokio::test(start_paused = true)]
+async fn a_page_still_on_its_way_does_not_replace_newer_digits() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    receiver.delay_ajax_page(INFO_AREA, INFO_TYPE, Duration::from_secs(2));
+    receiver.inject_line("SPPR 2");
+    // Within the time limit of a page read; the read itself starts at once.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    receiver.inject_line(CHANGED_ACTIVE_SPEAKERS);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(
+        receiver.ajax_reads(INFO_AREA, INFO_TYPE),
+        1,
+        "was asked for"
+    );
+    let map = handle.snapshot().state.speaker_map.expect("a map");
+    assert!(map.active_speakers.iter().any(|cell| cell.label == "C"));
+}
+
 #[tokio::test(start_paused = true)]
 async fn quick_start_sends_only_power_and_zone_volume_queries() {
     let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
@@ -4424,6 +4492,8 @@ async fn hdmi_queries_without_any_answer_are_tried_again_later() {
 async fn a_hung_web_server_is_left_alone_and_tried_again_later() {
     const HANGS: Duration = Duration::from_secs(60);
     let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    // Digits that cannot be read, so the speaker map needs the web.
+    receiver.change_in_setup_menu("OPINFASP", "12021100000000000000000000000003");
     for (area, kind) in [("info", "2"), ("audio", "9")] {
         receiver.delay_ajax_page(area, kind, HANGS);
     }
@@ -4431,7 +4501,7 @@ async fn a_hung_web_server_is_left_alone_and_tried_again_later() {
     wait_for_connection(&mut events, ConnectionState::Online).await;
     for count in 0..10 {
         let digit = count % 2 + 1;
-        receiver.inject_line(&format!("OPINFASP {digit}2021100000000000000000000000000"));
+        receiver.inject_line(&format!("OPINFASP {digit}2021100000000000000000000000003"));
         tokio::time::sleep(Duration::from_secs(5)).await;
     }
     assert!(receiver.ajax_reads("info", "2") <= 3);
@@ -4440,7 +4510,7 @@ async fn a_hung_web_server_is_left_alone_and_tried_again_later() {
     for (area, kind) in [("info", "2"), ("audio", "9")] {
         receiver.delay_ajax_page(area, kind, Duration::ZERO);
     }
-    receiver.inject_line("OPINFASP 22021100000000000000000000000000");
+    receiver.inject_line("OPINFASP 22021100000000000000000000000003");
     tokio::time::sleep(Duration::from_secs(5)).await;
     assert_eq!(
         handle.snapshot().state.speaker_map,

@@ -1,9 +1,12 @@
-//! The receiver's info screen ("input signal" / "active speakers"): a grid of channel boxes,
-//! read from Web Control `/ajax/info/get_config?type=2`.
+//! The receiver's info screen ("input signal" / "active speakers"): a grid of channel boxes, told
+//! by the Telnet digits `OPINFINS` and `OPINFASP` and by Web Control
+//! `/ajax/info/get_config?type=2`.
 
 use std::collections::BTreeMap;
 
+use crate::Capabilities;
 use crate::error::ProtocolError;
+use crate::menu_mask::COMPARED_MODELS;
 use crate::xml_tree::{XmlElement, parse_xml_tree};
 
 /// Columns of both grids; cells are laid out row by row.
@@ -73,6 +76,20 @@ const ACTIVE_SPEAKER_GRID: [GridCell; 20] = [
     &[(27, "RHR"), (23, "TRR"), (29, "BDR")],
 ];
 
+/// The indices of the digits in `OPINFINS`: the order in which the info page lists its entries.
+/// Compared on the X3800H: five recordings hold both, the channel layout (`SSINFAISFOR`) fits up to
+/// the back speakers and an Auro-3D signal up to the top. Wide channels were never active.
+const INPUT_SIGNAL_DIGITS: [u8; 18] = [
+    0, 1, 2, 3, 5, 6, 7, 8, 9, 12, 13, 10, 11, 35, 30, 24, 25, 31,
+];
+/// The same for `OPINFASP`; on the X3600H the digits fit its speaker configuration.
+const ACTIVE_SPEAKER_DIGITS: [u8; 31] = [
+    0, 1, 2, 3, 5, 6, 7, 8, 9, 12, 13, 10, 11, 24, 25, 26, 27, 14, 15, 20, 21, 28, 29, 16, 17, 18,
+    19, 22, 23, 31, 30,
+];
+const INPUT_SIGNAL_LENGTH: usize = 20;
+const ACTIVE_SPEAKER_LENGTH: usize = 32;
+
 /// How the info screen draws a channel box: red when active, grey when present but idle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChannelPresence {
@@ -131,6 +148,39 @@ pub fn parse_speaker_map(info_xml: &str) -> Result<SpeakerMap, ProtocolError> {
     })
 }
 
+/// Whether the digits of this model were compared with its speakers.
+pub fn tells_speaker_digits(capabilities: Option<&Capabilities>) -> bool {
+    capabilities.is_some_and(|capabilities| COMPARED_MODELS.contains(&capabilities.model.as_str()))
+}
+
+/// The grids from the digits of `OPINFINS` and `OPINFASP`; `None` for digits of an unknown shape.
+pub fn speaker_map_from_digits(input_signal: &str, active_speakers: &str) -> Option<SpeakerMap> {
+    let input = presence_by_index(input_signal, &INPUT_SIGNAL_DIGITS, INPUT_SIGNAL_LENGTH)?;
+    let active = presence_by_index(
+        active_speakers,
+        &ACTIVE_SPEAKER_DIGITS,
+        ACTIVE_SPEAKER_LENGTH,
+    )?;
+    Some(SpeakerMap {
+        input_signal: lay_out(&input, &INPUT_SIGNAL_GRID),
+        active_speakers: lay_out(&active, &ACTIVE_SPEAKER_GRID),
+        skipped_entries: 0,
+    })
+}
+
+fn presence_by_index(digits: &str, order: &[u8], length: usize) -> Option<PresenceByIndex> {
+    let (known, unused) = digits.split_at_checked(order.len())?;
+    let is_empty = |digit: char| digit.to_string() == NOT_SHOWN;
+    if digits.len() != length || !unused.chars().all(is_empty) {
+        return None;
+    }
+    order
+        .iter()
+        .zip(known.chars())
+        .map(|(index, digit)| Some((*index, presence(&digit.to_string())?)))
+        .collect()
+}
+
 fn speaker_list<'tree>(
     root: &'tree XmlElement,
     section: &str,
@@ -147,7 +197,7 @@ fn decode_grid(
     grid: &[GridCell],
     skipped_entries: &mut usize,
 ) -> Vec<ChannelCell> {
-    let mut presence_by_index: BTreeMap<u8, Option<ChannelPresence>> = BTreeMap::new();
+    let mut presence_by_index = PresenceByIndex::new();
     for speaker in list
         .children
         .iter()
@@ -163,6 +213,13 @@ fn decode_grid(
         }
         presence_by_index.insert(index, presence);
     }
+    lay_out(&presence_by_index, grid)
+}
+
+/// `None` for a channel not shown.
+type PresenceByIndex = BTreeMap<u8, Option<ChannelPresence>>;
+
+fn lay_out(presence_by_index: &PresenceByIndex, grid: &[GridCell]) -> Vec<ChannelCell> {
     (0_u8..)
         .zip(grid)
         .filter_map(|(position, alternatives)| {
@@ -192,13 +249,17 @@ fn decode_entry(speaker: &XmlElement, grid: &[GridCell]) -> Option<(u8, Option<C
     if !on_grid {
         return None;
     }
-    let presence = match speaker.text.as_deref()? {
-        NOT_SHOWN => None,
-        PRESENT => Some(ChannelPresence::Inactive),
-        ACTIVE => Some(ChannelPresence::Active),
-        _ => return None,
-    };
-    Some((index, presence))
+    Some((index, presence(speaker.text.as_deref()?)?))
+}
+
+/// `None` for an unknown value; `Some(None)` for a channel not shown.
+fn presence(value: &str) -> Option<Option<ChannelPresence>> {
+    match value {
+        NOT_SHOWN => Some(None),
+        PRESENT => Some(Some(ChannelPresence::Inactive)),
+        ACTIVE => Some(Some(ChannelPresence::Active)),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

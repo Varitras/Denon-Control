@@ -163,9 +163,9 @@ pub struct SignalState {
     pub channel_layout: Option<String>,
     pub input_resolution: Option<String>,
     pub output_resolution: Option<String>,
-    /// Raw `OPINFASP` digit map; not decoded because its channel order is undocumented.
+    /// Raw `OPINFASP` digit map, decoded in `speaker_map`.
     pub active_speakers: Option<String>,
-    /// Raw `OPINFINS` digit map; not decoded because its channel order is undocumented.
+    /// Raw `OPINFINS` digit map, decoded in `speaker_map`.
     pub input_channels: Option<String>,
 }
 
@@ -217,8 +217,8 @@ pub struct ReceiverState {
     /// HEOS play state, mode, progress and queue, kept while the main zone plays a HEOS source;
     /// HEOS may report no title (`media` `None`) while this is known, for example after stop.
     pub playback: Option<HeosPlayback>,
-    /// Input signal and active speakers as the receiver's info screen shows them; read over
-    /// Web Control, so `None` until the first read after synchronisation succeeded.
+    /// Input signal and active speakers as the receiver's info screen shows them; from the Telnet
+    /// digits or its info page, so `None` until one of them told it.
     pub speaker_map: Option<SpeakerMap>,
     /// The most recent lines no parser rule recognised, oldest first. Diagnostics, not a
     /// value change, so `apply` returns `None` for them.
