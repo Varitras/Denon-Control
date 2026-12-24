@@ -32,15 +32,10 @@ const STANDBY: &str = "STANDBY";
 const VOLUME_UP: &str = "MVUP";
 const VOLUME_DOWN: &str = "MVDOWN";
 const EQUALIZER_SPEAKERS: &str = "SSGEQSPS";
-const EQUALIZER_ON_LINE: &str = "PSGEQ ON";
 /// Measured 2026-12-24 on the X3800H: a graphic EQ set is echoed after 0.07-0.21 s and a query
 /// answered as fast; a long list of curves takes up to another 0.7 s.
 const EQUALIZER_ECHO: Duration = Duration::from_millis(100);
 const EQUALIZER_LIST_TAIL: Duration = Duration::from_millis(700);
-/// The receiver sent the setting and its curves unasked after two reads of Web Control's graphic EQ
-/// page (X3800H, 2026-12-24). That `PSGEQ ON` does so too is assumed, and that it takes this long:
-/// a set must come through old values still being sent.
-const EQUALIZER_ON_CURVES: Duration = Duration::from_millis(1500);
 /// Audio Delay and Bass Sync sets are not followed by the `MVMAX` pair (measured 2026-10-25), nor
 /// are Dynamic Compression and Cinema EQ (2026-12-21).
 const LIMIT_REPORTING_SOUND_DETAILS: [SoundDetailKind; 8] = [
@@ -301,12 +296,8 @@ impl TelnetSide {
             self.follow_with_volume_limits(pair, real_limit);
         }
         if inner.state.curves_follow_equalizer_speakers && is_of_the_graphic_eq(&line) {
-            self.send_equalizer_lines(&mut inner, lines, EQUALIZER_LIST_TAIL);
+            self.send_equalizer_lines(&mut inner, lines);
             return;
-        }
-        if line == EQUALIZER_ON_LINE && inner.state.curves_follow_equalizer_speakers {
-            let curves = inner.state.equalizer_answer();
-            self.send_equalizer_lines(&mut inner, curves, EQUALIZER_ON_CURVES);
         }
         if SETUP_LIST_QUERIES.contains(&line.as_str()) {
             self.send_slowly(lines, SETUP_LIST_TAIL);
@@ -364,12 +355,7 @@ impl TelnetSide {
     }
 
     /// Behind the lines of the graphic EQ already under way, as the receiver answers in order.
-    fn send_equalizer_lines(
-        self: &Arc<Self>,
-        inner: &mut TelnetInner,
-        mut lines: Vec<String>,
-        tail_after: Duration,
-    ) {
+    fn send_equalizer_lines(self: &Arc<Self>, inner: &mut TelnetInner, mut lines: Vec<String>) {
         let now = Instant::now();
         let free_at = inner.equalizer_busy_until.map_or(now, |busy| busy.max(now));
         let first_at = free_at + EQUALIZER_ECHO;
@@ -377,7 +363,7 @@ impl TelnetSide {
         self.send_later(lines, first_at - now);
         let mut ends_at = first_at;
         if !tail.is_empty() {
-            ends_at += tail_after;
+            ends_at += EQUALIZER_LIST_TAIL;
             self.send_later(tail, ends_at - now);
         }
         inner.equalizer_busy_until = Some(ends_at);
