@@ -672,9 +672,9 @@ mod tests {
     fn a_value_that_is_not_offered_is_a_choice_while_it_is_current() {
         use SetupValueKind as Kind;
         for (kind, current, before, after) in [
-            (Kind::PowerOnVolume, "47", Some("45"), Some("50")),
+            (Kind::Zone2VolumeLevel, "47", Some("45"), Some("50")),
             (Kind::PowerOnVolume, "75", Some("60"), None),
-            (Kind::PowerOnVolume, "05", Some("MUT"), Some("10")),
+            (Kind::Zone2VolumeLevel, "05", Some("VAR"), Some("10")),
             (Kind::Zone2VolumeLimit, "OFF", None, Some("070")),
             (Kind::OnScreenVolume, "XYZ", Some("OFF"), None),
         ] {

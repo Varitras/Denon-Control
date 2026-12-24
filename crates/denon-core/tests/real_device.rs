@@ -394,7 +394,7 @@ async fn real_receiver_sets_and_restores_read_values() {
 /// These cover both ends of the offered volumes and zone 2's second mute level, and limit the main
 /// zone no lower than the volume the test starts at.
 const SETUP_VALUES_TRIED: [(SetupValueKind, &[&str]); 5] = [
-    (SetupValueKind::PowerOnVolume, &["10", "45", "60"]),
+    (SetupValueKind::PowerOnVolume, &["01", "47", "60"]),
     (SetupValueKind::Zone2PowerOnVolume, &["60"]),
     (SetupValueKind::Zone2MuteLevel, &["060"]),
     (SetupValueKind::VolumeLimit, &["80", "OFF"]),

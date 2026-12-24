@@ -15378,13 +15378,7 @@ fn a_settable_setup_value_is_a_drop_down_that_sends_its_token() {
     use SetupValueKind as Kind;
     let cases = [
         (Text::TabZone2, Kind::Zone2MuteLevel, "MUT", "-40 dB", "040"),
-        (
-            Text::TabDevice,
-            Kind::PowerOnVolume,
-            "47",
-            "Last used",
-            "LAS",
-        ),
+        (Text::TabDevice, Kind::PowerOnVolume, "LAS", "5", "05"),
         (Text::TabDevice, Kind::ScreenSaver, "OFF", "On", "ON"),
         (Text::TabDevice, Kind::MenuLanguage, "DEU", "English", "ENG"),
         (Text::TabSound, Kind::AutoLipSync, "ON", "Off", "OFF"),
@@ -15506,6 +15500,48 @@ fn the_drop_down_of_a_setup_value_shows_the_current_one() {
     assert_eq!(combo.accesskit_node().value().as_deref(), Some("47"));
     pick_in_named_combo(&mut harness, label, "47");
     assert!(harness.state().actions.is_empty());
+}
+
+/// The volumes do not all fit into the window. The list opened at its start, far from the volume
+/// to change.
+#[test]
+fn a_long_drop_down_opens_at_the_current_value() {
+    for (current, neighbour) in [("55", "56"), ("30", "31"), ("LAS", "10")] {
+        let mut state = playing_state();
+        let kind = SetupValueKind::PowerOnVolume;
+        state.setup_values.insert(kind, setup_single(current));
+        let mut harness = harness_for_on(Text::TabDevice, state);
+        let label = english(Text::PowerOnVolume);
+        harness.get_by_role_and_label(Role::ComboBox, label).click();
+        harness.run_steps(SETTLE_FRAMES);
+        let window = harness.ctx.content_rect();
+        let place = harness.get_by_label(neighbour).rect();
+        assert!(window.contains_rect(place), "{current}: {place:?}");
+    }
+}
+
+/// Scrolled to the current value on every frame, the list could not be scrolled by hand.
+#[test]
+fn an_open_drop_down_stays_where_it_was_scrolled() {
+    let mut state = playing_state();
+    let kind = SetupValueKind::PowerOnVolume;
+    state.setup_values.insert(kind, setup_single("55"));
+    let mut harness = harness_for_on(Text::TabDevice, state);
+    let label = english(Text::PowerOnVolume);
+    harness.get_by_role_and_label(Role::ComboBox, label).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let current = harness.get_by_label("56").rect();
+    harness.hover_at(current.center());
+    harness.event(eframe::egui::Event::MouseWheel {
+        unit: eframe::egui::MouseWheelUnit::Point,
+        delta: Vec2::new(0.0, 300.0),
+        phase: eframe::egui::TouchPhase::Move,
+        modifiers: eframe::egui::Modifiers::NONE,
+        source: eframe::egui::MouseWheelSource::Unknown,
+    });
+    harness.run_steps(SCROLL_FRAMES);
+    let scrolled = harness.get_by_label("56").rect();
+    assert!(scrolled.top() > current.top() + 100.0, "{scrolled:?}");
 }
 
 #[test]
