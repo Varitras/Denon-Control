@@ -2944,20 +2944,19 @@ async fn an_equalizer_set_for_all_goes_out_although_its_line_tells_it() {
 /// The curves may be another source's then; the list of single speakers would not confirm the set.
 #[tokio::test(start_paused = true)]
 async fn an_equalizer_set_already_told_is_asked_about_by_its_own_line() {
-    let (receiver, handle, _events) = with_curves_read().await;
-    let source = Command::SelectSource {
-        zone: Zone::Main,
-        source: Source::Known(KnownSource::BluRay),
-    };
-    handle.send(source).await.expect("switched");
-    let reads = sent_count(&receiver, EACH_QUERY);
     for (target, query) in [(EqualizerTarget::All, "SSAEQALL ?"), (FRONT, "SSAEQLRS ?")] {
-        let before = sent_count(&receiver, query);
+        let (receiver, handle, _events) = with_curves_read().await;
+        let source = Command::SelectSource {
+            zone: Zone::Main,
+            source: Source::Known(KnownSource::BluRay),
+        };
+        handle.send(source).await.expect("switched");
+        let [before, reads] = [query, EACH_QUERY].map(|query| sent_count(&receiver, query));
         assert!(set_curve(&handle, target, 0).await.sent);
         tokio::time::sleep(SIMULATOR_INTERVAL * 2).await;
         assert_eq!(sent_count(&receiver, query), before + 1, "{target:?}");
+        assert_eq!(sent_count(&receiver, EACH_QUERY), reads, "{target:?}");
     }
-    assert_eq!(sent_count(&receiver, EACH_QUERY), reads);
 }
 
 /// A line for all or a pair does not say which speakers have the curve, so another remote's set
@@ -2987,6 +2986,29 @@ async fn another_remotes_equalizer_set_is_read_once() {
         reads += more;
         assert_eq!(sent_count(&receiver, EACH_QUERY), reads, "{set}");
     }
+}
+
+/// The query still to be sent brings the curves after the other remote's set.
+#[tokio::test(start_paused = true)]
+async fn a_queued_read_of_the_equalizer_curves_is_not_doubled() {
+    let (receiver, handle, _events) = with_curves_read().await;
+    let reads = sent_count(&receiver, EACH_QUERY);
+    let each = equalizer_query(SetupQuery::EqualizerCurvesOfEach);
+    let queries = [
+        QueryTarget::Bass,
+        QueryTarget::Treble,
+        QueryTarget::Lfe,
+        each,
+    ];
+    let asked = queries.map(|query| spawn_send(&handle, Command::Query(query)));
+    tokio::time::sleep(POLL_INTERVAL).await;
+    assert_eq!(sent_count(&receiver, EACH_QUERY), reads, "still queued");
+    receiver.inject_line("SSAEQALLALL 500:500:500:500:510:500:500:500:500");
+    for query in asked {
+        query.await.expect("task").expect("answered");
+    }
+    tokio::time::sleep(PAST_THE_CURVES).await;
+    assert_eq!(sent_count(&receiver, EACH_QUERY), reads + 1);
 }
 
 /// What was known before the read is not passed off as read.

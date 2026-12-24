@@ -19,12 +19,12 @@ use std::time::Duration;
 use denon_protocol::{
     Availability, BrowseEntry, BrowseLocation, BrowsePage, BrowseRequest, Capabilities, Changed,
     Command, ConfirmationRule, ConnectorKind, DeviceDetail, DeviceDetailKind, DeviceServices,
-    DiracSlot, HdmiOutput, HdmiSignalField, HdmiTelevisionField, HeosPlayback, Identity,
-    InputDefaults, InputSetupPage, KnownSoundModeCategory, KnownSource, LibraryItem, LibraryPage,
-    LibraryRequest, LibrarySection, MAXIMUM_SET_VOLUME, MenuMask, MusicSource, NowPlaying,
-    OverviewArea, OverviewPage, PlaybackCommand, QueryTarget, QueueCommand, QueueEntry, QueueMode,
-    ReceiverNames, ReceiverState, ResolutionEntry, SearchCriterion, SetupLine, SetupQuery,
-    SetupValue, SetupValueKind, SoundDetailKind, Source, SpeakerLayout, SpeakerMap,
+    DiracSlot, EqualizerCurve, HdmiOutput, HdmiSignalField, HdmiTelevisionField, HeosPlayback,
+    Identity, InputDefaults, InputSetupPage, KnownSoundModeCategory, KnownSource, LibraryItem,
+    LibraryPage, LibraryRequest, LibrarySection, MAXIMUM_SET_VOLUME, MenuMask, MusicSource,
+    NowPlaying, OverviewArea, OverviewPage, PlaybackCommand, QueryTarget, QueueCommand, QueueEntry,
+    QueueMode, ReceiverNames, ReceiverState, ResolutionEntry, SearchCriterion, SetupLine,
+    SetupQuery, SetupValue, SetupValueKind, SoundDetailKind, Source, SpeakerLayout, SpeakerMap,
     SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind, encode,
     encode_with_maximum_volume, imax_was_compared, parse_line, parse_speaker_layout,
     speaker_map_from_digits, starts_all_zone_stereo, tells_menu_masks, tells_speaker_digits,
@@ -683,16 +683,16 @@ impl ReceiverHandle {
         Ok(SpeakerSetupRead { layout, answered })
     }
 
-    /// Asks which curves the graphic EQ uses and then for the curves of that setting; returns the
-    /// queries the receiver answered. A curve of an unanswered list is the one known before.
+    /// Asks which speakers a curve of the graphic EQ is set for and then for the curve of each:
+    /// what the receiver tells for a pair or all may be one speaker's only. Returns the queries it
+    /// answered; the curves of an unanswered list are the ones known before.
     pub async fn read_graphic_eq(&self) -> Result<Vec<QueryTarget>, Error> {
         let speakers = QueryTarget::SetupValues(SetupQuery::EqualizerSpeakers);
         let mut answered = self.query_all([speakers]).await?;
-        let told = self.snapshot.borrow().state.equalizer_speakers();
-        let Some(setting) = told.filter(|_| !answered.is_empty()) else {
+        if answered.is_empty() {
             return Ok(answered);
-        };
-        let curves = QueryTarget::SetupValues(setting.curves().query());
+        }
+        let curves = QueryTarget::SetupValues(SetupQuery::EqualizerCurvesOfEach);
         answered.extend(self.query_all([curves]).await?);
         Ok(answered)
     }
@@ -1424,8 +1424,9 @@ impl Actor {
             self.held_volume_limit = None;
         }
         if !is_held {
-            self.apply(change.clone());
+            let is_new = self.apply(change.clone());
             self.take_kept_dirac_slot(&change);
+            self.follow_equalizer_curve(&change, is_new);
         }
         // An answer equal to the digits known is no change, but corrects a page read too early.
         if matches!(change, StateChange::ActiveSpeakers(_)) {
@@ -1444,6 +1445,29 @@ impl Actor {
             for resolved in self.confirmations.on_change(&shown, now) {
                 self.on_resolved(resolved, now);
             }
+        }
+    }
+
+    /// The line of a curve for all or a pair does not say which speakers have it. After an own set
+    /// all of them do, and the result of the set comes after this; after another remote's set they
+    /// are asked for once, by a query that brings no such line.
+    fn follow_equalizer_curve(&mut self, change: &StateChange, is_new: bool) {
+        let StateChange::SetupValue(line) = change else {
+            return;
+        };
+        let Some(curve) = EqualizerCurve::from_line(line) else {
+            return;
+        };
+        if self.confirmations.sets_equalizer_curve(change) {
+            return self.update_state(|state| state.take_equalizer_curve(&curve));
+        }
+        let told = self.snapshot.borrow().state.speaker_curves(curve.target);
+        let is_every_speakers = told.is_none_or(|told| told.common() == Some(curve.tenths));
+        let each = SetupQuery::EqualizerCurvesOfEach;
+        let query = Command::Query(QueryTarget::SetupValues(each));
+        if is_new && !is_every_speakers && !self.queue.contains(&query) {
+            self.setup_rereads.request([each]);
+            self.reread_setup_values();
         }
     }
 
@@ -1534,8 +1558,8 @@ impl Actor {
     }
 
     /// The state is updated before the event goes out, so a subscriber that reads the
-    /// snapshot on an event already sees the new value.
-    fn apply(&mut self, change: StateChange) {
+    /// snapshot on an event already sees the new value. Returns whether a stored value changed.
+    fn apply(&mut self, change: StateChange) -> bool {
         let mut changed = None;
         let mut derived_availability = None;
         let mut preset_switched = false;
@@ -1557,7 +1581,7 @@ impl Actor {
             changed.is_some()
         });
         let Some(changed) = changed else {
-            return;
+            return false;
         };
         let main_source_changed = matches!(
             changed,
@@ -1668,6 +1692,7 @@ impl Actor {
         if main_zone_switched_on && online {
             self.read_unpushed(QueryTarget::OnScreenMenu);
         }
+        true
     }
 
     /// Measured 2026-12-20 on the X3800H: the main zone going off ends All Zone Stereo; zone 2 going
@@ -2272,10 +2297,10 @@ impl Actor {
         if self.availability_read.is_some() {
             self.told_during_availability_read.extend(told.clone());
         }
-        self.update_availability(|state| state.merge_sound_detail_availability(told));
+        self.update_state(|state| state.merge_sound_detail_availability(told));
     }
 
-    fn update_availability(&mut self, update: impl FnOnce(&mut ReceiverState) -> Option<Changed>) {
+    fn update_state(&mut self, update: impl FnOnce(&mut ReceiverState) -> Option<Changed>) {
         let mut changed = None;
         self.snapshot.send_if_modified(|snapshot| {
             changed = update(&mut snapshot.state);
@@ -2324,7 +2349,7 @@ impl Actor {
             }
         };
         availability.append(&mut self.told_during_availability_read);
-        self.update_availability(|state| state.set_sound_detail_availability(availability));
+        self.update_state(|state| state.set_sound_detail_availability(availability));
     }
 
     /// A model without the page (or a failed read) leaves the flag unknown.
@@ -2709,7 +2734,15 @@ impl Actor {
     /// answer confirms the set.
     fn ask_after_set(&mut self, command: &Command) {
         let nothing_known = ReceiverState::default();
-        if let Some(query) = unread_value_query(&nothing_known, command) {
+        let query = match command {
+            // The curves of the single speakers would not carry the line of a pair or all.
+            Command::SetEqualizerCurve(curve) => {
+                let told = curve.target.speakers().curves();
+                Some(QueryTarget::SetupValues(told.query()))
+            }
+            _ => unread_value_query(&nothing_known, command),
+        };
+        if let Some(query) = query {
             self.enqueue(Command::Query(query), Priority::Internal, Vec::new());
         }
     }
@@ -2743,6 +2776,11 @@ impl Actor {
         let mut scratch = self.snapshot.borrow().state.clone();
         if unread_value_query(&scratch, command).is_some() {
             return false;
+        }
+        // The line for all or a pair may tell the value while some of their speakers differ.
+        if let Command::SetEqualizerCurve(curve) = command {
+            let told = scratch.speaker_curves(curve.target);
+            return told.is_some_and(|told| told.common() == Some(curve.tenths));
         }
         scratch.apply(expected.clone()).is_none()
     }

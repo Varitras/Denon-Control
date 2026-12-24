@@ -436,6 +436,14 @@ impl Confirmations {
         awaited.chain(settling).min()
     }
 
+    /// Whether `change` confirms a waiting set of a graphic EQ curve.
+    pub fn sets_equalizer_curve(&self, change: &StateChange) -> bool {
+        self.awaited.iter().any(|awaited| {
+            matches!(awaited.command, Command::SetEqualizerCurve(_))
+                && awaited.rule.is_confirmed_by(change)
+        })
+    }
+
     /// True while a sent command could still move the value `change` describes, so the
     /// current state does not yet say where the receiver ends up.
     pub fn may_change(&self, change: &StateChange) -> bool {
