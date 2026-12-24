@@ -247,9 +247,10 @@ Good to know:
   output pipe closes. With `--json` it prints one JSON object per line; with `-d all` each line
   names its device. If the output is too slow and events are skipped, it prints the current state
   afterwards.
-- `--json` uses stable field names in `snake_case` (lower case with underscores). `status`
-  always gives an array with one entry per device. `sleep_minutes` and `dirac_slot` are `null`
-  when unknown and `0` when off.
+- `--json` uses field names in `snake_case` (lower case with underscores). While Denon Control is
+  alpha, a new version may rename them; the release notes say so. `status` always gives an array
+  with one entry per device. `sleep_minutes` and `dirac_slot` are `null` when unknown and `0` when
+  off.
 - A value outside the allowed range always ends with exit code 1, and the message names the range.
   This covers volume, bass and treble, subwoofer level, slot numbers, the subwoofer number and
   sleep minutes. The range is checked before the step: `bass 6.5` is out of range.
