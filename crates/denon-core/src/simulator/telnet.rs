@@ -1832,6 +1832,40 @@ mod tests {
         assert!(answer(&mut state, "SSGEQSPS LRS").is_empty());
     }
 
+    /// Measured 2026-12-24 on the X3800H.
+    #[test]
+    fn a_curve_for_all_or_a_pair_reaches_each_of_its_speakers() {
+        const RAISED: &str = "500:500:500:500:510:500:500:500:500";
+        const LOWERED: &str = "500:500:500:500:490:500:500:500:500";
+        let mut state = state(SimulatorProfile::X3800h);
+        let setup_values = SimulatorProfile::X3800h.fixtures().setup_values;
+        let setup_values = setup_values.lines().map(str::to_owned);
+        state.static_lines.extend(setup_values);
+        state.curves_follow_equalizer_speakers = true;
+        let raised = |state: &mut TelnetState| -> Vec<String> {
+            let lines = answer(state, "SSAEQEAC ?").into_iter();
+            let raised = lines.filter(|line| line.ends_with(RAISED));
+            raised
+                .map(|line| line[8..].replace(&format!(" {RAISED}"), ""))
+                .collect()
+        };
+        answer(&mut state, &format!("SSAEQLRSFRO {RAISED}"));
+        assert_eq!(raised(&mut state), ["FL", "FR"]);
+        assert_eq!(
+            answer(&mut state, "SSAEQALL ?"),
+            [format!("SSAEQALLALL {RAISED}")],
+            "front left's"
+        );
+        answer(&mut state, &format!("SSAEQEACFL {LOWERED}"));
+        assert_eq!(raised(&mut state), ["FR"]);
+        let pairs = answer(&mut state, "SSAEQLRS ?");
+        assert_eq!(pairs[0], format!("SSAEQLRSFRO {LOWERED}"), "front left's");
+        answer(&mut state, &format!("SSAEQALLALL {RAISED}"));
+        assert_eq!(raised(&mut state).len(), 27);
+        let pairs = answer(&mut state, "SSAEQLRS ?");
+        assert!(pairs[..15].iter().all(|line| line.ends_with(RAISED)));
+    }
+
     /// Measured 2026-12-20 on the X3800H.
     #[test]
     fn the_volume_limit_moves_the_maximum_volume() {
