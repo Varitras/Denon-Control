@@ -2840,9 +2840,9 @@ async fn an_equalizer_curve_is_set_right_after_its_speakers() {
     );
 }
 
-/// The curves sent on switching on hold the values before the set, whose echo follows them.
+/// The receiver tells only the switch itself (X3800H, 2026-12-24).
 #[tokio::test(start_paused = true)]
-async fn an_equalizer_curve_set_while_the_curves_are_sent_stays() {
+async fn switching_the_graphic_eq_on_delays_no_curve() {
     let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
     handle.send(Command::DiracSlot(None)).await.expect("off");
     handle
@@ -2853,8 +2853,7 @@ async fn an_equalizer_curve_set_while_the_curves_are_sent_stays() {
         .send(Command::SetEqualizerCurve(curve(FRONT, 10)))
         .await
         .expect("confirmed");
-    assert!(set.latency > CONFIRM_DEADLINE, "{set:?}");
-    tokio::time::sleep(PAST_THE_CURVES).await;
+    assert!(set.latency < CONFIRM_DEADLINE, "{set:?}");
     let held = handle.snapshot().state.equalizer_curve(FRONT);
     assert_eq!(held, Some(curve(FRONT, 10)));
 }
