@@ -2224,6 +2224,71 @@ async fn the_web_is_read_when_telnet_does_not_tell() {
     }
 }
 
+/// The IMAX settings behind a manual IMAX sound were never recorded, so the digits cannot tell.
+#[tokio::test(start_paused = true)]
+async fn the_web_is_read_with_manual_imax_sound() {
+    const DTS_HD: &str = "20002000000000000000000200000000";
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| availability_was_read(&snapshot.state)).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let web_reads = receiver.app_command_reads(AVAILABILITY_COMMAND);
+    receiver.change_in_setup_menu("SSSDPSTS", DTS_HD);
+    receiver.inject_line("SYSDA DTS-HD");
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(receiver.app_command_reads(AVAILABILITY_COMMAND), web_reads);
+    receiver.inject_line("PSIMAXAUD MANUAL");
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(receiver.app_command_reads(AVAILABILITY_COMMAND) > web_reads);
+}
+
+/// The digits followed a sound mode at once; for a new signal that was not measured.
+#[tokio::test(start_paused = true)]
+async fn digits_that_follow_late_are_still_taken() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| availability_was_read(&snapshot.state)).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    receiver.inject_line("SYSDA Dolby Audio - TrueHD");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    receiver.change_in_setup_menu("SSSDPSTS", SURROUND_MASK_WITH_TRUEHD);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let compression = availability(&handle, SoundDetailKind::DynamicCompression);
+    assert_eq!(compression, Some(Availability::Available));
+}
+
+/// A web answer under way tells the state before a change the digits already told.
+#[tokio::test(start_paused = true)]
+async fn an_older_web_answer_does_not_replace_newer_digits() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| availability_was_read(&snapshot.state)).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    receiver.delay_app_command_0300(Duration::from_secs(2));
+    receiver.set_unanswered(&MASK_QUERIES);
+    let web_reads = receiver.app_command_reads(AVAILABILITY_COMMAND);
+    receiver.inject_line("SYSDA DTS-HD");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    receiver.inject_line(&format!("SSSDPSTS {SURROUND_MASK_WITH_TRUEHD}"));
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert!(receiver.app_command_reads(AVAILABILITY_COMMAND) > web_reads);
+    let compression = availability(&handle, SoundDetailKind::DynamicCompression);
+    assert_eq!(compression, Some(Availability::Available));
+}
+
+/// One of the two lines missing is enough.
+#[tokio::test(start_paused = true)]
+async fn the_web_is_read_once_when_one_mask_is_missing() {
+    for missing in MASK_QUERIES {
+        let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+        wait_for_snapshot(&handle, |snapshot| availability_was_read(&snapshot.state)).await;
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        receiver.set_unanswered(&[missing]);
+        let web_reads = receiver.app_command_reads(AVAILABILITY_COMMAND);
+        receiver.inject_line("SYSDA DTS-HD");
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        let read = receiver.app_command_reads(AVAILABILITY_COMMAND) - web_reads;
+        assert_eq!(read, 1, "{missing}");
+    }
+}
+
 /// Online with a model whose digits were never compared with the web.
 async fn start_other_model() -> (
     SimulatedReceiver,

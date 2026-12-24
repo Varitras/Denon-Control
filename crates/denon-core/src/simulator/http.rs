@@ -138,6 +138,7 @@ pub(super) struct HttpSide {
     ajax_arrivals: Mutex<HashMap<AjaxPage, usize>>,
     /// AppCommand answers a test replaced, by command name.
     replaced_app_commands: Mutex<HashMap<String, String>>,
+    app_command_0300_delay: Mutex<Duration>,
     app_command_reads: Mutex<HashMap<String, usize>>,
     /// `Deviceinfo.xml` a test replaced, served instead of the fixture.
     replaced_device_info: Mutex<Option<String>>,
@@ -162,6 +163,7 @@ impl HttpSide {
             ajax_reads: Mutex::new(HashMap::new()),
             ajax_arrivals: Mutex::new(HashMap::new()),
             replaced_app_commands: Mutex::new(HashMap::new()),
+            app_command_0300_delay: Mutex::new(Duration::ZERO),
             app_command_reads: Mutex::new(HashMap::new()),
             replaced_device_info: Mutex::new(None),
             replaced_dirac_slots: Mutex::new(None),
@@ -200,6 +202,9 @@ impl HttpSide {
 
     /// Counts the page `request` asks for and says how long it waits before its answer.
     fn arrive(&self, request: &Request) -> Option<Duration> {
+        if request.target == APP_COMMAND_0300_PATH {
+            return Some(*lock(&self.app_command_0300_delay));
+        }
         let (path, query) = request.target.split_once('?')?;
         let page = ajax_page(path, query)?;
         *lock(&self.ajax_arrivals).entry(page.clone()).or_default() += 1;
@@ -218,6 +223,10 @@ impl HttpSide {
 
     pub(super) fn replace_app_command(&self, name: &str, body: String) {
         lock(&self.replaced_app_commands).insert(name.to_owned(), body);
+    }
+
+    pub(super) fn delay_app_command_0300(&self, delay: Duration) {
+        *lock(&self.app_command_0300_delay) = delay;
     }
 
     pub(super) fn app_command_reads(&self, name: &str) -> usize {

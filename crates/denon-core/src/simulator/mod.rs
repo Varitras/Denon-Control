@@ -501,6 +501,11 @@ impl SimulatedReceiver {
         self.http.replace_app_command(name, body);
     }
 
+    /// Every later AppCommand0300 answer waits `delay`.
+    pub fn delay_app_command_0300(&self, delay: Duration) {
+        self.http.delay_app_command_0300(delay);
+    }
+
     /// How often the AppCommand `name` was requested.
     pub fn app_command_reads(&self, name: &str) -> usize {
         self.http.app_command_reads(name)

@@ -52,6 +52,7 @@ fn the_digits_say_what_the_web_says() {
                 (Kind::GraphicEq, NotAvailable),
                 (Kind::DialogueEnhancer, NotAvailable),
                 (Kind::AudysseyLfc, Available),
+                (Kind::ContainmentAmount, NotAdjustable),
             ],
         ),
         // X3800H: multichannel PCM, Dolby TrueHD, DTS-HD, DTS:X, Rock Arena, Matrix.
@@ -125,7 +126,6 @@ fn the_digits_say_what_the_web_says() {
 #[test]
 fn settings_without_a_digit_are_not_told() {
     let audio = told("SSAUDSTS 1101222021000000").expect("understood");
-    assert_eq!(audio.get(&Kind::ContainmentAmount), None);
     assert_eq!(audio.get(&Kind::CinemaEq), None);
     let surround = told("SSSDPSTS 20000020000000000000000000002000").expect("understood");
     for kind in [
@@ -147,6 +147,10 @@ fn digits_never_seen_are_not_read() {
         "SSAUDSTS 02221020112000000",
         "SSAUDSTS 0222102011201000",
         "SSAUDSTS 0222302011200000",
+        "SSAUDSTS 0232102011200000",
+        "SSAUDSTS 0222102031200000",
+        "SSAUDSTS 0222102013200000",
+        "SSAUDSTS 9222102011200000",
         "SSSDPSTS 2000200000000000",
         "SSSDPSTS 20202000000000000000000000000000",
         "SSSDPSTS 20002000000000000000000020000000",
