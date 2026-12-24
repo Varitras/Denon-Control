@@ -15748,6 +15748,42 @@ fn the_speaker_setup_window_shows_the_setup_values_of_the_speakers() {
     );
 }
 
+/// The receiver tells the first speaker's curve for a pair, also after a curve for all.
+#[test]
+fn the_speaker_setup_window_takes_a_pairs_curve_from_its_speakers() {
+    let shown = |of_each: &[(&str, &str)]| {
+        let mut model = with_speaker_setup(Some(speaker_layout()));
+        let raised = [("FRO", "515:500:500:500:500:500:500:500:500")];
+        model.state.setup_values = BTreeMap::from([
+            (SetupValueKind::EqualizerCurves, setup_list(&raised)),
+            (SetupValueKind::EqualizerCurvesOfEach, setup_list(of_each)),
+        ]);
+        answer_speaker_queries(&mut model, &[SetupQuery::EqualizerCurves]);
+        let mut harness = harness(vec![model], WIDE);
+        open_speaker_setup(&mut harness);
+        [
+            "+1.5",
+            english(Text::MultEqFlat),
+            english(Text::EqualizerCurvesDiffer),
+        ]
+        .map(|label| harness.query_by_label(label).is_some())
+    };
+    let raised = "515:500:500:500:500:500:500:500:500";
+    type Told<'a> = &'a [(&'a str, &'a str)];
+    let cases: [(Told<'_>, [bool; 3]); 4] = [
+        (
+            &[("FL", FLAT_CURVE), ("FR", FLAT_CURVE)],
+            [false, true, false],
+        ),
+        (&[("FL", raised), ("FR", raised)], [true, false, false]),
+        (&[("FL", raised), ("FR", FLAT_CURVE)], [false, false, true]),
+        (&[("CEN", FLAT_CURVE)], [true, false, false]),
+    ];
+    for (of_each, expected) in cases {
+        assert_eq!(shown(of_each), expected, "{of_each:?}");
+    }
+}
+
 /// The receiver's answer to a setup value query alone is a speaker setup worth showing.
 #[test]
 fn a_receiver_that_tells_only_setup_values_of_the_speakers_shows_them() {
