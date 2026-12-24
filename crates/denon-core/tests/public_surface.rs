@@ -17,7 +17,10 @@ use denon_core::{
 use denon_core::{
     CrossoverGroup, CrossoverSetting, DistanceUnit, SpeakerLayout, SpeakerSetup, TactileTransducer,
 };
-use denon_core::{EqualizerCurve, EqualizerSpeakers, EqualizerTarget, equalizer_targets};
+use denon_core::{
+    EqualizerBands, EqualizerCurve, EqualizerSpeakers, EqualizerTarget, SpeakerCurves,
+    equalizer_targets,
+};
 
 const DEADLINE: Duration = Duration::from_secs(30);
 
@@ -50,6 +53,8 @@ fn read_everything(snapshot: &Snapshot) {
     let _: Option<EqualizerSpeakers> = state.equalizer_speakers();
     let curve: Option<EqualizerCurve> = state.equalizer_curve(EqualizerTarget::All);
     let _: Option<Command> = curve.map(Command::SetEqualizerCurve);
+    let told: Option<SpeakerCurves> = state.speaker_curves(EqualizerTarget::All);
+    let _: Option<Option<EqualizerBands>> = told.map(|told| told.common());
     let _: Option<EqualizerTarget> = equalizer_targets("FL").group;
     let zone2_settings: &Zone2Settings = &state.zone2_settings;
     let _: Option<Zone2Channels> = zone2_settings.channels;
