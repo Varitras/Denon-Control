@@ -237,6 +237,10 @@ pub enum QueryTarget {
     DiracSlotsPerSource,
     SampleRate,
     ChannelLayout,
+    /// `OPINFINS`: the channels of the input signal.
+    InputChannels,
+    /// `OPINFASP`: the speakers in use.
+    ActiveSpeakers,
     /// Input and output video resolution.
     Resolution,
     SourceNames,
@@ -300,6 +304,10 @@ pub enum ChangeFamily {
     DiracSlotsPerSource,
     SampleRate,
     ChannelLayout,
+    /// `OPINFINS`: the channels of the input signal.
+    InputChannels,
+    /// `OPINFASP`: the speakers in use.
+    ActiveSpeakers,
     Resolution,
     SourceName,
     SourceUsage,
@@ -375,6 +383,8 @@ impl ChangeFamily {
             | (Self::DiracSlotsPerSource, StateChange::DiracSlotOfSource { .. })
             | (Self::SampleRate, StateChange::SampleRate(_))
             | (Self::ChannelLayout, StateChange::ChannelLayout(_))
+            | (Self::InputChannels, StateChange::InputChannels(_))
+            | (Self::ActiveSpeakers, StateChange::ActiveSpeakers(_))
             | (
                 Self::Resolution,
                 StateChange::InputResolution(_) | StateChange::OutputResolution(_),
@@ -519,6 +529,8 @@ impl QueryTarget {
             Self::DiracSlotsPerSource => ChangeFamily::DiracSlotsPerSource,
             Self::SampleRate => ChangeFamily::SampleRate,
             Self::ChannelLayout => ChangeFamily::ChannelLayout,
+            Self::InputChannels => ChangeFamily::InputChannels,
+            Self::ActiveSpeakers => ChangeFamily::ActiveSpeakers,
             Self::Resolution => ChangeFamily::Resolution,
             Self::SourceNames => ChangeFamily::SourceName,
             Self::SourceUsage => ChangeFamily::SourceUsage,

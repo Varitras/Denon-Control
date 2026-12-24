@@ -205,6 +205,8 @@ fn requirement(command: &Command) -> Option<Requirement> {
             | QueryTarget::SubwooferMode
             | QueryTarget::SampleRate
             | QueryTarget::ChannelLayout
+            | QueryTarget::InputChannels
+            | QueryTarget::ActiveSpeakers
             | QueryTarget::Resolution
             | QueryTarget::SourceNames
             | QueryTarget::SourceUsage
@@ -319,6 +321,8 @@ impl QueryTarget {
             Self::DiracSlotsPerSource => "PCDIRAC ?",
             Self::SampleRate => "SSINFAISFSV ?",
             Self::ChannelLayout => "SSINFAISFOR ?",
+            Self::InputChannels => "OPINFINS ?",
+            Self::ActiveSpeakers => "OPINFASP ?",
             Self::Resolution => "SSINFSIGRES ?",
             Self::SourceNames => "SSFUN ?",
             Self::SourceUsage => "SSSOD ?",

@@ -27,7 +27,8 @@ use denon_protocol::{
     SetupValue, SetupValueKind, SoundDetailKind, Source, SpeakerLayout, SpeakerMap,
     SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind, encode,
     encode_with_maximum_volume, imax_was_compared, parse_line, parse_speaker_layout,
-    starts_all_zone_stereo, tells_menu_masks, unread_value_query,
+    speaker_map_from_digits, starts_all_zone_stereo, tells_menu_masks, tells_speaker_digits,
+    unread_value_query,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -83,6 +84,9 @@ const AVAILABILITY_DEBOUNCE: Duration = Duration::from_secs(2);
 /// sound mode or Dirac set (X3800H, 2026-12-24), so this only gathers those lines. For a new signal
 /// that was not measured, so they are asked for once more after `AVAILABILITY_DEBOUNCE`.
 const MENU_MASK_DEBOUNCE: Duration = Duration::from_millis(300);
+/// The new `OPINFASP` came 6.5 s and 7.0 s after the echo of a speaker preset switch (X3800H,
+/// 2026-10-28); in two other recordings it did not come by itself.
+const PRESET_SPEAKER_DIGITS_SETTLE: Duration = Duration::from_secs(10);
 /// After a switch to TV the receiver still answered the old resolution 0.5 s after `SITV` and the
 /// new one after 1.5 s (2026-11-14); it never sends the resolution itself.
 const RESOLUTION_SETTLE: Duration = Duration::from_secs(3);
@@ -345,6 +349,7 @@ impl Receiver {
             heos_failures: 0,
             resolution_read_at: None,
             dirac_list_due: None,
+            speaker_digits_due: None,
             dirac_slot_from_list: false,
             dirac_slot_awaited: false,
             dirac_slot_query_due: None,
@@ -1039,6 +1044,7 @@ struct Actor {
     resolution_read_at: Option<Instant>,
     /// When the Dirac slots per source are asked for again.
     dirac_list_due: Option<Instant>,
+    speaker_digits_due: Option<Instant>,
     /// The active Dirac slot was told by the list at a source change; the receiver has not
     /// reported one since and may still report another.
     dirac_slot_from_list: bool,
@@ -1196,6 +1202,7 @@ impl Actor {
             self.web_control_patience.paused_until(),
             self.app_command_patience.paused_until(),
             self.dirac_list_due,
+            self.speaker_digits_due,
             self.menu_masks_due,
             self.menu_masks_again_due,
             self.dirac_slot_query_due,
@@ -1406,6 +1413,10 @@ impl Actor {
             self.apply(change.clone());
             self.take_kept_dirac_slot(&change);
         }
+        // An answer equal to the digits known is no change, but corrects a page read too early.
+        if matches!(change, StateChange::ActiveSpeakers(_)) {
+            self.take_told_speaker_map();
+        }
         if let StateChange::MenuMask { mask, digits } = &change {
             self.on_menu_mask(*mask, digits, now);
         }
@@ -1561,13 +1572,10 @@ impl Actor {
                 changed,
                 Changed::InputResolution(_) | Changed::OutputResolution(_)
             );
-        // A speaker preset switch loads another speaker configuration without an `OPINF` line;
-        // the first report after connecting is no switch.
-        let signal_channels_changed = preset_switched
-            || matches!(
-                changed,
-                Changed::ActiveSpeakers(_) | Changed::InputChannels(_)
-            );
+        let signal_channels_changed = matches!(
+            changed,
+            Changed::ActiveSpeakers(_) | Changed::InputChannels(_)
+        );
         // Whether a sound detail applies depends on the mode, the signal and the room correction,
         // and may depend on other details (unmeasured). The detail reads after connecting fall
         // into the debounce of the first availability read.
@@ -1617,6 +1625,14 @@ impl Actor {
         // During synchronisation the read that follows it covers the change.
         if signal_channels_changed && online {
             self.refresh_speaker_map();
+        }
+        // It loads another speaker configuration; the first report after connecting is no switch.
+        if preset_switched && online {
+            // The older Web Control has no such page, and unknown pages have hung its server.
+            if self.auxiliary.offers_setup_overview() != Some(false) {
+                self.read_speaker_map_over_the_web();
+            }
+            self.speaker_digits_due = Some(Instant::now() + PRESET_SPEAKER_DIGITS_SETTLE);
         }
         if input_channels_changed && online {
             self.read_unpushed(QueryTarget::ChannelLayout);
@@ -1677,10 +1693,39 @@ impl Actor {
         self.read_unpushed(QueryTarget::SetupValues(SetupQuery::AllZoneStereo));
     }
 
-    /// The Telnet digit maps only tell that the channels changed; their order is unverified,
-    /// so the grids come from the info page. One read at a time: a change during a read
-    /// queues exactly one more.
+    /// From the Telnet digits, which come with every change; from the info page on a model whose
+    /// digits were never compared or while they are missing or unreadable.
     fn refresh_speaker_map(&mut self) {
+        if self.startup != Startup::Commands && !self.take_told_speaker_map() {
+            self.read_speaker_map_over_the_web();
+        }
+    }
+
+    /// Whether the digits told a map.
+    fn take_told_speaker_map(&mut self) -> bool {
+        let is_online = self.machine.state() == ConnectionState::Online;
+        let Some(map) = self.told_speaker_map().filter(|_| is_online) else {
+            return false;
+        };
+        // A page still on its way may be older.
+        self.cancel_speaker_map_read();
+        self.set_speaker_map_expected(false);
+        self.set_speaker_map(map);
+        true
+    }
+
+    fn told_speaker_map(&self) -> Option<SpeakerMap> {
+        if !tells_speaker_digits(self.capabilities.as_ref()) {
+            return None;
+        }
+        let snapshot = self.snapshot.borrow();
+        let signal = &snapshot.state.signal;
+        let input = signal.input_channels.as_deref()?;
+        speaker_map_from_digits(input, signal.active_speakers.as_deref()?)
+    }
+
+    /// One read at a time: a change during a read queues exactly one more.
+    fn read_speaker_map_over_the_web(&mut self) {
         if self.startup == Startup::Commands || self.speaker_map_unsupported {
             return;
         }
@@ -2502,6 +2547,10 @@ impl Actor {
         if first.or(again).is_some() {
             self.ask_for_menu_masks();
         }
+        if self.speaker_digits_due.take_if(|due| now >= *due).is_some() {
+            self.read_unpushed(QueryTarget::InputChannels);
+            self.read_unpushed(QueryTarget::ActiveSpeakers);
+        }
         if self.dirac_list_due.take_if(|due| now >= *due).is_some() {
             self.read_unpushed(QueryTarget::DiracSlotsPerSource);
         }
@@ -2752,6 +2801,7 @@ impl Actor {
         self.held_volume_limit = None;
         self.resolution_read_at = None;
         self.dirac_list_due = None;
+        self.speaker_digits_due = None;
         self.dirac_slot_from_list = false;
         self.dirac_slot_awaited = false;
         self.dirac_slot_query_due = None;

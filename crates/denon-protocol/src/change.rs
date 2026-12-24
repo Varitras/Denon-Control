@@ -434,9 +434,9 @@ pub enum StateChange {
     ChannelLayout(String),
     InputResolution(String),
     OutputResolution(String),
-    /// `OPINFASP` digit map, kept raw because its channel order is undocumented.
+    /// `OPINFASP` digit map; read by `speaker_map_from_digits`.
     ActiveSpeakers(String),
-    /// `OPINFINS` digit map, kept raw because its channel order is undocumented.
+    /// `OPINFINS` digit map; read by `speaker_map_from_digits`.
     InputChannels(String),
     SourceName {
         source: Source,
@@ -675,8 +675,7 @@ pub enum Changed {
     /// HEOS now playing; `None` when nothing plays or the main zone left the HEOS source.
     Media(Option<NowPlaying>),
     Playback(Option<HeosPlayback>),
-    /// The info page's channel grids, read after synchronisation and whenever `OPINFINS` or
-    /// `OPINFASP` change.
+    /// The channel grids of the info screen, new whenever `OPINFINS` or `OPINFASP` change.
     SpeakerMap(SpeakerMap),
     /// Whether Audyssey is calibrated, read from the audio page after synchronisation.
     AudysseyCalibrated(bool),

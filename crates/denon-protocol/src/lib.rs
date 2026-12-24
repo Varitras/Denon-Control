@@ -113,7 +113,10 @@ pub use source_setup::{
     Connector, ConnectorKind, HDMI_SETTING_SOURCES, HdcpSetting, SOURCE_LEVEL_DECIBELS,
     SOURCE_NAME_LIMIT, SignalFormat, SourceInputMode, SourceName, SourceNameProblem,
 };
-pub use speaker_map::{ChannelCell, ChannelPresence, SpeakerMap, parse_speaker_map};
+pub use speaker_map::{
+    ChannelCell, ChannelPresence, SpeakerMap, parse_speaker_map, speaker_map_from_digits,
+    tells_speaker_digits,
+};
 pub use speaker_setup::{
     CROSSOVER_HERTZ, CrossoverGroup, CrossoverSetting, DistanceUnit, FeetRatio,
     MAXIMUM_DISTANCE_RAW, SpeakerLayout, SpeakerSetup, SpeakerSetupKind, SpeakerSetupLine,
