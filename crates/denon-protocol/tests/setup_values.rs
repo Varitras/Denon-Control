@@ -468,7 +468,7 @@ fn x3600h() -> Capabilities {
     }
 }
 
-const POWER_ON_NUMBERS: [&str; 11] = [
+const FIXED_LEVELS: [&str; 11] = [
     "10", "15", "20", "25", "30", "35", "40", "45", "50", "55", "60",
 ];
 
@@ -476,13 +476,15 @@ const POWER_ON_NUMBERS: [&str; 11] = [
 #[test]
 fn every_offered_setup_value_encodes_to_its_line() {
     use SetupValueKind as Kind;
-    let with_numbers = |words: &[&'static str]| [words, &POWER_ON_NUMBERS].concat();
+    let volumes: Vec<String> = (1..=60).map(|volume| format!("{volume:02}")).collect();
+    let volumes: Vec<&str> = volumes.iter().map(String::as_str).collect();
+    let with_volumes = |words: &[&'static str]| [words, &volumes].concat();
     let cases: [(Kind, &str, Vec<&str>); 20] = [
         (Kind::VolumeScale, "SSVCTZMADIS ", vec!["ABS", "REL"]),
         (
             Kind::PowerOnVolume,
             "SSVCTZMAPON ",
-            with_numbers(&["LAS", "MUT"]),
+            with_volumes(&["LAS", "MUT"]),
         ),
         (Kind::MuteLevel, "SSVCTZMAMLV ", vec!["MUT", "040", "060"]),
         (
@@ -494,7 +496,7 @@ fn every_offered_setup_value_encodes_to_its_line() {
         (
             Kind::Zone2VolumeLevel,
             "SSVCTZ2SLEV ",
-            with_numbers(&["VAR"]),
+            [&["VAR"], &FIXED_LEVELS[..]].concat(),
         ),
         (Kind::HdmiControl, "SSHOSCON ", vec!["ON", "OFF"]),
         (Kind::TvAudioSwitching, "SSHOSTAS ", vec!["ON", "OFF"]),
@@ -508,7 +510,7 @@ fn every_offered_setup_value_encodes_to_its_line() {
         (
             Kind::Zone2PowerOnVolume,
             "SSVCTZ2SPON ",
-            with_numbers(&["LAS"]),
+            with_volumes(&["LAS"]),
         ),
         (
             Kind::Zone2MuteLevel,
@@ -569,18 +571,20 @@ fn any_other_setup_value_is_refused() {
 /// An undo goes back to a volume set at the receiver, which steps by one; a loud one is never
 /// sent.
 #[test]
-fn a_volume_between_the_offered_ones_is_sent() {
-    for kind in [
-        SetupValueKind::Zone2VolumeLevel,
-        SetupValueKind::PowerOnVolume,
-        SetupValueKind::Zone2PowerOnVolume,
+fn a_quiet_volume_is_sent_with_two_digits() {
+    for (kind, takes_the_quietest) in [
+        (SetupValueKind::Zone2VolumeLevel, false),
+        (SetupValueKind::PowerOnVolume, true),
+        (SetupValueKind::Zone2PowerOnVolume, true),
     ] {
         for (value, is_settable) in [
             ("10", true),
             ("47", true),
             ("60", true),
+            ("01", takes_the_quietest),
+            ("09", takes_the_quietest),
+            ("00", false),
             ("9", false),
-            ("09", false),
             ("61", false),
             ("75", false),
             ("047", false),
