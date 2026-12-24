@@ -749,6 +749,12 @@ impl DeviceModel {
         self.may_still_move(&GroupKey::Control(ControlId::SoundMode))
     }
 
+    /// Whether the receiver takes a channel level step: with Dirac on it ignored one without an
+    /// echo (X3800H, 2026-12-24).
+    pub fn takes_channel_levels(&self) -> bool {
+        !matches!(self.dirac_slot(), Some(Some(_)))
+    }
+
     /// Whether All Zone Stereo runs, during which the receiver takes no sound mode (X3800H,
     /// 2026-12-20). The sound mode tells it on a receiver not asked for the setting yet.
     pub fn all_zone_stereo_runs(&self) -> bool {
@@ -1781,6 +1787,10 @@ impl DeviceModel {
         {
             let refusal = Refusal::NotNow(Text::ReasonAllZoneStereoRuns);
             self.notice = Some(Notice::Refused(refusal));
+            return Outcome::Refused;
+        }
+        if matches!(action, Action::StepChannelLevel { .. }) && !self.takes_channel_levels() {
+            self.notice = Some(Notice::Refused(Refusal::NotNow(Text::ReasonDiracOn)));
             return Outcome::Refused;
         }
         if let Action::SoundModeEntry { category, name } = action {

@@ -535,6 +535,13 @@ pub struct StepperLimits {
     pub up: bool,
 }
 
+impl StepperLimits {
+    pub const NONE: Self = Self {
+        down: false,
+        up: false,
+    };
+}
+
 impl<T> From<&Neighbours<T>> for StepperLimits {
     fn from(neighbours: &Neighbours<T>) -> Self {
         Self {
