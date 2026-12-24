@@ -6831,7 +6831,7 @@ mod tests {
 
     #[test]
     fn an_undo_of_a_sound_detail_not_offered_now_says_why() {
-        let reason = Text::ReasonEqualizerNotOffered;
+        let reason = Text::ReasonNotOfferedNow;
         let changes = [
             (
                 SoundDetail::DynamicCompression(DynamicCompression::Off),

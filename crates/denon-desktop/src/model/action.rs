@@ -23,6 +23,7 @@ use super::inputs::InputValue;
 use super::library::LibraryChange;
 use super::pending::RequestId;
 use super::setup_values::{refusal_now, switches_hdmi_control_on};
+use super::sound_details;
 use crate::text::Text;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -704,8 +705,7 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
         }
         Action::SetSoundDetail(detail) => {
             require_settable(SETTABLE_SOUND_DETAILS.contains(&detail.kind()))?;
-            let refusal = graphic_eq::refusal_now(&model.state);
-            if let (SoundDetail::GraphicEq(_), Some(reason)) = (detail, refusal) {
+            if let Some(reason) = sound_details::refusal_now(&model.state, detail.kind()) {
                 return Err(Refusal::NotNow(reason));
             }
             Command::SetSoundDetail(*detail)

@@ -2,7 +2,7 @@
 //! sliders ask for. The curves on their way to the receiver are the device model's.
 
 use denon_core::{
-    Availability, EQUALIZER_BAND_HERTZ, EQUALIZER_STEP_TENTHS, EQUALIZER_TENTHS, EqualizerCurve,
+    EQUALIZER_BAND_HERTZ, EQUALIZER_STEP_TENTHS, EQUALIZER_TENTHS, EqualizerCurve,
     EqualizerSpeakers, EqualizerTarget, KnownChannel, KnownMultEqMode, MultEqMode, QueryTarget,
     ReceiverState, SetupValueKind, SoundDetail, SoundDetailKind, equalizer_decibels,
     equalizer_targets, is_settable_setup_value,
@@ -11,6 +11,7 @@ use denon_core::{
 use super::action::{Action, ControlId};
 use super::device::DeviceModel;
 use super::setup_values::is_answered;
+use super::sound_details;
 use super::speaker_setup::{EQUALIZER_BANDS, SetupWord, crossover_name};
 use crate::text::{Language, Text, band_decibels, tr};
 
@@ -293,11 +294,7 @@ pub fn refusal_now(state: &ReceiverState) -> Option<Text> {
     {
         return Some(Text::ReasonEqualizerMultEq);
     }
-    let offer = audio
-        .sound_detail_availability
-        .get(&SoundDetailKind::GraphicEq);
-    let is_offered = offer.is_none_or(|offer| *offer == Availability::Available);
-    (!is_offered).then_some(Text::ReasonEqualizerNotOffered)
+    sound_details::not_offered_reason(audio, SoundDetailKind::GraphicEq)
 }
 
 /// Whether this receiver takes the graphic EQ's speakers and curves.
@@ -342,9 +339,10 @@ pub fn change_text(language: Language, before: &EqualizerCurve, after: &Equalize
 #[cfg(test)]
 mod tests {
     use denon_core::{
-        Capabilities, Changed, ChannelCell, ChannelPresence, Command, ConnectionState,
-        CrossoverGroup, DeviceDetail, Error, Event, KnownChannel, KnownMultEqMode, SetupEntry,
-        SetupQuery, SetupValue, Snapshot, SoundDetail, Source, SpeakerMap, SpeakerPreset,
+        Availability, Capabilities, Changed, ChannelCell, ChannelPresence, Command,
+        ConnectionState, CrossoverGroup, DeviceDetail, Error, Event, KnownChannel, KnownMultEqMode,
+        SetupEntry, SetupQuery, SetupValue, Snapshot, SoundDetail, Source, SpeakerMap,
+        SpeakerPreset,
     };
 
     use super::*;
@@ -635,7 +633,7 @@ mod tests {
                     let offer = Availability::NotAvailable;
                     state.audio.sound_detail_availability.insert(kind, offer);
                 },
-                Text::ReasonEqualizerNotOffered,
+                Text::ReasonNotOfferedNow,
             ),
         ];
         for (change, reason) in cases {

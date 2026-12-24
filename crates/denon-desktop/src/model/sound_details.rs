@@ -6,10 +6,11 @@ use denon_core::{
     AUDIO_DELAY_MILLISECONDS, AudioState, AuroMaticMode, AuroMaticPreset, Availability,
     BASS_SYNC_LEVELS, DELAY_TIME_MILLISECONDS, DynamicCompression, EFFECT_LEVEL_DECIBELS,
     IMAX_HIGH_PASS_HERTZ, IMAX_LOW_PASS_HERTZ, ImaxAudio, ImaxMode, ImaxSubwooferOutput, Intensity,
-    SETTABLE_SOUND_DETAILS, SoundDetail, SoundDetailKind,
+    ReceiverState, SETTABLE_SOUND_DETAILS, SoundDetail, SoundDetailKind,
 };
 
 use crate::model::action::{Action, ControlId};
+use crate::model::graphic_eq;
 use crate::model::layout::ItemId;
 use crate::model::setting_control::{Choice, SWITCH_STATES, Step, choices};
 use crate::text::{Language, Text, tr};
@@ -53,7 +54,7 @@ pub fn sound_detail_rows(audio: &AudioState) -> Vec<SoundDetailRow> {
             if availability == Some(&Availability::NotAvailable) {
                 return None;
             }
-            let is_adjustable = availability != Some(&Availability::NotAdjustable);
+            let is_adjustable = not_offered_reason(audio, *kind).is_none();
             let is_settable = SETTABLE_SOUND_DETAILS.contains(kind) && is_adjustable;
             Some(SoundDetailRow {
                 item: ItemId::SoundDetail(*kind),
@@ -69,6 +70,21 @@ pub fn sound_detail_rows(audio: &AudioState) -> Vec<SoundDetailRow> {
             })
         })
         .collect()
+}
+
+/// Why the receiver would not take a change of `kind` now.
+pub fn refusal_now(state: &ReceiverState, kind: SoundDetailKind) -> Option<Text> {
+    if kind == SoundDetailKind::GraphicEq {
+        return graphic_eq::refusal_now(state);
+    }
+    not_offered_reason(&state.audio, kind)
+}
+
+/// Unknown availability gives no reason: some details have none to read.
+pub fn not_offered_reason(audio: &AudioState, kind: SoundDetailKind) -> Option<Text> {
+    let offer = audio.sound_detail_availability.get(&kind);
+    let is_offered = offer.is_none_or(|offer| *offer == Availability::Available);
+    (!is_offered).then_some(Text::ReasonNotOfferedNow)
 }
 
 fn sound_choices(detail: SoundDetail) -> Vec<Choice<SoundDetailText>> {
