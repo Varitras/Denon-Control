@@ -420,6 +420,10 @@ impl ChangeFamily {
             (Self::SetupValues(query), StateChange::SetupValue(line)) => {
                 !query.has_end_marker() && query.reads(line.kind)
             }
+            // On or off comes first and tells the picture only with the source behind it.
+            (Self::SetupValue(SetupValueKind::VideoSelect), StateChange::SetupValue(line)) => {
+                line.kind == SetupValueKind::VideoSelectSource
+            }
             (Self::SetupValue(kind), StateChange::SetupValue(line)) => line.kind == kind,
             (Self::SoundModeMenu, StateChange::SoundModeMenuEnd)
             | (Self::SoundModeCategory, StateChange::SoundModeCategory(_))

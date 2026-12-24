@@ -23,9 +23,9 @@ use denon_protocol::{
     InputDefaults, InputSetupPage, KnownSoundModeCategory, KnownSource, LibraryItem, LibraryPage,
     LibraryRequest, LibrarySection, MAXIMUM_SET_VOLUME, MenuMask, MusicSource, NowPlaying,
     OverviewArea, OverviewPage, PlaybackCommand, QueryTarget, QueueCommand, QueueEntry, QueueMode,
-    ReceiverNames, ReceiverState, ResolutionEntry, SearchCriterion, SetupQuery, SetupValue,
-    SetupValueKind, SoundDetailKind, Source, SpeakerLayout, SpeakerMap, SpeakerSetupKind,
-    StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind, encode,
+    ReceiverNames, ReceiverState, ResolutionEntry, SearchCriterion, SetupLine, SetupQuery,
+    SetupValue, SetupValueKind, SoundDetailKind, Source, SpeakerLayout, SpeakerMap,
+    SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind, encode,
     encode_with_maximum_volume, imax_was_compared, parse_line, parse_speaker_layout,
     starts_all_zone_stereo, tells_menu_masks, unread_value_query,
 };
@@ -164,13 +164,14 @@ pub const SOURCE_SETUP_LISTS: [QueryTarget; 8] = [
 
 /// Read after going online. All Zone Stereo comes last, because its answer repeats the sound mode
 /// and the tone values.
-const ONLINE_SETUP_VALUES: [SetupQuery; 14] = [
+const ONLINE_SETUP_VALUES: [SetupQuery; 15] = [
     SetupQuery::Zone2Volume,
     SetupQuery::MainVolume,
     SetupQuery::AutoLipSync,
     SetupQuery::AutoLipSyncX3600h,
     SetupQuery::EqualizerSpeakers,
     SetupQuery::VideoSelect,
+    SetupQuery::VideoSelectInputs,
     SetupQuery::HdmiControl,
     SetupQuery::OnScreenDisplay,
     SetupQuery::TriggerOutput,
@@ -1414,6 +1415,26 @@ impl Actor {
         for resolved in self.confirmations.on_change(&change, now) {
             self.on_resolved(resolved, now);
         }
+        if let Some(shown) = self.told_video_select(&change) {
+            for resolved in self.confirmations.on_change(&shown, now) {
+                self.on_resolved(resolved, now);
+            }
+        }
+    }
+
+    /// The source Video Select shows after `change`. A set is confirmed by this only: the receiver
+    /// also names the stored source while Video Select stays off.
+    fn told_video_select(&self, change: &StateChange) -> Option<StateChange> {
+        let kind = SetupValueKind::VideoSelect;
+        let StateChange::SetupValue(line) = change else {
+            return None;
+        };
+        if ![kind, SetupValueKind::VideoSelectSource].contains(&line.kind) {
+            return None;
+        }
+        let snapshot = self.snapshot.borrow();
+        let shown = snapshot.state.setup_values.get(&kind)?.single()?;
+        Some(StateChange::SetupValue(SetupLine::single(kind, shown)))
     }
 
     /// A slot equal to the old source's is not always reported, and the list may have no row for
@@ -1559,6 +1580,9 @@ impl Actor {
                 | Changed::InputFormat(_)
                 | Changed::SoundDetail(_)
         );
+        // Video Select is offered by source, which only the option menu's digits tell.
+        let video_select_may_change =
+            main_source_changed && tells_menu_masks(self.capabilities.as_ref());
         // The slot loaded for each source may have changed with any of these, which the receiver
         // does not tell.
         let dirac_list_may_change = main_source_changed
@@ -1604,7 +1628,7 @@ impl Actor {
         if dirac_list_may_change && online {
             self.schedule_dirac_list_read(Instant::now());
         }
-        if availability_may_change && online {
+        if (availability_may_change || video_select_may_change) && online {
             self.schedule_availability_read(Instant::now());
         }
         if hdmi_may_change && online {
@@ -2138,6 +2162,9 @@ impl Actor {
     }
 
     fn ask_for_menu_masks(&mut self) {
+        // No ticket: the web has no answer in its place.
+        let offer = Command::Query(QueryTarget::SetupValues(SetupQuery::VideoSelectOffer));
+        self.enqueue(offer, Priority::Internal, Vec::new());
         self.menu_mask_tickets = MenuMask::ALL
             .map(|mask| {
                 let query = Command::Query(QueryTarget::MenuMask(mask));

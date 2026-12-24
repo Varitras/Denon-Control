@@ -25,10 +25,15 @@ pub enum SetupValueKind {
     EqualizerSpeakers,
     /// List by speaker group: nine bands in tenths, 500 = 0 dB.
     EqualizerCurves,
-    /// Whether Video Select is on; its source is `VideoSelectSource`.
+    /// The source whose picture is shown to the sound of another one, or `OFF`. `ON` while its
+    /// source is unknown.
     VideoSelect,
     /// The stored source, reported while Video Select is off too.
     VideoSelectSource,
+    /// List by source: whether Video Select can show it.
+    VideoSelectInputs,
+    /// Whether Video Select can be set with the source playing now.
+    VideoSelectOffer,
     HdmiControl,
     HdmiArc,
     HdmiPassThrough,
@@ -65,7 +70,7 @@ pub enum SetupValueKind {
 }
 
 impl SetupValueKind {
-    pub const ALL: [Self; 41] = [
+    pub const ALL: [Self; 43] = [
         Self::AllZoneStereo,
         Self::Zone2VolumeLevel,
         Self::Zone2VolumeLimit,
@@ -80,6 +85,8 @@ impl SetupValueKind {
         Self::EqualizerCurves,
         Self::VideoSelect,
         Self::VideoSelectSource,
+        Self::VideoSelectInputs,
+        Self::VideoSelectOffer,
         Self::HdmiControl,
         Self::HdmiArc,
         Self::HdmiPassThrough,
@@ -147,6 +154,8 @@ impl SetupValueKind {
             Self::EqualizerCurves => "equalizer_curves",
             Self::VideoSelect => "video_select",
             Self::VideoSelectSource => "video_select_source",
+            Self::VideoSelectInputs => "video_select_inputs",
+            Self::VideoSelectOffer => "video_select_offer",
             Self::HdmiControl => "hdmi_control",
             Self::HdmiArc => "hdmi_arc",
             Self::HdmiPassThrough => "hdmi_pass_through",
@@ -191,6 +200,8 @@ pub enum SetupQuery {
     EqualizerSpeakers,
     EqualizerCurves,
     VideoSelect,
+    VideoSelectInputs,
+    VideoSelectOffer,
     HdmiControl,
     OnScreenDisplay,
     TriggerOutput,
@@ -211,7 +222,7 @@ pub enum SetupQuery {
 }
 
 impl SetupQuery {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 26] = [
         Self::AllZoneStereo,
         Self::Zone2Volume,
         Self::MainVolume,
@@ -220,6 +231,8 @@ impl SetupQuery {
         Self::EqualizerSpeakers,
         Self::EqualizerCurves,
         Self::VideoSelect,
+        Self::VideoSelectInputs,
+        Self::VideoSelectOffer,
         Self::HdmiControl,
         Self::OnScreenDisplay,
         Self::TriggerOutput,
@@ -248,6 +261,8 @@ impl SetupQuery {
             Self::EqualizerSpeakers => "SSGEQSPS ?",
             Self::EqualizerCurves => "SSAEQLRS ?",
             Self::VideoSelect => "SV?",
+            Self::VideoSelectInputs => "OPVSE ?",
+            Self::VideoSelectOffer => "OPSTS ?",
             Self::HdmiControl => "SSHOS ?",
             Self::OnScreenDisplay => "SSOSD ?",
             Self::TriggerOutput => "TR?",
@@ -289,7 +304,7 @@ impl SetupQuery {
     pub fn has_end_marker(self) -> bool {
         SETUP_RULES
             .iter()
-            .any(|(_, (query, form))| *query == self && *form == SetupForm::End)
+            .any(|(_, (query, form))| *query == self && form.is_end())
     }
 
     pub(crate) fn needs_zone2(self) -> bool {
@@ -305,15 +320,24 @@ pub(crate) enum SetupForm {
     Entry(SetupValueKind),
     /// The whole line marks the end of the query's answer.
     End,
+    /// Like `End`, with a word of unknown meaning behind it.
+    EndWithWord,
     /// `ON`, `OFF` or a source, each without a separator.
     VideoSelect,
+    /// Digits for the entries of the receiver's option menu.
+    OptionMenu,
 }
 
 impl SetupForm {
+    fn is_end(self) -> bool {
+        matches!(self, Self::End | Self::EndWithWord)
+    }
+
     fn carries(self, kind: SetupValueKind) -> bool {
         match self {
             Self::Single(carried) | Self::Entry(carried) => carried == kind,
-            Self::End => false,
+            Self::End | Self::EndWithWord => false,
+            Self::OptionMenu => kind == SetupValueKind::VideoSelectOffer,
             Self::VideoSelect => matches!(
                 kind,
                 SetupValueKind::VideoSelect | SetupValueKind::VideoSelectSource
@@ -347,6 +371,9 @@ pub(crate) const SETUP_RULES: &[(&str, SetupRule)] = {
         ("SSAEQLRS", (Query::EqualizerCurves, Entry(Kind::EqualizerCurves))),
         ("SSAEQLRSEND", (Query::EqualizerCurves, End)),
         ("SV", (Query::VideoSelect, SetupForm::VideoSelect)),
+        ("OPVSE", (Query::VideoSelectInputs, Entry(Kind::VideoSelectInputs))),
+        ("OPVSELAST ", (Query::VideoSelectInputs, SetupForm::EndWithWord)),
+        ("OPSTS ", (Query::VideoSelectOffer, SetupForm::OptionMenu)),
         ("SSHOSCON ", (Query::HdmiControl, Single(Kind::HdmiControl))),
         ("SSHOSCONARC ", (Query::HdmiControl, Single(Kind::HdmiArc))),
         ("SSHOSPAS ", (Query::HdmiControl, Single(Kind::HdmiPassThrough))),
@@ -442,6 +469,15 @@ const SETTABLE_LEVEL_DIGITS: usize = 2;
 /// for either.
 const MODEL_WITH_OTHER_SPELLINGS: &str = "AVR-X3600H";
 
+/// The only model whose Video Select was set (2026-12-24).
+const MODEL_WITH_VIDEO_SELECT: &str = "AVC-X3800H";
+pub(crate) const VIDEO_SELECT_OFF: &str = "OFF";
+pub(crate) const VIDEO_SELECT_ON: &str = "ON";
+/// The sources the protocol sheet lists for this model.
+const VIDEO_SELECT_SOURCES: [&str; 8] = [
+    "SAT/CBL", "BD", "TV", "MPLAY", "GAME1", "AUX1", "AUX2", "CD",
+];
+
 /// The tokens a user can choose for `kind` on this receiver; empty for a value only shown.
 pub fn settable_setup_tokens(
     kind: SetupValueKind,
@@ -472,7 +508,27 @@ pub fn is_settable_setup_value(
     let is_settable_level = kind == SetupValueKind::Zone2VolumeLevel
         && value.len() == SETTABLE_LEVEL_DIGITS
         && setup_volume(value).is_some_and(|level| SETTABLE_LEVELS.contains(&level));
-    settable_setup_tokens(kind, capabilities).contains(&value) || is_settable_level
+    settable_setup_tokens(kind, capabilities).contains(&value)
+        || is_settable_level
+        || (kind == SetupValueKind::VideoSelect && is_settable_picture(value, capabilities))
+}
+
+/// Whether Video Select can be set to `value` on this model. Which source it takes now is told by
+/// `VideoSelectInputs` and `VideoSelectOffer`.
+fn is_settable_picture(value: &str, capabilities: Option<&Capabilities>) -> bool {
+    let is_tried = capabilities.is_some_and(|receiver| receiver.model == MODEL_WITH_VIDEO_SELECT);
+    is_tried && (value == VIDEO_SELECT_OFF || VIDEO_SELECT_SOURCES.contains(&value))
+}
+
+/// The line that sets `kind`, as the receiver reports it: Video Select echoes its source.
+pub(crate) fn set_line(kind: SetupValueKind, value: &str) -> SetupLine {
+    let names_a_source = kind == SetupValueKind::VideoSelect && value != VIDEO_SELECT_OFF;
+    let told_as = if names_a_source {
+        SetupValueKind::VideoSelectSource
+    } else {
+        kind
+    };
+    SetupLine::single(told_as, value)
 }
 
 /// Whether this set starts All Zone Stereo: zone 2 switches on and plays the main zone's source.
@@ -495,9 +551,13 @@ pub fn is_all_zone_stereo_mode(mode: &SoundMode) -> bool {
 /// The prefix of the set line of `kind` and the query that reads it; `None` for a list. The
 /// first rule counts: `OPALS`, the only spelling of the lip sync that was ever set.
 pub(crate) fn set_form(kind: SetupValueKind) -> Option<(&'static str, SetupQuery)> {
+    let set_as = match kind {
+        SetupValueKind::VideoSelect => SetupForm::VideoSelect,
+        _ => SetupForm::Single(kind),
+    };
     SETUP_RULES
         .iter()
-        .find(|(_, (_, form))| *form == SetupForm::Single(kind))
+        .find(|(_, (_, form))| *form == set_as)
         .map(|(prefix, (query, _))| (*prefix, *query))
 }
 
@@ -576,6 +636,7 @@ pub(crate) fn setup_change((query, form): SetupRule, rest: &str) -> Option<State
         SetupForm::End => {
             return rest.is_empty().then_some(StateChange::SetupListEnd(query));
         }
+        SetupForm::EndWithWord => return Some(StateChange::SetupListEnd(query)),
         SetupForm::Single(kind) => single(kind, rest)?,
         SetupForm::Entry(kind) => {
             let (name, value) = rest.split_once(' ')?;
@@ -588,12 +649,28 @@ pub(crate) fn setup_change((query, form): SetupRule, rest: &str) -> Option<State
             }
         }
         SetupForm::VideoSelect => video_select(rest)?,
+        SetupForm::OptionMenu => video_select_offer(rest),
     };
     Some(StateChange::SetupValue(line))
 }
 
 fn single(kind: SetupValueKind, value: &str) -> Option<SetupLine> {
     (!value.is_empty()).then(|| SetupLine::single(kind, value))
+}
+
+const OPTION_MENU_DIGITS: usize = 28;
+/// Counted from 1. In every recording of the X3800H and the X3600H up to 2026-12-24 it was `2` with
+/// the source NET and `0` with TV, SAT/CBL and MPLAY; with TV the receiver ignored the set.
+const VIDEO_SELECT_POSITION: usize = 25;
+const ENTRY_OFFERED: u8 = b'2';
+
+/// Digits of another shape were never compared and offer nothing.
+fn video_select_offer(digits: &str) -> SetupLine {
+    let digits = digits.as_bytes();
+    let is_offered =
+        digits.len() == OPTION_MENU_DIGITS && digits[VIDEO_SELECT_POSITION - 1] == ENTRY_OFFERED;
+    let word = if is_offered { "ON" } else { "OFF" };
+    SetupLine::single(SetupValueKind::VideoSelectOffer, word)
 }
 
 /// `SV` has no separator, so only words known to belong to it count.

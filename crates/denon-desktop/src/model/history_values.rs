@@ -318,7 +318,7 @@ pub fn moved_by(key: &GroupKey) -> &'static [ControlId] {
         ControlId::Source
         | ControlId::SoundDetail(SoundDetailKind::BassSync)
         | ControlId::DeviceDetail(DeviceDetailKind::Upscaler)
-        | ControlId::SetupValue(SetupValueKind::AutoLipSync) => &[
+        | ControlId::SetupValue(SetupValueKind::AutoLipSync | SetupValueKind::VideoSelect) => &[
             ControlId::Source,
             ControlId::QuickSelect,
             ControlId::Library,

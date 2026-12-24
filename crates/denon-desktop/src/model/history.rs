@@ -1063,7 +1063,9 @@ impl Words<'_> {
             }
             Reported::Zone2Setting(setting) => self.zone2_setting(*setting),
             Reported::DeviceDetail(detail) => self.device_detail(detail),
-            Reported::SetupValue(kind, token) => setup_values::token_text(language, *kind, token),
+            Reported::SetupValue(kind, token) => {
+                setup_values::token_name(self.model, language, *kind, token)
+            }
             Reported::SourceValue(value) => self.input_value(value),
             Reported::Hdcp(setting) => {
                 hdmi::value_text(language, HdmiSettingKind::Hdcp, setting.token())

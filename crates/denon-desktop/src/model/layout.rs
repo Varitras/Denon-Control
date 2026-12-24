@@ -1887,6 +1887,9 @@ mod tests {
                 SetupValueKind::AnalogVideoInputs,
                 // Shown as the value of Video Select.
                 SetupValueKind::VideoSelectSource,
+                // Decide whether Video Select can be changed, and to what.
+                SetupValueKind::VideoSelectInputs,
+                SetupValueKind::VideoSelectOffer,
             ]);
             placed.sort();
             assert_eq!(placed, SetupValueKind::ALL, "{scope:?}");

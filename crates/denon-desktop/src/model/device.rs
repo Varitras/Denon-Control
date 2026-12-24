@@ -6775,14 +6775,16 @@ mod tests {
     }
 
     /// For each value the receiver keeps per source, a change from one value to another.
-    fn changes_kept_per_source() -> [(Action, Action); 6] {
+    fn changes_kept_per_source() -> [(Action, Action); 7] {
         use denon_core::SoundDetail;
         let upscaler = |on| Action::SetDeviceDetail(DeviceDetail::Upscaler(on));
         let bass_sync = |value| Action::SetSoundDetail(SoundDetail::BassSync(value));
-        let lip_sync = |value: &str| Action::SetSetupValue {
-            kind: SetupValueKind::AutoLipSync,
+        let setup = |kind, value: &str| Action::SetSetupValue {
+            kind,
             value: value.to_owned(),
         };
+        let lip_sync = |value| setup(SetupValueKind::AutoLipSync, value);
+        let video_select = |value| setup(SetupValueKind::VideoSelect, value);
         [
             (
                 Action::SoundMode(KnownSoundMode::Stereo),
@@ -6793,6 +6795,7 @@ mod tests {
             (bass_sync(0), bass_sync(3)),
             (upscaler(false), upscaler(true)),
             (lip_sync("OFF"), lip_sync("ON")),
+            (video_select("OFF"), video_select("MPLAY")),
         ]
     }
 
@@ -6816,6 +6819,11 @@ mod tests {
             Action::SetSetupValue { kind, value } => {
                 let value = SetupValue::Single(value.clone());
                 model.state.setup_values.insert(*kind, value);
+                let offer = SetupValue::Single("ON".to_owned());
+                let offered = (SetupValueKind::VideoSelectOffer, offer);
+                model.state.setup_values.extend([offered]);
+                let receiver = model.capabilities.as_mut().expect("capabilities");
+                receiver.model = "AVC-X3800H".to_owned();
             }
             other => panic!("not kept per source: {other:?}"),
         }
