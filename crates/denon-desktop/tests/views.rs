@@ -34,7 +34,7 @@ use denon_core::{
     InputSetupRead, QueryTarget, SOURCE_SETUP_LISTS, SourceInputMode, SpeakerSetupKind,
     SpeakerSetupRead,
 };
-use denon_core::{EqualizerCurve, EqualizerTarget};
+use denon_core::{EqualizerTarget, SpeakerCurves};
 use denon_core::{Error, OverviewArea, OverviewEntry, OverviewGroup, OverviewPage};
 use denon_desktop::Dashboard;
 use denon_desktop::appearance::{Appearance, BaseColour, Rgb, StatusColour, ThemeChoice};
@@ -245,8 +245,8 @@ fn follow_graphic_eq(fixture: &mut Fixture) {
             continue;
         }
         if fixture.answers_graphic_eq {
-            let curves = model.state.equalizer_speakers().expect("told").curves();
-            let answered = vec![QueryTarget::SetupValues(curves.query())];
+            let curves = SetupQuery::EqualizerCurvesOfEach;
+            let answered = vec![QueryTarget::SetupValues(curves)];
             model.answer_graphic_eq_read(read, GraphicEqRead::Read(answered));
         }
     }
@@ -15834,6 +15834,16 @@ const FLAT_CURVE: &str = "500:500:500:500:500:500:500:500:500";
 const BENT_CURVE: &str = "500:500:500:500:515:500:500:500:500";
 const EQUALIZER_WINDOW: Vec2 = Vec2::new(520.0, 480.0);
 
+/// `front` for both fronts and a flat curve for the surrounds.
+fn speaker_curves(front: &str) -> SetupValue {
+    setup_list(&[
+        ("FL", front),
+        ("FR", front),
+        ("SL", FLAT_CURVE),
+        ("SR", FLAT_CURVE),
+    ])
+}
+
 /// The receiver whose curves can be set, on `state`: a bent curve for the fronts, a flat one for
 /// the surrounds, and Dirac off unless the test switches it on.
 fn equalizer_model(mut state: ReceiverState) -> DeviceModel {
@@ -15855,15 +15865,9 @@ fn equalizer_model(mut state: ReceiverState) -> DeviceModel {
         active_speakers: cells.map(cell).collect(),
         skipped_entries: 0,
     });
-    let pairs = [("FRO", BENT_CURVE), ("SUR", FLAT_CURVE)];
     state.setup_values.extend([
         (Kind::EqualizerSpeakers, setup_single("LRS")),
-        (Kind::EqualizerCurveOfAll, setup_single(FLAT_CURVE)),
-        (Kind::EqualizerCurves, setup_list(&pairs)),
-        (
-            Kind::EqualizerCurvesOfEach,
-            setup_list(&[("FL", FLAT_CURVE)]),
-        ),
+        (Kind::EqualizerCurvesOfEach, speaker_curves(BENT_CURVE)),
     ]);
     let mut model = device(LIVING_ROOM, 2, true, state);
     let receiver = model.capabilities.as_mut().expect("capabilities");
@@ -15905,17 +15909,19 @@ fn knob(harness: &Harness<'_, Fixture>, name: &str, decibels: f32) -> Pos2 {
 
 /// The curve of the fronts with `tenths` at 1 kHz.
 fn front_curve(tenths: i16) -> (String, Action) {
-    let curve = EqualizerCurve {
+    let curve = [0, 0, 0, 0, tenths, 0, 0, 0, 0];
+    let fronts = [KnownChannel::FrontLeft, KnownChannel::FrontRight];
+    let curves = SpeakerCurves {
         target: EqualizerTarget::Group(CrossoverGroup::Front),
-        tenths: [0, 0, 0, 0, tenths, 0, 0, 0, 0],
+        curves: fronts.map(|channel| (channel, curve)).to_vec(),
     };
-    (LIVING_ROOM.to_owned(), Action::SetEqualizerCurve(curve))
+    (LIVING_ROOM.to_owned(), Action::SetEqualizerCurves(curves))
 }
 
 /// The actions without the due reads of the values drawn.
 fn curves_sent(harness: &mut Harness<'_, Fixture>) -> Vec<(String, Action)> {
     let mut actions = take_actions(harness);
-    actions.retain(|(_, action)| matches!(action, Action::SetEqualizerCurve(_)));
+    actions.retain(|(_, action)| matches!(action, Action::SetEqualizerCurves(_)));
     actions
 }
 
@@ -16138,14 +16144,52 @@ fn one_curve_for_all_speakers_needs_no_choice() {
     }
 }
 
+/// Front left bent, front right flat.
+fn tell_different_fronts(model: &mut DeviceModel) {
+    let fronts = [("FL", BENT_CURVE), ("FR", FLAT_CURVE)];
+    let curves = (SetupValueKind::EqualizerCurvesOfEach, setup_list(&fronts));
+    model.state.setup_values.extend([curves]);
+}
+
+#[test]
+fn the_window_tells_that_speakers_have_different_curves() {
+    for (mode, note) in [
+        ("ALL", Text::EqualizerAllDiffer),
+        ("LRS", Text::EqualizerPairDiffers),
+    ] {
+        let mut model = equalizer_model(playing_state());
+        tell_different_fronts(&mut model);
+        let mode = (SetupValueKind::EqualizerSpeakers, setup_single(mode));
+        model.state.setup_values.extend([mode]);
+        let mut harness = with_graphic_eq(model, WIDE);
+        assert!(harness.query_by_label(english(note)).is_some());
+        assert_eq!(band_value(&harness, "1 kHz"), "+1.5 dB", "front left's");
+        // Asked for one curve for all of them, the window has nothing to note any more.
+        harness.state_mut().confirms = true;
+        harness.get_by_label(english(Text::EqualizerReset)).click();
+        harness.run_steps(SETTLE_FRAMES);
+        assert!(harness.query_by_label(english(note)).is_none());
+        assert_eq!(band_value(&harness, "1 kHz"), "0.0 dB");
+    }
+}
+
 #[test]
 fn the_graphic_eq_fits_a_small_window() {
     for size in [EQUALIZER_WINDOW, SMALLEST_WINDOW_ZOOMED] {
-        for language in [Language::English, Language::German] {
+        for (language, note) in
+            [Language::English, Language::German]
+                .into_iter()
+                .flat_map(|language| {
+                    [Text::EqualizerScale, Text::EqualizerPairDiffers].map(|note| (language, note))
+                })
+        {
             let folder = tempfile::tempdir().expect("temporary folder");
             let state = folder.path().join("denon-desktop.state.toml");
             std::fs::write(state, RECEIVER_TABS_STATE).expect("write");
-            let model = equalizer_model(playing_state());
+            let mut model = equalizer_model(playing_state());
+            if note == Text::EqualizerPairDiffers {
+                tell_different_fronts(&mut model);
+            }
             let mut harness = harness_in(vec![model], language, size, folder.path());
             harness
                 .get_by_role_and_label(Role::Tab, tr(language, Text::TabSound))
@@ -16153,6 +16197,8 @@ fn the_graphic_eq_fits_a_small_window() {
             harness.run_steps(SETTLE_FRAMES);
             open_graphic_eq(&mut harness);
             let window = Rect::from_min_size(Pos2::ZERO, size);
+            let noted = harness.get_by_label(tr(language, note)).rect();
+            assert!(window.contains_rect(noted), "{noted:?} in {size:?}");
             let slider = |name: &&str| (Role::Slider, (*name).to_owned());
             let named = [
                 (Role::Switch, Text::GraphicEq),
@@ -16254,8 +16300,8 @@ fn a_third_quick_click_on_the_knob_leaves_the_zero() {
     harness.state_mut().confirms = true;
     click_quickly(&mut harness);
     let mut model = equalizer_model(playing_state());
-    let raised = setup_list(&[("FRO", "500:500:500:500:550:500:500:500:500")]);
-    let curves = (SetupValueKind::EqualizerCurves, raised);
+    let raised = speaker_curves("500:500:500:500:550:500:500:500:500");
+    let curves = (SetupValueKind::EqualizerCurvesOfEach, raised);
     model.state.setup_values.extend([curves]);
     harness.state_mut().devices[0] = model;
     harness.run_steps(SETTLE_FRAMES);
@@ -16285,9 +16331,9 @@ fn a_lock_ends_the_drag_for_good() {
     harness.state_mut().devices[0].open_graphic_eq();
     harness.run_steps(2);
     assert!(band(&harness, "1 kHz").accesskit_node().is_disabled());
-    let lowered = setup_list(&[("FRO", "500:500:500:500:470:500:500:500:500")]);
+    let lowered = speaker_curves("500:500:500:500:470:500:500:500:500");
     let state = &mut harness.state_mut().devices[0].state;
-    let curves = (SetupValueKind::EqualizerCurves, lowered);
+    let curves = (SetupValueKind::EqualizerCurvesOfEach, lowered);
     state.setup_values.extend([curves]);
     harness.state_mut().answers_graphic_eq = true;
     harness.state_mut().devices[0].open_graphic_eq();

@@ -743,10 +743,10 @@ mod tests {
         EqualizerCurve, EqualizerTarget, HdcpSetting, KnownAutoStandby, KnownChannel,
         KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource, LibraryIds,
         LibraryItem, LibraryItemKind, MenuKey, MenuMode, PlaybackCommand, QueueCommand, QueueMode,
-        ReceiverState, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS, SignalFormat, SleepTimer,
-        Snapshot, SoundDetail, SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry,
-        Source, SourceInfo, SourceInputMode, Volume, Zone, Zone2Channel, Zone2Setting, ZoneState,
-        menu_sound_mode, waits_behind_source,
+        ReceiverState, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS, SetupEntry, SignalFormat,
+        SleepTimer, Snapshot, SoundDetail, SoundMode, SoundModeCategory, SoundModeMenu,
+        SoundModeMenuEntry, Source, SourceInfo, SourceInputMode, Volume, Zone, Zone2Channel,
+        Zone2Setting, ZoneState, menu_sound_mode, waits_behind_source,
     };
 
     use super::*;
@@ -1242,14 +1242,18 @@ mod tests {
         for (kind, value) in [
             (SetupValueKind::PowerOnVolume, "47"),
             (SetupValueKind::AutoLipSync, "OFF"),
-            (
-                SetupValueKind::EqualizerCurveOfAll,
-                "500:500:500:500:500:500:500:500:500",
-            ),
         ] {
             let value = SetupValue::Single(value.to_owned());
             state.setup_values.insert(kind, value);
         }
+        let flat = ["FL", "FR", "CEN"].map(|name| SetupEntry {
+            name: name.to_owned(),
+            value: "500:500:500:500:500:500:500:500:500".to_owned(),
+        });
+        state.setup_values.insert(
+            SetupValueKind::EqualizerCurvesOfEach,
+            SetupValue::List(flat.to_vec()),
+        );
         state.device.details.insert(
             DeviceDetail::Upscaler(false).kind(),
             DeviceDetail::Upscaler(false),
@@ -1376,12 +1380,13 @@ mod tests {
                 let value = SetupValue::Single(value.clone());
                 state.setup_values.insert(*kind, value);
             }
-            Action::SetEqualizerCurve(curve) => {
-                assert_eq!(curve.target, EqualizerTarget::All);
-                let bands = curve.tenths.map(|tenths| (500 + tenths).to_string());
-                let value = SetupValue::Single(bands.join(":"));
-                let kind = SetupValueKind::EqualizerCurveOfAll;
-                state.setup_values.insert(kind, value);
+            Action::SetEqualizerCurves(curves) => {
+                for (channel, tenths) in &curves.curves {
+                    state.take_equalizer_curve(&EqualizerCurve {
+                        target: EqualizerTarget::Channel(*channel),
+                        tenths: *tenths,
+                    });
+                }
             }
             Action::SetSourceValue { source, value } => {
                 let info = state.sources.get_mut(source.token()).unwrap();
@@ -1606,9 +1611,13 @@ mod tests {
             (setup_set(SetupValueKind::PowerOnVolume, "LAS"), Set),
             (setup_set(SetupValueKind::AutoLipSync, "ON"), Set),
             (
-                Action::SetEqualizerCurve(EqualizerCurve {
+                Action::SetEqualizerCurves(SpeakerCurves {
                     target: EqualizerTarget::All,
-                    tenths: [0, 0, 0, 0, 10, 0, 0, 0, -200],
+                    curves: vec![
+                        (KnownChannel::FrontLeft, [0, 0, 0, 0, 10, 0, 0, 0, -200]),
+                        (KnownChannel::FrontRight, [0; 9]),
+                        (KnownChannel::Center, [0, 0, 0, 0, 10, 0, 0, 0, -200]),
+                    ],
                 }),
                 Set,
             ),
@@ -1755,7 +1764,14 @@ mod tests {
         let speakers = setup_set(SetupValueKind::EqualizerSpeakers, "EAC");
         let samples = samples().into_iter().map(|(action, _)| action);
         let others = samples.chain([speakers]).filter_map(|action| {
-            let command = to_command(&action, &model, true).ok()?;
+            let command = match &action {
+                // The core sends them as single curves.
+                Action::SetEqualizerCurves(curves) => {
+                    let mut sets = curves.sets_from(&model.state).into_iter();
+                    Command::SetEqualizerCurve(sets.next()?)
+                }
+                _ => to_command(&action, &model, true).ok()?,
+            };
             Some((action, command))
         });
         let mut kept = Vec::new();

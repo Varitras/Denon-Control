@@ -51,7 +51,9 @@ fn read_everything(snapshot: &Snapshot) {
     let _: TactileTransducer = speaker_setup.tactile_transducer;
     let _ = |layout: SpeakerLayout| layout.unit == DistanceUnit::Metres;
     let _: Option<EqualizerSpeakers> = state.equalizer_speakers();
-    let curve: Option<EqualizerCurve> = state.equalizer_curve(EqualizerTarget::All);
+    let tenths: Option<EqualizerBands> = state.equalizer_curve(KnownChannel::FrontLeft);
+    let target = EqualizerTarget::All;
+    let curve = tenths.map(|tenths| EqualizerCurve { target, tenths });
     let _: Option<Command> = curve.map(Command::SetEqualizerCurve);
     let told: Option<SpeakerCurves> = state.speaker_curves(EqualizerTarget::All);
     let _: Option<Option<EqualizerBands>> = told.map(|told| told.common());

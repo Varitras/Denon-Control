@@ -57,10 +57,6 @@ fn state_after(lines: &[&str]) -> ReceiverState {
     state
 }
 
-fn tenths(state: &ReceiverState, target: EqualizerTarget) -> Option<[i16; 9]> {
-    state.equalizer_curve(target).map(|curve| curve.tenths)
-}
-
 /// `flat FRO` and `flat CEN` with the end of the list.
 fn left_right_list() -> [String; 3] {
     [
@@ -198,31 +194,32 @@ fn every_recorded_curve_belongs_to_one_target() {
 
 #[test]
 fn a_published_curve_is_replaced_by_its_echo_at_once() {
-    let mut state = state_with_left_right_list();
-    let echo = format!("SSAEQLRSFRO {RAISED}");
+    let mut state = state_with_each(&[("FL", FLAT), ("CEN", FLAT)]);
+    let echo = format!("SSAEQEACFL {RAISED}");
     let changed = apply(&mut state, &[&echo]);
     assert!(
         matches!(
             changed.as_slice(),
-            [Changed::SetupValue(SetupValueKind::EqualizerCurves, SetupValue::List(entries))]
-                if entries.len() == 2 && entries[0].name == "FRO" && entries[0].value == RAISED
+            [Changed::SetupValue(SetupValueKind::EqualizerCurvesOfEach, SetupValue::List(entries))]
+                if entries.len() == 2 && entries[0].name == "FL" && entries[0].value == RAISED
         ),
         "{changed:?}"
     );
-    assert_eq!(tenths(&state, FRONT), Some(RAISED_TENTHS));
-    assert_eq!(tenths(&state, CENTER), Some([0; 9]));
-    assert!(apply(&mut state, &[&echo, "SSAEQLRSEND"]).is_empty());
+    let curve = |channel| state.equalizer_curve(channel);
+    assert_eq!(curve(KnownChannel::FrontLeft), Some(RAISED_TENTHS));
+    assert_eq!(curve(KnownChannel::Center), Some([0; 9]));
+    assert!(apply(&mut state, &[&echo, "SSAEQEACEND"]).is_empty());
 }
 
 #[test]
 fn a_curve_missing_in_the_published_list_joins_it() {
-    let mut state = state_with_left_right_list();
-    let surround = EqualizerTarget::Group(CrossoverGroup::Surround);
-    assert_eq!(tenths(&state, surround), None);
-    let line = format!("SSAEQLRSSUR {RAISED}");
+    let mut state = state_with_each(&[("FL", FLAT)]);
+    assert_eq!(state.equalizer_curve(KnownChannel::SurroundLeft), None);
+    let line = format!("SSAEQEACSL {RAISED}");
     assert_eq!(apply(&mut state, &[&line]).len(), 1);
-    assert_eq!(tenths(&state, surround), Some(RAISED_TENTHS));
-    assert_eq!(tenths(&state, FRONT), Some([0; 9]));
+    let curve = |channel| state.equalizer_curve(channel);
+    assert_eq!(curve(KnownChannel::SurroundLeft), Some(RAISED_TENTHS));
+    assert_eq!(curve(KnownChannel::FrontLeft), Some([0; 9]));
 }
 
 #[test]
@@ -230,15 +227,10 @@ fn a_curve_waits_for_the_end_of_a_list_never_published() {
     let mut state = ReceiverState::default();
     let line = format!("SSAEQEACFL {RAISED}");
     assert!(apply(&mut state, &[&line]).is_empty());
-    assert_eq!(tenths(&state, FRONT_LEFT), None);
+    assert_eq!(state.equalizer_curve(KnownChannel::FrontLeft), None);
     assert_eq!(apply(&mut state, &["SSAEQEACEND"]).len(), 1);
-    assert_eq!(tenths(&state, FRONT_LEFT), Some(RAISED_TENTHS));
-}
-
-#[test]
-fn the_curve_of_all_speakers_needs_no_end() {
-    let state = state_after(&[&format!("SSAEQALLALL {RAISED}")]);
-    assert_eq!(tenths(&state, EqualizerTarget::All), Some(RAISED_TENTHS));
+    let told = state.equalizer_curve(KnownChannel::FrontLeft);
+    assert_eq!(told, Some(RAISED_TENTHS));
 }
 
 /// Each long list held one or two lines that had lost their beginning.
@@ -274,8 +266,9 @@ fn a_curve_of_another_form_is_not_read() {
         "500:500:500:500:501:500:500:500:500",
         "XYZ",
     ] {
-        let state = state_after(&[&format!("SSAEQALLALL {told}")]);
-        assert_eq!(tenths(&state, EqualizerTarget::All), None, "{told}");
+        let state = state_with_each(&[("FL", told)]);
+        let front_left = state.equalizer_curve(KnownChannel::FrontLeft);
+        assert_eq!(front_left, None, "{told}");
     }
 }
 

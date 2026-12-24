@@ -2180,6 +2180,9 @@ async fn the_overview_shows_every_setup_value_of_the_receiver() {
 async fn the_graphic_eq_window_reads_and_sets_a_curve() {
     const BAND: &str = "1 kHz";
     let mut running = Running::online().await;
+    // The audio menu's digits with Dirac off (X3800H, 2026-12-24): the graphic EQ is offered.
+    let menu = "0222102012200000";
+    running.simulator.change_in_setup_menu("SSAUDSTS", menu);
     running
         .harness
         .get_by_role_and_label(Role::Tab, english(Text::TabSound))

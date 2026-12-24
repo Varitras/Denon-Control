@@ -774,10 +774,10 @@ mod tests {
     use std::time::Instant;
 
     use denon_core::{
-        Capabilities, Configuration, ConnectionState, DeviceConfiguration, EqualizerCurve,
+        Availability, Capabilities, Configuration, ConnectionState, DeviceConfiguration,
         EqualizerSpeakers, EqualizerTarget, KnownChannel, KnownSource, LibraryPage, LibrarySection,
         MacAddress, OverviewArea, QuietRefusal, ReceiverState, SetupValue, SimulatedReceiver,
-        SimulatorProfile, Snapshot, Source, Volume, Zone,
+        SimulatorProfile, Snapshot, SoundDetailKind, Source, SpeakerCurves, Volume, Zone,
     };
     use tokio::sync::mpsc;
 
@@ -786,7 +786,7 @@ mod tests {
     use crate::model::action::{Action, ControlId, Refusal};
     use crate::model::cover::CoverState;
     use crate::model::graphic_eq::{GraphicEqView, GraphicEqWindow};
-    use crate::model::history::{EntryKind, UndoPlan};
+    use crate::model::history::{EntryKind, UndoPlan, UndoRead};
     use crate::model::library::{LibraryFailure, LibraryView};
     use crate::model::overview_cards::testing::lines;
     use crate::model::pending::PENDING_TIMEOUT_SECONDS;
@@ -1815,8 +1815,7 @@ Connection: close
     #[tokio::test]
     async fn an_undos_read_of_a_curve_ends_with_the_whole_list() {
         let kind = SetupValueKind::EqualizerCurvesOfEach;
-        const LAST_OF_THE_LIST: EqualizerTarget =
-            EqualizerTarget::Channel(KnownChannel::CenterHeight);
+        const LAST_OF_THE_LIST: KnownChannel = KnownChannel::CenterHeight;
         let mut fixture = Fixture::online().await;
         let raised = "500:500:500:500:510:500:500:500:500";
         fixture.simulator.change_in_setup_menu("SSAEQEACCH", raised);
@@ -1826,21 +1825,34 @@ Connection: close
             .await;
         let state = &fixture.session.models()[0].state;
         let curve = state.equalizer_curve(LAST_OF_THE_LIST).expect("read");
-        assert_eq!(curve.tenths, [0, 0, 0, 0, 10, 0, 0, 0, 0]);
+        assert_eq!(curve, [0, 0, 0, 0, 10, 0, 0, 0, 0]);
     }
 
     fn graphic_eq(session: &Session) -> GraphicEqView {
         GraphicEqWindow::default().view(&session.models()[0])
     }
 
+    /// Whether the receiver told all that decides about an undo of the graphic EQ.
+    fn offers_graphic_eq(session: &Session) -> bool {
+        let model = &session.models()[0];
+        let offers = &model.state.audio.sound_detail_availability;
+        model.can_control()
+            && model.dirac_slot() == Some(None)
+            && model.speaker_preset().is_some()
+            && offers.get(&SoundDetailKind::GraphicEq) == Some(&Availability::Available)
+    }
+
     /// Opens the graphic EQ's window with Dirac off, its curves read.
     async fn with_graphic_eq() -> Fixture {
+        /// The audio menu's digits with Dirac off (X3800H, 2026-12-24).
+        const AUDIO_MENU: &str = "0222102012200000";
         let mut fixture = Fixture::online().await;
+        fixture
+            .simulator
+            .change_in_setup_menu("SSAUDSTS", AUDIO_MENU);
         let off = vec![Request::click(DEVICE, Action::Dirac(None))];
         fixture.session.dispatch(off, FIRST_SEND, CLOCK, false);
-        fixture
-            .receive_until(|session| session.models()[0].dirac_slot() == Some(None))
-            .await;
+        fixture.receive_until(offers_graphic_eq).await;
         fixture.session.open_graphic_eq(DEVICE);
         assert_eq!(
             graphic_eq(&fixture.session).note,
@@ -1859,20 +1871,18 @@ Connection: close
         let view = graphic_eq(&fixture.session);
         let target = view.target.expect("a speaker");
         for tenths in [5, 10, 15, 20] {
-            let curve = EqualizerCurve {
-                target,
-                tenths: [tenths; 9],
-            };
-            let step = vec![Request::click(DEVICE, Action::SetEqualizerCurve(curve))];
-            fixture.session.dispatch(step, FIRST_SEND, CLOCK, false);
+            set_curve(&mut fixture, target, tenths);
         }
         fixture.session.close_graphic_eq(DEVICE);
         let told = move |session: &Session| {
-            let state = &session.models()[0].state;
-            state.equalizer_curve(target).map(|curve| curve.tenths)
+            let told = session.models()[0].state.speaker_curves(target);
+            told.and_then(|told| told.common())
         };
         fixture
-            .receive_until(|session| told(session) == Some([5; 9]))
+            .receive_until(|session| {
+                let is_answered = session.models()[0].pending().next_deadline().is_none();
+                told(session) == Some([5; 9]) && is_answered
+            })
             .await;
         fixture.session.tick(AFTER_INTERVAL, CLOCK, false);
         fixture
@@ -1882,6 +1892,132 @@ Connection: close
         let of_a_curve = |line: &str| line.starts_with("SSAEQ") && !line.ends_with('?');
         let sets = sent.iter().filter(|(_, line)| of_a_curve(line)).count();
         assert_eq!(sets, 2);
+    }
+
+    /// Every band of every told speaker of `target`, as a slider's change asks for it.
+    fn set_curve(fixture: &mut Fixture, target: EqualizerTarget, tenths: i16) {
+        let told = fixture.session.models()[0].speaker_curves(target);
+        let curves = told.expect("told").with_all([tenths; 9]);
+        let request = Request::click(DEVICE, Action::SetEqualizerCurves(curves));
+        let session = &mut fixture.session;
+        session.dispatch(vec![request], FIRST_SEND, CLOCK, false);
+    }
+
+    fn all_curves(session: &Session) -> Option<SpeakerCurves> {
+        let state = &session.models()[0].state;
+        state.speaker_curves(EqualizerTarget::All)
+    }
+
+    /// Nothing sent waits for its answer any more, and each curve was reported.
+    async fn settled(fixture: &mut Fixture) {
+        fixture
+            .receive_until(|session| {
+                let model = &session.models()[0];
+                model.pending().next_deadline().is_none() && !model.newest_undo_waits()
+            })
+            .await;
+    }
+
+    /// Takes back `entry` as the window does: reads first, then sends, also after its question.
+    /// Returns whether it would have asked.
+    async fn begin_undo(fixture: &mut Fixture, entry: u64) -> bool {
+        let plan = |session: &Session, read_done| {
+            let model = &session.models()[0];
+            model.plan_undo(Language::English, VolumeScale::Decibels, entry, read_done)
+        };
+        let UndoPlan::Read(UndoRead::SetupValue(kind)) = plan(&fixture.session, false) else {
+            panic!("{:?}", plan(&fixture.session, false));
+        };
+        assert_eq!(kind, SetupValueKind::EqualizerCurvesOfEach);
+        fixture.session.read_setup_value(DEVICE, kind);
+        fixture
+            .receive_until(|session| session.models()[0].setup_value_read_ended(kind))
+            .await;
+        let (actions, asks) = match plan(&fixture.session, true) {
+            UndoPlan::Send(actions) => (actions, false),
+            UndoPlan::Ask { actions, .. } => (actions, true),
+            other => panic!("{other:?}"),
+        };
+        let undo = UndoRequest {
+            device: DEVICE.to_owned(),
+            entry,
+            actions,
+            decided: fixture.session.models()[0].undo_decided(entry),
+        };
+        fixture.session.start_undo(undo, FIRST_SEND, CLOCK, false);
+        fixture.session.forget_setup_value_read(DEVICE, kind);
+        assert!(fixture.session.models()[0].undo_under_way());
+        asks
+    }
+
+    fn newest_entry(session: &Session) -> u64 {
+        let mut entries = session.models()[0].history().entries();
+        entries.next().expect("an entry").id
+    }
+
+    /// The front left and the center raised by themselves, then one curve for all speakers.
+    async fn with_a_change_for_all() -> (Fixture, SpeakerCurves, SpeakerCurves) {
+        let mut fixture = with_graphic_eq().await;
+        for (channel, tenths) in [(KnownChannel::FrontLeft, 20), (KnownChannel::Center, -30)] {
+            set_curve(&mut fixture, EqualizerTarget::Channel(channel), tenths);
+            settled(&mut fixture).await;
+        }
+        let before = all_curves(&fixture.session).expect("told");
+        let tenths_of = |curves: &SpeakerCurves| -> Vec<i16> {
+            curves.curves[..4].iter().map(|(_, one)| one[0]).collect()
+        };
+        assert_eq!(tenths_of(&before), [20, 0, -30, 0]);
+        set_curve(&mut fixture, EqualizerTarget::All, 10);
+        settled(&mut fixture).await;
+        let after = all_curves(&fixture.session).expect("told");
+        assert_eq!(after.common(), Some([10; 9]));
+        (fixture, before, after)
+    }
+
+    #[tokio::test]
+    async fn each_speakers_own_curve_comes_back_after_a_change_for_all() {
+        let (mut fixture, before, after) = with_a_change_for_all().await;
+        for expected in [&before, &after, &before] {
+            let entry = newest_entry(&fixture.session);
+            assert!(!begin_undo(&mut fixture, entry).await, "nothing to ask");
+            settled(&mut fixture).await;
+            assert_eq!(all_curves(&fixture.session).as_ref(), Some(expected));
+            assert_ne!(newest_entry(&fixture.session), entry, "listed as one");
+            assert_eq!(fixture.notice(), None);
+        }
+        // What the receiver stores, not only what the app keeps.
+        fixture.session.open_graphic_eq(DEVICE);
+        fixture
+            .receive_until(|session| graphic_eq(session).usable)
+            .await;
+        assert_eq!(all_curves(&fixture.session), Some(before));
+    }
+
+    #[tokio::test]
+    async fn an_undo_cut_short_by_a_lost_connection_can_be_completed() {
+        let (mut fixture, before, _) = with_a_change_for_all().await;
+        let entry = newest_entry(&fixture.session);
+        let front_left = "SSAEQEACFL 520:520:520:520:520:520:520:520:520";
+        let already_sent = |fixture: &Fixture| {
+            let sent = fixture.simulator.sent_lines();
+            sent.iter().filter(|(_, line)| line == front_left).count()
+        };
+        let once = already_sent(&fixture);
+        fixture.simulator.set_unanswered(&[front_left]);
+        begin_undo(&mut fixture, entry).await;
+        while already_sent(&fixture) == once {
+            tokio::time::sleep(WAIT_SLICE).await;
+        }
+        fixture.simulator.set_unanswered(&[]);
+        fixture.simulator.drop_connections();
+        fixture
+            .receive_until(|session| !session.models()[0].undo_under_way())
+            .await;
+        assert_eq!(newest_entry(&fixture.session), entry, "still open");
+        fixture.receive_until(offers_graphic_eq).await;
+        assert!(begin_undo(&mut fixture, entry).await, "changed since");
+        settled(&mut fixture).await;
+        assert_eq!(all_curves(&fixture.session), Some(before));
     }
 
     #[tokio::test]

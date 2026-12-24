@@ -339,8 +339,8 @@ pub fn change_text(language: Language, before: &EqualizerCurve, after: &Equalize
 #[cfg(test)]
 mod tests {
     use denon_core::{
-        Availability, Capabilities, Changed, ChannelCell, ChannelPresence, Command,
-        ConnectionState, CrossoverGroup, DeviceDetail, Error, Event, KnownChannel, KnownMultEqMode,
+        Availability, Capabilities, Changed, ChannelCell, ChannelPresence, ConnectionState,
+        CrossoverGroup, DeviceDetail, EqualizerCurve, Error, Event, KnownChannel, KnownMultEqMode,
         SetupEntry, SetupQuery, SetupValue, Snapshot, SoundDetail, Source, SpeakerMap,
         SpeakerPreset,
     };
@@ -388,7 +388,8 @@ mod tests {
         }
     }
 
-    /// Fronts, center, surrounds and a subwoofer; each curve flat, without room correction.
+    /// Fronts, center, surrounds and a subwoofer; each curve flat, without room correction. The
+    /// receiver also told the curve of a surround back speaker that is not there.
     fn state() -> ReceiverState {
         let mut state = ReceiverState {
             system_power: Some(true),
@@ -405,11 +406,6 @@ mod tests {
         state.device.details.insert(preset.kind(), preset);
         state.setup_values.extend([
             (SetupValueKind::EqualizerSpeakers, single("LRS")),
-            (SetupValueKind::EqualizerCurveOfAll, single(FLAT)),
-            (
-                SetupValueKind::EqualizerCurves,
-                list(&["FRO", "CEN", "SUR", "SBK"]),
-            ),
             (
                 SetupValueKind::EqualizerCurvesOfEach,
                 list(&["FL", "FR", "CEN", "SL", "SR", "SBL"]),
@@ -451,11 +447,10 @@ mod tests {
         QueryTarget::SetupValues(SetupQuery::EqualizerSpeakers)
     }
 
-    /// Answers the read that is due, as the receiver does for its setting now.
+    /// Answers the read that is due.
     fn answer_read(model: &mut DeviceModel) {
         let read = model.take_graphic_eq_read().expect("a read is due");
-        let speakers = model.state.equalizer_speakers().expect("told");
-        let curves = QueryTarget::SetupValues(speakers.curves().query());
+        let curves = QueryTarget::SetupValues(SetupQuery::EqualizerCurvesOfEach);
         model.answer_graphic_eq_read(read, GraphicEqRead::Read(vec![mode_query(), curves]));
     }
 
@@ -473,23 +468,18 @@ mod tests {
         model.resync(online(state));
     }
 
-    /// The receiver's line of one curve.
+    /// The receiver took this curve.
     fn tell(state: &mut ReceiverState, curve: EqualizerCurve) {
-        let value = curve.tenths.map(|tenths| (500 + tenths).to_string());
-        let value = value.join(":");
-        let kind = curve.target.speakers().curves();
-        let told = match state.setup_values.get(&kind) {
-            Some(SetupValue::List(entries)) => {
-                let mut entries = entries.clone();
-                let entry = entries
-                    .iter_mut()
-                    .find(|entry| Some(entry.name.as_str()) == curve.target.name());
-                entry.expect("listed").value = value;
-                SetupValue::List(entries)
-            }
-            _ => SetupValue::Single(value),
-        };
-        state.setup_values.insert(kind, told);
+        state.take_equalizer_curve(&curve);
+    }
+
+    /// The receiver took each speaker's curve.
+    fn tell_each(state: &mut ReceiverState, curves: &SpeakerCurves) {
+        for (channel, tenths) in &curves.curves {
+            let target = EqualizerTarget::Channel(*channel);
+            let tenths = *tenths;
+            tell(state, EqualizerCurve { target, tenths });
+        }
     }
 
     fn curve(target: EqualizerTarget, tenths: i16) -> EqualizerCurve {
@@ -501,18 +491,35 @@ mod tests {
         curve
     }
 
+    /// One curve for every speaker of `target` that `state` tells.
+    fn curves(target: EqualizerTarget, tenths: i16) -> SpeakerCurves {
+        let told = state().speaker_curves(target).expect("told");
+        told.with_all(curve(target, tenths).tenths)
+    }
+
+    /// Flat but for the speakers in `raised`, by their value at 1 kHz.
+    fn mixed(target: EqualizerTarget, raised: &[(KnownChannel, i16)]) -> SpeakerCurves {
+        let mut mixed = curves(target, 0);
+        for (channel, told) in &mut mixed.curves {
+            if let Some((_, tenths)) = raised.iter().find(|(raised, _)| raised == channel) {
+                told[ONE_KILOHERTZ] = *tenths;
+            }
+        }
+        mixed
+    }
+
     fn set(target: EqualizerTarget, tenths: i16) -> Action {
-        Action::SetEqualizerCurve(curve(target, tenths))
+        Action::SetEqualizerCurves(curves(target, tenths))
     }
 
     fn submit(model: &mut DeviceModel, action: &Action, now: f64) -> Outcome {
         model.submit(action, Origin::Click, now, CLOCK, false)
     }
 
-    fn sent(outcome: Outcome) -> (RequestId, EqualizerCurve) {
+    fn sent(outcome: Outcome) -> (RequestId, SpeakerCurves) {
         match outcome {
-            Outcome::Send(Command::SetEqualizerCurve(curve), request) => (request, curve),
-            other => panic!("expected a curve, got {other:?}"),
+            Outcome::SetEqualizerCurves { curves, request } => (request, curves),
+            other => panic!("expected curves, got {other:?}"),
         }
     }
 
@@ -520,9 +527,9 @@ mod tests {
     fn change(model: &mut DeviceModel, target: EqualizerTarget, tenths: i16, now: f64) {
         model.tick(now, false);
         let action = set(target, tenths);
-        let (request, curve) = sent(submit(model, &action, now));
+        let (request, curves) = sent(submit(model, &action, now));
+        report(model, |state| tell_each(state, &curves));
         model.on_result(request, Ok(()));
-        report(model, |state| tell(state, curve));
     }
 
     fn switch_dirac(model: &mut DeviceModel, slot: Option<u8>) {
@@ -601,7 +608,8 @@ mod tests {
     #[test]
     fn a_curve_never_told_is_unknown_and_locked() {
         let mut state = state();
-        state.setup_values.remove(&SetupValueKind::EqualizerCurves);
+        let each = SetupValueKind::EqualizerCurvesOfEach;
+        state.setup_values.remove(&each);
         let (model, mut window) = opened(state);
         let view = window.view(&model);
         assert_eq!((view.target, view.tenths), (None, None));
@@ -819,7 +827,8 @@ mod tests {
         );
         let released = window.input(&model, ONE_KILOHERTZ, BandInput::Released);
         told.tenths[ONE_KILOHERTZ] = 15;
-        assert_eq!(released, Some(Action::SetEqualizerCurve(told)));
+        let expected = curves(FRONT, 0).with_all(told.tenths);
+        assert_eq!(released, Some(Action::SetEqualizerCurves(expected)));
         assert_eq!(
             window.input(&model, ONE_KILOHERTZ, BandInput::Released),
             None
@@ -853,24 +862,12 @@ mod tests {
     fn steps_stay_on_the_scale() {
         let (mut model, mut window) = opened(state());
         let mut step = |model: &DeviceModel, input| window.input(model, ONE_KILOHERTZ, input);
-        assert_eq!(
-            step(&model, BandInput::Steps(1)),
-            Some(Action::SetEqualizerCurve(curve(FRONT, 5)))
-        );
-        assert_eq!(
-            step(&model, BandInput::Steps(-2)),
-            Some(Action::SetEqualizerCurve(curve(FRONT, -10)))
-        );
+        assert_eq!(step(&model, BandInput::Steps(1)), Some(set(FRONT, 5)));
+        assert_eq!(step(&model, BandInput::Steps(-2)), Some(set(FRONT, -10)));
         assert_eq!(step(&model, BandInput::Set(0)), None);
         report(&mut model, |state| tell(state, curve(FRONT, 55)));
-        assert_eq!(
-            step(&model, BandInput::Steps(3)),
-            Some(Action::SetEqualizerCurve(curve(FRONT, 60)))
-        );
-        assert_eq!(
-            step(&model, BandInput::Set(0)),
-            Some(Action::SetEqualizerCurve(curve(FRONT, 0)))
-        );
+        assert_eq!(step(&model, BandInput::Steps(3)), Some(set(FRONT, 60)));
+        assert_eq!(step(&model, BandInput::Set(0)), Some(set(FRONT, 0)));
         report(&mut model, |state| tell(state, curve(FRONT, 60)));
         assert_eq!(step(&model, BandInput::Steps(1)), None);
     }
@@ -900,17 +897,17 @@ mod tests {
             assert_eq!(outcome, Outcome::Deferred);
         }
         assert_eq!(window.view(&model).tenths, Some(curve(FRONT, 20).tenths));
-        assert!(model.tick(1.2, false).is_empty());
+        assert_eq!(model.next_curve(1.2, false), None);
         // The window's state is not needed for it.
         model.close_graphic_eq();
         model.on_result(request, Ok(()));
-        assert!(model.tick(1.3, false).is_empty(), "its report is to come");
+        assert_eq!(model.next_curve(1.3, false), None, "its report is to come");
+        model.tick(1.3, false);
         report(&mut model, |state| tell(state, curve(FRONT, 5)));
         assert!(model.next_deadline().is_some_and(|at| at <= 1.3));
-        let next = model.tick(1.4, false);
-        assert_eq!(next.len(), 1);
-        assert_eq!(next[0].1, Command::SetEqualizerCurve(curve(FRONT, 20)));
-        assert!(model.tick(1.5, false).is_empty());
+        let (_, next) = sent(model.next_curve(1.4, false).expect("sent"));
+        assert_eq!(next, curves(FRONT, 20));
+        assert_eq!(model.next_curve(1.5, false), None);
         // The echo of the first moves nothing back while the second is on its way.
         assert_eq!(window.view(&model).tenths, Some(curve(FRONT, 20).tenths));
     }
@@ -952,11 +949,12 @@ mod tests {
             model.on_result(request, Ok(()));
             report(&mut model, |state| tell(state, curve(FRONT, 5)));
             for now in [1.2, 1.2 + SOURCE_SETTLED, 20.0] {
-                assert!(model.tick(now, false).is_empty(), "{case}");
+                model.tick(now, false);
+                assert_eq!(model.next_curve(now, false), None, "{case}");
             }
             assert_eq!(
-                model.equalizer_curve(FRONT),
-                Some(curve(FRONT, 5)),
+                model.speaker_curves(FRONT),
+                Some(curves(FRONT, 5)),
                 "{case}"
             );
         }
@@ -981,7 +979,7 @@ mod tests {
             submit(&mut model, &set(FRONT, 10), 1.1);
             end(&mut model, request);
             assert_eq!(model.notice(), Some(&Notice::Unconfirmed));
-            assert!(model.tick(20.0, false).is_empty());
+            assert_eq!(model.next_curve(20.0, false), None);
             assert_eq!(window.view(&model).tenths, Some(curve(FRONT, 0).tenths));
         }
     }
@@ -1029,8 +1027,8 @@ mod tests {
         assert_eq!(
             rows(&model, Language::German),
             [
-                row("Grafik-EQ C", "1 kHz 0,0 → +0,5 dB"),
-                row("Grafik-EQ Alle Lautsprecher", "1 kHz 0,0 → -1,5 dB"),
+                row("Grafik-EQ C", "1 kHz -1,5 → +0,5 dB"),
+                row("Grafik-EQ Alle Lautsprecher", "Kurve geändert"),
                 row("Grafik-EQ Front", "1 kHz 0,0 → +1,0 dB"),
             ]
         );
@@ -1072,30 +1070,398 @@ mod tests {
         model.newest_to_undo().expect("a change")
     }
 
+    const EACH: SetupValueKind = SetupValueKind::EqualizerCurvesOfEach;
+    const FRONT_LEFT: EqualizerTarget = EqualizerTarget::Channel(KnownChannel::FrontLeft);
+
+    /// The line for a pair or all may tell one speaker's curve only.
     #[test]
-    fn an_undo_reads_the_curves_and_sets_the_one_before() {
-        for (target, kind) in [
-            (EqualizerTarget::All, SetupValueKind::EqualizerCurveOfAll),
-            (FRONT, SetupValueKind::EqualizerCurves),
-            (
-                EqualizerTarget::Channel(KnownChannel::FrontLeft),
-                SetupValueKind::EqualizerCurvesOfEach,
-            ),
-        ] {
+    fn an_undo_reads_each_speakers_curve_and_sets_the_one_before() {
+        for target in [EqualizerTarget::All, FRONT, FRONT_LEFT] {
             let mut model = model();
             change(&mut model, target, 10, 1.0);
             let entry = newest(&model);
-            assert_eq!(
-                plan(&model, entry, false),
-                UndoPlan::Read(UndoRead::SetupValue(kind))
-            );
+            let read = UndoPlan::Read(UndoRead::SetupValue(EACH));
+            assert_eq!(plan(&model, entry, false), read);
             let back = UndoPlan::Send(vec![set(target, 0)]);
             assert_eq!(plan(&model, entry, true), back);
-            let read = model.start_setup_value_read(kind);
+            let read = model.start_setup_value_read(EACH);
             model.answer_setup_value_read(read, false);
             let unread = plan(&model, entry, true);
             assert!(matches!(unread, UndoPlan::Ask { .. }), "{unread:?}");
         }
+    }
+
+    /// Takes back the newest change: the way back is one request.
+    fn start_undo(model: &mut DeviceModel, entry: u64, now: f64) -> (RequestId, SpeakerCurves) {
+        let UndoPlan::Send(actions) = plan(model, entry, true) else {
+            panic!("{:?}", plan(model, entry, true));
+        };
+        assert_eq!(actions.len(), 1);
+        let decided = model.undo_decided(entry);
+        let outcome = model.start_undo(entry, actions, decided, now, CLOCK, false);
+        sent(outcome.expect("sent"))
+    }
+
+    fn with_curves(told: &SpeakerCurves) -> DeviceModel {
+        let mut model = model();
+        report(&mut model, |state| tell_each(state, told));
+        model
+    }
+
+    #[test]
+    fn an_undo_brings_each_speakers_own_curve_back_and_can_be_undone() {
+        use KnownChannel::{Center, FrontLeft, FrontRight};
+        let cases = [
+            (
+                EqualizerTarget::All,
+                [(FrontLeft, 10), (Center, -30)],
+                "Grafik-EQ Alle Lautsprecher",
+            ),
+            (FRONT, [(FrontLeft, 10), (FrontRight, 5)], "Grafik-EQ Front"),
+        ];
+        for (target, raised, label) in cases {
+            let before = mixed(target, &raised);
+            let mut model = with_curves(&before);
+            change(&mut model, target, 20, 1.0);
+            let entry = newest(&model);
+            let (request, sent) = start_undo(&mut model, entry, 5.0);
+            assert_eq!(sent, before);
+            report(&mut model, |state| tell_each(state, &sent));
+            model.on_result(request, Ok(()));
+            assert_eq!(model.speaker_curves(target), Some(before.clone()));
+            let undone = format!("Rückgängig: {label}");
+            assert_eq!(
+                rows(&model, Language::German),
+                [row(&undone, "Kurve geändert"), row(label, "Kurve geändert")]
+            );
+
+            let undo = model.history().entries().next().expect("listed").id;
+            let (request, sent) = start_undo(&mut model, undo, 10.0);
+            assert_eq!(sent, curves(target, 20));
+            report(&mut model, |state| tell_each(state, &sent));
+            model.on_result(request, Ok(()));
+            assert_eq!(model.speaker_curves(target), Some(curves(target, 20)));
+        }
+    }
+
+    /// Front left's curve alone made the change; the others look the same before and after.
+    #[test]
+    fn all_to_zero_with_one_speaker_raised_can_be_undone() {
+        for (mode, target) in [("ALL", EqualizerTarget::All), ("LRS", FRONT)] {
+            let before = mixed(target, &[(KnownChannel::FrontLeft, 10)]);
+            let mut state = state();
+            tell_each(&mut state, &before);
+            let mode = (SetupValueKind::EqualizerSpeakers, single(mode));
+            state.setup_values.extend([mode]);
+            let (mut model, mut window) = opened(state);
+            let reset = window.reset(&model).expect("not flat");
+            assert_eq!(reset, set(target, 0));
+            let (request, flat) = sent(submit(&mut model, &reset, 1.0));
+            report(&mut model, |state| tell_each(state, &flat));
+            model.on_result(request, Ok(()));
+            let entry = newest(&model);
+            let (_, sent) = start_undo(&mut model, entry, 5.0);
+            assert_eq!(sent, before, "{target:?}");
+        }
+    }
+
+    /// The core hands the result and the changed curves over on two ways.
+    #[test]
+    fn a_result_before_its_report_changes_neither_view_nor_undo() {
+        let before = mixed(FRONT, &[(KnownChannel::FrontLeft, 10)]);
+        let mut model = with_curves(&before);
+        let (request, raised) = sent(submit(&mut model, &set(FRONT, 20), 1.0));
+        model.on_result(request, Ok(()));
+        assert_eq!(model.speaker_curves(FRONT), Some(raised.clone()));
+        let entry = model.history().newest_to_undo().expect("listed");
+        let waits = UndoPlan::Blocked(Text::HistoryUndoWaiting);
+        assert_eq!(plan(&model, entry, true), waits);
+        report(&mut model, |state| tell_each(state, &raised));
+
+        let (request, _) = start_undo(&mut model, entry, 5.0);
+        model.on_result(request, Ok(()));
+        assert_eq!(model.speaker_curves(FRONT), Some(before.clone()));
+        let undo = model.history().entries().next().expect("listed").id;
+        assert_eq!(plan(&model, undo, true), waits);
+        // Dropped as already set, the curve before the undo would be lost.
+        let again = submit(&mut model, &set(FRONT, 20), 5.1);
+        assert_eq!(again, Outcome::Deferred);
+        report(&mut model, |state| tell_each(state, &before));
+        let (request, sent) = sent(model.next_curve(5.2, false).expect("sent"));
+        assert_eq!(sent, raised);
+        report(&mut model, |state| tell_each(state, &raised));
+        model.on_result(request, Ok(()));
+        assert_eq!(model.speaker_curves(FRONT), Some(raised));
+    }
+
+    #[test]
+    fn an_undo_cut_short_keeps_its_complete_way_back() {
+        type End = fn(&mut DeviceModel, RequestId);
+        let ends: [(&str, End); 3] = [
+            ("refused", |model, request| {
+                let command = String::new();
+                model.on_result(request, Err(Error::Unconfirmed { command }));
+            }),
+            ("unanswered", |model, _| {
+                model.tick(1000.0, false);
+            }),
+            ("disconnected", |model, request| {
+                disconnect(model);
+                let lost = Error::Connection(String::new());
+                model.on_result(request, Err(lost));
+                let state = model.state.clone();
+                model.resync(online(state));
+            }),
+        ];
+        let target = EqualizerTarget::All;
+        let raised = [(KnownChannel::FrontLeft, 10), (KnownChannel::Center, -30)];
+        let before = mixed(target, &raised);
+        for (case, end) in ends {
+            let mut model = with_curves(&before);
+            change(&mut model, target, 20, 1.0);
+            let entry = newest(&model);
+            let (request, _) = start_undo(&mut model, entry, 5.0);
+            // Only the set for all arrived.
+            report(&mut model, |state| tell(state, curve(target, 0)));
+            end(&mut model, request);
+            assert_eq!(rows(&model, Language::German).len(), 1, "{case}");
+            assert_eq!(newest(&model), entry, "{case}");
+            let UndoPlan::Ask { actions, lines } = plan(&model, entry, true) else {
+                panic!("{case}: {:?}", plan(&model, entry, true));
+            };
+            assert_eq!(actions, [Action::SetEqualizerCurves(before.clone())]);
+            assert_eq!(lines.len(), 1, "{case}");
+            let decided = model.undo_decided(entry);
+            let outcome = model.start_undo(entry, actions, decided, 2000.0, CLOCK, false);
+            assert_eq!(sent(outcome.expect("sent")).1, before, "{case}");
+        }
+    }
+
+    /// The core sends them one after another, each with a deadline of its own.
+    #[test]
+    fn an_undo_of_several_sets_may_take_longer() {
+        let target = EqualizerTarget::All;
+        let raised = [(KnownChannel::FrontLeft, 10), (KnownChannel::Center, -30)];
+        let mut model = with_curves(&mixed(target, &raised));
+        change(&mut model, target, 20, 1.0);
+        let entry = newest(&model);
+        start_undo(&mut model, entry, 5.0);
+        const SETS: f64 = 3.0;
+        model.tick(5.0 + SETS * PENDING_TIMEOUT_SECONDS - 0.1, false);
+        assert_eq!(model.notice(), None);
+        model.tick(5.0 + SETS * PENDING_TIMEOUT_SECONDS, false);
+        assert_eq!(model.notice(), Some(&Notice::Unconfirmed));
+    }
+
+    #[test]
+    fn an_older_change_of_the_same_speakers_is_asked_about() {
+        let mut model = model();
+        change(&mut model, FRONT, 10, 1.0);
+        let older = newest(&model);
+        change(&mut model, EqualizerTarget::All, -20, 5.0);
+        let planned = plan(&model, older, true);
+        let UndoPlan::Ask { lines, actions } = planned else {
+            panic!("{planned:?}");
+        };
+        assert_eq!(actions, [set(FRONT, 0)]);
+        assert!(lines[0].starts_with("Grafik-EQ Front: jetzt"), "{lines:?}");
+        // One of the pair alone is enough, and the words say that they differ.
+        report(&mut model, |state| {
+            tell(state, curve(FRONT, 10));
+            tell(state, curve(FRONT_LEFT, 0));
+        });
+        let planned = plan(&model, older, true);
+        let UndoPlan::Ask { lines, .. } = planned else {
+            panic!("{planned:?}");
+        };
+        let differ = "Grafik-EQ Front: jetzt verschiedene Kurven, nach der Änderung";
+        assert!(lines[0].starts_with(differ), "{lines:?}");
+    }
+
+    /// Two lines of each read arrive without their beginning, not always the same ones.
+    #[test]
+    fn a_speaker_first_told_later_does_not_count_as_a_change() {
+        let mut model = model();
+        change(&mut model, EqualizerTarget::All, 10, 1.0);
+        let entry = newest(&model);
+        let each = |names: &[&str]| (EACH, list(names));
+        report(&mut model, |state| {
+            state
+                .setup_values
+                .extend([each(&["FL", "FR", "CEN", "SL", "SR", "SBL", "FHL"])]);
+            tell_each(state, &curves(EqualizerTarget::All, 10));
+        });
+        let back = UndoPlan::Send(vec![set(EqualizerTarget::All, 0)]);
+        assert_eq!(plan(&model, entry, true), back);
+        // Without its curve now nothing tells whether it changed.
+        report(&mut model, |state| {
+            state.setup_values.extend([each(&["FL", "FR", "CEN"])]);
+            tell(state, curve(EqualizerTarget::All, 10));
+        });
+        let planned = plan(&model, entry, true);
+        assert!(matches!(planned, UndoPlan::Ask { .. }), "{planned:?}");
+    }
+
+    #[test]
+    fn different_curves_are_noted_and_a_change_is_for_all() {
+        use KnownChannel::{FrontLeft, FrontRight};
+        let shown = |mode: &str, told: &SpeakerCurves| {
+            let mut state = state();
+            tell_each(&mut state, told);
+            let mode = (SetupValueKind::EqualizerSpeakers, single(mode));
+            state.setup_values.extend([mode]);
+            let (model, mut window) = opened(state);
+            let view = window.view(&model);
+            (model, window, view)
+        };
+        let all = EqualizerTarget::All;
+        for (mode, target, note) in [
+            ("ALL", all, Text::EqualizerAllDiffer),
+            ("LRS", FRONT, Text::EqualizerPairDiffers),
+        ] {
+            let left_raised = mixed(target, &[(FrontLeft, 10)]);
+            let (model, mut window, view) = shown(mode, &left_raised);
+            assert_eq!(view.note, Some(note));
+            assert_eq!(view.tenths, Some(curve(target, 10).tenths), "front left's");
+            let step = window.input(&model, ONE_KILOHERTZ, BandInput::Steps(1));
+            assert_eq!(step, Some(set(target, 15)));
+            // Back at its start, a drag must not bring the others to the curve shown.
+            window.input(&model, ONE_KILOHERTZ, BandInput::Grabbed(20));
+            window.input(&model, ONE_KILOHERTZ, BandInput::Held(10));
+            let released = window.input(&model, ONE_KILOHERTZ, BandInput::Released);
+            assert_eq!(released, None);
+
+            let right_raised = mixed(target, &[(FrontRight, 10)]);
+            let (model, mut window, view) = shown(mode, &right_raised);
+            assert_eq!(view.tenths, Some([0; EQUALIZER_BANDS.len()]));
+            assert_eq!(view.note, Some(note));
+            assert!(view.can_reset, "flat for the one shown only");
+            assert_eq!(window.reset(&model), Some(set(target, 0)));
+        }
+        let single_speaker = mixed(FRONT_LEFT, &[(FrontLeft, 10)]);
+        assert_eq!(shown("EAC", &single_speaker).2.note, None);
+    }
+
+    #[test]
+    fn a_lock_is_told_before_different_curves_and_those_before_the_eq_off() {
+        let raised = mixed(FRONT, &[(KnownChannel::FrontLeft, 10)]);
+        let mut state = state();
+        tell_each(&mut state, &raised);
+        let off = SoundDetail::GraphicEq(false);
+        state.audio.sound_details.insert(off.kind(), off);
+        let (mut model, mut window) = opened(state);
+        let differ = Some(Text::EqualizerPairDiffers);
+        assert_eq!(window.view(&model).note, differ);
+        switch_dirac(&mut model, Some(1));
+        let note = window.view(&model).note;
+        assert_eq!(note, Some(Text::ReasonEqualizerDirac));
+    }
+
+    /// The receiver lists speakers it does not have, too.
+    #[test]
+    fn a_speaker_not_in_the_layout_is_set_but_not_shown() {
+        let mut state = state();
+        tell(
+            &mut state,
+            curve(EqualizerTarget::Channel(KnownChannel::SurroundBackLeft), 10),
+        );
+        let all = (SetupValueKind::EqualizerSpeakers, single("ALL"));
+        state.setup_values.extend([all]);
+        let (model, mut window) = opened(state);
+        let view = window.view(&model);
+        assert_eq!(view.note, None);
+        assert!(!view.can_reset);
+        let step = window.input(&model, ONE_KILOHERTZ, BandInput::Steps(1));
+        assert_eq!(step, Some(set(EqualizerTarget::All, 5)));
+    }
+
+    /// Its curve has the names of a pair's.
+    #[test]
+    fn a_single_surround_back_speaker_shows_its_pairs_curves() {
+        let back = EqualizerTarget::Group(CrossoverGroup::SurroundBack);
+        let mut state = state();
+        state.speaker_map = Some(speaker_map(&["SB"]));
+        state
+            .setup_values
+            .extend([(EACH, list(&["FL", "SBL", "SBR"]))]);
+        let left_back = EqualizerTarget::Channel(KnownChannel::SurroundBackLeft);
+        tell(&mut state, curve(left_back, 10));
+        let (mut model, mut window) = opened(state);
+        let view = window.view(&model);
+        assert_eq!(view.targets, [back]);
+        assert_eq!(view.tenths, Some(curve(back, 10).tenths));
+        assert_eq!(view.note, Some(Text::EqualizerPairDiffers));
+        assert!(view.can_reset);
+        let Some(Action::SetEqualizerCurves(reset)) = window.reset(&model) else {
+            panic!("a reset");
+        };
+        let channels: Vec<KnownChannel> = reset.curves.iter().map(|(one, _)| *one).collect();
+        assert_eq!(
+            channels,
+            [
+                KnownChannel::SurroundBackLeft,
+                KnownChannel::SurroundBackRight
+            ]
+        );
+        report(&mut model, |state| tell(state, curve(left_back, 0)));
+        assert!(!window.view(&model).can_reset);
+    }
+
+    /// Sent for other speakers then, a curve on its way could overtake or undo a newer one.
+    #[test]
+    fn the_way_to_set_curves_stays_while_one_is_on_its_way() {
+        let each = Action::SetSetupValue {
+            kind: SetupValueKind::EqualizerSpeakers,
+            value: "EAC".to_owned(),
+        };
+        let mut model = model();
+        let Outcome::Send(_, request) = submit(&mut model, &each, 1.0) else {
+            panic!("sent");
+        };
+        model.on_result(request, Ok(()));
+        report(&mut model, |state| {
+            let told = (SetupValueKind::EqualizerSpeakers, single("EAC"));
+            state.setup_values.extend([told]);
+        });
+        let entry = newest(&model);
+        let (request, _) = sent(submit(&mut model, &set(FRONT, 5), 5.0));
+        let pairs = Action::SetSetupValue {
+            kind: SetupValueKind::EqualizerSpeakers,
+            value: "LRS".to_owned(),
+        };
+        assert_eq!(submit(&mut model, &pairs, 5.1), Outcome::Dropped);
+        let waits = UndoPlan::Blocked(Text::HistoryUndoWaiting);
+        assert_eq!(plan(&model, entry, true), waits);
+        report(&mut model, |state| tell(state, curve(FRONT, 5)));
+        model.on_result(request, Ok(()));
+        assert!(matches!(submit(&mut model, &pairs, 5.2), Outcome::Send(..)));
+    }
+
+    #[test]
+    fn another_receiver_keeps_its_own_curves() {
+        let mut one = model();
+        let mut other = with_curves(&mixed(FRONT, &[(KnownChannel::FrontLeft, 10)]));
+        change(&mut one, FRONT, 20, 1.0);
+        change(&mut other, EqualizerTarget::All, -20, 1.0);
+        let entry = newest(&other);
+        let (_, sent) = start_undo(&mut other, entry, 5.0);
+        let raised = [(KnownChannel::FrontLeft, 10)];
+        assert_eq!(sent, mixed(EqualizerTarget::All, &raised));
+        assert_eq!(one.speaker_curves(FRONT), Some(curves(FRONT, 20)));
+        assert!(matches!(
+            submit(&mut one, &set(SURROUND, 5), 5.1),
+            Outcome::SetEqualizerCurves { .. }
+        ));
+        let back = UndoPlan::Send(vec![set(FRONT, 0)]);
+        let front = one.history().newest_to_undo().expect("listed");
+        assert_eq!(
+            plan(&other, entry, true),
+            UndoPlan::Blocked(Text::HistoryReasonUndone)
+        );
+        report(&mut one, |state| tell(state, curve(SURROUND, 5)));
+        let answered = PENDING_TIMEOUT_SECONDS + 5.1;
+        one.tick(answered, false);
+        assert_eq!(plan(&one, front, true), back);
     }
 
     #[test]
@@ -1155,9 +1521,7 @@ mod tests {
         let switch = Action::SetSoundDetail(SoundDetail::GraphicEq(false));
         for action in [set(FRONT, 10), mode, switch] {
             let mut model = model();
-            let Outcome::Send(_, request) = submit(&mut model, &action, 1.0) else {
-                panic!("not sent: {action:?}");
-            };
+            let request = submit(&mut model, &action, 1.0).request().expect("sent");
             model.on_result(request, Ok(()));
             let entry = newest(&model);
             report(&mut model, |state| state.main.power = Some(false));

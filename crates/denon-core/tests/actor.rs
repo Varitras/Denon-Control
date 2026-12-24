@@ -2777,8 +2777,9 @@ async fn every_kind_of_equalizer_curve_is_set_and_kept() {
         let first = handle.send(set.clone()).await.expect("confirmed");
         assert!(first.sent, "{target:?}");
         assert_eq!(sent(&receiver).last(), Some(&first.line), "{target:?}");
-        let held = handle.snapshot().state.equalizer_curve(target);
-        assert_eq!(held, Some(wanted));
+        let held = handle.snapshot().state.speaker_curves(target);
+        let held = held.and_then(|told| told.common());
+        assert_eq!(held, Some(wanted.tenths));
         let again = handle.send(set).await.expect("already set");
         assert!(!again.sent, "{target:?}");
     }
@@ -2796,7 +2797,10 @@ async fn an_equalizer_curve_never_read_is_not_taken_for_already_set() {
     let set = handle.send(raised.clone()).await.expect("confirmed");
     assert!(set.sent);
     assert_eq!(sent(&receiver)[sent(&receiver).len() - 2], "SSAEQEAC ?");
-    let held = handle.snapshot().state.equalizer_curve(FRONT_LEFT);
+    let held = handle
+        .snapshot()
+        .state
+        .equalizer_curve(KnownChannel::FrontLeft);
     assert_eq!(held, None, "a single line is no list");
     // The receiver has it now and says nothing, which is no proof here.
     let unproven = handle.send(raised.clone()).await;
@@ -2807,8 +2811,11 @@ async fn an_equalizer_curve_never_read_is_not_taken_for_already_set() {
     receiver.set_unanswered(&[]);
     let proven = handle.send(raised).await.expect("read");
     assert!(!proven.sent);
-    let held = handle.snapshot().state.equalizer_curve(FRONT_LEFT);
-    assert_eq!(held, Some(curve(FRONT_LEFT, 10)));
+    let held = handle
+        .snapshot()
+        .state
+        .equalizer_curve(KnownChannel::FrontLeft);
+    assert_eq!(held, Some(curve(FRONT_LEFT, 10).tenths));
 }
 
 /// The new setting is followed by all its curves, twice with the query after it, and the
@@ -2828,8 +2835,8 @@ async fn an_equalizer_curve_is_set_right_after_its_speakers() {
     let state = handle.snapshot().state;
     assert_eq!(state.equalizer_speakers(), Some(EqualizerSpeakers::Each));
     assert_eq!(
-        state.equalizer_curve(FRONT_LEFT),
-        Some(curve(FRONT_LEFT, 10))
+        state.equalizer_curve(KnownChannel::FrontLeft),
+        Some(curve(FRONT_LEFT, 10).tenths)
     );
 }
 
@@ -2847,8 +2854,11 @@ async fn switching_the_graphic_eq_on_delays_no_curve() {
         .await
         .expect("confirmed");
     assert!(set.latency < CONFIRM_DEADLINE, "{set:?}");
-    let held = handle.snapshot().state.equalizer_curve(FRONT);
-    assert_eq!(held, Some(curve(FRONT, 10)));
+    let held = handle
+        .snapshot()
+        .state
+        .equalizer_curve(KnownChannel::FrontLeft);
+    assert_eq!(held, Some(curve(FRONT, 10).tenths));
 }
 
 #[tokio::test(start_paused = true)]
