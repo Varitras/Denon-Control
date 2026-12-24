@@ -306,7 +306,8 @@ fn lock(model: &DeviceModel, is_told: bool) -> Option<Text> {
         .is_pending(ControlId::SetupValue(SetupValueKind::EqualizerSpeakers));
     let answered = match model.graphic_eq_read() {
         None | Some(GraphicEqRead::Reading) => return Some(Text::EqualizerReading),
-        Some(_) if mode_waits => return Some(Text::EqualizerReading),
+        // A change sent now would be dropped until the receiver reports its switch.
+        Some(_) if mode_waits || model.curves_may_move() => return Some(Text::EqualizerReading),
         Some(GraphicEqRead::Failed) => return Some(Text::EqualizerNotRead),
         Some(GraphicEqRead::Read(answered)) => answered,
     };

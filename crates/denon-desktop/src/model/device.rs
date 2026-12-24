@@ -530,7 +530,16 @@ impl DeviceModel {
     }
 
     /// Replaces everything with a fresh snapshot; also the recovery after the event stream lagged.
+    /// The event of a preset or Dirac slot switch may have been skipped, or still be on its way.
     pub fn resync(&mut self, snapshot: Snapshot) {
+        let (preset, slot) = (self.speaker_preset(), self.dirac_slot());
+        self.take_snapshot(snapshot);
+        let has_other_preset = preset.is_some() && self.speaker_preset() != preset;
+        let has_other_slot = slot.is_some() && self.dirac_slot() != slot;
+        self.note_speaker_setup_switch(has_other_preset || has_other_slot);
+    }
+
+    fn take_snapshot(&mut self, snapshot: Snapshot) {
         let before = std::mem::replace(&mut self.state, snapshot.state);
         self.capabilities = snapshot.capabilities;
         self.speaker_map_expected = snapshot.speaker_map_expected;
@@ -581,12 +590,12 @@ impl DeviceModel {
         }
         match event {
             Event::Changed(_) | Event::StateReset => {
-                self.resync(snapshot());
+                self.take_snapshot(snapshot());
                 self.end_queue_waits();
             }
             // A round that found the same values changes nothing else, but ends a stale mark.
             Event::HdmiRead => {
-                self.resync(snapshot());
+                self.take_snapshot(snapshot());
                 self.hdmi_periodic.result_arrived();
             }
             Event::DiracSlotReported => self.note_dirac_slot_reported(),
@@ -936,10 +945,14 @@ impl DeviceModel {
     /// receiver changes to another source, speaker preset or Dirac slot, or it would tell the
     /// curves from before.
     pub fn take_graphic_eq_read(&mut self) -> Option<u64> {
-        let speakers = ControlId::SetupValue(SetupValueKind::EqualizerSpeakers);
-        let is_settled = !self.may_still_move(&GroupKey::Control(speakers));
-        let starts = self.curve_reads.is_due() && self.can_control() && is_settled;
+        let starts = self.curve_reads.is_due() && self.can_control() && !self.curves_may_move();
         starts.then(|| self.curve_reads.start())
+    }
+
+    /// Whether a source, speaker preset or Dirac slot switch under way may bring other curves.
+    pub fn curves_may_move(&self) -> bool {
+        let speakers = ControlId::SetupValue(SetupValueKind::EqualizerSpeakers);
+        self.may_still_move(&GroupKey::Control(speakers))
     }
 
     /// The answer of read `read`; one of an older read is dropped.
