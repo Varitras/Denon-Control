@@ -2,8 +2,9 @@
 //! every Dirac slot with its filter type and the gain and
 //! delay per channel, as the receiver's Dirac service reports them. Shows the model only.
 
-use eframe::egui::{Context, Id, Modal, ScrollArea, Ui};
+use eframe::egui::{Context, Ui};
 
+use super::dialog_list;
 use super::widgets::{
     SECTION_GAP, STANDARD_MODAL_MINIMUM_WIDTH, labelled_row, notice_line, section_label,
 };
@@ -16,7 +17,7 @@ const LIST_MAXIMUM_HEIGHT: f32 = 480.0;
 
 /// Draws the dialog over the window; `true` once it was closed.
 pub fn show(ctx: &Context, language: Language, model: &DeviceModel) -> bool {
-    let modal = Modal::new(Id::unique(MODAL_ID)).show(ctx, |ui| {
+    let modal = dialog_list::show(ctx, MODAL_ID, |ui| {
         ui.set_min_width(STANDARD_MODAL_MINIMUM_WIDTH);
         ui.strong(&model.name);
         ui.add_space(SECTION_GAP);
@@ -36,28 +37,23 @@ pub fn show(ctx: &Context, language: Language, model: &DeviceModel) -> bool {
                 known_slots(ui, model);
             }
             Some(DiracDetails::Read(slots)) => {
-                ScrollArea::vertical()
-                    .max_height(LIST_MAXIMUM_HEIGHT)
-                    .show(ui, |ui| {
-                        for slot in slots {
-                            section_label(ui, &slot.name);
-                            ui.label(&slot.filter_type);
-                            for channel in &slot.gains_delays {
-                                let label = format!(
-                                    "{} {}",
-                                    tr(language, Text::DiracChannel),
-                                    channel.index
-                                );
-                                ui.push_id((slot.index, channel.index), |ui| {
-                                    labelled_row(ui, &label, |ui| {
-                                        ui.monospace(milliseconds(language, channel.delay_ms));
-                                        ui.monospace(decibels(language, channel.gain_db as f32));
-                                    });
+                dialog_list::list(ui, MODAL_ID, LIST_MAXIMUM_HEIGHT, |ui| {
+                    for slot in slots {
+                        section_label(ui, &slot.name);
+                        ui.label(&slot.filter_type);
+                        for channel in &slot.gains_delays {
+                            let label =
+                                format!("{} {}", tr(language, Text::DiracChannel), channel.index);
+                            ui.push_id((slot.index, channel.index), |ui| {
+                                labelled_row(ui, &label, |ui| {
+                                    ui.monospace(milliseconds(language, channel.delay_ms));
+                                    ui.monospace(decibels(language, channel.gain_db as f32));
                                 });
-                            }
-                            ui.add_space(SECTION_GAP);
+                            });
                         }
-                    });
+                        ui.add_space(SECTION_GAP);
+                    }
+                });
             }
         }
         ui.add_space(SECTION_GAP);
