@@ -105,6 +105,8 @@ struct Fixture {
     setup_value_reads: Vec<(SetupValueKind, u64)>,
     /// Answers the reads of the graphic EQ's window at once.
     answers_graphic_eq: bool,
+    /// Lets them fail instead.
+    graphic_eq_fails: bool,
     graphic_eq_reads: usize,
     /// Each test's own state folder: the window remembers its tab there, and a shared folder
     /// would carry one test's tab into the next.
@@ -238,6 +240,10 @@ fn follow_graphic_eq(fixture: &mut Fixture) {
             continue;
         };
         fixture.graphic_eq_reads += 1;
+        if fixture.graphic_eq_fails {
+            model.answer_graphic_eq_read(read, GraphicEqRead::Failed);
+            continue;
+        }
         if fixture.answers_graphic_eq {
             let curves = model.state.equalizer_speakers().expect("told").curves();
             let answered = vec![QueryTarget::SetupValues(curves.query())];
@@ -263,6 +269,7 @@ fn harness_in(
         speaker_setups_closed: Vec::new(),
         setup_value_reads: Vec::new(),
         answers_graphic_eq: true,
+        graphic_eq_fails: false,
         graphic_eq_reads: 0,
         _state_folder: None,
     };
@@ -16040,11 +16047,7 @@ fn a_click_on_the_rail_steps_towards_it_and_two_set_zero() {
         click_at(&mut harness, at);
         assert_eq!(curves_sent(&mut harness), [front_curve(tenths)]);
     }
-    // A test clicks every few seconds: the next two make a pair, the ones before are too old.
-    harness.ctx.options_mut(|options| {
-        options.input_options.max_double_click_delay = 4.0;
-    });
-    harness.run_steps(SCROLL_FRAMES);
+    click_quickly(&mut harness);
     click_at(&mut harness, knob_at);
     assert!(curves_sent(&mut harness).is_empty(), "on the knob");
     click_at(&mut harness, knob_at);
@@ -16208,4 +16211,144 @@ fn the_graphic_eq_is_read_for_a_model_that_took_over() {
     harness.run_steps(SETTLE_FRAMES);
     assert_eq!(harness.state().graphic_eq_reads, 2);
     assert!(!band(&harness, "1 kHz").accesskit_node().is_disabled());
+}
+
+/// Lets the clicks from now on count as quick ones, although `click_at` takes a few seconds; the
+/// ones before are too old for that.
+fn click_quickly(harness: &mut Harness<'_, Fixture>) {
+    harness.ctx.options_mut(|options| {
+        options.input_options.max_double_click_delay = 4.0;
+    });
+    harness.run_steps(SCROLL_FRAMES);
+}
+
+/// The second of two quick clicks on the rail set the band to 0.
+#[test]
+fn quick_clicks_on_the_rail_are_a_step_each() {
+    let mut harness = with_graphic_eq(equalizer_model(playing_state()), WIDE);
+    harness.state_mut().confirms = true;
+    click_quickly(&mut harness);
+    let above = knob(&harness, "1 kHz", 5.5);
+    for tenths in [20, 25, 30] {
+        click_at(&mut harness, above);
+        assert_eq!(curves_sent(&mut harness), [front_curve(tenths)]);
+    }
+}
+
+/// The first click brings the knob under the pointer.
+#[test]
+fn a_quick_click_after_a_step_does_not_set_zero() {
+    let mut harness = with_graphic_eq(equalizer_model(playing_state()), WIDE);
+    harness.state_mut().confirms = true;
+    click_quickly(&mut harness);
+    let just_above = knob(&harness, "1 kHz", 1.5) - Vec2::new(0.0, 10.0);
+    click_at(&mut harness, just_above);
+    assert_eq!(curves_sent(&mut harness), [front_curve(20)]);
+    click_at(&mut harness, just_above);
+    assert!(curves_sent(&mut harness).is_empty());
+}
+
+#[test]
+fn a_third_quick_click_on_the_knob_leaves_the_zero() {
+    let mut harness = with_graphic_eq(equalizer_model(playing_state()), WIDE);
+    harness.state_mut().confirms = true;
+    click_quickly(&mut harness);
+    let mut model = equalizer_model(playing_state());
+    let raised = setup_list(&[("FRO", "500:500:500:500:550:500:500:500:500")]);
+    let curves = (SetupValueKind::EqualizerCurves, raised);
+    model.state.setup_values.extend([curves]);
+    harness.state_mut().devices[0] = model;
+    harness.run_steps(SETTLE_FRAMES);
+    let at = knob(&harness, "1 kHz", 5.0);
+    for sent in [vec![], vec![front_curve(0)], vec![]] {
+        click_at(&mut harness, at);
+        assert_eq!(curves_sent(&mut harness), sent);
+    }
+}
+
+/// egui goes on with a drag over a slider greyed meanwhile; let go, it wrote the old band into the
+/// new curve.
+#[test]
+fn a_lock_ends_the_drag_for_good() {
+    let mut harness = with_graphic_eq(equalizer_model(playing_state()), WIDE);
+    let from = knob(&harness, "1 kHz", 1.5);
+    let to = knob(&harness, "1 kHz", -10.0);
+    harness.hover_at(from);
+    harness.run_steps(2);
+    harness.drag_at(from);
+    harness.run_steps(2);
+    harness.hover_at(to);
+    harness.run_steps(2);
+    assert_eq!(band_value(&harness, "1 kHz"), "-10.0 dB");
+
+    harness.state_mut().answers_graphic_eq = false;
+    harness.state_mut().devices[0].open_graphic_eq();
+    harness.run_steps(2);
+    assert!(band(&harness, "1 kHz").accesskit_node().is_disabled());
+    let lowered = setup_list(&[("FRO", "500:500:500:500:470:500:500:500:500")]);
+    let state = &mut harness.state_mut().devices[0].state;
+    let curves = (SetupValueKind::EqualizerCurves, lowered);
+    state.setup_values.extend([curves]);
+    harness.state_mut().answers_graphic_eq = true;
+    harness.state_mut().devices[0].open_graphic_eq();
+    harness.run_steps(2);
+
+    let on = to + Vec2::new(0.0, 20.0);
+    harness.hover_at(on);
+    harness.run_steps(2);
+    assert_eq!(band_value(&harness, "1 kHz"), "-3.0 dB");
+    harness.drop_at(on);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(curves_sent(&mut harness).is_empty());
+    assert_eq!(band_value(&harness, "1 kHz"), "-3.0 dB");
+    let from = knob(&harness, "1 kHz", -3.0);
+    drag(&mut harness, from, to);
+    assert_eq!(curves_sent(&mut harness), [front_curve(-100)], "a new drag");
+}
+
+#[test]
+fn curves_that_could_not_be_read_can_be_read_again() {
+    for size in [EQUALIZER_WINDOW, SMALLEST_WINDOW_ZOOMED] {
+        for language in [Language::English, Language::German] {
+            let folder = tempfile::tempdir().expect("temporary folder");
+            let model = equalizer_model(playing_state());
+            let mut harness = harness_in(vec![model], language, size, folder.path());
+            harness.state_mut().graphic_eq_fails = true;
+            harness
+                .get_by_role_and_label(Role::Tab, tr(language, Text::TabSound))
+                .click_accesskit();
+            harness.run_steps(SETTLE_FRAMES);
+            open_graphic_eq(&mut harness);
+            let again = tr(language, Text::InputsReadAgain);
+            let window = Rect::from_min_size(Pos2::ZERO, size);
+            let notice = tr(language, Text::EqualizerNotRead);
+            let notice = harness.get_by_label(notice).rect();
+            let button = harness.get_by_role_and_label(Role::Button, again).rect();
+            let close = tr(language, Text::Close);
+            let close = harness.get_by_role_and_label(Role::Button, close).rect();
+            for drawn in [notice, button, close] {
+                assert!(window.contains_rect(drawn), "{drawn:?} in {size:?}");
+            }
+            assert!(!notice.intersects(button), "{notice:?} {button:?}");
+
+            harness.state_mut().graphic_eq_fails = false;
+            harness.get_by_role_and_label(Role::Button, again).click();
+            harness.run_steps(SETTLE_FRAMES);
+            assert_eq!(harness.state().graphic_eq_reads, 2);
+            assert!(harness.query_by_label(again).is_none());
+            assert!(!band(&harness, "1 kHz").accesskit_node().is_disabled());
+        }
+    }
+}
+
+/// The receiver takes no change then and says nothing.
+#[test]
+fn with_the_main_zone_off_the_graphic_eq_is_greyed() {
+    let mut model = equalizer_model(playing_state());
+    model.state.main.power = Some(false);
+    let harness = with_graphic_eq(model, WIDE);
+    let reason = english(Text::ReasonMainZoneOff);
+    assert!(harness.query_by_label(reason).is_some());
+    assert!(band(&harness, "1 kHz").accesskit_node().is_disabled());
+    assert!(first_switch_disabled(&harness, english(Text::GraphicEq)));
 }

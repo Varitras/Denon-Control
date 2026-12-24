@@ -599,9 +599,13 @@ mod tests {
     }
 
     #[test]
-    fn room_correction_greys_everything_and_says_why() {
+    fn what_the_receiver_ignores_is_greyed_with_the_reason() {
         type Change = fn(&mut ReceiverState);
-        let cases: [(Change, Text); 3] = [
+        let cases: [(Change, Text); 4] = [
+            (
+                |state| state.main.power = Some(false),
+                Text::ReasonMainZoneOff,
+            ),
             (
                 |state| state.audio.dirac_active_slot = Some(Some(1)),
                 Text::ReasonEqualizerDirac,
@@ -640,7 +644,8 @@ mod tests {
                 kind: SetupValueKind::EqualizerSpeakers,
                 value: "EAC".to_owned(),
             };
-            for action in [set(FRONT, 10), mode] {
+            let switch = Action::SetSoundDetail(SoundDetail::GraphicEq(false));
+            for action in [set(FRONT, 10), mode, switch] {
                 assert_eq!(submit(&mut model, &action, 1.0), Outcome::Refused);
                 let refused = Notice::Refused(Refusal::NotNow(reason));
                 assert_eq!(model.notice(), Some(&refused));
@@ -680,8 +685,13 @@ mod tests {
             model.answer_graphic_eq_read(read, unread.clone());
             let view = window.view(&model);
             assert_eq!(view.note, Some(Text::EqualizerNotRead), "{unread:?}");
-            assert!(!view.usable, "{unread:?}");
+            assert!(!view.usable && view.can_read_again, "{unread:?}");
         }
+        model.open_graphic_eq();
+        assert!(!window.view(&model).can_read_again, "on its way");
+        answer_read(&mut model);
+        let view = window.view(&model);
+        assert!(view.usable && !view.can_read_again);
     }
 
     #[test]
@@ -776,8 +786,12 @@ mod tests {
     #[test]
     fn a_drag_is_one_change_at_its_end() {
         let (mut model, mut window) = opened(state());
-        for tenths in [5, 20, 15] {
-            let held = window.input(&model, ONE_KILOHERTZ, BandInput::Held(tenths));
+        for input in [
+            BandInput::Grabbed(5),
+            BandInput::Held(20),
+            BandInput::Held(15),
+        ] {
+            let held = window.input(&model, ONE_KILOHERTZ, input);
             assert_eq!(held, None);
         }
         assert_eq!(
@@ -804,7 +818,7 @@ mod tests {
     #[test]
     fn a_drag_back_to_its_start_sends_nothing() {
         let (model, mut window) = opened(state());
-        window.input(&model, ONE_KILOHERTZ, BandInput::Held(20));
+        window.input(&model, ONE_KILOHERTZ, BandInput::Grabbed(20));
         window.input(&model, ONE_KILOHERTZ, BandInput::Held(0));
         let released = window.input(&model, ONE_KILOHERTZ, BandInput::Released);
         assert_eq!(released, None);
@@ -813,10 +827,12 @@ mod tests {
     #[test]
     fn a_lock_lets_go_of_the_slider() {
         let (mut model, mut window) = opened(state());
-        window.input(&model, ONE_KILOHERTZ, BandInput::Held(20));
+        window.input(&model, ONE_KILOHERTZ, BandInput::Grabbed(20));
         switch_preset(&mut model, SpeakerPreset::Two);
         window.view(&model);
         answer_read(&mut model);
+        // The pointer is still down and moves on.
+        window.input(&model, ONE_KILOHERTZ, BandInput::Held(25));
         let released = window.input(&model, ONE_KILOHERTZ, BandInput::Released);
         assert_eq!(released, None);
         assert_eq!(window.view(&model).tenths, Some(curve(FRONT, 0).tenths));
@@ -898,11 +914,16 @@ mod tests {
     #[test]
     fn a_waiting_curve_is_dropped_with_its_receiver_state() {
         type Change = fn(&mut DeviceModel);
-        let cases: [(&str, Change); 4] = [
+        let cases: [(&str, Change); 5] = [
             ("disconnect", |model| {
                 disconnect(model);
                 let state = model.state.clone();
                 model.resync(online(state));
+            }),
+            ("main zone off and on", |model| {
+                for power in [false, true] {
+                    report(model, |state| state.main.power = Some(power));
+                }
             }),
             ("source", |model| {
                 report(model, |state| {
@@ -1111,6 +1132,26 @@ mod tests {
             let entry = newest(&model);
             switch(&mut model);
             assert_eq!(plan(&model, entry, false), UndoPlan::Blocked(reason));
+        }
+    }
+
+    #[test]
+    fn no_undo_goes_out_while_the_main_zone_is_off() {
+        let mode = Action::SetSetupValue {
+            kind: SetupValueKind::EqualizerSpeakers,
+            value: "EAC".to_owned(),
+        };
+        let switch = Action::SetSoundDetail(SoundDetail::GraphicEq(false));
+        for action in [set(FRONT, 10), mode, switch] {
+            let mut model = model();
+            let Outcome::Send(_, request) = submit(&mut model, &action, 1.0) else {
+                panic!("not sent: {action:?}");
+            };
+            model.on_result(request, Ok(()));
+            let entry = newest(&model);
+            report(&mut model, |state| state.main.power = Some(false));
+            let refused = UndoPlan::Blocked(Text::ReasonMainZoneOff);
+            assert_eq!(plan(&model, entry, false), refused, "{action:?}");
         }
     }
 
