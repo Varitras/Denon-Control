@@ -77,6 +77,7 @@ const CHANNEL_LEVEL: &str = "CV";
 const SPEAKER_LEVEL: &str = "SSLEV";
 const SPEAKER_DISTANCE: &str = "SSSDE";
 const CROSSOVER: &str = "SSCFR";
+const TACTILE_TRANSDUCER: &str = "SSTTR ";
 const TACTILE_LEVEL: &str = "SSTTRLEV ";
 const TACTILE_LOW_PASS: &str = "SSTTRLPF ";
 const ON_SCREEN_MENU: &str = "MNMEN ";
@@ -175,6 +176,7 @@ fn requirement(command: &Command) -> Option<Requirement> {
         | Command::SpeakerLevel { .. }
         | Command::SpeakerDistance { .. }
         | Command::Crossover { .. }
+        | Command::TactileTransducer(_)
         | Command::TactileTransducerLevel(_)
         | Command::TactileTransducerLowPass(_)
         | Command::SetSoundDetail(_)
@@ -560,6 +562,7 @@ fn encode_line(
             require_offered_hertz(*hertz, capabilities)?;
             Ok(format!("{CROSSOVER}{} {hertz:03}", group.token()))
         }
+        Command::TactileTransducer(on) => Ok(format!("{TACTILE_TRANSDUCER}{}", switch_token(*on))),
         Command::TactileTransducerLevel(decibels) => {
             require_within(*decibels, &TACTILE_LEVEL_DECIBELS)?;
             Ok(format!("{TACTILE_LEVEL}{:02}", LEVEL_ZERO + decibels))

@@ -172,6 +172,7 @@ pub fn describe(command: &Command) -> (String, String) {
             format!("Crossover {}", group.token()),
             format!("{hertz} Hz"),
         ),
+        Command::TactileTransducer(on) => ("Tactile transducer".to_owned(), on_off(*on)),
         Command::TactileTransducerLevel(level) => (
             "Tactile transducer level".to_owned(),
             decibels(f32::from(*level)),

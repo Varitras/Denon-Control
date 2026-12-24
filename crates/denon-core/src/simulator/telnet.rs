@@ -106,6 +106,7 @@ const SPEAKER_DISTANCE_PREFIX: &str = "SSSDE";
 const CROSSOVER_PREFIX: &str = "SSCFR";
 const LIP_SYNC_PREFIX: &str = "OPALS";
 const TACTILE_PREFIX: &str = "SSTTR";
+const TACTILE_SWITCH_PREFIX: &str = "SSTTR O";
 const TACTILE_LEVEL_PREFIX: &str = "SSTTRLEV ";
 const TACTILE_LOW_PASS_PREFIX: &str = "SSTTRLPF ";
 /// Measured 2026-10-25 (from the set to `MVMAX 98`, and to the real limit): after a distance or
@@ -1136,6 +1137,10 @@ impl TelnetState {
                 self.replace_static(&format!("{CROSSOVER_PREFIX}{} ", group.token()), line);
                 Some(vec![line.to_owned()])
             }
+            SpeakerSetupLine::TactileTransducerOn(_) => {
+                self.replace_static(TACTILE_SWITCH_PREFIX, line);
+                Some(self.static_answer(TACTILE_PREFIX))
+            }
             SpeakerSetupLine::TactileTransducerLevel(_) => {
                 self.replace_static(TACTILE_LEVEL_PREFIX, line);
                 Some(self.static_answer(TACTILE_PREFIX))
@@ -1144,9 +1149,7 @@ impl TelnetState {
                 self.replace_static(TACTILE_LOW_PASS_PREFIX, line);
                 Some(self.static_answer(TACTILE_PREFIX))
             }
-            SpeakerSetupLine::Configuration { .. }
-            | SpeakerSetupLine::SurroundBackCount(_)
-            | SpeakerSetupLine::TactileTransducerOn(_) => None,
+            SpeakerSetupLine::Configuration { .. } | SpeakerSetupLine::SurroundBackCount(_) => None,
         }
     }
 
@@ -1602,6 +1605,15 @@ mod tests {
             ["SSTTR OFF", "SSTTRLEV 51", "SSTTRLPF 080", "SSTTR END"]
         );
         assert_eq!(answer(&mut state, "SSLEVFL 50")[0], "SSLEVFL 50");
+    }
+
+    /// Measured 2026-12-24 on the X3800H.
+    #[test]
+    fn a_tactile_transducer_switch_answers_the_whole_block() {
+        let mut state = state(SimulatorProfile::X3800h);
+        let block = |on| [on, "SSTTRLEV 50", "SSTTRLPF 080", "SSTTR END"];
+        assert_eq!(answer(&mut state, "SSTTR ON"), block("SSTTR ON"));
+        assert_eq!(answer(&mut state, "SSTTR OFF"), block("SSTTR OFF"));
     }
 
     fn state_with_details(profile: SimulatorProfile) -> TelnetState {

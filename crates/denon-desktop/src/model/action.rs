@@ -100,6 +100,7 @@ pub enum Action {
         group: CrossoverGroup,
         hertz: u16,
     },
+    TactileTransducer(bool),
     TactileTransducerLevel(i8),
     TactileTransducerLowPass(u16),
     /// A read value the receiver takes a set for; the others are refused.
@@ -193,6 +194,7 @@ pub enum ControlId {
     SpeakerLevel(KnownChannel),
     SpeakerDistance(KnownChannel),
     Crossover(CrossoverGroup),
+    TactileTransducer,
     TactileTransducerLevel,
     TactileTransducerLowPass,
     SoundDetail(SoundDetailKind),
@@ -277,6 +279,7 @@ impl Action {
             Self::SpeakerLevel { channel, .. } => ControlId::SpeakerLevel(*channel),
             Self::SpeakerDistance { channel, .. } => ControlId::SpeakerDistance(*channel),
             Self::Crossover { group, .. } => ControlId::Crossover(*group),
+            Self::TactileTransducer(_) => ControlId::TactileTransducer,
             Self::TactileTransducerLevel(_) => ControlId::TactileTransducerLevel,
             Self::TactileTransducerLowPass(_) => ControlId::TactileTransducerLowPass,
             Self::SetSoundDetail(detail) => ControlId::SoundDetail(detail.kind()),
@@ -680,6 +683,7 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
                 hertz: *hertz,
             }
         }
+        Action::TactileTransducer(on) => Command::TactileTransducer(*on),
         Action::TactileTransducerLevel(decibels) => {
             require_within(*decibels, &TACTILE_LEVEL_DECIBELS)?;
             Command::TactileTransducerLevel(*decibels)
