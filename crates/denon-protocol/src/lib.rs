@@ -49,8 +49,9 @@ pub use device_detail::{
 pub use device_services::{DeviceServices, device_services_request, parse_device_services};
 pub use dirac::{DiracChannel, DiracSlot, parse_dirac_slots};
 pub use equalizer::{
-    EQUALIZER_BAND_HERTZ, EQUALIZER_STEP_TENTHS, EQUALIZER_TENTHS, EqualizerCurve,
-    EqualizerSpeakers, EqualizerTarget, EqualizerTargets, equalizer_decibels, equalizer_targets,
+    EQUALIZER_BAND_HERTZ, EQUALIZER_STEP_TENTHS, EQUALIZER_TENTHS, EqualizerBands, EqualizerCurve,
+    EqualizerSpeakers, EqualizerTarget, EqualizerTargets, SpeakerCurves, equalizer_decibels,
+    equalizer_targets,
 };
 pub use hdmi_info::{
     Colorimetry, ColourSpace, FrameRate, HdmiOutput, HdmiSignal, HdmiSignalField, HdmiState,

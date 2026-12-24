@@ -1570,6 +1570,12 @@ fn every_set_command_is_confirmed_by_its_own_echo() {
 #[test]
 fn every_value_set_reads_an_unknown_value_first() {
     for command in set_commands() {
+        // Their own line tells one speaker's curve only; each speaker's is read instead.
+        let sets_several_speakers = matches!(&command, Command::SetEqualizerCurve(curve)
+            if !matches!(curve.target, EqualizerTarget::Channel(_)));
+        if sets_several_speakers {
+            continue;
+        }
         let echo = parse_line(encoded(command.clone()).as_bytes());
         let Some(query) = unread_value_query(&ReceiverState::default(), &command) else {
             let has_no_value = matches!(

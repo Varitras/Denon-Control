@@ -2,12 +2,15 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
 use crate::change::{
-    AutoStandby, Changed, Channel, DimmerLevel, DynamicVolumeLevel, EcoMode, MultEqMode,
-    SleepTimer, SoundMode, SoundModeMenu, SoundModeMenuEntry, Source, StateChange, Zone, shortened,
+    AutoStandby, Changed, Channel, DimmerLevel, DynamicVolumeLevel, EcoMode, KnownChannel,
+    MultEqMode, SleepTimer, SoundMode, SoundModeMenu, SoundModeMenuEntry, Source, StateChange,
+    Zone, shortened,
 };
 use crate::device_detail::{DeviceDetail, DeviceDetailKind, SpeakerPreset};
 use crate::device_services::DeviceServices;
-use crate::equalizer::{EqualizerCurve, EqualizerSpeakers, EqualizerTarget};
+use crate::equalizer::{
+    EqualizerBands, EqualizerCurve, EqualizerSpeakers, EqualizerTarget, SpeakerCurves,
+};
 use crate::hdmi_info::{
     HdmiOutput, HdmiSignal, HdmiState, HdmiTelevision, InOut, ResolutionEntry, SignalSide,
 };
@@ -270,6 +273,38 @@ impl ReceiverState {
             }
         };
         EqualizerCurve::from_told(target, value)
+    }
+
+    pub(crate) fn equalizer_bands(&self, channel: KnownChannel) -> Option<EqualizerBands> {
+        let curve = self.equalizer_curve(EqualizerTarget::Channel(channel))?;
+        Some(curve.tenths)
+    }
+
+    /// The curves of the speakers `target` covers, from the receiver's list of single speakers:
+    /// what it tells for a pair or all may be one speaker's curve only. `None` while it told none
+    /// of them.
+    pub fn speaker_curves(&self, target: EqualizerTarget) -> Option<SpeakerCurves> {
+        let told = |channel| Some((channel, self.equalizer_bands(channel)?));
+        let curves: Vec<_> = target.channels().into_iter().filter_map(told).collect();
+        (!curves.is_empty()).then_some(SpeakerCurves { target, curves })
+    }
+
+    /// Writes a set the receiver confirmed into the curves of the told speakers it covers: only
+    /// the line of the set is echoed. For denon-core's own use.
+    #[doc(hidden)]
+    pub fn take_equalizer_curve(&mut self, set: &EqualizerCurve) -> Option<Changed> {
+        let kind = SetupValueKind::EqualizerCurvesOfEach;
+        let mut entries = self.setup_values.get(&kind)?.entries().to_vec();
+        for channel in set.target.channels() {
+            let target = EqualizerTarget::Channel(channel);
+            let known = entries
+                .iter_mut()
+                .find(|entry| target.name() == Some(entry.name.as_str()));
+            if let Some(known) = known {
+                known.value = set.setup_line().value;
+            }
+        }
+        self.store_setup_value(kind, SetupValue::List(entries))
     }
 
     /// Applies one parsed line; returns `Some` only when a stored value changed. For

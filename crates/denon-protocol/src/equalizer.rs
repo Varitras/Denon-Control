@@ -6,6 +6,7 @@ use std::ops::RangeInclusive;
 use crate::change::KnownChannel;
 use crate::setup_value::{SetupLine, SetupValueKind};
 use crate::speaker_setup::CrossoverGroup;
+use crate::state::ReceiverState;
 
 pub const EQUALIZER_BAND_HERTZ: [u16; 9] = [63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 /// -20 to +6 dB, as Web Control offers it.
@@ -123,11 +124,14 @@ impl EqualizerTarget {
     }
 }
 
-/// The nine values of one curve in tenths of a decibel, in the order of `EQUALIZER_BAND_HERTZ`.
+/// The values of one curve in tenths of a decibel, in the order of `EQUALIZER_BAND_HERTZ`.
+pub type EqualizerBands = [i16; EQUALIZER_BAND_HERTZ.len()];
+
+/// A curve and the speakers it is set for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EqualizerCurve {
     pub target: EqualizerTarget,
-    pub tenths: [i16; EQUALIZER_BAND_HERTZ.len()],
+    pub tenths: EqualizerBands,
 }
 
 impl EqualizerCurve {
@@ -161,6 +165,89 @@ impl EqualizerCurve {
             entry: self.target.name().map(str::to_owned),
             value: bands.join(BAND_SEPARATOR),
         }
+    }
+}
+
+/// The curves of the speakers a target covers, as far as the receiver told them, in the order of
+/// `EqualizerTarget::channels`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpeakerCurves {
+    pub target: EqualizerTarget,
+    pub curves: Vec<(KnownChannel, EqualizerBands)>,
+}
+
+impl SpeakerCurves {
+    /// The curve all of these speakers have; `None` when they differ.
+    pub fn common(&self) -> Option<EqualizerBands> {
+        let (_, first) = self.curves.first()?;
+        let is_shared = self.curves.iter().all(|(_, curve)| curve == first);
+        is_shared.then_some(*first)
+    }
+
+    /// One curve for all of these speakers.
+    pub fn with_all(&self, curve: EqualizerBands) -> Self {
+        let of_each = self.curves.iter().map(|(channel, _)| (*channel, curve));
+        Self {
+            target: self.target,
+            curves: of_each.collect(),
+        }
+    }
+
+    /// Whether every speaker of `wanted` has its curve here. Compared are only those: each read of
+    /// the receiver's list may lose others, whose names are then not told.
+    pub fn holds(&self, wanted: &Self) -> bool {
+        wanted
+            .curves
+            .iter()
+            .all(|speaker| self.curves.contains(speaker))
+    }
+
+    /// The sets that bring every speaker from the curves told in `now` to its curve here, in their
+    /// order. Different curves for all start with the one most speakers want, which also reaches
+    /// the speakers the receiver did not name.
+    pub fn sets_from(&self, now: &ReceiverState) -> Vec<EqualizerCurve> {
+        if let Some(tenths) = self.common() {
+            let target = self.target;
+            return vec![EqualizerCurve { target, tenths }];
+        }
+        let is_set = |(channel, curve): &(KnownChannel, EqualizerBands)| {
+            now.equalizer_bands(*channel) == Some(*curve)
+        };
+        let for_all = self
+            .most_wanted()
+            .filter(|_| self.target == EqualizerTarget::All)
+            .filter(|most| {
+                let mut wanting = self.curves.iter().filter(|(_, curve)| curve == most);
+                !wanting.all(is_set)
+            });
+        let is_right = |speaker: &(KnownChannel, EqualizerBands)| match for_all {
+            Some(curve) => speaker.1 == curve,
+            None => is_set(speaker),
+        };
+        let singly =
+            self.curves
+                .iter()
+                .filter(|speaker| !is_right(speaker))
+                .map(|(channel, tenths)| EqualizerCurve {
+                    target: EqualizerTarget::Channel(*channel),
+                    tenths: *tenths,
+                });
+        let for_all = for_all.map(|tenths| EqualizerCurve {
+            target: EqualizerTarget::All,
+            tenths,
+        });
+        for_all.into_iter().chain(singly).collect()
+    }
+
+    /// Of two curves wanted by as many speakers the one of the first speaker.
+    fn most_wanted(&self) -> Option<EqualizerBands> {
+        let wanted_by = |curve: &EqualizerBands| {
+            let of_curve = self.curves.iter().filter(|(_, other)| other == curve);
+            of_curve.count()
+        };
+        // `max_by_key` keeps the last of equals.
+        let curves = self.curves.iter().rev().map(|(_, curve)| *curve);
+        curves.max_by_key(wanted_by)
     }
 }
 
