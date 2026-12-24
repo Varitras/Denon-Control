@@ -2998,6 +2998,41 @@ async fn another_remotes_equalizer_set_is_read_once() {
     }
 }
 
+/// The receiver takes such a set for every speaker although the line told that curve before.
+#[tokio::test(start_paused = true)]
+async fn another_remotes_equalizer_set_is_read_when_its_line_told_it_before() {
+    use tokio::io::AsyncWriteExt;
+    let flat = "500:500:500:500:500:500:500:500:500";
+    let cases = [
+        (
+            SetupQuery::EqualizerCurveOfAll,
+            EqualizerTarget::Channel(KnownChannel::Center),
+            format!("SSAEQALLALL {flat}"),
+            [0, 0, 0, 0],
+        ),
+        (
+            SetupQuery::EqualizerCurves,
+            EqualizerTarget::All,
+            format!("SSAEQLRSFRO {flat}"),
+            [0, 0, 30, 30],
+        ),
+    ];
+    for (query, raised, set, expected) in cases {
+        let (receiver, handle, _events) = with_curves_read().await;
+        let query = Command::Query(equalizer_query(query));
+        handle.send(query).await.expect("told");
+        set_curve(&handle, raised, 30).await;
+        let mut other = tokio::net::TcpStream::connect(receiver.telnet_address())
+            .await
+            .expect("connected");
+        let line = format!("{set}\r");
+        other.write_all(line.as_bytes()).await.expect("sent");
+        tokio::time::sleep(PAST_THE_CURVES).await;
+        let told = told_curves(&handle, &FIRST_FOUR);
+        assert_eq!(told, expected.map(Some), "{set}");
+    }
+}
+
 /// The query still to be sent brings the curves after the other remote's set.
 #[tokio::test(start_paused = true)]
 async fn a_queued_read_of_the_equalizer_curves_is_not_doubled() {

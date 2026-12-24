@@ -1689,6 +1689,51 @@ mod tests {
         assert_eq!(model.newest_to_undo(), None);
     }
 
+    /// The undo sets one speaker after another, so a change in between would be overwritten or
+    /// spread the curve that is just taken back.
+    #[test]
+    fn no_curve_goes_out_while_an_undo_brings_curves_back() {
+        let raised = [(KnownChannel::FrontLeft, 10), (KnownChannel::Center, -30)];
+        let mut model = with_curves(&mixed(EqualizerTarget::All, &raised));
+        change(&mut model, EqualizerTarget::All, 20, 1.0);
+        report(&mut model, |state| {
+            let each = (SetupValueKind::EqualizerSpeakers, single("EAC"));
+            state.setup_values.extend([each]);
+        });
+        model.open_graphic_eq();
+        answer_read(&mut model);
+        let mut window = GraphicEqWindow::default();
+        assert!(window.view(&model).usable);
+        let entry = newest(&model);
+        let (request, back) = start_undo(&mut model, entry, 5.0);
+        let view = window.view(&model);
+        assert!(!view.usable);
+        assert_eq!(view.note, Some(Text::HistoryUndoWaiting));
+        let front_left = EqualizerTarget::Channel(KnownChannel::FrontLeft);
+        let outcome = submit(&mut model, &set(front_left, 60), 5.1);
+        assert_eq!(outcome, Outcome::Dropped);
+        model.on_result(request, Ok(()));
+        report(&mut model, |state| tell_each(state, &back));
+        assert!(window.view(&model).usable);
+    }
+
+    /// The undo was planned before the change, whose report has not arrived yet.
+    #[test]
+    fn an_undo_does_not_start_behind_a_curve_on_its_way() {
+        let mut model = model();
+        change(&mut model, FRONT, 10, 1.0);
+        let entry = newest(&model);
+        let UndoPlan::Send(actions) = plan(&model, entry, true) else {
+            panic!("{:?}", plan(&model, entry, true));
+        };
+        let decided = model.undo_decided(entry);
+        let (request, _) = sent(submit(&mut model, &set(FRONT, 20), 5.0));
+        model.on_result(request, Ok(()));
+        let started = model.start_undo(entry, actions, decided, 5.1, CLOCK, false);
+        assert_eq!(started, None);
+        assert_eq!(model.take_paused_undos(), [entry]);
+    }
+
     /// Until the receiver reports a preset or slot switch, nothing tells where a curve lands.
     #[test]
     fn no_curve_goes_into_an_unknown_preset() {

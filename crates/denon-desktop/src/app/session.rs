@@ -572,8 +572,8 @@ impl Session {
     }
 
     /// Lets the models expire stale requests, send volumes whose throttle interval is over, the
-    /// curves that waited and the next action of an undo whose previous one is confirmed. `clock` is the time of day
-    /// the history shows.
+    /// curves that waited and the next action of an undo whose previous one is confirmed. `clock`
+    /// is the time of day the history shows.
     pub fn tick(&mut self, now: f64, clock: &str, loud: bool) {
         for model in &mut self.models {
             for (request, command) in model.tick(now, loud) {
