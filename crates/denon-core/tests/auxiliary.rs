@@ -44,14 +44,18 @@ const CENTRE_SPEAKER_OFF: &str = r#"<Speaker index="2">0</Speaker><Speaker index
 const CENTRE_SPEAKER_ON: &str = r#"<Speaker index="2">2</Speaker><Speaker index="3">2</Speaker>"#;
 const CENTRE_LABEL: &str = "C";
 const FRONT_LEFT_LABEL: &str = "FL";
+/// The `3` was never seen, so the page is read in place of the digits.
+const UNREADABLE_ACTIVE_SPEAKERS: &str = "22022200000000000000000000000003";
 /// Differs from every `OPINFASP` value of the fixtures, so the state model reports a change.
-const CHANGED_ACTIVE_SPEAKERS: &str = "OPINFASP 22222200000000000000000000000000";
+const CHANGED_ACTIVE_SPEAKERS: &str = "OPINFASP 22222200000000000000000000000003";
+/// Like `CHANGED_ACTIVE_SPEAKERS`, with digits that can be read: the centre plays.
+const CENTRE_PLAYS: &str = "OPINFASP 22222200000000000000000000000000";
 const CHANGED_INPUT_CHANNELS: &str = "OPINFINS 22000000000000000000";
 /// Three different signal changes in a row; each differs from the line before.
 const SIGNAL_CHANGES: [&str; 3] = [
     CHANGED_ACTIVE_SPEAKERS,
     CHANGED_INPUT_CHANNELS,
-    "OPINFASP 22000000000000000000000000000000",
+    "OPINFASP 22000000000000000000000000000003",
 ];
 const MALFORMED_INFO_PAGE: &str = "<Audio><Volume>550</Volume></Audio>";
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -81,6 +85,25 @@ async fn start_online(
     let receiver = SimulatedReceiver::start(profile).await;
     let handle =
         Receiver::spawn_with_ports(device(&receiver, web_control_url), receiver.device_ports());
+    let mut events = handle.subscribe();
+    wait_for(&mut events, |event| {
+        *event == Event::Connection(ConnectionState::Online)
+    })
+    .await;
+    (receiver, handle, events)
+}
+
+/// Like `start_online`, for what happens when the digits tell no speaker map.
+async fn start_online_with_unreadable_digits(
+    profile: SimulatorProfile,
+) -> (
+    SimulatedReceiver,
+    ReceiverHandle,
+    broadcast::Receiver<Event>,
+) {
+    let receiver = SimulatedReceiver::start(profile).await;
+    receiver.change_in_setup_menu("OPINFASP", UNREADABLE_ACTIVE_SPEAKERS);
+    let handle = Receiver::spawn_with_ports(device(&receiver, None), receiver.device_ports());
     let mut events = handle.subscribe();
     wait_for(&mut events, |event| {
         *event == Event::Connection(ConnectionState::Online)
@@ -385,9 +408,35 @@ fn is_active(cells: &[ChannelCell], label: &str) -> bool {
         .any(|cell| cell.label == label && cell.presence == ChannelPresence::Active)
 }
 
+/// Telnet is the main source; the page took seconds on a busy receiver.
 #[tokio::test]
-async fn speaker_map_refreshes_on_opinf_change() {
+async fn the_speaker_map_follows_the_digits_without_the_web() {
     let (receiver, handle, mut events) = start_online(SimulatorProfile::X3800h, None).await;
+    let initial = wait_for_speaker_map(&mut events).await;
+    assert!(is_active(&initial.active_speakers, FRONT_LEFT_LABEL));
+    assert!(!is_active(&initial.active_speakers, CENTRE_LABEL));
+    receiver.inject_line(CENTRE_PLAYS);
+    let changed = wait_for_speaker_map(&mut events).await;
+    assert!(is_active(&changed.active_speakers, CENTRE_LABEL));
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(handle.snapshot().state.speaker_map, Some(changed));
+    assert_eq!(receiver.ajax_reads(INFO_AREA, INFO_TYPE), 0);
+}
+
+/// It has no info page.
+#[tokio::test]
+async fn the_older_receiver_has_a_speaker_map_too() {
+    let (receiver, handle, mut events) = start_online(SimulatorProfile::X3600h, None).await;
+    let map = wait_for_speaker_map(&mut events).await;
+    assert!(is_active(&map.active_speakers, FRONT_LEFT_LABEL), "{map:?}");
+    assert!(!handle.snapshot().speaker_map_expected);
+    assert_eq!(receiver.ajax_reads(INFO_AREA, INFO_TYPE), 0);
+}
+
+#[tokio::test]
+async fn unreadable_digits_still_refresh_the_speaker_map_from_the_page() {
+    let (receiver, handle, mut events) =
+        start_online_with_unreadable_digits(SimulatorProfile::X3800h).await;
     let initial = wait_for_speaker_map(&mut events).await;
     assert!(!is_active(&initial.active_speakers, CENTRE_LABEL));
     assert_eq!(receiver.ajax_reads(INFO_AREA, INFO_TYPE), 1);
@@ -414,7 +463,8 @@ async fn speaker_map_refreshes_on_opinf_change() {
 
 #[tokio::test]
 async fn missing_speaker_map_page_is_not_read_again_until_reconnect() {
-    let (receiver, handle, mut events) = start_online(SimulatorProfile::X3600h, None).await;
+    let (receiver, handle, mut events) =
+        start_online_with_unreadable_digits(SimulatorProfile::X3600h).await;
     wait_for_info_reads(&receiver, 1).await;
     receiver.inject_line(CHANGED_ACTIVE_SPEAKERS);
     receiver.inject_line(CHANGED_INPUT_CHANNELS);
@@ -436,7 +486,8 @@ async fn missing_speaker_map_page_is_not_read_again_until_reconnect() {
 
 #[tokio::test]
 async fn speaker_map_cleared_on_resync() {
-    let (receiver, handle, mut events) = start_online(SimulatorProfile::X3800h, None).await;
+    let (receiver, handle, mut events) =
+        start_online_with_unreadable_digits(SimulatorProfile::X3800h).await;
     wait_for_speaker_map(&mut events).await;
     receiver.replace_ajax_page(INFO_AREA, INFO_TYPE, MALFORMED_INFO_PAGE.to_owned());
     receiver.drop_connections();
@@ -455,7 +506,8 @@ async fn speaker_map_cleared_on_resync() {
 
 #[tokio::test]
 async fn failed_speaker_map_read_keeps_previous_map() {
-    let (receiver, handle, mut events) = start_online(SimulatorProfile::X3800h, None).await;
+    let (receiver, handle, mut events) =
+        start_online_with_unreadable_digits(SimulatorProfile::X3800h).await;
     let initial = wait_for_speaker_map(&mut events).await;
     receiver.replace_ajax_page(INFO_AREA, INFO_TYPE, MALFORMED_INFO_PAGE.to_owned());
     receiver.inject_line(CHANGED_INPUT_CHANNELS);
@@ -466,7 +518,8 @@ async fn failed_speaker_map_read_keeps_previous_map() {
 
 #[tokio::test]
 async fn signal_changes_during_a_read_cause_one_follow_up_read() {
-    let (receiver, handle, mut events) = start_online(SimulatorProfile::X3800h, None).await;
+    let (receiver, handle, mut events) =
+        start_online_with_unreadable_digits(SimulatorProfile::X3800h).await;
     wait_for_speaker_map(&mut events).await;
     // Queued commands hold the refresh back, so every change below arrives during one read.
     let senders = queue_mute_toggles(&handle);
@@ -554,7 +607,8 @@ async fn the_speaker_map_is_expected_until_its_first_read_ends() {
 
 #[tokio::test]
 async fn a_model_without_a_speaker_map_stops_expecting_one() {
-    let (receiver, handle, _events) = start_online(SimulatorProfile::X3600h, None).await;
+    let (receiver, handle, _events) =
+        start_online_with_unreadable_digits(SimulatorProfile::X3600h).await;
     wait_for_info_reads(&receiver, 1).await;
     let settled = async {
         while handle.snapshot().speaker_map_expected {
@@ -571,6 +625,7 @@ async fn a_model_without_a_speaker_map_stops_expecting_one() {
 #[tokio::test]
 async fn the_end_of_a_read_without_a_map_is_announced() {
     let receiver = SimulatedReceiver::start(SimulatorProfile::X3600h).await;
+    receiver.change_in_setup_menu("OPINFASP", UNREADABLE_ACTIVE_SPEAKERS);
     let handle = Receiver::spawn_with_ports(device(&receiver, None), receiver.device_ports());
     let mut events = handle.subscribe();
     wait_for(&mut events, |event| {

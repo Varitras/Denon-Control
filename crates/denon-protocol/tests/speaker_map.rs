@@ -4,7 +4,10 @@
 
 use std::collections::BTreeSet;
 
-use denon_protocol::{ChannelCell, ChannelPresence, ProtocolError, SpeakerMap, parse_speaker_map};
+use denon_protocol::{
+    ChannelCell, ChannelPresence, ProtocolError, SpeakerMap, parse_speaker_map,
+    speaker_map_from_digits,
+};
 
 const INFO_PAGE: &str = include_str!("fixtures/http/ajax_info_2_x3800h.xml");
 /// Never part of a real payload; must not show up in an error.
@@ -149,5 +152,114 @@ fn malformed_info_is_reported_without_payload() {
             "{error:?}"
         );
         assert!(!error.to_string().contains(PAYLOAD_MARKER), "{error}");
+    }
+}
+
+/// The page's own entries in their order, as the receiver writes them into its digit lines.
+fn digits_of(section: &str, length: usize) -> String {
+    let start = INFO_PAGE.find(&format!("<{section}")).expect("section");
+    let end = INFO_PAGE
+        .find(&format!("</{section}>"))
+        .expect("section end");
+    let mut digits: String = INFO_PAGE[start..end]
+        .split("</Speaker>")
+        .filter_map(|entry| entry.rsplit_once('>'))
+        .filter(|(entry, _)| entry.contains("<Speaker "))
+        .map(|(_, value)| value)
+        .collect();
+    while digits.len() < length {
+        digits.push('0');
+    }
+    digits
+}
+
+const INPUT_DIGITS: &str = "22222211111111000000";
+const ACTIVE_DIGITS: &str = "22022200000000000000000000000000";
+
+/// Page and digits were recorded in the same state (X3800H, 2026-10-19).
+#[test]
+fn the_telnet_digits_give_the_same_map_as_the_page() {
+    assert_eq!(digits_of("InputSignal", 20), INPUT_DIGITS);
+    assert_eq!(digits_of("ActiveSpeaker", 32), ACTIVE_DIGITS);
+    let page = parse_speaker_map(INFO_PAGE).expect("decodes");
+    assert_eq!(
+        speaker_map_from_digits(INPUT_DIGITS, ACTIVE_DIGITS),
+        Some(page)
+    );
+}
+
+/// Each digit on its own lands on the entry of the page at the same place.
+#[test]
+fn every_digit_stands_for_the_page_entry_at_its_place() {
+    let indices = |section: &str| -> Vec<u8> {
+        let start = INFO_PAGE.find(&format!("<{section}")).expect("section");
+        let end = INFO_PAGE
+            .find(&format!("</{section}>"))
+            .expect("section end");
+        INFO_PAGE[start..end]
+            .split("index=\"")
+            .skip(1)
+            .map(|entry| entry.split('"').next().unwrap().parse().unwrap())
+            .collect()
+    };
+    let one_at = |place: usize, length: usize| -> String {
+        (0..length)
+            .map(|at| if at == place { '2' } else { '0' })
+            .collect()
+    };
+    let (none_in, none_active) = ("0".repeat(20), "0".repeat(32));
+    for (place, index) in indices("InputSignal").into_iter().enumerate() {
+        let map = speaker_map_from_digits(&one_at(place, 20), &none_active).expect("known");
+        let shown: Vec<u8> = map.input_signal.iter().map(|cell| cell.index).collect();
+        assert_eq!(shown, [index], "place {place}");
+    }
+    for (place, index) in indices("ActiveSpeaker").into_iter().enumerate() {
+        let map = speaker_map_from_digits(&none_in, &one_at(place, 32)).expect("known");
+        let shown: Vec<u8> = map.active_speakers.iter().map(|cell| cell.index).collect();
+        assert_eq!(shown, [index], "place {place}");
+    }
+}
+
+/// An X3600H with front, center and surround speakers and no subwoofer (`SSSPC`, 2026-12-18).
+#[test]
+fn the_older_receivers_digits_fit_its_speakers() {
+    let map = speaker_map_from_digits("22111111111111000000", "22101100000000000000000000000000");
+    let map = map.expect("known");
+    let speakers: Vec<&str> = map.active_speakers.iter().map(|cell| cell.label).collect();
+    assert_eq!(speakers, ["FL", "C", "FR", "SL", "SR"]);
+}
+
+/// Auro-3D Music (X3800H, 2026-11-14): the height channels, the height centre and the top play.
+#[test]
+fn an_auro_signal_fills_the_height_channels() {
+    let map = speaker_map_from_digits("22222211122111222200", ACTIVE_DIGITS).expect("known");
+    let active: Vec<&str> = map
+        .input_signal
+        .iter()
+        .filter(|cell| cell.presence == ChannelPresence::Active)
+        .map(|cell| cell.label)
+        .collect();
+    let expected = [
+        "FHL", "LFE", "CH", "FHR", "FL", "C", "FR", "SHL", "SL", "TS", "SR", "SHR",
+    ];
+    assert_eq!(active, expected);
+}
+
+#[test]
+fn digits_of_an_unknown_shape_give_no_map() {
+    for (input, active) in [
+        ("", ACTIVE_DIGITS),
+        (&INPUT_DIGITS[..19], ACTIVE_DIGITS),
+        (INPUT_DIGITS, &ACTIVE_DIGITS[..31]),
+        ("32222211111111000000", ACTIVE_DIGITS),
+        ("22222211111111000001", ACTIVE_DIGITS),
+        (INPUT_DIGITS, "22022200000000000000000000000001"),
+        ("2222221111111100000ä", ACTIVE_DIGITS),
+    ] {
+        assert_eq!(
+            speaker_map_from_digits(input, active),
+            None,
+            "{input} {active}"
+        );
     }
 }
