@@ -6,7 +6,7 @@ use denon_protocol::{
     Capabilities, Changed, Command, CrossoverGroup, EQUALIZER_BAND_HERTZ, EQUALIZER_STEP_TENTHS,
     EQUALIZER_TENTHS, EqualizerCurve, EqualizerSpeakers, EqualizerTarget, EqualizerTargets,
     KnownChannel, ProtocolError, QueryTarget, ReceiverState, SETTABLE_SETUP_VALUES, SetupQuery,
-    SetupValue, SetupValueKind, SpeakerMap, StateChange, encode, equalizer_targets,
+    SetupValue, SetupValueKind, SpeakerCurves, SpeakerMap, StateChange, encode, equalizer_targets,
     is_settable_setup_value, parse_line, parse_speaker_map, settable_setup_tokens,
     unread_value_query,
 };
@@ -279,24 +279,238 @@ fn a_curve_of_another_form_is_not_read() {
     }
 }
 
+/// Every way to address a speaker sets its own curve, which only this list tells.
 #[test]
-fn a_curve_never_told_is_read_before_it_is_set() {
-    let wanted = |target| unread_value_query(&state_with_left_right_list(), &set(target, [0; 9]));
-    assert_eq!(wanted(FRONT), None);
-    for (target, query) in [
-        (
-            EqualizerTarget::Group(CrossoverGroup::Surround),
-            SetupQuery::EqualizerCurves,
-        ),
-        (FRONT_LEFT, SetupQuery::EqualizerCurvesOfEach),
-        (EqualizerTarget::All, SetupQuery::EqualizerCurveOfAll),
-    ] {
-        assert_eq!(
-            wanted(target),
-            Some(QueryTarget::SetupValues(query)),
-            "{target:?}"
-        );
+fn a_speaker_whose_curve_was_never_told_is_read_before_it_is_set() {
+    let wanted = |state: &ReceiverState, target| unread_value_query(state, &set(target, [0; 9]));
+    let read = QueryTarget::SetupValues(SetupQuery::EqualizerCurvesOfEach);
+    let pairs_only = state_with_left_right_list();
+    let front_left_only = state_with_each(&[("FL", FLAT)]);
+    for target in [EqualizerTarget::All, FRONT, FRONT_LEFT] {
+        assert_eq!(wanted(&pairs_only, target), Some(read), "{target:?}");
+        assert_eq!(wanted(&front_left_only, target), None, "{target:?}");
     }
+    assert_eq!(wanted(&front_left_only, CENTER), Some(read));
+}
+
+/// The curves of single speakers as the receiver told them.
+fn state_with_each(curves: &[(&str, &str)]) -> ReceiverState {
+    let mut lines: Vec<String> = curves
+        .iter()
+        .map(|(name, curve)| format!("SSAEQEAC{name} {curve}"))
+        .collect();
+    lines.push("SSAEQEACEND".to_owned());
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    state_after(&lines)
+}
+
+/// The told curves of `target` by their value at 1 kHz.
+fn told(state: &ReceiverState, target: EqualizerTarget) -> Vec<(KnownChannel, i16)> {
+    let curves = state.speaker_curves(target);
+    let curves = curves.into_iter().flat_map(|told| told.curves);
+    curves.map(|(channel, bands)| (channel, bands[4])).collect()
+}
+
+#[test]
+fn a_target_covers_the_speakers_with_a_curve() {
+    use KnownChannel as Speaker;
+    let of_group = |group| EqualizerTarget::Group(group).channels();
+    assert_eq!(FRONT.channels(), [Speaker::FrontLeft, Speaker::FrontRight]);
+    assert_eq!(
+        of_group(CrossoverGroup::SurroundBack),
+        [Speaker::SurroundBackLeft, Speaker::SurroundBackRight],
+        "a single one has no curve of its own"
+    );
+    assert_eq!(FRONT_LEFT.channels(), [Speaker::FrontLeft]);
+    let all = EqualizerTarget::All.channels();
+    assert_eq!(all.len(), 27, "as many as the receiver lists");
+    assert_eq!(all[0], Speaker::FrontLeft, "whose curve it tells for all");
+}
+
+/// Such a line may answer a query and then tells the curve of one speaker only.
+#[test]
+fn a_line_for_a_pair_or_all_changes_no_speakers_curve() {
+    let mut state = state_with_each(&[("FL", FLAT), ("FR", FLAT)]);
+    apply(
+        &mut state,
+        &[
+            &format!("SSAEQALLALL {RAISED}"),
+            &format!("SSAEQLRSFRO {RAISED}"),
+            "SSAEQLRSEND",
+        ],
+    );
+    let flat = [(KnownChannel::FrontLeft, 0), (KnownChannel::FrontRight, 0)];
+    assert_eq!(told(&state, FRONT), flat);
+    assert_eq!(told(&state, EqualizerTarget::All), flat);
+}
+
+#[test]
+fn a_set_taken_reaches_the_told_speakers_it_covers_at_once() {
+    let taken = |target| EqualizerCurve {
+        target,
+        tenths: RAISED_TENTHS,
+    };
+    let each = [("CEN", FLAT), ("FR", FLAT), ("FL", FLAT)];
+    let [left, right, center] = [
+        KnownChannel::FrontLeft,
+        KnownChannel::FrontRight,
+        KnownChannel::Center,
+    ];
+    for (target, expected) in [
+        (FRONT, [(left, 10), (right, 10), (center, 0)]),
+        (
+            EqualizerTarget::All,
+            [(left, 10), (right, 10), (center, 10)],
+        ),
+        (FRONT_LEFT, [(left, 10), (right, 0), (center, 0)]),
+    ] {
+        let mut state = state_with_each(&each);
+        let changed = state.take_equalizer_curve(&taken(target));
+        let is_the_list = matches!(
+            &changed,
+            Some(Changed::SetupValue(SetupValueKind::EqualizerCurvesOfEach, SetupValue::List(told)))
+                if told.len() == each.len()
+        );
+        assert!(is_the_list, "{changed:?}");
+        assert_eq!(told(&state, EqualizerTarget::All), expected, "{target:?}");
+        assert_eq!(state.take_equalizer_curve(&taken(target)), None, "again");
+    }
+    let mut never_told = state_with_left_right_list();
+    assert_eq!(never_told.take_equalizer_curve(&taken(FRONT)), None);
+    assert_eq!(never_told.speaker_curves(FRONT), None);
+}
+
+/// One curve each, named by its value at 1 kHz.
+fn curves(target: EqualizerTarget, wanted: &[(KnownChannel, i16)]) -> SpeakerCurves {
+    let bands = |tenths| [0, 0, 0, 0, tenths, 0, 0, 0, 0];
+    let of_each = wanted.iter().map(|(channel, at)| (*channel, bands(*at)));
+    SpeakerCurves {
+        target,
+        curves: of_each.collect(),
+    }
+}
+
+#[test]
+fn different_curves_are_brought_back_with_few_sets() {
+    use KnownChannel::{Center, FrontLeft, FrontRight, SurroundLeft};
+    let all = EqualizerTarget::All;
+    let single = EqualizerTarget::Channel;
+    type Speakers = &'static [(KnownChannel, i16)];
+    let cases: [(
+        &str,
+        EqualizerTarget,
+        Speakers,
+        Speakers,
+        &[(EqualizerTarget, i16)],
+    ); 7] = [
+        (
+            "one curve for all",
+            all,
+            &[(FrontLeft, 5), (FrontRight, 5), (Center, 10)],
+            &[(FrontLeft, 0), (FrontRight, 0), (Center, 0)],
+            &[(all, 0)],
+        ),
+        (
+            "most speakers first, the others after",
+            all,
+            &[(FrontLeft, 5), (FrontRight, 5), (Center, 5)],
+            &[(FrontLeft, 10), (FrontRight, 0), (Center, 0)],
+            &[(all, 0), (single(FrontLeft), 10)],
+        ),
+        (
+            "most have theirs already",
+            all,
+            &[(FrontLeft, 0), (FrontRight, 0), (Center, 0)],
+            &[(FrontLeft, 10), (FrontRight, 0), (Center, 0)],
+            &[(single(FrontLeft), 10)],
+        ),
+        (
+            "as many each: the first speaker's",
+            all,
+            &[
+                (FrontLeft, 5),
+                (FrontRight, 5),
+                (Center, 5),
+                (SurroundLeft, 5),
+            ],
+            &[
+                (FrontLeft, 10),
+                (FrontRight, 0),
+                (Center, 10),
+                (SurroundLeft, 0),
+            ],
+            &[
+                (all, 10),
+                (single(FrontRight), 0),
+                (single(SurroundLeft), 0),
+            ],
+        ),
+        (
+            "a pair, each speaker by itself",
+            FRONT,
+            &[(FrontLeft, 0), (FrontRight, 0)],
+            &[(FrontLeft, 10), (FrontRight, 5)],
+            &[(single(FrontLeft), 10), (single(FrontRight), 5)],
+        ),
+        (
+            "a pair of which one is right",
+            FRONT,
+            &[(FrontLeft, 0), (FrontRight, 0)],
+            &[(FrontLeft, 10), (FrontRight, 0)],
+            &[(single(FrontLeft), 10)],
+        ),
+        (
+            "a speaker not told now",
+            FRONT,
+            &[(FrontLeft, 10)],
+            &[(FrontLeft, 10), (FrontRight, 0)],
+            &[(single(FrontRight), 0)],
+        ),
+    ];
+    for (case, target, now, wanted, expected) in cases {
+        let mut state = state_with_each(&[("FL", FLAT)]);
+        let token = |channel: KnownChannel| match channel {
+            Center => "CEN",
+            other => other.token(),
+        };
+        let lines: Vec<String> = now
+            .iter()
+            .map(|(channel, at)| {
+                let value = FLAT.replacen(
+                    "500:500:500:500:500",
+                    &format!("500:500:500:500:{}", 500 + at),
+                    1,
+                );
+                format!("SSAEQEAC{} {value}", token(*channel))
+            })
+            .collect();
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        apply(&mut state, &lines);
+        let sets = curves(target, wanted).sets_from(&state);
+        let sets: Vec<(EqualizerTarget, i16)> = sets
+            .into_iter()
+            .map(|set| (set.target, set.tenths[4]))
+            .collect();
+        assert_eq!(sets, expected, "{case}");
+    }
+}
+
+/// Compared are only the speakers told back then; one missing now is unknown.
+#[test]
+fn curves_hold_others_when_each_of_their_speakers_has_its_curve() {
+    use KnownChannel::{Center, FrontLeft, FrontRight};
+    let now = curves(
+        EqualizerTarget::All,
+        &[(FrontLeft, 10), (FrontRight, 0), (Center, 0)],
+    );
+    let holds = |wanted: &[(KnownChannel, i16)]| now.holds(&curves(EqualizerTarget::All, wanted));
+    assert!(holds(&[(FrontLeft, 10), (Center, 0)]));
+    assert!(!holds(&[(FrontLeft, 10), (Center, 5)]));
+    assert!(!holds(&[(FrontLeft, 10), (KnownChannel::SurroundLeft, 0)]));
+    assert_eq!(now.common(), None);
+    let raised = now.with_all(RAISED_TENTHS);
+    assert_eq!(raised.common(), Some(RAISED_TENTHS));
+    assert_eq!(raised.curves.len(), 3);
 }
 
 #[test]
