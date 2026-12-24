@@ -21,12 +21,13 @@ use denon_protocol::{
     Command, ConfirmationRule, ConnectorKind, DeviceDetail, DeviceDetailKind, DeviceServices,
     DiracSlot, HdmiOutput, HdmiSignalField, HdmiTelevisionField, HeosPlayback, Identity,
     InputDefaults, InputSetupPage, KnownSoundModeCategory, KnownSource, LibraryItem, LibraryPage,
-    LibraryRequest, LibrarySection, MAXIMUM_SET_VOLUME, MusicSource, NowPlaying, OverviewArea,
-    OverviewPage, PlaybackCommand, QueryTarget, QueueCommand, QueueEntry, QueueMode, ReceiverNames,
-    ReceiverState, ResolutionEntry, SearchCriterion, SetupQuery, SetupValue, SetupValueKind,
-    SoundDetailKind, Source, SpeakerLayout, SpeakerMap, SpeakerSetupKind, StateChange,
-    VolumeDisplay, XmlElement, Zone, Zone2SettingKind, encode, encode_with_maximum_volume,
-    parse_line, parse_speaker_layout, starts_all_zone_stereo, unread_value_query,
+    LibraryRequest, LibrarySection, MAXIMUM_SET_VOLUME, MenuMask, MusicSource, NowPlaying,
+    OverviewArea, OverviewPage, PlaybackCommand, QueryTarget, QueueCommand, QueueEntry, QueueMode,
+    ReceiverNames, ReceiverState, ResolutionEntry, SearchCriterion, SetupQuery, SetupValue,
+    SetupValueKind, SoundDetailKind, Source, SpeakerLayout, SpeakerMap, SpeakerSetupKind,
+    StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind, encode,
+    encode_with_maximum_volume, imax_was_compared, parse_line, parse_speaker_layout,
+    starts_all_zone_stereo, tells_menu_masks, unread_value_query,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -78,6 +79,10 @@ const REQUEST_CHANNEL_CAPACITY: usize = 64;
 /// Longer than the gap between the changes of a stepped menu selection (the next step's echo
 /// comes 1.04-1.21 s after its send), so the read follows the last step only.
 const AVAILABILITY_DEBOUNCE: Duration = Duration::from_secs(2);
+/// Several lines tell one change; the menu masks were right at the first read after the echo of a
+/// sound mode or Dirac set (X3800H, 2026-12-24), so this only gathers those lines. For a new signal
+/// that was not measured, so they are asked for once more after `AVAILABILITY_DEBOUNCE`.
+const MENU_MASK_DEBOUNCE: Duration = Duration::from_millis(300);
 /// After a switch to TV the receiver still answered the old resolution 0.5 s after `SITV` and the
 /// new one after 1.5 s (2026-11-14); it never sends the resolution itself.
 const RESOLUTION_SETTLE: Duration = Duration::from_secs(3);
@@ -372,6 +377,10 @@ impl Receiver {
             names_read: None,
             held_volume_limit: None,
             availability_due: None,
+            menu_masks_due: None,
+            menu_masks_again_due: None,
+            told_during_availability_read: BTreeMap::new(),
+            menu_mask_tickets: BTreeSet::new(),
             speaker_map_outdated: false,
             speaker_map_unsupported: false,
             hdmi_reads: HdmiReads::default(),
@@ -1083,6 +1092,15 @@ struct Actor {
     /// When the next sound detail availability read starts; pushed back by every trigger, so
     /// stepping through modes reads once after the last step.
     availability_due: Option<Instant>,
+    /// When the menu masks are asked for over Telnet, on a model that tells them; pushed back
+    /// like `availability_due`, which then only follows a missing or unreadable answer.
+    menu_masks_due: Option<Instant>,
+    /// The second time after a change; dropped once the web is asked instead.
+    menu_masks_again_due: Option<Instant>,
+    /// What the masks told while `availability_read` ran: newer than its answer.
+    told_during_availability_read: BTreeMap<SoundDetailKind, Availability>,
+    /// The mask queries under way.
+    menu_mask_tickets: BTreeSet<u64>,
     /// The signal changed while `speaker_map_read` ran, so its page may predate the change.
     speaker_map_outdated: bool,
     /// The model does not offer the info page; reset with each connection.
@@ -1177,6 +1195,8 @@ impl Actor {
             self.web_control_patience.paused_until(),
             self.app_command_patience.paused_until(),
             self.dirac_list_due,
+            self.menu_masks_due,
+            self.menu_masks_again_due,
             self.dirac_slot_query_due,
             self.all_zone_stereo_query_due,
             self.hdmi_wait_until(),
@@ -1384,6 +1404,9 @@ impl Actor {
         if !is_held {
             self.apply(change.clone());
             self.take_kept_dirac_slot(&change);
+        }
+        if let StateChange::MenuMask { mask, digits } = &change {
+            self.on_menu_mask(*mask, digits, now);
         }
         if let Some(line) = unrecognised {
             self.publish(Event::UnrecognisedLine(line));
@@ -2106,7 +2129,75 @@ impl Actor {
         if self.startup == Startup::Commands {
             return;
         }
+        if tells_menu_masks(self.capabilities.as_ref()) {
+            self.menu_masks_due = Some(now + MENU_MASK_DEBOUNCE);
+            self.menu_masks_again_due = Some(now + AVAILABILITY_DEBOUNCE);
+            return;
+        }
         self.availability_due = Some(now + AVAILABILITY_DEBOUNCE);
+    }
+
+    fn ask_for_menu_masks(&mut self) {
+        self.menu_mask_tickets = MenuMask::ALL
+            .map(|mask| {
+                let query = Command::Query(QueryTarget::MenuMask(mask));
+                self.enqueue(query, Priority::Internal, Vec::new())
+            })
+            .into();
+    }
+
+    /// Over the web once for a round of mask queries, however many of them stay unanswered.
+    fn on_menu_mask_resolved(&mut self, ticket: u64, confirmed: bool, now: Instant) {
+        let was_asked = self.menu_mask_tickets.remove(&ticket);
+        if was_asked && !confirmed {
+            self.menu_mask_tickets.clear();
+            self.read_availability_over_the_web(now);
+        }
+    }
+
+    fn read_availability_over_the_web(&mut self, due: Instant) {
+        self.menu_masks_again_due = None;
+        self.availability_due = Some(due);
+    }
+
+    /// The receiver also sends the masks on its own, but not after every change.
+    fn on_menu_mask(&mut self, mask: MenuMask, digits: &str, now: Instant) {
+        if !tells_menu_masks(self.capabilities.as_ref()) {
+            return;
+        }
+        let offers_imax = |told: &BTreeMap<SoundDetailKind, Availability>| {
+            told.get(&SoundDetailKind::Imax) == Some(&Availability::Available)
+        };
+        let imax_compared = imax_was_compared(&self.snapshot.borrow().state.audio.sound_details);
+        let told = mask
+            .availability(digits)
+            .filter(|told| imax_compared || !offers_imax(told));
+        let Some(told) = told else {
+            tracing::debug!(
+                ?mask,
+                digits,
+                "menu mask not understood, asking over the web"
+            );
+            if self.startup != Startup::Commands {
+                self.read_availability_over_the_web(now + MENU_MASK_DEBOUNCE);
+            }
+            return;
+        };
+        if self.availability_read.is_some() {
+            self.told_during_availability_read.extend(told.clone());
+        }
+        self.update_availability(|state| state.merge_sound_detail_availability(told));
+    }
+
+    fn update_availability(&mut self, update: impl FnOnce(&mut ReceiverState) -> Option<Changed>) {
+        let mut changed = None;
+        self.snapshot.send_if_modified(|snapshot| {
+            changed = update(&mut snapshot.state);
+            changed.is_some()
+        });
+        if let Some(changed) = changed {
+            self.publish(Event::Changed(changed));
+        }
     }
 
     fn schedule_dirac_list_read(&mut self, now: Instant) {
@@ -2126,6 +2217,7 @@ impl Actor {
         if !self.app_command_patience.may_try(Instant::now()) {
             return;
         }
+        self.told_during_availability_read.clear();
         let auxiliary = Arc::clone(&self.auxiliary);
         self.availability_read = Some(Box::pin(async move {
             auxiliary.read_sound_detail_availability().await
@@ -2138,21 +2230,15 @@ impl Actor {
         result: Result<BTreeMap<SoundDetailKind, Availability>, Error>,
     ) {
         self.note_background_read(HttpService::AppCommand, &result);
-        let availability = match result {
+        let mut availability = match result {
             Ok(availability) => availability,
             Err(error) => {
                 tracing::debug!(%error, "sound detail availability unavailable");
                 return;
             }
         };
-        let mut changed = None;
-        self.snapshot.send_if_modified(|snapshot| {
-            changed = snapshot.state.set_sound_detail_availability(availability);
-            changed.is_some()
-        });
-        if let Some(changed) = changed {
-            self.publish(Event::Changed(changed));
-        }
+        availability.append(&mut self.told_during_availability_read);
+        self.update_availability(|state| state.set_sound_detail_availability(availability));
     }
 
     /// A model without the page (or a failed read) leaves the flag unknown.
@@ -2384,6 +2470,11 @@ impl Actor {
         if self.availability_due.is_some_and(|due| now >= due) {
             self.start_availability_read();
         }
+        let first = self.menu_masks_due.take_if(|due| now >= *due);
+        let again = self.menu_masks_again_due.take_if(|due| now >= *due);
+        if first.or(again).is_some() {
+            self.ask_for_menu_masks();
+        }
         if self.dirac_list_due.take_if(|due| now >= *due).is_some() {
             self.read_unpushed(QueryTarget::DiracSlotsPerSource);
         }
@@ -2564,6 +2655,7 @@ impl Actor {
 
     fn on_resolved(&mut self, resolved: Resolved, now: Instant) {
         self.on_hdmi_resolved(resolved.ticket, resolved.confirmed, now);
+        self.on_menu_mask_resolved(resolved.ticket, resolved.confirmed, now);
         if self.setup_rereads.ends_round(resolved.ticket) {
             self.reread_setup_values();
         }
@@ -2624,6 +2716,10 @@ impl Actor {
         self.audyssey_read = None;
         self.availability_read = None;
         self.availability_due = None;
+        self.menu_masks_due = None;
+        self.menu_masks_again_due = None;
+        self.menu_mask_tickets.clear();
+        self.told_during_availability_read.clear();
         self.services_read = None;
         self.names_read = None;
         self.held_volume_limit = None;

@@ -35,6 +35,8 @@ const DEVICE: &str = "Living room";
 const WINDOW: Vec2 = Vec2::new(1400.0, 900.0);
 /// Enough for fonts, theme and the first sizing passes.
 const SETTLE_FRAMES: usize = 6;
+/// The speaker setup window took twelve frames to its full height.
+const FRAMES_TO_GROW: usize = 120;
 /// Generous: the first synchronisation of a simulated receiver takes a few seconds.
 const WAIT_DEADLINE: Duration = Duration::from_secs(30);
 const WAIT_SLICE: Duration = Duration::from_millis(50);
@@ -239,6 +241,24 @@ impl Running {
             }
             assert!(Instant::now() < deadline, "the bridge never went quiet");
         }
+    }
+
+    /// Steps frames until `label` stands still: a window that got more content grows a little with
+    /// every frame, and a click in between lands beside its row.
+    fn step_until_still(&mut self, label: &str) {
+        let place = |harness: &Harness<'_, DenonApp>| harness.get_by_label(label).rect();
+        let mut last = place(&self.harness);
+        let mut frames_still = 0;
+        for _ in 0..FRAMES_TO_GROW {
+            self.harness.step();
+            let now = place(&self.harness);
+            frames_still = if now == last { frames_still + 1 } else { 0 };
+            if frames_still == SETTLE_FRAMES {
+                return;
+            }
+            last = now;
+        }
+        panic!("{label} never stood still");
     }
 
     /// Steps frames until `done` holds, waiting for the bridge in between.
@@ -2010,9 +2030,9 @@ async fn undo_anyway_of_a_speaker_distance_changed_elsewhere_writes_it_back() {
     running
         .step_until(|harness| harness.query_by_label(ROW).is_some())
         .await;
-    // The window grows and moves while the rest of the read arrives.
+    // The window grows and moves while the rest of the read arrives, and a little longer.
     running.step_until_quiet().await;
-    running.harness.run_steps(SETTLE_FRAMES);
+    running.step_until_still(ROW);
     let row = running.harness.get_by_label(ROW).rect();
     running
         .harness

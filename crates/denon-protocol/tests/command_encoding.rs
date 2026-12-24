@@ -5,10 +5,10 @@ use denon_protocol::{
     Connector, ConnectorKind, CrossoverGroup, DeviceDetail, DeviceDetailKind, HdcpSetting,
     HdmiOutput, HdmiSignalField, HdmiTelevisionField, KnownAutoStandby, KnownChannel,
     KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource, MENU_NAMES, MenuKey,
-    ProtocolError, QueryTarget, ReceiverState, SETTABLE_SETUP_VALUES, SetupQuery, SetupValueKind,
-    SignalFormat, SoundDetail, SoundDetailKind, SoundMode, Source, SourceInputMode, SourceName,
-    SpeakerSetupKind, StateChange, Volume, Zone, Zone2Channel, Zone2Setting, Zone2SettingKind,
-    encode, parse_line, unread_value_query,
+    MenuMask, ProtocolError, QueryTarget, ReceiverState, SETTABLE_SETUP_VALUES, SetupQuery,
+    SetupValueKind, SignalFormat, SoundDetail, SoundDetailKind, SoundMode, Source, SourceInputMode,
+    SourceName, SpeakerSetupKind, StateChange, Volume, Zone, Zone2Channel, Zone2Setting,
+    Zone2SettingKind, encode, parse_line, unread_value_query,
 };
 
 const NOT_YET_KNOWN: &str = "capabilities not yet known";
@@ -767,6 +767,11 @@ fn queries_use_measured_syntax() {
             "SSAEQLRS ?",
         ),
         (QueryTarget::SetupValues(SetupQuery::VideoSelect), "SV?"),
+        (QueryTarget::MenuMask(MenuMask::Audio), "SSAUDSTS ?"),
+        (
+            QueryTarget::MenuMask(MenuMask::SurroundParameters),
+            "SSSDPSTS ?",
+        ),
         (QueryTarget::SetupValues(SetupQuery::HdmiControl), "SSHOS ?"),
         (
             QueryTarget::SetupValues(SetupQuery::OnScreenDisplay),
@@ -937,6 +942,7 @@ const QUERY_PROTOTYPES: &[QueryTarget] = &[
     QueryTarget::Zone2Setting(Zone2SettingKind::Bass),
     QueryTarget::SpeakerSetup(SpeakerSetupKind::Levels),
     QueryTarget::SetupValues(SetupQuery::TimeZone),
+    QueryTarget::MenuMask(MenuMask::Audio),
     QueryTarget::SetupValue(SetupValueKind::TimeZone),
     QueryTarget::SourceConnectors(ConnectorKind::Hdmi),
     QueryTarget::SourceInputModes,
@@ -964,6 +970,7 @@ fn query_samples(prototype: QueryTarget) -> Vec<QueryTarget> {
             .into_iter()
             .map(QueryTarget::SpeakerSetup)
             .collect(),
+        QueryTarget::MenuMask(_) => MenuMask::ALL.map(QueryTarget::MenuMask).to_vec(),
         QueryTarget::SetupValues(_) => SetupQuery::ALL
             .into_iter()
             .map(QueryTarget::SetupValues)

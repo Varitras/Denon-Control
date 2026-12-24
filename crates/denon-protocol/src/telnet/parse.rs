@@ -11,6 +11,7 @@ use crate::hdmi_info::{
     split_resolution,
 };
 use crate::level::{LEVEL_DIGITS, LEVEL_ZERO};
+use crate::menu_mask::MenuMask;
 use crate::setup_value::{SETUP_RULES, setup_change};
 use crate::sound_detail::SoundDetailKind;
 use crate::source_setup::{
@@ -168,6 +169,10 @@ const RULES: &[(&str, Rule)] = &[
     }),
     ("OPINFINS ", |value| {
         non_empty(value).map(|map| StateChange::InputChannels(map.to_owned()))
+    }),
+    ("SSAUDSTS ", |value| menu_mask(MenuMask::Audio, value)),
+    ("SSSDPSTS ", |value| {
+        menu_mask(MenuMask::SurroundParameters, value)
     }),
     ("SYSDA ", |value| {
         non_empty(value).map(|format| StateChange::InputFormat(format.to_owned()))
@@ -341,6 +346,13 @@ const RULES: &[(&str, Rule)] = &[
         sound_detail(SoundDetailKind::AuroMaticMode, value)
     }),
 ];
+
+fn menu_mask(mask: MenuMask, value: &str) -> Option<StateChange> {
+    is_digits(value).then(|| StateChange::MenuMask {
+        mask,
+        digits: value.to_owned(),
+    })
+}
 
 fn sound_detail(kind: SoundDetailKind, value: &str) -> Option<StateChange> {
     kind.parse(value).map(StateChange::SoundDetail)

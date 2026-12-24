@@ -148,8 +148,8 @@ pub struct AudioState {
     pub channel_volumes: BTreeMap<Channel, ChannelLevel>,
     pub lfe: Option<i8>,
     pub sound_details: BTreeMap<SoundDetailKind, SoundDetail>,
-    /// From AppCommand0300; a kind missing here is unknown, a kind without a 0300 parameter
-    /// stays unknown.
+    /// From the menu masks over Telnet or from AppCommand0300; a kind neither tells is missing
+    /// here and unknown.
     pub sound_detail_availability: BTreeMap<SoundDetailKind, Availability>,
 }
 
@@ -537,7 +537,10 @@ impl ReceiverState {
                 None
             }
             StateChange::SetupListEnd(query) => self.publish_setup_list(query),
-            StateChange::SpeakerSetupEnd(_) | StateChange::Ignored { .. } => None,
+            // What the digits mean depends on the model, which the state does not know.
+            StateChange::MenuMask { .. }
+            | StateChange::SpeakerSetupEnd(_)
+            | StateChange::Ignored { .. } => None,
             StateChange::Unrecognised(line) => {
                 self.remember_unrecognised(line);
                 None
@@ -580,6 +583,16 @@ impl ReceiverState {
         }
         self.audio.sound_detail_availability = availability.clone();
         Some(Changed::SoundDetailAvailability(availability))
+    }
+
+    /// Takes what one menu tells and keeps the settings it does not tell.
+    pub fn merge_sound_detail_availability(
+        &mut self,
+        told: BTreeMap<SoundDetailKind, Availability>,
+    ) -> Option<Changed> {
+        let mut availability = self.audio.sound_detail_availability.clone();
+        availability.extend(told);
+        self.set_sound_detail_availability(availability)
     }
 
     pub fn set_device_services(&mut self, services: DeviceServices) -> Option<Changed> {

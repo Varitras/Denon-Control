@@ -58,10 +58,6 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
     ("SSALSVAL", AUTO_LIP_SYNC_DETAIL),
     ("SSANA END", "end marker of the analog connector list"),
     ("SSAST ", "undocumented value"),
-    (
-        "SSAUDSTS ",
-        "which audio menu entries are offered; Web Control tells the same",
-    ),
     ("SSDIN END", "end marker of the digital connector list"),
     ("SSEACSTS ", "status bitmap without documented layout"),
     ("SSECOSTS ", "ECO meter status"),
@@ -102,10 +98,6 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
     (
         "SSQS",
         "quick select memory setup with user-given slot names; never stored",
-    ),
-    (
-        "SSSDPSTS ",
-        "which surround parameters are offered; only some positions are known",
     ),
     ("SSSIM ", "undocumented value"),
     ("SSSOD END", "end marker of the source usage list"),

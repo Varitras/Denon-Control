@@ -7,6 +7,7 @@ use crate::hdmi_info::{
     Colorimetry, ColourSpace, HdmiOutput, HdmiSignal, HdmiTelevision, InOut, PixelDepth,
     ResolutionEntry, SignalSide,
 };
+use crate::menu_mask::MenuMask;
 use crate::receiver_names::ReceiverNames;
 use crate::setup_value::{SetupLine, SetupQuery, SetupValue, SetupValueKind};
 use crate::sound_detail::{SoundDetail, SoundDetailKind};
@@ -392,6 +393,11 @@ pub enum StateChange {
     SetupValue(SetupLine),
     /// The answer to the query is complete; its list counts only now.
     SetupListEnd(SetupQuery),
+    /// Which entries of a receiver menu apply; read by `MenuMask::availability`.
+    MenuMask {
+        mask: MenuMask,
+        digits: String,
+    },
     Eco(EcoMode),
     Dimmer(DimmerLevel),
     AutoStandby(AutoStandby),
