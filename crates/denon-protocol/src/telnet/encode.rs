@@ -790,7 +790,7 @@ fn equalizer_curve(
             return Err(unsupported(EQUALIZER_BETWEEN_STEPS));
         }
     }
-    Ok(curve.setup_line().to_telnet())
+    Ok(curve.telnet())
 }
 
 fn dirac_slot(slot: Option<u8>) -> Result<String, ProtocolError> {

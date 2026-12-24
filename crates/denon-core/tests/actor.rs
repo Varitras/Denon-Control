@@ -2765,14 +2765,14 @@ fn equalizer_query(query: SetupQuery) -> QueryTarget {
 #[tokio::test(start_paused = true)]
 async fn every_kind_of_equalizer_curve_is_set_and_kept() {
     let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
-    for target in [
-        EqualizerTarget::All,
-        FRONT,
-        EqualizerTarget::Group(CrossoverGroup::Surround),
-        FRONT_LEFT,
-        EqualizerTarget::Channel(KnownChannel::Center),
+    for (target, tenths) in [
+        (EqualizerTarget::All, 10),
+        (FRONT, 15),
+        (EqualizerTarget::Group(CrossoverGroup::Surround), 20),
+        (FRONT_LEFT, 25),
+        (EqualizerTarget::Channel(KnownChannel::Center), 30),
     ] {
-        let wanted = curve(target, 10);
+        let wanted = curve(target, tenths);
         let set = Command::SetEqualizerCurve(wanted);
         let first = handle.send(set.clone()).await.expect("confirmed");
         assert!(first.sent, "{target:?}");
@@ -2782,13 +2782,6 @@ async fn every_kind_of_equalizer_curve_is_set_and_kept() {
         let again = handle.send(set).await.expect("already set");
         assert!(!again.sent, "{target:?}");
     }
-    let state = handle.snapshot().state;
-    let untouched = EqualizerTarget::Channel(KnownChannel::FrontRight);
-    assert_eq!(
-        state.equalizer_curve(untouched),
-        Some(curve(untouched, 0)),
-        "the other entries stay"
-    );
 }
 
 /// Staged without an end line, the curve of a list never read counted as already set.
@@ -2798,12 +2791,12 @@ async fn an_equalizer_curve_never_read_is_not_taken_for_already_set() {
     let (handle, mut events) = spawn_quick(&receiver);
     wait_for_connection(&mut events, ConnectionState::Online).await;
     wait_for_snapshot(&handle, |snapshot| snapshot.capabilities.is_some()).await;
-    let raised = Command::SetEqualizerCurve(curve(FRONT, 10));
-    receiver.set_unanswered(&["SSAEQLRS ?"]);
+    let raised = Command::SetEqualizerCurve(curve(FRONT_LEFT, 10));
+    receiver.set_unanswered(&["SSAEQEAC ?"]);
     let set = handle.send(raised.clone()).await.expect("confirmed");
     assert!(set.sent);
-    assert_eq!(sent(&receiver)[sent(&receiver).len() - 2], "SSAEQLRS ?");
-    let held = handle.snapshot().state.equalizer_curve(FRONT);
+    assert_eq!(sent(&receiver)[sent(&receiver).len() - 2], "SSAEQEAC ?");
+    let held = handle.snapshot().state.equalizer_curve(FRONT_LEFT);
     assert_eq!(held, None, "a single line is no list");
     // The receiver has it now and says nothing, which is no proof here.
     let unproven = handle.send(raised.clone()).await;
@@ -2814,8 +2807,8 @@ async fn an_equalizer_curve_never_read_is_not_taken_for_already_set() {
     receiver.set_unanswered(&[]);
     let proven = handle.send(raised).await.expect("read");
     assert!(!proven.sent);
-    let held = handle.snapshot().state.equalizer_curve(FRONT);
-    assert_eq!(held, Some(curve(FRONT, 10)));
+    let held = handle.snapshot().state.equalizer_curve(FRONT_LEFT);
+    assert_eq!(held, Some(curve(FRONT_LEFT, 10)));
 }
 
 /// The new setting is followed by all its curves, twice with the query after it, and the

@@ -96,6 +96,28 @@ impl EqualizerTarget {
         }
     }
 
+    /// The speakers this target covers, in the order of `KnownChannel::ALL`: the receiver keeps
+    /// one curve for each and tells the first one's for a pair or all.
+    pub fn channels(self) -> Vec<KnownChannel> {
+        let covered = match self {
+            Self::All => KnownChannel::ALL,
+            Self::Group(group) => group.channels(),
+            Self::Channel(channel) => return vec![channel],
+        };
+        let has_a_curve = |channel: &KnownChannel| !CHANNELS_WITHOUT_A_CURVE.contains(channel);
+        covered.iter().copied().filter(has_a_curve).collect()
+    }
+
+    /// The target the receiver means with this line of its lists; `None` for an unknown name.
+    pub fn told_as(kind: SetupValueKind, name: Option<&str>) -> Option<Self> {
+        let groups = CrossoverGroup::ALL.into_iter().map(Self::Group);
+        let channels = Self::All.channels().into_iter().map(Self::Channel);
+        std::iter::once(Self::All)
+            .chain(groups)
+            .chain(channels)
+            .find(|target| target.speakers().curves() == kind && target.name() == name)
+    }
+
     pub(crate) fn has_a_curve(self) -> bool {
         !matches!(self, Self::Channel(channel) if CHANNELS_WITHOUT_A_CURVE.contains(&channel))
     }
@@ -116,6 +138,18 @@ impl EqualizerCurve {
             target,
             tenths: tenths?.try_into().ok()?,
         })
+    }
+
+    /// The curve a line of the receiver tells or sets.
+    #[doc(hidden)]
+    pub fn from_line(line: &SetupLine) -> Option<Self> {
+        let target = EqualizerTarget::told_as(line.kind, line.entry.as_deref())?;
+        Self::from_told(target, &line.value)
+    }
+
+    #[doc(hidden)]
+    pub fn telnet(&self) -> String {
+        self.setup_line().to_telnet()
     }
 
     /// The line that sets this curve, as the receiver reports it.

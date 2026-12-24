@@ -4,11 +4,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use denon_protocol::{
-    ALL_ZONE_STEREO_MODE, ChannelLevel, DeviceDetail, DeviceDetailKind, EqualizerSpeakers,
-    HdmiTelevisionField, QueryTarget, SETTABLE_DEVICE_DETAILS, SETTABLE_SETUP_VALUES,
-    SETTABLE_SOUND_DETAILS, SETTABLE_ZONE2_SETTINGS, SOURCE_NAME_LIMIT, SetupLine, SetupValueKind,
-    SoundDetailKind, SoundMode, Source, SpeakerSetupLine, StateChange, Volume, Zone, Zone2Setting,
-    parse_line,
+    ALL_ZONE_STEREO_MODE, ChannelLevel, CrossoverGroup, DeviceDetail, DeviceDetailKind,
+    EqualizerCurve, EqualizerSpeakers, EqualizerTarget, HdmiTelevisionField, KnownChannel,
+    QueryTarget, SETTABLE_DEVICE_DETAILS, SETTABLE_SETUP_VALUES, SETTABLE_SOUND_DETAILS,
+    SETTABLE_ZONE2_SETTINGS, SOURCE_NAME_LIMIT, SetupLine, SetupValueKind, SoundDetailKind,
+    SoundMode, Source, SpeakerSetupLine, StateChange, Volume, Zone, Zone2Setting, parse_line,
 };
 use tokio::net::TcpStream;
 use tokio::time::Instant;
@@ -689,18 +689,52 @@ impl TelnetState {
 
     /// Measured 2026-12-24: a curve is echoed, the setting also sends the curves it uses. Never
     /// tried on the X3600H.
-    fn apply_equalizer(&mut self, kind: SetupValueKind, line: &str) -> Option<Vec<String>> {
+    fn apply_equalizer(&mut self, setup: &SetupLine, line: &str) -> Option<Vec<String>> {
         let (name, _) = line.rsplit_once(' ')?;
         let prefix = format!("{name} ");
         let is_known = !self.static_answer(&prefix).is_empty();
         if !self.curves_follow_equalizer_speakers || !is_known {
             return None;
         }
-        self.replace_static(&prefix, line);
-        if kind == SetupValueKind::EqualizerSpeakers {
+        if setup.kind == SetupValueKind::EqualizerSpeakers {
+            self.replace_static(&prefix, line);
             return Some(self.equalizer_answer());
         }
+        self.store_curve(EqualizerCurve::from_line(setup)?);
         Some(vec![line.to_owned()])
+    }
+
+    /// The receiver keeps one curve per speaker; a pair and all only address several of them, and
+    /// are told as the curve of their first speaker. Measured 2026-12-24 for all and the front
+    /// pair, assumed for the other pairs.
+    fn store_curve(&mut self, set: EqualizerCurve) {
+        for channel in set.target.channels() {
+            self.replace_curve(EqualizerCurve {
+                target: EqualizerTarget::Channel(channel),
+                ..set
+            });
+        }
+        let pairs = CrossoverGroup::ALL.map(EqualizerTarget::Group);
+        for target in pairs.into_iter().chain([EqualizerTarget::All]) {
+            let first = target.channels().first().copied();
+            if let Some(curve) = first.and_then(|channel| self.curve_of(channel)) {
+                self.replace_curve(EqualizerCurve { target, ..curve });
+            }
+        }
+    }
+
+    fn curve_of(&self, channel: KnownChannel) -> Option<EqualizerCurve> {
+        let target = EqualizerTarget::Channel(channel);
+        let curves = self.static_lines.iter().filter_map(|line| told_curve(line));
+        curves.into_iter().find(|curve| curve.target == target)
+    }
+
+    fn replace_curve(&mut self, curve: EqualizerCurve) {
+        let same_target =
+            |line: &&mut String| told_curve(line).is_some_and(|known| known.target == curve.target);
+        if let Some(line) = self.static_lines.iter_mut().find(same_target) {
+            *line = curve.telnet();
+        }
     }
 
     /// Exact prefixes: the stem `PSDEL` must not answer with `PSDELAY 000` as well.
@@ -919,13 +953,16 @@ impl TelnetState {
         ]
         .iter()
         .any(|lines| lines.iter().any(|held| held == line));
-        // The stored source of Video Select also switches it on.
+        // The stored source of Video Select also switches it on. A curve for all or a pair was
+        // echoed and taken although its line told that value already (2026-12-24).
         let is_value_set = !matches!(
             change,
             StateChange::SpeakerSetup(_)
                 | StateChange::QuickSelect { .. }
                 | StateChange::SetupValue(SetupLine {
-                    kind: SetupValueKind::VideoSelectSource,
+                    kind: SetupValueKind::VideoSelectSource
+                        | SetupValueKind::EqualizerCurveOfAll
+                        | SetupValueKind::EqualizerCurves,
                     ..
                 })
         );
@@ -1012,7 +1049,7 @@ impl TelnetState {
             return self.apply_video_select(line);
         }
         if setup.kind.is_of_the_graphic_eq() {
-            return self.apply_equalizer(setup.kind, line);
+            return self.apply_equalizer(setup, line);
         }
         let (name, _) = line.rsplit_once(' ')?;
         let prefix = format!("{name} ");
@@ -1444,6 +1481,13 @@ fn is_of_the_graphic_eq(line: &str) -> bool {
         StateChange::SetupValue(set) if set.kind.is_of_the_graphic_eq()
     );
     is_query || is_set
+}
+
+fn told_curve(line: &str) -> Option<EqualizerCurve> {
+    match parse_line(line.as_bytes()) {
+        StateChange::SetupValue(told) => EqualizerCurve::from_line(&told),
+        _ => None,
+    }
 }
 
 /// How late the device echoes a set; `None` for an answer at once.
