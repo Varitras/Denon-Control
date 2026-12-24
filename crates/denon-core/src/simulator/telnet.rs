@@ -1864,6 +1864,16 @@ mod tests {
         assert_eq!(raised(&mut state).len(), 27);
         let pairs = answer(&mut state, "SSAEQLRS ?");
         assert!(pairs[..15].iter().all(|line| line.ends_with(RAISED)));
+
+        // Taken and echoed although its own line tells that value already.
+        answer(&mut state, &format!("SSAEQALLALL {LOWERED}"));
+        for (one, set) in [("CEN", "SSAEQALLALL"), ("FR", "SSAEQLRSFRO")] {
+            answer(&mut state, &format!("SSAEQEAC{one} {RAISED}"));
+            assert_eq!(raised(&mut state), [one]);
+            let set = format!("{set} {LOWERED}");
+            assert_eq!(answer(&mut state, &set), [set.as_str()]);
+            assert_eq!(raised(&mut state), Vec::<String>::new());
+        }
     }
 
     /// Measured 2026-12-20 on the X3800H.
