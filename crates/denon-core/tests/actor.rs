@@ -2139,6 +2139,104 @@ async fn surround_parameters_are_set_and_confirmed() {
     }
 }
 
+/// Which surround parameters apply with Dolby TrueHD, and the audio menu with Dirac off (X3800H,
+/// recorded 2026-12-21 and 2026-12-24).
+const SURROUND_MASK_WITH_TRUEHD: &str = "22022000000000000000000000002000";
+const AUDIO_MASK_WITHOUT_DIRAC: &str = "0222102012200000";
+const MASK_QUERIES: [&str; 2] = ["SSAUDSTS ?", "SSSDPSTS ?"];
+/// Well below the two seconds the web read waited after a change.
+const SOON: Duration = Duration::from_millis(900);
+
+fn mask_queries_sent(receiver: &SimulatedReceiver) -> usize {
+    let is_mask_query = |line: &String| MASK_QUERIES.contains(&line.as_str());
+    sent(receiver)
+        .iter()
+        .filter(|line| is_mask_query(line))
+        .count()
+}
+
+/// The owner wants Telnet first and the web only when it does not answer.
+#[tokio::test(start_paused = true)]
+async fn a_new_signal_is_followed_over_telnet_without_the_web() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| availability_was_read(&snapshot.state)).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let web_reads = receiver.app_command_reads(AVAILABILITY_COMMAND);
+    receiver.change_in_setup_menu("SSSDPSTS", SURROUND_MASK_WITH_TRUEHD);
+    receiver.change_in_setup_menu("SSAUDSTS", AUDIO_MASK_WITHOUT_DIRAC);
+    receiver.inject_line("SYSDA Dolby Audio - TrueHD");
+    tokio::time::sleep(SOON).await;
+    for kind in [
+        SoundDetailKind::DynamicCompression,
+        SoundDetailKind::LoudnessManagement,
+        SoundDetailKind::CinemaEq,
+        SoundDetailKind::DialogueEnhancer,
+        SoundDetailKind::GraphicEq,
+        SoundDetailKind::BassSync,
+    ] {
+        let expected = Some(Availability::Available);
+        assert_eq!(availability(&handle, kind), expected, "{kind:?}");
+    }
+    let restorer = availability(&handle, SoundDetailKind::Restorer);
+    assert_eq!(restorer, Some(Availability::NotAdjustable));
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(receiver.app_command_reads(AVAILABILITY_COMMAND), web_reads);
+}
+
+/// The receiver sometimes sends the digits on its own.
+#[tokio::test(start_paused = true)]
+async fn a_pushed_mask_counts_at_once() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| availability_was_read(&snapshot.state)).await;
+    receiver.inject_line(&format!("SSSDPSTS {SURROUND_MASK_WITH_TRUEHD}"));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        availability(&handle, SoundDetailKind::DynamicCompression),
+        Some(Availability::Available)
+    );
+}
+
+/// No answer within the second, or a digit nobody has seen: the web tells it.
+#[tokio::test(start_paused = true)]
+async fn the_web_is_read_when_telnet_does_not_tell() {
+    for unreadable in [false, true] {
+        let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+        wait_for_snapshot(&handle, |snapshot| availability_was_read(&snapshot.state)).await;
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let asked = mask_queries_sent(&receiver);
+        let body = DIALOGUE_ENHANCER_AVAILABLE.to_owned();
+        receiver.replace_app_command(AVAILABILITY_COMMAND, body);
+        if unreadable {
+            receiver.change_in_setup_menu("SSSDPSTS", "00200000000000000000000000000000");
+        } else {
+            receiver.set_unanswered(&MASK_QUERIES);
+        }
+        receiver.inject_line("SYSDA Dolby Audio - TrueHD");
+        wait_for_snapshot(&handle, |snapshot| {
+            let availability = &snapshot.state.audio.sound_detail_availability;
+            availability.get(&SoundDetailKind::DialogueEnhancer) == Some(&Availability::Available)
+        })
+        .await;
+        assert!(
+            mask_queries_sent(&receiver) > asked,
+            "asked over Telnet first"
+        );
+    }
+}
+
+/// The digits were compared with the web on the X3800H and X3600H only.
+#[tokio::test(start_paused = true)]
+async fn another_model_is_read_over_the_web() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let other_model = receiver.device_info().replace("AVC-X3800H", "AVR-X4800H");
+    receiver.replace_device_info(other_model);
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    wait_for_snapshot(&handle, |snapshot| availability_was_read(&snapshot.state)).await;
+    assert_eq!(receiver.app_command_reads(AVAILABILITY_COMMAND), 1);
+    assert_eq!(mask_queries_sent(&receiver), 0);
+}
+
 /// Center Spread availability follows the sound mode at once; that change is
 /// published too, not only stored, or `watch` never reports it.
 #[tokio::test(start_paused = true)]
