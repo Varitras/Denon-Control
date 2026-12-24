@@ -1149,8 +1149,8 @@ impl Dashboard {
             self.showing_graphic_eq = None;
             self.graphic_eq_window = GraphicEqWindow::default();
             self.graphic_eq_closed.push(model.name.clone());
-        } else if model.graphic_eq_read().is_none() {
-            // Just opened, or the model was replaced under the open window.
+        } else if response.read_again || model.graphic_eq_read().is_none() {
+            // Also just opened, or the model was replaced under the open window.
             self.graphic_eq_opened = Some(model.name.clone());
         }
         let actions = response.actions.into_iter();

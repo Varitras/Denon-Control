@@ -704,6 +704,10 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
         }
         Action::SetSoundDetail(detail) => {
             require_settable(SETTABLE_SOUND_DETAILS.contains(&detail.kind()))?;
+            let refusal = graphic_eq::refusal_now(&model.state);
+            if let (SoundDetail::GraphicEq(_), Some(reason)) = (detail, refusal) {
+                return Err(Refusal::NotNow(reason));
+            }
             Command::SetSoundDetail(*detail)
         }
         Action::SetZone2Setting(setting) => {

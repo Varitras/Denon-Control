@@ -45,6 +45,7 @@ const WHEEL_POINTS_PER_STEP: f32 = 40.0;
 /// What the window reports for one frame.
 pub struct GraphicEqResponse {
     pub closed: bool,
+    pub read_again: bool,
     pub actions: Vec<Action>,
 }
 
@@ -70,6 +71,7 @@ pub fn show(
     window: &mut GraphicEqWindow,
 ) -> GraphicEqResponse {
     let mut actions = Vec::new();
+    let mut read_again = false;
     let modal = dialog_list::show(ctx, MODAL_ID, |ui| {
         let room = ui.ctx().content_rect().width() - WINDOW_SURROUNDINGS;
         ui.set_width(room.min(WINDOW_WIDTH));
@@ -85,6 +87,9 @@ pub fn show(
             actions.extend(window.input(model, band, input));
         }
         match view.note {
+            Some(note) if view.can_read_again => {
+                read_again = note_with_button(ui, language, note);
+            }
             Some(note) => notice_line(ui, tr(language, note)),
             None => {
                 let faint = Tokens::get(ui.ctx()).text_faint;
@@ -111,8 +116,24 @@ pub fn show(
     });
     GraphicEqResponse {
         closed: modal.inner || modal.should_close(),
+        read_again,
         actions,
     }
+}
+
+/// The button first: the note takes the width left beside it.
+fn note_with_button(ui: &mut Ui, language: Language, note: Text) -> bool {
+    ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let again = ui.button(tr(language, Text::InputsReadAgain));
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                notice_line(ui, tr(language, note));
+            });
+            again.clicked()
+        })
+        .inner
+    })
+    .inner
 }
 
 fn heading(
@@ -418,18 +439,10 @@ impl BandSlider<'_> {
         if response.drag_stopped() {
             return Some(BandInput::Released);
         }
-        if response.double_clicked() {
-            return Some(BandInput::Set(0));
-        }
         let pointer = response.interact_pointer_pos()?;
         let knob = height_of(self.rail, tenths);
         if response.clicked() {
-            let steps = match pointer.y - knob {
-                beside if beside.abs() <= KNOB_RADIUS => return None,
-                above if above < 0.0 => 1,
-                _ => -1,
-            };
-            return Some(BandInput::Steps(steps));
+            return click_input(ui, response, pointer.y - knob);
         }
         if response.drag_started() {
             let pressed = ui.input(|input| input.pointer.press_origin());
@@ -445,9 +458,34 @@ impl BandSlider<'_> {
             return None;
         }
         let offset: f32 = ui.data(|data| data.get_temp(grip)).unwrap_or_default();
-        let height = pointer.y - offset;
-        Some(BandInput::Held(tenths_at(self.rail, height)))
+        let dragged_to = tenths_at(self.rail, pointer.y - offset);
+        if response.drag_started() {
+            return Some(BandInput::Grabbed(dragged_to));
+        }
+        Some(BandInput::Held(dragged_to))
     }
+}
+
+/// A double click on the knob sets 0, every click on the rail is a step, however quick. A step can
+/// bring the knob under the pointer and 0 can take it away, so where the first of several quick
+/// clicks was decides.
+fn click_input(ui: &Ui, response: &Response, below_knob: f32) -> Option<BandInput> {
+    let first = response.id.with("first-click-on-knob");
+    let is_on_knob = below_knob.abs() <= KNOB_RADIUS;
+    let is_first = !response.double_clicked() && !response.triple_clicked();
+    if is_first {
+        ui.data_mut(|data| data.insert_temp(first, is_on_knob));
+    }
+    let began_on_knob = ui.data(|data| data.get_temp(first)).unwrap_or(false);
+    if is_on_knob && began_on_knob && response.double_clicked() {
+        return Some(BandInput::Set(0));
+    }
+    let is_past_zero = began_on_knob && response.triple_clicked();
+    if is_on_knob || is_past_zero {
+        return None;
+    }
+    let upwards = below_knob < 0.0;
+    steps(if upwards { 1 } else { -1 })
 }
 
 /// Up and down belong to the slider that has the focus; left and right move on to its neighbour.

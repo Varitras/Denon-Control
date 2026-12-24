@@ -83,7 +83,9 @@ impl CurveReads {
 /// What the pointer or the keyboard does to one slider.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BandInput {
-    /// Dragged to this value and not let go yet.
+    /// A drag begins, at this value.
+    Grabbed(i16),
+    /// Dragged on to this value and not let go yet.
     Held(i16),
     Released,
     /// By so many steps, up when positive.
@@ -121,6 +123,8 @@ pub struct GraphicEqView {
     /// Whether the sliders move.
     pub usable: bool,
     pub can_reset: bool,
+    /// Whether another read may bring the curve the last one did not.
+    pub can_read_again: bool,
     /// Why the sliders do not move, or what the user should know about them.
     pub note: Option<Text>,
 }
@@ -155,6 +159,7 @@ impl GraphicEqWindow {
             target,
             tenths,
             usable: lock.is_none(),
+            can_read_again: lock == Some(Text::EqualizerNotRead),
             can_reset: lock.is_none() && tenths.is_some_and(|tenths| tenths != FLAT),
             note: lock.or_else(|| is_off.then_some(Text::EqualizerIsOff)),
         }
@@ -170,13 +175,17 @@ impl GraphicEqWindow {
         let target = view.target.filter(|_| view.usable)?;
         let current = *view.tenths?.get(band)?;
         let tenths = match input {
-            BandInput::Held(tenths) => {
-                let tenths = on_the_scale(tenths);
+            BandInput::Grabbed(tenths) => {
                 self.held = Some(HeldBand {
                     target,
                     band,
-                    tenths,
+                    tenths: on_the_scale(tenths),
                 });
+                return None;
+            }
+            // A drag a lock ended goes on under the pointer, now over another curve.
+            BandInput::Held(tenths) => {
+                self.held.as_mut()?.tenths = on_the_scale(tenths);
                 return None;
             }
             BandInput::Released => self.held.take()?.tenths,
@@ -265,9 +274,13 @@ fn lock(model: &DeviceModel, is_told: bool) -> Option<Text> {
     (!is_read || !is_told).then_some(Text::EqualizerNotRead)
 }
 
-/// Why the receiver would not take a change of the graphic EQ now. It ignored switching it on with
-/// Dirac or MultEQ on (X3800H, 2026-12-24).
+/// Why the receiver would not take a change of the graphic EQ now. It ignores one without an echo
+/// while the main zone is off, and ignored switching the EQ on with Dirac or MultEQ on (X3800H,
+/// 2026-12-24).
 pub fn refusal_now(state: &ReceiverState) -> Option<Text> {
+    if state.main.power == Some(false) {
+        return Some(Text::ReasonMainZoneOff);
+    }
     let audio = &state.audio;
     if matches!(audio.dirac_active_slot, Some(Some(_))) {
         return Some(Text::ReasonEqualizerDirac);

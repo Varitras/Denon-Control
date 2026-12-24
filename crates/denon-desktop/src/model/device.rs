@@ -540,6 +540,9 @@ impl DeviceModel {
         self.note_identity();
         self.note_source_change(before.main.source.as_ref());
         self.note_equalizer_speakers(before.equalizer_speakers());
+        if graphic_eq::refusal_now(&self.state).is_some() {
+            self.forget_curves();
+        }
         self.follow_dirac_slot_wait(snapshot.dirac_slot_awaited);
         self.fill_awaited_afters();
         self.file_awaited_moves();
