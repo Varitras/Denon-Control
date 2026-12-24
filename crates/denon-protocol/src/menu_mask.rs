@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use crate::Capabilities;
-use crate::sound_detail::SoundDetailKind;
+use crate::sound_detail::{ImaxAudio, ImaxMode, SoundDetail, SoundDetailKind};
 use crate::sound_detail_availability::Availability;
 
 /// Another model may order its menus differently.
@@ -57,36 +57,51 @@ pub fn tells_menu_masks(capabilities: Option<&Capabilities>) -> bool {
     capabilities.is_some_and(|capabilities| COMPARED_MODELS.contains(&capabilities.model.as_str()))
 }
 
+/// Whether the digits were compared with these IMAX settings. The settings behind a manual IMAX
+/// sound may be offered with it, and no recording shows how the digits tell that.
+pub fn imax_was_compared(sound_details: &BTreeMap<SoundDetailKind, SoundDetail>) -> bool {
+    let imax = sound_details.get(&SoundDetailKind::Imax);
+    let sound = sound_details.get(&SoundDetailKind::ImaxAudio);
+    matches!(imax, None | Some(SoundDetail::Imax(ImaxMode::Auto)))
+        && matches!(sound, None | Some(SoundDetail::ImaxAudio(ImaxAudio::Auto)))
+}
+
 fn audio_availability(digits: &[u8]) -> Option<BTreeMap<SoundDetailKind, Availability>> {
-    let known_length = digits.len() == AUDIO_DIGITS;
-    if !known_length || digits[AUDIO_ENTRIES..].iter().any(|digit| *digit != ABSENT) {
+    if digits.len() != AUDIO_DIGITS {
+        return None;
+    }
+    let (entries, rest) = digits.split_at(AUDIO_ENTRIES);
+    let known_entries = entries
+        .iter()
+        .all(|digit| [ABSENT, GREYED, SETTABLE].contains(digit));
+    if !known_entries || rest.iter().any(|digit| *digit != ABSENT) {
         return None;
     }
     let restorer = match at(digits, 5) {
         SETTABLE => Availability::Available,
         GREYED => Availability::NotAdjustable,
-        ABSENT => Availability::NotAvailable,
-        _ => return None,
+        _ => Availability::NotAvailable,
     };
     let bass_sync = settable(at(digits, 3));
     let audyssey = settable(at(digits, 9));
     // Dialogue Enhancer has no digit of its own but goes with Graphic EQ: both only without room
     // correction (Dirac switched off and on, 2026-12-24).
     let without_room_correction = settable(at(digits, 10));
-    let mut availability = BTreeMap::from([
+    // Without a digit of its own: greyed whenever Audyssey LFC could be set.
+    let containment_amount = match audyssey {
+        Availability::Available => Availability::NotAdjustable,
+        other => other,
+    };
+    Some(BTreeMap::from([
         // The X3800H lists it in another menu; it could be set in every recorded state.
         (SoundDetailKind::AudioDelay, Availability::Available),
         (SoundDetailKind::BassSync, bass_sync),
         (SoundDetailKind::Restorer, restorer),
         (SoundDetailKind::AudysseyLfc, audyssey),
+        (SoundDetailKind::ContainmentAmount, containment_amount),
         (SoundDetailKind::GraphicEq, without_room_correction),
         (SoundDetailKind::DialogueEnhancer, without_room_correction),
-    ]);
-    // With Audyssey it also depends on Audyssey LFC, which the digits do not tell.
-    if audyssey == Availability::NotAvailable {
-        availability.insert(SoundDetailKind::ContainmentAmount, audyssey);
-    }
-    Some(availability)
+    ]))
 }
 
 fn surround_availability(digits: &[u8]) -> Option<BTreeMap<SoundDetailKind, Availability>> {
@@ -120,7 +135,8 @@ fn surround_availability(digits: &[u8]) -> Option<BTreeMap<SoundDetailKind, Avai
         (SoundDetailKind::NeuralX, settable(at(digits, 21))),
         (SoundDetailKind::Imax, settable(at(digits, 24))),
     ]);
-    // Never offered in a recording; their positions would show as an unknown digit.
+    // Never offered in a recording, also not with IMAX itself offered. IMAX and its sound were on
+    // Auto then, see `imax_was_compared`.
     availability.extend(
         [
             SoundDetailKind::ImaxAudio,

@@ -2155,7 +2155,7 @@ fn mask_queries_sent(receiver: &SimulatedReceiver) -> usize {
         .count()
 }
 
-/// The owner wants Telnet first and the web only when it does not answer.
+/// Telnet is the main source; the web is only asked when it does not answer.
 #[tokio::test(start_paused = true)]
 async fn a_new_signal_is_followed_over_telnet_without_the_web() {
     let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
