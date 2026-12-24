@@ -237,7 +237,7 @@ pub fn describe(command: &Command) -> (String, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use denon_core::{KnownSoundModeCategory, Volume};
+    use denon_core::{EqualizerCurve, EqualizerTarget, KnownSoundModeCategory, Volume};
 
     #[test]
     fn describes_sound_mode_categories_and_steps() {
@@ -274,6 +274,30 @@ mod tests {
             }),
             ("Setup value screen_saver".to_owned(), "on".to_owned())
         );
+    }
+
+    #[test]
+    fn describes_an_equalizer_curve_by_its_speakers_and_bands() {
+        let bands = "63 Hz -20.0 dB, 125 Hz 0.0 dB, 250 Hz 0.0 dB, 500 Hz 0.0 dB, 1000 Hz 0.5 dB, \
+                     2000 Hz 0.0 dB, 4000 Hz 0.0 dB, 8000 Hz 0.0 dB, 16000 Hz 6.0 dB";
+        for (target, name) in [
+            (EqualizerTarget::All, "all speakers"),
+            (
+                EqualizerTarget::Group(denon_core::CrossoverGroup::Surround),
+                "group SUR",
+            ),
+            (
+                EqualizerTarget::Channel(denon_core::KnownChannel::Center),
+                "speaker CEN",
+            ),
+        ] {
+            let command = Command::SetEqualizerCurve(EqualizerCurve {
+                target,
+                tenths: [-200, 0, 0, 0, 5, 0, 0, 0, 60],
+            });
+            let expected = (format!("Graphic EQ curve of {name}"), bands.to_owned());
+            assert_eq!(describe(&command), expected);
+        }
     }
 
     #[test]

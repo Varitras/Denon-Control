@@ -377,10 +377,11 @@ fn is_power_of_zone2(switched: Zone, change: &StateChange) -> bool {
 #[cfg(test)]
 mod tests {
     use denon_protocol::{
-        ChannelLevel, ConfirmationRule, Connector, ConnectorKind, CrossoverGroup, HdcpSetting,
-        KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory,
-        KnownSource, MenuKey, QueryTarget, SignalFormat, SoundDetail, SoundMode, Source,
-        SourceInputMode, SourceName, SpeakerPreset, Volume, Zone2Channel, Zone2Setting,
+        ChannelLevel, ConfirmationRule, Connector, ConnectorKind, CrossoverGroup, EqualizerCurve,
+        EqualizerTarget, HdcpSetting, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
+        KnownSoundMode, KnownSoundModeCategory, KnownSource, MenuKey, QueryTarget, SignalFormat,
+        SoundDetail, SoundMode, Source, SourceInputMode, SourceName, SpeakerPreset, Volume,
+        Zone2Channel, Zone2Setting,
     };
 
     use super::*;
@@ -453,6 +454,14 @@ mod tests {
                 kind: SetupValueKind::VideoSelect,
                 value: "MPLAY".to_owned(),
             },
+            Command::SetSetupValue {
+                kind: SetupValueKind::EqualizerSpeakers,
+                value: "EAC".to_owned(),
+            },
+            Command::SetEqualizerCurve(EqualizerCurve {
+                target: EqualizerTarget::All,
+                tenths: [10; 9],
+            }),
         ]
     }
 
@@ -783,6 +792,10 @@ mod tests {
             .filter(|command| matches!(expected(command), Some(StateChange::SpeakerSetup(_))))
             .collect();
         preset_values.push(Command::DiracSlot(Some(1)));
+        let of_the_graphic_eq = per_source_sets()
+            .into_iter()
+            .filter(|command| expected(command).is_some_and(|value| is_of_the_graphic_eq(&value)));
+        preset_values.extend(of_the_graphic_eq);
         let moved_by_all_zone_stereo = || {
             let sound_mode = Command::SelectSoundMode(SoundMode::Known(KnownSoundMode::Direct));
             let zone2 = vec![zone_power(Zone::Zone2), select(Zone::Zone2), sound_mode];

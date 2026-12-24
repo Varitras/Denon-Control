@@ -17,6 +17,7 @@ use denon_core::{
 use denon_core::{
     CrossoverGroup, CrossoverSetting, DistanceUnit, SpeakerLayout, SpeakerSetup, TactileTransducer,
 };
+use denon_core::{EqualizerCurve, EqualizerSpeakers, EqualizerTarget, equalizer_targets};
 
 const DEADLINE: Duration = Duration::from_secs(30);
 
@@ -46,6 +47,10 @@ fn read_everything(snapshot: &Snapshot) {
     let _: Option<&CrossoverSetting> = speaker_setup.crossovers.get(&CrossoverGroup::Front);
     let _: TactileTransducer = speaker_setup.tactile_transducer;
     let _ = |layout: SpeakerLayout| layout.unit == DistanceUnit::Metres;
+    let _: Option<EqualizerSpeakers> = state.equalizer_speakers();
+    let curve: Option<EqualizerCurve> = state.equalizer_curve(EqualizerTarget::All);
+    let _: Option<Command> = curve.map(Command::SetEqualizerCurve);
+    let _: Option<EqualizerTarget> = equalizer_targets("FL").group;
     let zone2_settings: &Zone2Settings = &state.zone2_settings;
     let _: Option<Zone2Channels> = zone2_settings.channels;
     let _: Option<Zone2HdmiAudio> = zone2_settings.hdmi_audio;

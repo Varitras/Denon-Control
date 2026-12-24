@@ -523,7 +523,9 @@ pub(super) fn answer(replies: Vec<Reply>, result: &Result<Confirmation, Error>) 
 
 #[cfg(test)]
 mod tests {
-    use denon_protocol::{SetupValueKind, Volume, Zone};
+    use denon_protocol::{
+        EqualizerCurve, EqualizerTarget, SetupQuery, SetupValueKind, Volume, Zone,
+    };
 
     use super::*;
 
@@ -567,9 +569,15 @@ mod tests {
             };
             assert_eq!(confirm_deadline(&command), expected, "{kind:?}");
         }
-        for query in denon_protocol::SetupQuery::ALL {
+        for query in SetupQuery::ALL {
             let command = Command::Query(QueryTarget::SetupValues(query));
-            let expected = if query.has_end_marker() {
+            let waits_behind_curves = matches!(
+                query,
+                SetupQuery::EqualizerSpeakers | SetupQuery::EqualizerCurveOfAll
+            );
+            let expected = if waits_behind_curves {
+                EQUALIZER_CONFIRM_DEADLINE
+            } else if query.has_end_marker() {
                 SPEAKER_SETUP_LIST_CONFIRM_DEADLINE
             } else {
                 COMMAND_CONFIRM_DEADLINE
@@ -605,6 +613,23 @@ mod tests {
             assert_eq!(confirm_deadline(&command), expected, "{kind:?}");
         }
         assert!(ALL_ZONE_STEREO_CONFIRM_DEADLINE <= LONGEST_CONFIRM_DEADLINE);
+    }
+
+    /// The receiver answers in order, and sends its curves after each of these for up to 0.9 s.
+    #[test]
+    fn an_equalizer_set_waits_for_the_curves_sent_before_its_echo() {
+        let curve = Command::SetEqualizerCurve(EqualizerCurve {
+            target: EqualizerTarget::All,
+            tenths: [0; 9],
+        });
+        let speakers = Command::SetSetupValue {
+            kind: SetupValueKind::EqualizerSpeakers,
+            value: "ALL".to_owned(),
+        };
+        for command in [curve, speakers] {
+            assert_eq!(confirm_deadline(&command), EQUALIZER_CONFIRM_DEADLINE);
+        }
+        assert!(EQUALIZER_CONFIRM_DEADLINE <= LONGEST_CONFIRM_DEADLINE);
     }
 
     fn volume_set(digits: &str) -> Command {

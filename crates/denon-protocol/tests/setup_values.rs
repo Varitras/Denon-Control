@@ -71,6 +71,11 @@ fn parses_every_single_value() {
         ("OPALSSET ON", Kind::AutoLipSync, "ON"),
         ("SSALSSET OFF", Kind::AutoLipSync, "OFF"),
         ("SSGEQSPS LRS", Kind::EqualizerSpeakers, "LRS"),
+        (
+            "SSAEQALLALL 500:500:500:500:510:500:500:500:500",
+            Kind::EqualizerCurveOfAll,
+            "500:500:500:500:510:500:500:500:500",
+        ),
         ("SVOFF", Kind::VideoSelect, "OFF"),
         ("SVON", Kind::VideoSelect, "ON"),
         ("SVSAT/CBL", Kind::VideoSelectSource, "SAT/CBL"),
@@ -123,8 +128,15 @@ fn parses_every_list_entry() {
     use SetupValueKind as Kind;
     let flat = "500:500:500:500:500:500:500:500:500";
     let curve = format!("SSAEQLRSFRO {flat}");
+    let curve_of_each = format!("SSAEQEACCEN {flat}");
     for (line, kind, name, value) in [
         (curve.as_str(), Kind::EqualizerCurves, "FRO", flat),
+        (
+            curve_of_each.as_str(),
+            Kind::EqualizerCurvesOfEach,
+            "CEN",
+            flat,
+        ),
         ("SSTO1ZMA ON", Kind::TriggerAssignments, "ZMA", "ON"),
         ("SSTO1SAT/CBL ON", Kind::TriggerAssignments, "SAT/CBL", "ON"),
         ("SSLDSFRO OFF", Kind::LfeDistribution, "FRO", "OFF"),
@@ -141,6 +153,7 @@ fn parses_every_list_entry() {
 fn an_end_line_is_no_entry() {
     for (line, query) in [
         ("SSAEQLRSEND", SetupQuery::EqualizerCurves),
+        ("SSAEQEACEND", SetupQuery::EqualizerCurvesOfEach),
         ("SSHOS END", SetupQuery::HdmiControl),
         ("SSTO1 END", SetupQuery::TriggerAssignments),
         ("SSLDS END", SetupQuery::LfeDistribution),
@@ -156,7 +169,7 @@ fn an_end_line_is_no_entry() {
     let with_end = SetupQuery::ALL
         .into_iter()
         .filter(|query| query.has_end_marker());
-    assert_eq!(with_end.count(), 9);
+    assert_eq!(with_end.count(), 10);
 }
 
 #[test]
