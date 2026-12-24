@@ -34,6 +34,7 @@ use denon_core::{
     InputSetupRead, QueryTarget, SOURCE_SETUP_LISTS, SourceInputMode, SpeakerSetupKind,
     SpeakerSetupRead,
 };
+use denon_core::{EqualizerCurve, EqualizerTarget};
 use denon_core::{Error, OverviewArea, OverviewEntry, OverviewGroup, OverviewPage};
 use denon_desktop::Dashboard;
 use denon_desktop::appearance::{Appearance, BaseColour, Rgb, StatusColour, ThemeChoice};
@@ -44,6 +45,7 @@ use denon_desktop::model::dashboard::DashboardTab;
 use denon_desktop::model::device::{
     DeviceModel, DiracDetails, InputSetupDetails, Notice, SpeakerSetupDetails,
 };
+use denon_desktop::model::graphic_eq::GraphicEqRead;
 use denon_desktop::model::hdmi::{HdmiSettingKind, HdmiSignalRow};
 use denon_desktop::model::history::HistoryRow;
 use denon_desktop::model::inputs::InputValue;
@@ -101,6 +103,9 @@ struct Fixture {
     /// The setup value reads the dashboard asked for and no test answered yet, each started by
     /// its model in the same frame, after the ended ones, as the app does.
     setup_value_reads: Vec<(SetupValueKind, u64)>,
+    /// Answers the reads of the graphic EQ's window at once.
+    answers_graphic_eq: bool,
+    graphic_eq_reads: usize,
     /// Each test's own state folder: the window remembers its tab there, and a shared folder
     /// would carry one test's tab into the next.
     _state_folder: Option<tempfile::TempDir>,
@@ -218,6 +223,29 @@ fn confirm_requests(devices: &mut [DeviceModel], requests: &[Request]) {
     }
 }
 
+/// What the app's session does for the graphic EQ's window.
+fn follow_graphic_eq(fixture: &mut Fixture) {
+    let closed = fixture.dashboard.take_graphic_eq_closes();
+    let opened = fixture.dashboard.take_graphic_eq_opened();
+    for model in &mut fixture.devices {
+        if closed.contains(&model.name) {
+            model.close_graphic_eq();
+        }
+        if opened.as_ref() == Some(&model.name) {
+            model.open_graphic_eq();
+        }
+        let Some(read) = model.take_graphic_eq_read() else {
+            continue;
+        };
+        fixture.graphic_eq_reads += 1;
+        if fixture.answers_graphic_eq {
+            let curves = model.state.equalizer_speakers().expect("told").curves();
+            let answered = vec![QueryTarget::SetupValues(curves.query())];
+            model.answer_graphic_eq_read(read, GraphicEqRead::Read(answered));
+        }
+    }
+}
+
 fn harness_in(
     devices: Vec<DeviceModel>,
     language: Language,
@@ -234,6 +262,8 @@ fn harness_in(
         input_setups_closed: Vec::new(),
         speaker_setups_closed: Vec::new(),
         setup_value_reads: Vec::new(),
+        answers_graphic_eq: true,
+        graphic_eq_reads: 0,
         _state_folder: None,
     };
     let mut harness = Harness::builder().with_size(size).build_ui_state(
@@ -296,6 +326,7 @@ fn harness_in(
                 }
                 fixture.speaker_setups_closed.push(device);
             }
+            follow_graphic_eq(fixture);
             for (device, kind) in fixture.dashboard.take_setup_value_read_ends() {
                 let model = fixture
                     .devices
@@ -11819,7 +11850,13 @@ fn history_ctrl_z_is_ignored_while_typing_or_asking() {
         model.state.main.volume = Some(volume(-25.0));
         model
     };
-    let cases: [Case; 10] = [
+    let with_equalizer = || {
+        let mut model = equalizer_model(playing_state());
+        confirmed_change(&mut model, &main_mute(true), 0.0);
+        model.state.main.muted = Some(true);
+        model
+    };
+    let cases: [Case; 11] = [
         ("typing", with_two_changes, |harness| {
             start_customising(harness);
             harness.get_by_label(english(Text::Search)).click();
@@ -11869,6 +11906,10 @@ fn history_ctrl_z_is_ignored_while_typing_or_asking() {
         }),
         ("speaker setup window", with_two_changes, |harness| {
             open_speaker_setup(harness);
+        }),
+        ("graphic EQ window", with_equalizer, |harness| {
+            open_tab(harness, Text::TabSound);
+            open_graphic_eq(harness);
         }),
     ];
     for (case, model, setup) in cases {
@@ -15775,4 +15816,395 @@ fn a_setting_without_effect_says_why_on_hover() {
     harness.run_steps(SETTLE_FRAMES);
     let reason = english(Text::NoEffectSubwooferOutputLfe);
     assert!(shows_on_hover(&mut harness, "110 Hz", reason));
+}
+
+/// The names of the graphic EQ's sliders.
+const BANDS: [&str; 9] = [
+    "63 Hz", "125 Hz", "250 Hz", "500 Hz", "1 kHz", "2 kHz", "4 kHz", "8 kHz", "16 kHz",
+];
+const FLAT_CURVE: &str = "500:500:500:500:500:500:500:500:500";
+/// +1.5 dB at 1 kHz.
+const BENT_CURVE: &str = "500:500:500:500:515:500:500:500:500";
+const EQUALIZER_WINDOW: Vec2 = Vec2::new(520.0, 480.0);
+
+/// The receiver whose curves can be set, on `state`: a bent curve for the fronts, a flat one for
+/// the surrounds, and Dirac off unless the test switches it on.
+fn equalizer_model(mut state: ReceiverState) -> DeviceModel {
+    use SetupValueKind as Kind;
+    state.audio.dirac_active_slot = Some(None);
+    state.audio.mult_eq = Some(MultEqMode::Known(KnownMultEqMode::Off));
+    let on = SoundDetail::GraphicEq(true);
+    state.audio.sound_details.insert(on.kind(), on);
+    let cells = ["FL", "FR", "SL", "SR"].into_iter().zip(0..);
+    let cell = |(label, column)| ChannelCell {
+        label,
+        index: column,
+        row: 0,
+        column,
+        presence: ChannelPresence::Active,
+    };
+    state.speaker_map = Some(SpeakerMap {
+        input_signal: Vec::new(),
+        active_speakers: cells.map(cell).collect(),
+        skipped_entries: 0,
+    });
+    let pairs = [("FRO", BENT_CURVE), ("SUR", FLAT_CURVE)];
+    state.setup_values.extend([
+        (Kind::EqualizerSpeakers, setup_single("LRS")),
+        (Kind::EqualizerCurveOfAll, setup_single(FLAT_CURVE)),
+        (Kind::EqualizerCurves, setup_list(&pairs)),
+        (
+            Kind::EqualizerCurvesOfEach,
+            setup_list(&[("FL", FLAT_CURVE)]),
+        ),
+    ]);
+    let mut model = device(LIVING_ROOM, 2, true, state);
+    let receiver = model.capabilities.as_mut().expect("capabilities");
+    receiver.model = "AVC-X3800H".to_owned();
+    model
+}
+
+fn open_graphic_eq(harness: &mut Harness<'_, Fixture>) {
+    let language = harness.state().dashboard.view.language;
+    harness
+        .get_by_role_and_label(Role::Button, tr(language, Text::EqualizerAdjust))
+        .click_accesskit();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+fn with_graphic_eq(model: DeviceModel, size: Vec2) -> Harness<'static, Fixture> {
+    let mut harness = harness_on(Text::TabSound, vec![model], size);
+    open_graphic_eq(&mut harness);
+    take_actions(&mut harness);
+    harness
+}
+
+fn band<'a>(harness: &'a Harness<'_, Fixture>, name: &'a str) -> egui_kittest::Node<'a> {
+    harness.get_by_role_and_label(Role::Slider, name)
+}
+
+fn band_value(harness: &Harness<'_, Fixture>, name: &str) -> String {
+    band(harness, name).value().expect("a value")
+}
+
+/// The middle of the knob at `decibels` on the slider `name`, which reaches past its rail by half
+/// a knob at both ends.
+fn knob(harness: &Harness<'_, Fixture>, name: &str, decibels: f32) -> Pos2 {
+    const HALF_A_KNOB: f32 = 8.0;
+    let rail = band(harness, name).rect().shrink(HALF_A_KNOB);
+    let share = (6.0 - decibels) / 26.0;
+    Pos2::new(rail.center().x, rail.top() + share * rail.height())
+}
+
+/// The curve of the fronts with `tenths` at 1 kHz.
+fn front_curve(tenths: i16) -> (String, Action) {
+    let curve = EqualizerCurve {
+        target: EqualizerTarget::Group(CrossoverGroup::Front),
+        tenths: [0, 0, 0, 0, tenths, 0, 0, 0, 0],
+    };
+    (LIVING_ROOM.to_owned(), Action::SetEqualizerCurve(curve))
+}
+
+/// The actions without the due reads of the values drawn.
+fn curves_sent(harness: &mut Harness<'_, Fixture>) -> Vec<(String, Action)> {
+    let mut actions = take_actions(harness);
+    actions.retain(|(_, action)| matches!(action, Action::SetEqualizerCurve(_)));
+    actions
+}
+
+fn turn_wheel(harness: &mut Harness<'_, Fixture>, notches: f32) {
+    harness.event(eframe::egui::Event::MouseWheel {
+        unit: eframe::egui::MouseWheelUnit::Line,
+        delta: Vec2::new(0.0, notches),
+        phase: eframe::egui::TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+        source: eframe::egui::MouseWheelSource::Unknown,
+    });
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+#[test]
+fn the_graphic_eq_opens_from_the_sound_tab_and_closes() {
+    let model = equalizer_model(playing_state());
+    let mut harness = harness_on(Text::TabSound, vec![model], WIDE);
+    assert!(harness.query_by_label(english(Text::LeftRight)).is_some());
+    open_graphic_eq(&mut harness);
+    for name in BANDS {
+        let expected = if name == "1 kHz" { "+1.5 dB" } else { "0.0 dB" };
+        assert_eq!(band_value(&harness, name), expected, "{name}");
+        assert!(!band(&harness, name).accesskit_node().is_disabled());
+    }
+    harness.check_accessibility();
+    assert_eq!(harness.state().graphic_eq_reads, 1);
+    harness.get_by_label(english(Text::Close)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label("1 kHz").is_none());
+    assert!(harness.state().devices[0].graphic_eq_read().is_none());
+}
+
+/// Never tried on the others: they keep the row that only tells the setting.
+#[test]
+fn other_models_only_show_the_graphic_eqs_speakers() {
+    let mut model = equalizer_model(playing_state());
+    model.capabilities.as_mut().expect("known").model = "Test".to_owned();
+    let harness = harness_on(Text::TabSound, vec![model], WIDE);
+    assert!(harness.query_by_label(english(Text::LeftRight)).is_some());
+    let button = harness.query_by_label(english(Text::EqualizerAdjust));
+    assert!(button.is_none());
+}
+
+/// Graphic EQ itself is not offered then; the window says what is in the way.
+#[test]
+fn with_dirac_on_the_graphic_eq_opens_greyed() {
+    let mut model = equalizer_model(playing_state());
+    model.state.audio.dirac_active_slot = Some(Some(1));
+    let offer = (SoundDetailKind::GraphicEq, Availability::NotAvailable);
+    model.state.audio.sound_detail_availability.extend([offer]);
+    let harness = with_graphic_eq(model, WIDE);
+    let reason = english(Text::ReasonEqualizerDirac);
+    assert!(harness.query_by_label(reason).is_some());
+    for name in BANDS {
+        assert!(
+            band(&harness, name).accesskit_node().is_disabled(),
+            "{name}"
+        );
+    }
+    for (role, label) in [
+        (Role::Switch, Text::GraphicEq),
+        (Role::ComboBox, Text::EqualizerAppliesTo),
+        (Role::ComboBox, Text::EqualizerGroup),
+        (Role::Button, Text::EqualizerReset),
+    ] {
+        let control = harness.get_by_role_and_label(role, english(label));
+        assert!(control.accesskit_node().is_disabled(), "{label:?}");
+    }
+    let close = harness.get_by_label(english(Text::Close));
+    assert!(!close.accesskit_node().is_disabled());
+}
+
+#[test]
+fn the_sliders_are_locked_while_the_curves_are_read() {
+    let model = equalizer_model(playing_state());
+    let mut harness = harness_on(Text::TabSound, vec![model], WIDE);
+    harness.state_mut().answers_graphic_eq = false;
+    open_graphic_eq(&mut harness);
+    let reading = english(Text::EqualizerReading);
+    assert!(harness.query_by_label(reading).is_some());
+    let from = knob(&harness, "1 kHz", 1.5);
+    let to = knob(&harness, "1 kHz", -10.0);
+    drag(&mut harness, from, to);
+    assert!(curves_sent(&mut harness).is_empty());
+    harness.state_mut().answers_graphic_eq = true;
+    harness.state_mut().devices[0].open_graphic_eq();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label(reading).is_none());
+    assert!(!band(&harness, "1 kHz").accesskit_node().is_disabled());
+}
+
+#[test]
+fn dragging_a_band_sends_its_curve_once() {
+    let mut harness = with_graphic_eq(equalizer_model(playing_state()), WIDE);
+    let from = knob(&harness, "1 kHz", 1.5);
+    let to = knob(&harness, "1 kHz", -10.0);
+    harness.hover_at(from);
+    harness.run_steps(2);
+    harness.drag_at(from);
+    harness.run_steps(2);
+    for step in 1..=4 {
+        harness.hover_at(from + (to - from) * (step as f32 / 4.0));
+        harness.run_steps(2);
+    }
+    assert_eq!(band_value(&harness, "1 kHz"), "-10.0 dB");
+    assert!(curves_sent(&mut harness).is_empty(), "still held");
+    harness.drop_at(to);
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(curves_sent(&mut harness), [front_curve(-100)]);
+}
+
+/// Taken beside its middle, the knob does not jump to the pointer.
+#[test]
+fn a_knob_moves_by_as_much_as_the_pointer() {
+    let mut harness = with_graphic_eq(equalizer_model(playing_state()), WIDE);
+    let beside = Vec2::new(0.0, 6.0);
+    let from = knob(&harness, "1 kHz", 1.5) + beside;
+    let to = knob(&harness, "1 kHz", -10.0) + beside;
+    drag(&mut harness, from, to);
+    assert_eq!(curves_sent(&mut harness), [front_curve(-100)]);
+}
+
+#[test]
+fn a_click_on_the_rail_steps_towards_it_and_two_set_zero() {
+    let mut harness = with_graphic_eq(equalizer_model(playing_state()), WIDE);
+    let [knob_at, above, below] = [1.5, 5.0, -15.0].map(|at| knob(&harness, "1 kHz", at));
+    for (at, tenths) in [(above, 20), (below, 10)] {
+        click_at(&mut harness, at);
+        assert_eq!(curves_sent(&mut harness), [front_curve(tenths)]);
+    }
+    click_at(&mut harness, knob_at);
+    assert!(curves_sent(&mut harness).is_empty(), "on the knob");
+    // The clicks of a test are seconds apart.
+    harness.ctx.options_mut(|options| {
+        options.input_options.max_double_click_delay = 60.0;
+    });
+    click_at(&mut harness, knob_at);
+    assert_eq!(curves_sent(&mut harness), [front_curve(0)]);
+}
+
+#[test]
+fn wheel_and_arrow_keys_step_a_band() {
+    let mut harness = with_graphic_eq(equalizer_model(playing_state()), WIDE);
+    harness.hover_at(knob(&harness, "1 kHz", -10.0));
+    harness.run_steps(2);
+    turn_wheel(&mut harness, 1.0);
+    assert_eq!(curves_sent(&mut harness), [front_curve(20)]);
+    turn_wheel(&mut harness, -1.0);
+    assert_eq!(curves_sent(&mut harness), [front_curve(10)]);
+
+    band(&harness, "1 kHz").focus();
+    harness.run_steps(SETTLE_FRAMES);
+    for (key, tenths) in [(Key::ArrowUp, 20), (Key::ArrowDown, 10)] {
+        press_key(&mut harness, key);
+        assert_eq!(curves_sent(&mut harness), [front_curve(tenths)], "{key:?}");
+        assert!(band(&harness, "1 kHz").is_focused());
+    }
+    press_key(&mut harness, Key::Tab);
+    assert!(band(&harness, "2 kHz").is_focused());
+}
+
+#[test]
+fn a_screen_reader_steps_and_sets_a_band() {
+    let mut harness = with_graphic_eq(equalizer_model(playing_state()), WIDE);
+    band(&harness, "1 kHz").increment_accesskit();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(curves_sent(&mut harness), [front_curve(20)]);
+    band(&harness, "1 kHz").decrement_accesskit();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(curves_sent(&mut harness), [front_curve(10)]);
+    band(&harness, "1 kHz").set_value_accesskit(-3.6);
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(curves_sent(&mut harness), [front_curve(-35)]);
+}
+
+#[test]
+fn all_to_zero_is_greyed_for_a_flat_curve() {
+    let mut harness = with_graphic_eq(equalizer_model(playing_state()), WIDE);
+    let reset = english(Text::EqualizerReset);
+    harness.get_by_label(reset).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(curves_sent(&mut harness), [front_curve(0)]);
+    pick_in_named_combo(&mut harness, english(Text::EqualizerGroup), "Surround");
+    assert_eq!(band_value(&harness, "1 kHz"), "0.0 dB");
+    assert!(curves_sent(&mut harness).is_empty(), "only shown");
+    let button = harness.get_by_label(reset);
+    assert!(button.accesskit_node().is_disabled());
+}
+
+#[test]
+fn the_graphic_eq_window_switches_the_eq_and_its_speakers() {
+    let mut harness = with_graphic_eq(equalizer_model(playing_state()), WIDE);
+    harness
+        .get_by_role_and_label(Role::Switch, english(Text::GraphicEq))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    let each = english(Text::EachSpeaker);
+    pick_in_named_combo(&mut harness, english(Text::EqualizerAppliesTo), each);
+    let off = Action::SetSoundDetail(SoundDetail::GraphicEq(false));
+    let speakers = Action::SetSetupValue {
+        kind: SetupValueKind::EqualizerSpeakers,
+        value: "EAC".to_owned(),
+    };
+    let sent = [off, speakers].map(|action| (LIVING_ROOM.to_owned(), action));
+    assert_eq!(take_actions(&mut harness), sent);
+}
+
+#[test]
+fn one_curve_for_all_speakers_needs_no_choice() {
+    let mut model = equalizer_model(playing_state());
+    let all = (SetupValueKind::EqualizerSpeakers, setup_single("ALL"));
+    model.state.setup_values.extend([all]);
+    let harness = with_graphic_eq(model, WIDE);
+    let combos = harness.query_all_by_role(Role::ComboBox).map(|combo| {
+        let label = combo.accesskit_node().label();
+        label.unwrap_or_default()
+    });
+    let combos: Vec<String> = combos.collect();
+    assert!(combos.contains(&english(Text::EqualizerAppliesTo).to_owned()));
+    for text in [Text::EqualizerGroup, Text::EqualizerSpeaker] {
+        assert!(!combos.contains(&english(text).to_owned()), "{text:?}");
+    }
+}
+
+#[test]
+fn the_graphic_eq_fits_a_small_window() {
+    for size in [EQUALIZER_WINDOW, SMALLEST_WINDOW_ZOOMED] {
+        for language in [Language::English, Language::German] {
+            let folder = tempfile::tempdir().expect("temporary folder");
+            let state = folder.path().join("denon-desktop.state.toml");
+            std::fs::write(state, RECEIVER_TABS_STATE).expect("write");
+            let model = equalizer_model(playing_state());
+            let mut harness = harness_in(vec![model], language, size, folder.path());
+            harness
+                .get_by_role_and_label(Role::Tab, tr(language, Text::TabSound))
+                .click_accesskit();
+            harness.run_steps(SETTLE_FRAMES);
+            open_graphic_eq(&mut harness);
+            let window = Rect::from_min_size(Pos2::ZERO, size);
+            let slider = |name: &&str| (Role::Slider, (*name).to_owned());
+            let named = [
+                (Role::Switch, Text::GraphicEq),
+                (Role::ComboBox, Text::EqualizerAppliesTo),
+                (Role::ComboBox, Text::EqualizerGroup),
+                (Role::Button, Text::EqualizerReset),
+                (Role::Button, Text::Close),
+            ]
+            .map(|(role, text)| (role, tr(language, text).to_owned()));
+            for (role, label) in BANDS.iter().map(slider).chain(named) {
+                let drawn = harness.get_by_role_and_label(role, &label).rect();
+                assert!(
+                    window.contains_rect(drawn),
+                    "{label} at {drawn:?} in {size:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn remote_keys_stay_with_the_graphic_eq_window() {
+    let model = equalizer_model(playing_state());
+    let mut harness = harness_on(Text::TabSound, vec![model], WIDE);
+    open_remote(&mut harness);
+    give_remote_the_keyboard(&mut harness);
+    open_graphic_eq(&mut harness);
+    take_actions(&mut harness);
+    press_key(&mut harness, Key::ArrowUp);
+    assert!(take_actions(&mut harness).is_empty());
+}
+
+#[test]
+fn customise_still_hides_the_graphic_eqs_speakers() {
+    let model = equalizer_model(playing_state());
+    let mut harness = harness_on(Text::TabSound, vec![model], WIDE);
+    let key = CustomKey::Item(ItemId::SetupValue(SetupValueKind::EqualizerSpeakers));
+    start_customising(&mut harness);
+    let part = show_label(english(Text::EqualizerSpeakers));
+    harness.get_by_role_and_label(Role::CheckBox, &part).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let hidden = |harness: &Harness<'_, Fixture>| {
+        let customisations = &harness.state().dashboard.customisations;
+        customisations
+            .get("AVC-X3800H")
+            .is_some_and(|customisation| customisation.is_hidden(&key))
+    };
+    assert!(hidden(&harness));
+}
+
+/// A receiver found at another address gets a new model, which knows of no open window.
+#[test]
+fn the_graphic_eq_is_read_for_a_model_that_took_over() {
+    let mut harness = with_graphic_eq(equalizer_model(playing_state()), WIDE);
+    harness.state_mut().devices[0] = equalizer_model(playing_state());
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(harness.state().graphic_eq_reads, 2);
+    assert!(!band(&harness, "1 kHz").accesskit_node().is_disabled());
 }
