@@ -983,6 +983,16 @@ impl DeviceModel {
         is_of_the_graphic_eq(key) && is_any_on_its_way
     }
 
+    /// Whether an undo sets curves of the graphic EQ now, one speaker after another: a change in
+    /// between would be overwritten or keep bands of the curve taken back.
+    pub fn brings_curves_back(&self) -> bool {
+        self.undo_runs.iter().any(|run| {
+            run.in_flight
+                .as_ref()
+                .is_some_and(|(_, action)| matches!(action, Action::SetEqualizerCurves(_)))
+        })
+    }
+
     /// Ends each confirmed curve the receiver now reports, as `end_reported_volumes`.
     fn end_reported_curves(&mut self) {
         let state = &self.state;
@@ -1956,6 +1966,7 @@ impl DeviceModel {
         let place_unknown = self.waits_for_speaker_setup_switch(&key)
             || (is_of_the_graphic_eq(&key) && self.may_still_move(&key))
             || (matches!(action, Action::SetSetupValue { .. }) && self.waits_for_a_curve(&key))
+            || (is_of_the_graphic_eq(&key) && self.brings_curves_back())
             || (matches!(action, Action::Dirac(_)) && self.dirac_waits())
             || (matches!(action, Action::SoundModeEntry { .. }) && self.sound_mode_menu_waits())
             || (matches!(action, Action::Zone2Source(_)) && self.zone2_source_waits());

@@ -301,6 +301,9 @@ fn lock(model: &DeviceModel, is_told: bool) -> Option<Text> {
     if refusal.is_some() {
         return refusal;
     }
+    if model.brings_curves_back() {
+        return Some(Text::HistoryUndoWaiting);
+    }
     let mode_waits = model
         .pending()
         .is_pending(ControlId::SetupValue(SetupValueKind::EqualizerSpeakers));

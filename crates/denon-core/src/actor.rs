@@ -1461,9 +1461,9 @@ impl Actor {
             self.held_volume_limit = None;
         }
         if !is_held {
-            let is_new = self.apply(change.clone());
+            self.apply(change.clone());
             self.take_kept_dirac_slot(&change);
-            self.follow_equalizer_curve(&change, is_new);
+            self.follow_equalizer_curve(&change);
         }
         // An answer equal to the digits known is no change, but corrects a page read too early.
         if matches!(change, StateChange::ActiveSpeakers(_)) {
@@ -1487,8 +1487,10 @@ impl Actor {
 
     /// The line of a curve for all or a pair does not say which speakers have it. After an own set
     /// all of them do, and the result of the set comes after this; after another remote's set they
-    /// are asked for once, by a query that brings no such line.
-    fn follow_equalizer_curve(&mut self, change: &StateChange, is_new: bool) {
+    /// are asked for once, by a query that brings no such line. A line told before counts too: the
+    /// receiver takes a set for all although front left has that curve already (X3800H,
+    /// 2026-12-24).
+    fn follow_equalizer_curve(&mut self, change: &StateChange) {
         let StateChange::SetupValue(line) = change else {
             return;
         };
@@ -1502,7 +1504,7 @@ impl Actor {
         let is_every_speakers = told.is_none_or(|told| told.common() == Some(curve.tenths));
         let each = SetupQuery::EqualizerCurvesOfEach;
         let query = Command::Query(QueryTarget::SetupValues(each));
-        if is_new && !is_every_speakers && !self.queue.contains(&query) {
+        if !is_every_speakers && !self.queue.contains(&query) {
             self.setup_rereads.request([each]);
             self.reread_setup_values();
         }
