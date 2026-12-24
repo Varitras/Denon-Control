@@ -4,10 +4,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use denon_protocol::{
-    ALL_ZONE_STEREO_MODE, ChannelLevel, DeviceDetail, DeviceDetailKind, HdmiTelevisionField,
-    QueryTarget, SETTABLE_DEVICE_DETAILS, SETTABLE_SETUP_VALUES, SETTABLE_SOUND_DETAILS,
-    SETTABLE_ZONE2_SETTINGS, SOURCE_NAME_LIMIT, SetupLine, SetupValueKind, SoundDetailKind,
-    SoundMode, Source, SpeakerSetupLine, StateChange, Volume, Zone, Zone2Setting, parse_line,
+    ALL_ZONE_STEREO_MODE, ChannelLevel, DeviceDetail, DeviceDetailKind, EqualizerSpeakers,
+    HdmiTelevisionField, QueryTarget, SETTABLE_DEVICE_DETAILS, SETTABLE_SETUP_VALUES,
+    SETTABLE_SOUND_DETAILS, SETTABLE_ZONE2_SETTINGS, SOURCE_NAME_LIMIT, SetupLine, SetupValueKind,
+    SoundDetailKind, SoundMode, Source, SpeakerSetupLine, StateChange, Volume, Zone, Zone2Setting,
+    parse_line,
 };
 use tokio::net::TcpStream;
 use tokio::time::Instant;
@@ -31,9 +32,15 @@ const STANDBY: &str = "STANDBY";
 const VOLUME_UP: &str = "MVUP";
 const VOLUME_DOWN: &str = "MVDOWN";
 const EQUALIZER_SPEAKERS: &str = "SSGEQSPS";
-/// Measured 2026-12-19 on the X3800H only: `SSGEQSPS ?` answers with the whole list of curves
-/// behind its own line.
-const EQUALIZER_CURVES: &str = "SSAEQLRS";
+const EQUALIZER_ON_LINE: &str = "PSGEQ ON";
+/// Measured 2026-12-24 on the X3800H: a graphic EQ set is echoed after 0.07-0.21 s and a query
+/// answered as fast; a long list of curves takes up to another 0.7 s.
+const EQUALIZER_ECHO: Duration = Duration::from_millis(100);
+const EQUALIZER_LIST_TAIL: Duration = Duration::from_millis(700);
+/// The receiver sent the setting and its curves unasked after two reads of Web Control's graphic EQ
+/// page (X3800H, 2026-12-24). That `PSGEQ ON` does so too is assumed, and that it takes this long:
+/// a set must come through old values still being sent.
+const EQUALIZER_ON_CURVES: Duration = Duration::from_millis(1500);
 /// Audio Delay and Bass Sync sets are not followed by the `MVMAX` pair (measured 2026-10-25), nor
 /// are Dynamic Compression and Cinema EQ (2026-12-21).
 const LIMIT_REPORTING_SOUND_DETAILS: [SoundDetailKind; 8] = [
@@ -190,6 +197,8 @@ pub(super) struct TelnetSide {
 
 struct TelnetInner {
     state: TelnetState,
+    /// Until then the lines of the graphic EQ already under way are sent; the next follow them.
+    equalizer_busy_until: Option<Instant>,
     sent_lines: Vec<(Instant, String)>,
     last_arrival: HashMap<ClientId, Arrival>,
     lost_commands: usize,
@@ -230,6 +239,7 @@ impl TelnetSide {
         Self {
             inner: Mutex::new(TelnetInner {
                 state,
+                equalizer_busy_until: None,
                 sent_lines: Vec::new(),
                 last_arrival: HashMap::new(),
                 lost_commands: 0,
@@ -290,6 +300,14 @@ impl TelnetSide {
             let real_limit = inner.state.maximum_volume_line();
             self.follow_with_volume_limits(pair, real_limit);
         }
+        if inner.state.curves_follow_equalizer_speakers && is_of_the_graphic_eq(&line) {
+            self.send_equalizer_lines(&mut inner, lines, EQUALIZER_LIST_TAIL);
+            return;
+        }
+        if line == EQUALIZER_ON_LINE && inner.state.curves_follow_equalizer_speakers {
+            let curves = inner.state.equalizer_answer();
+            self.send_equalizer_lines(&mut inner, curves, EQUALIZER_ON_CURVES);
+        }
         if SETUP_LIST_QUERIES.contains(&line.as_str()) {
             self.send_slowly(lines, SETUP_LIST_TAIL);
             return;
@@ -343,6 +361,26 @@ impl TelnetSide {
             side.clients
                 .broadcast(&encode(&[DIRAC_OFF_LINE.to_owned()]));
         });
+    }
+
+    /// Behind the lines of the graphic EQ already under way, as the receiver answers in order.
+    fn send_equalizer_lines(
+        self: &Arc<Self>,
+        inner: &mut TelnetInner,
+        mut lines: Vec<String>,
+        tail_after: Duration,
+    ) {
+        let now = Instant::now();
+        let free_at = inner.equalizer_busy_until.map_or(now, |busy| busy.max(now));
+        let first_at = free_at + EQUALIZER_ECHO;
+        let tail = lines.split_off(1);
+        self.send_later(lines, first_at - now);
+        let mut ends_at = first_at;
+        if !tail.is_empty() {
+            ends_at += tail_after;
+            self.send_later(tail, ends_at - now);
+        }
+        inner.equalizer_busy_until = Some(ends_at);
     }
 
     /// The first line at once, the others `tail_after` later.
@@ -631,11 +669,7 @@ impl TelnetState {
                 .map(Some)
                 .collect()
         } else if stem == EQUALIZER_SPEAKERS && self.curves_follow_equalizer_speakers {
-            self.static_answer(stem)
-                .into_iter()
-                .chain(self.static_answer(EQUALIZER_CURVES))
-                .map(Some)
-                .collect()
+            self.equalizer_answer().into_iter().map(Some).collect()
         } else if stem == ZONE_2.power {
             vec![
                 self.power_line(Zone::Zone2),
@@ -650,6 +684,37 @@ impl TelnetState {
             self.static_answer(stem).into_iter().map(Some).collect()
         };
         lines.into_iter().flatten().collect()
+    }
+
+    /// Measured 2026-12-19 and 2026-12-24 on the X3800H only: the setting is followed by the curves
+    /// it uses.
+    fn equalizer_answer(&self) -> Vec<String> {
+        let mut lines = self.static_answer(EQUALIZER_SPEAKERS);
+        let told = lines.first().map(|line| parse_line(line.as_bytes()));
+        if let Some(StateChange::SetupValue(setting)) = told
+            && let Some(speakers) = EqualizerSpeakers::from_token(&setting.value)
+        {
+            let query = speakers.curves().query().query();
+            let stem = query.trim_end_matches(QUERY_MARK).trim_end();
+            lines.extend(self.static_answer(stem));
+        }
+        lines
+    }
+
+    /// Measured 2026-12-24: a curve is echoed, the setting also sends the curves it uses. Never
+    /// tried on the X3600H.
+    fn apply_equalizer(&mut self, kind: SetupValueKind, line: &str) -> Option<Vec<String>> {
+        let (name, _) = line.rsplit_once(' ')?;
+        let prefix = format!("{name} ");
+        let is_known = !self.static_answer(&prefix).is_empty();
+        if !self.curves_follow_equalizer_speakers || !is_known {
+            return None;
+        }
+        self.replace_static(&prefix, line);
+        if kind == SetupValueKind::EqualizerSpeakers {
+            return Some(self.equalizer_answer());
+        }
+        Some(vec![line.to_owned()])
     }
 
     /// Exact prefixes: the stem `PSDEL` must not answer with `PSDELAY 000` as well.
@@ -959,6 +1024,9 @@ impl TelnetState {
             SetupValueKind::VideoSelect | SetupValueKind::VideoSelectSource
         ) {
             return self.apply_video_select(line);
+        }
+        if setup.kind.is_of_the_graphic_eq() {
+            return self.apply_equalizer(setup.kind, line);
         }
         let (name, _) = line.rsplit_once(' ')?;
         let prefix = format!("{name} ");
@@ -1379,6 +1447,19 @@ fn replace_same_kind(lines: &mut Vec<String>, change: &StateChange, line: &str) 
     }
 }
 
+/// A set of the graphic EQ's curves or speakers, or a query of them; not its switch `PSGEQ`.
+fn is_of_the_graphic_eq(line: &str) -> bool {
+    let is_query = SetupValueKind::ALL
+        .into_iter()
+        .filter(|kind| kind.is_of_the_graphic_eq())
+        .any(|kind| kind.query().query() == line);
+    let is_set = matches!(
+        parse_line(line.as_bytes()),
+        StateChange::SetupValue(set) if set.kind.is_of_the_graphic_eq()
+    );
+    is_query || is_set
+}
+
 /// How late the device echoes a set; `None` for an answer at once.
 fn echo_delay(line: &str) -> Option<Duration> {
     if line == SOUND_MODE_MENU_QUERY {
@@ -1732,6 +1813,37 @@ mod tests {
         assert!(answer(&mut older, "OPALSSET ON").is_empty());
         assert!(volume_limit_pair("OPALSSET OFF").is_some());
         assert!(volume_limit_pair("SSLAN ENG").is_none());
+    }
+
+    /// Measured 2026-12-24 on the X3800H.
+    #[test]
+    fn equalizer_sets_are_echoed_and_the_speakers_bring_their_curves() {
+        const FLAT: &str = "500:500:500:500:500:500:500:500:500";
+        const RAISED: &str = "500:500:500:500:510:500:500:500:500";
+        let mut state = state(SimulatorProfile::X3800h);
+        let setup_values = SimulatorProfile::X3800h.fixtures().setup_values;
+        let setup_values = setup_values.lines().map(str::to_owned);
+        state.static_lines.extend(setup_values);
+        state.curves_follow_equalizer_speakers = true;
+        for (query, name, others) in [
+            ("SSAEQALL ?", "SSAEQALLALL", 0),
+            ("SSAEQLRS ?", "SSAEQLRSFRO", 15),
+            ("SSAEQEAC ?", "SSAEQEACFL", 27),
+        ] {
+            let set = format!("{name} {RAISED}");
+            assert_eq!(answer(&mut state, &set), [set.as_str()]);
+            let told = answer(&mut state, query);
+            assert_eq!(told[0], set);
+            assert_eq!(told.len(), 1 + others, "{query}");
+            assert_eq!(answer(&mut state, &format!("{name} {FLAT}")).len(), 1);
+        }
+        let all = ["SSGEQSPS ALL".to_owned(), format!("SSAEQALLALL {FLAT}")];
+        assert_eq!(answer(&mut state, "SSGEQSPS ALL"), all);
+        assert_eq!(answer(&mut state, "SSGEQSPS ?"), all);
+        let each = answer(&mut state, "SSGEQSPS EAC");
+        assert_eq!(each.last().map(String::as_str), Some("SSAEQEACEND"));
+        state.curves_follow_equalizer_speakers = false;
+        assert!(answer(&mut state, "SSGEQSPS LRS").is_empty());
     }
 
     /// Measured 2026-12-20 on the X3800H.

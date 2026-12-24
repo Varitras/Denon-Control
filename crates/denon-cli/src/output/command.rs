@@ -1,7 +1,10 @@
 use std::io::{self, Write};
 use std::time::Duration;
 
-use denon_core::{Command, Confirmation, SetupValue, Zone};
+use denon_core::{
+    Command, Confirmation, EQUALIZER_BAND_HERTZ, EqualizerCurve, EqualizerTarget, SetupValue, Zone,
+    equalizer_decibels,
+};
 use serde::Serialize;
 
 use super::device_detail::device_detail_text;
@@ -91,6 +94,27 @@ fn zone_name(zone: Zone) -> &'static str {
         Zone::Main => "Main zone",
         Zone::Zone2 => "Zone 2",
     }
+}
+
+fn equalizer_target_name(target: EqualizerTarget) -> String {
+    let name = target.name().unwrap_or_default();
+    match target {
+        EqualizerTarget::All => "all speakers".to_owned(),
+        EqualizerTarget::Group(_) => format!("group {name}"),
+        EqualizerTarget::Channel(_) => format!("speaker {name}"),
+    }
+}
+
+fn equalizer_bands(curve: &EqualizerCurve) -> String {
+    let bands: Vec<String> = EQUALIZER_BAND_HERTZ
+        .iter()
+        .zip(curve.tenths)
+        .map(|(hertz, tenths)| {
+            let level = decibels(equalizer_decibels(tenths));
+            format!("{hertz} Hz {level}")
+        })
+        .collect();
+    bands.join(", ")
 }
 
 /// What a command changes and to which value, for the confirmation line.
@@ -197,6 +221,13 @@ pub fn describe(command: &Command) -> (String, String) {
             format!("Setup value {}", kind.slug()),
             setup_value_text(*kind, &SetupValue::Single(value.clone())),
         ),
+        Command::SetEqualizerCurve(curve) => (
+            format!(
+                "Graphic EQ curve of {}",
+                equalizer_target_name(curve.target)
+            ),
+            equalizer_bands(curve),
+        ),
         Command::SetSourceName { source, name } => {
             (format!("Source {source} name"), name.as_str().to_owned())
         }
@@ -237,7 +268,7 @@ pub fn describe(command: &Command) -> (String, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use denon_core::{EqualizerCurve, EqualizerTarget, KnownSoundModeCategory, Volume};
+    use denon_core::{KnownSoundModeCategory, Volume};
 
     #[test]
     fn describes_sound_mode_categories_and_steps() {

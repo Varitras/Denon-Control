@@ -6,6 +6,7 @@ mod command;
 mod device_detail;
 mod device_services;
 mod dirac;
+mod equalizer;
 mod error;
 mod hdmi_info;
 mod hdmi_page;
@@ -47,6 +48,10 @@ pub use device_detail::{
 };
 pub use device_services::{DeviceServices, device_services_request, parse_device_services};
 pub use dirac::{DiracChannel, DiracSlot, parse_dirac_slots};
+pub use equalizer::{
+    EQUALIZER_BAND_HERTZ, EQUALIZER_STEP_TENTHS, EQUALIZER_TENTHS, EqualizerCurve,
+    EqualizerSpeakers, EqualizerTarget, EqualizerTargets, equalizer_decibels, equalizer_targets,
+};
 pub use hdmi_info::{
     Colorimetry, ColourSpace, FrameRate, HdmiOutput, HdmiSignal, HdmiSignalField, HdmiState,
     HdmiTelevision, HdmiTelevisionField, InOut, PixelDepth, RATELESS_FAMILIES, Resolution,

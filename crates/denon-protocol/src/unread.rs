@@ -135,6 +135,13 @@ pub fn unread_value_query(state: &ReceiverState, command: &Command) -> Option<Qu
                 QueryTarget::SetupValues(query),
             )
         }
+        Command::SetEqualizerCurve(curve) => {
+            let curves = curve.target.speakers().curves();
+            (
+                state.equalizer_curve(curve.target).is_some(),
+                QueryTarget::SetupValues(curves.query()),
+            )
+        }
         // Recalling a slot and setting the sleep timer are actions the receiver always takes.
         // The menu set is always sent and followed by its query.
         Command::StepVolume { .. }

@@ -1,0 +1,176 @@
+//! The graphic EQ's curves: which speakers a curve is for and its nine values. Every form was set
+//! and echoed on the X3800H (2026-12-24).
+
+use std::ops::RangeInclusive;
+
+use crate::change::KnownChannel;
+use crate::setup_value::{SetupLine, SetupValueKind};
+use crate::speaker_setup::CrossoverGroup;
+
+pub const EQUALIZER_BAND_HERTZ: [u16; 9] = [63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+/// -20 to +6 dB, as Web Control offers it.
+pub const EQUALIZER_TENTHS: RangeInclusive<i16> = -200..=60;
+/// 0.5 dB.
+pub const EQUALIZER_STEP_TENTHS: i16 = 5;
+const TENTHS_PER_DECIBEL: f32 = 10.0;
+const FLAT_BAND: i16 = 500;
+const BAND_DIGITS: usize = 3;
+const BAND_SEPARATOR: &str = ":";
+const SURROUND_CURVE: &str = "SUR";
+const CENTER_CURVE: &str = "CEN";
+/// Left out of the recorded list of each speaker's curves.
+const CHANNELS_WITHOUT_A_CURVE: [KnownChannel; 7] = [
+    KnownChannel::Subwoofer,
+    KnownChannel::Subwoofer2,
+    KnownChannel::Subwoofer3,
+    KnownChannel::Subwoofer4,
+    KnownChannel::SurroundBack,
+    KnownChannel::FrontWideLeft,
+    KnownChannel::FrontWideRight,
+];
+
+/// The value of `SetupValueKind::EqualizerSpeakers`: which set of curves the receiver uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum EqualizerSpeakers {
+    /// One curve for all speakers.
+    All,
+    /// One curve per left and right pair.
+    LeftRight,
+    Each,
+}
+
+impl EqualizerSpeakers {
+    pub const ALL: [Self; 3] = [Self::All, Self::LeftRight, Self::Each];
+
+    pub fn token(self) -> &'static str {
+        match self {
+            Self::All => "ALL",
+            Self::LeftRight => "LRS",
+            Self::Each => "EAC",
+        }
+    }
+
+    pub fn from_token(token: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|speakers| speakers.token() == token)
+    }
+
+    /// The setup value that holds the curves of this setting.
+    pub fn curves(self) -> SetupValueKind {
+        match self {
+            Self::All => SetupValueKind::EqualizerCurveOfAll,
+            Self::LeftRight => SetupValueKind::EqualizerCurves,
+            Self::Each => SetupValueKind::EqualizerCurvesOfEach,
+        }
+    }
+}
+
+/// The speakers one curve is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum EqualizerTarget {
+    All,
+    Group(CrossoverGroup),
+    /// Not every channel has a curve, see `equalizer_targets`.
+    Channel(KnownChannel),
+}
+
+impl EqualizerTarget {
+    /// The setting the receiver uses this curve with.
+    pub fn speakers(self) -> EqualizerSpeakers {
+        match self {
+            Self::All => EqualizerSpeakers::All,
+            Self::Group(_) => EqualizerSpeakers::LeftRight,
+            Self::Channel(_) => EqualizerSpeakers::Each,
+        }
+    }
+
+    /// The receiver's name of this curve in its list; `None` for the curve of all speakers.
+    pub fn name(self) -> Option<&'static str> {
+        match self {
+            Self::All => None,
+            Self::Group(CrossoverGroup::Surround) => Some(SURROUND_CURVE),
+            Self::Group(group) => Some(group.token()),
+            Self::Channel(KnownChannel::Center) => Some(CENTER_CURVE),
+            Self::Channel(channel) => Some(channel.token()),
+        }
+    }
+
+    pub(crate) fn has_a_curve(self) -> bool {
+        !matches!(self, Self::Channel(channel) if CHANNELS_WITHOUT_A_CURVE.contains(&channel))
+    }
+}
+
+/// The nine values of one curve in tenths of a decibel, in the order of `EQUALIZER_BAND_HERTZ`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EqualizerCurve {
+    pub target: EqualizerTarget,
+    pub tenths: [i16; EQUALIZER_BAND_HERTZ.len()],
+}
+
+impl EqualizerCurve {
+    /// `None` for a curve that could not be set back: nothing is guessed from a damaged line.
+    pub(crate) fn from_told(target: EqualizerTarget, value: &str) -> Option<Self> {
+        let tenths: Option<Vec<i16>> = value.split(BAND_SEPARATOR).map(band_tenths).collect();
+        Some(Self {
+            target,
+            tenths: tenths?.try_into().ok()?,
+        })
+    }
+
+    /// The line that sets this curve, as the receiver reports it.
+    pub(crate) fn setup_line(&self) -> SetupLine {
+        let raw = |tenths| i32::from(FLAT_BAND) + i32::from(tenths);
+        let bands = self.tenths.map(|tenths| raw(tenths).to_string());
+        SetupLine {
+            kind: self.target.speakers().curves(),
+            entry: self.target.name().map(str::to_owned),
+            value: bands.join(BAND_SEPARATOR),
+        }
+    }
+}
+
+pub fn equalizer_decibels(tenths: i16) -> f32 {
+    f32::from(tenths) / TENTHS_PER_DECIBEL
+}
+
+pub(crate) fn is_on_a_step(tenths: i16) -> bool {
+    tenths % EQUALIZER_STEP_TENTHS == 0
+}
+
+fn band_tenths(digits: &str) -> Option<i16> {
+    let is_number = digits.bytes().all(|byte| byte.is_ascii_digit());
+    if digits.len() != BAND_DIGITS || !is_number {
+        return None;
+    }
+    let tenths = digits.parse::<i16>().ok()? - FLAT_BAND;
+    (EQUALIZER_TENTHS.contains(&tenths) && is_on_a_step(tenths)).then_some(tenths)
+}
+
+/// The curves for a speaker of the info screen's grid; `None` where the receiver has none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct EqualizerTargets {
+    /// Its curve with `EqualizerSpeakers::LeftRight`.
+    pub group: Option<EqualizerTarget>,
+    /// Its curve with `EqualizerSpeakers::Each`.
+    pub channel: Option<EqualizerTarget>,
+}
+
+/// The curves for the speaker with this `ChannelCell::label`.
+pub fn equalizer_targets(label: &str) -> EqualizerTargets {
+    let channel = KnownChannel::ALL
+        .iter()
+        .copied()
+        .find(|channel| channel.token() == label);
+    let Some(channel) = channel else {
+        return EqualizerTargets::default();
+    };
+    let group = CrossoverGroup::ALL
+        .into_iter()
+        .find(|group| group.channels().contains(&channel));
+    let own = EqualizerTarget::Channel(channel);
+    EqualizerTargets {
+        group: group.map(EqualizerTarget::Group),
+        channel: own.has_a_curve().then_some(own),
+    }
+}

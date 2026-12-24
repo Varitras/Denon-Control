@@ -56,6 +56,12 @@ fn place(command: &Command) -> (&'static [Zone], Order) {
             kind: SetupValueKind::AutoLipSync | SetupValueKind::VideoSelect,
             ..
         } => (MAIN, Order::PerSource),
+        // Not measured: the receiver may keep the graphic EQ per source.
+        Command::SetSetupValue {
+            kind: SetupValueKind::EqualizerSpeakers,
+            ..
+        }
+        | Command::SetEqualizerCurve(_) => (MAIN, Order::PerSource),
         _ if starts_all_zone_stereo(command) => (EVERY_ZONE, Order::PerSource),
         _ if is_all_zone_stereo(command) => (EVERY_ZONE, Order::AfterSource),
         Command::SetVolume { zone, .. }
@@ -323,10 +329,12 @@ pub(super) fn moves_besides(command: &Command, change: &StateChange) -> bool {
         }
         Command::SystemPower { .. } => matches!(change, StateChange::ZonePower { .. }),
         Command::ZonePower { .. } => matches!(change, StateChange::SystemPower { .. }),
-        Command::SetDeviceDetail(DeviceDetail::SpeakerPreset(_)) => matches!(
-            change,
-            StateChange::SpeakerSetup(_) | StateChange::DiracActiveSlot(_)
-        ),
+        Command::SetDeviceDetail(DeviceDetail::SpeakerPreset(_)) => {
+            matches!(
+                change,
+                StateChange::SpeakerSetup(_) | StateChange::DiracActiveSlot(_)
+            ) || is_of_the_graphic_eq(change)
+        }
         _ => false,
     }
 }
@@ -352,14 +360,22 @@ fn is_per_source_value(change: &StateChange) -> bool {
         StateChange::SoundMode(_) | StateChange::DiracActiveSlot(_) => true,
         StateChange::SoundDetail(detail) => detail.kind() == SoundDetailKind::BassSync,
         StateChange::DeviceDetail(detail) => is_kept_per_source(detail.kind()),
-        StateChange::SetupValue(line) => matches!(
-            line.kind,
-            SetupValueKind::AutoLipSync
-                | SetupValueKind::VideoSelect
-                | SetupValueKind::VideoSelectSource
-        ),
+        StateChange::SetupValue(line) => {
+            let is_kept = matches!(
+                line.kind,
+                SetupValueKind::AutoLipSync
+                    | SetupValueKind::VideoSelect
+                    | SetupValueKind::VideoSelectSource
+            );
+            is_kept || is_of_the_graphic_eq(change)
+        }
         _ => false,
     }
+}
+
+/// Whether the receiver keeps these values per source or speaker preset was not measured.
+fn is_of_the_graphic_eq(change: &StateChange) -> bool {
+    matches!(change, StateChange::SetupValue(line) if line.kind.is_of_the_graphic_eq())
 }
 
 /// A source switches zone 2 on when it is off.

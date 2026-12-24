@@ -1909,6 +1909,9 @@ mod tests {
                 // Decide whether Video Select can be changed, and to what.
                 SetupValueKind::VideoSelectInputs,
                 SetupValueKind::VideoSelectOffer,
+                // Belong to the graphic EQ, without a row of their own.
+                SetupValueKind::EqualizerCurveOfAll,
+                SetupValueKind::EqualizerCurvesOfEach,
             ]);
             placed.sort();
             assert_eq!(placed, SetupValueKind::ALL, "{scope:?}");

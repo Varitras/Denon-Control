@@ -7,6 +7,7 @@ use crate::change::{
 };
 use crate::device_detail::{DeviceDetail, DeviceDetailKind, SpeakerPreset};
 use crate::device_services::DeviceServices;
+use crate::equalizer::{EqualizerCurve, EqualizerSpeakers, EqualizerTarget};
 use crate::hdmi_info::{
     HdmiOutput, HdmiSignal, HdmiState, HdmiTelevision, InOut, ResolutionEntry, SignalSide,
 };
@@ -250,6 +251,25 @@ impl ReceiverState {
             known.is_some_and(|known| known.filter_loaded == Some(true))
         });
         is_usable.then_some(slot)
+    }
+
+    /// Which curves the graphic EQ uses; `None` while the receiver has not told.
+    pub fn equalizer_speakers(&self) -> Option<EqualizerSpeakers> {
+        let told = self.setup_values.get(&SetupValueKind::EqualizerSpeakers)?;
+        EqualizerSpeakers::from_token(told.single()?)
+    }
+
+    /// `None` while the receiver has not told this curve, or not in a form it could be set back in.
+    pub fn equalizer_curve(&self, target: EqualizerTarget) -> Option<EqualizerCurve> {
+        let told = self.setup_values.get(&target.speakers().curves())?;
+        let value = match target.name() {
+            None => told.single()?,
+            Some(name) => {
+                let mut entries = told.entries().iter();
+                &entries.find(|entry| entry.name == name)?.value
+            }
+        };
+        EqualizerCurve::from_told(target, value)
     }
 
     /// Applies one parsed line; returns `Some` only when a stored value changed. For
@@ -536,8 +556,7 @@ impl ReceiverState {
                 let Some(name) = entry else {
                     return self.store_single_setup_value(kind, value);
                 };
-                self.stage_setup_entry(kind, SetupEntry { name, value });
-                None
+                self.store_setup_entry(kind, SetupEntry { name, value })
             }
             StateChange::SetupListEnd(query) => self.publish_setup_list(query),
             // What the digits mean depends on the model, which the state does not know.
@@ -688,6 +707,22 @@ impl ReceiverState {
             staged.clear();
         }
         staged.push(entry);
+    }
+
+    /// The echo of a curve is a single line without the end of its list, so it goes into the list
+    /// already complete.
+    fn store_setup_entry(&mut self, kind: SetupValueKind, entry: SetupEntry) -> Option<Changed> {
+        let stored = self.setup_values.get(&kind);
+        let Some(SetupValue::List(entries)) = stored.filter(|_| kind.is_of_the_graphic_eq()) else {
+            self.stage_setup_entry(kind, entry);
+            return None;
+        };
+        let mut entries = entries.clone();
+        match entries.iter_mut().find(|known| known.name == entry.name) {
+            Some(known) => *known = entry,
+            None => entries.push(entry),
+        }
+        self.store_setup_value(kind, SetupValue::List(entries))
     }
 
     /// An entry sent again moves to the end: the staged one is left over from a single pushed

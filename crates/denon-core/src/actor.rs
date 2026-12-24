@@ -683,6 +683,20 @@ impl ReceiverHandle {
         Ok(SpeakerSetupRead { layout, answered })
     }
 
+    /// Asks which curves the graphic EQ uses and then for the curves of that setting; returns the
+    /// queries the receiver answered. A curve of an unanswered list is the one known before.
+    pub async fn read_graphic_eq(&self) -> Result<Vec<QueryTarget>, Error> {
+        let speakers = QueryTarget::SetupValues(SetupQuery::EqualizerSpeakers);
+        let mut answered = self.query_all([speakers]).await?;
+        let told = self.snapshot.borrow().state.equalizer_speakers();
+        let Some(setting) = told.filter(|_| !answered.is_empty()) else {
+            return Ok(answered);
+        };
+        let curves = QueryTarget::SetupValues(setting.curves().query());
+        answered.extend(self.query_all([curves]).await?);
+        Ok(answered)
+    }
+
     /// The source setup: every Telnet source list, then the Web Control Inputs pages for what
     /// Telnet does not tell. A page that cannot be read (older model, unreachable) leaves
     /// `page` empty; the Telnet values arrive either way.
@@ -2709,7 +2723,8 @@ impl Actor {
     /// settings and setting the timer restarts it, so they are always sent. So is a set followed
     /// by its query (`Command::query_after`): the receiver does not tell every change of those values
     /// (the on-screen menu closes by timeout, its own menu changes a setup value), so the one held
-    /// may be stale.
+    /// may be stale. A value never read is not reported either: a line of a list not yet complete
+    /// changes no value and would pass for one already held.
     fn is_reported(&self, command: &Command, rule: &ConfirmationRule) -> bool {
         let is_action = matches!(
             command,
@@ -2726,6 +2741,9 @@ impl Actor {
         }
         // `apply` reports whether a value would change; a scratch copy reuses that comparison.
         let mut scratch = self.snapshot.borrow().state.clone();
+        if unread_value_query(&scratch, command).is_some() {
+            return false;
+        }
         scratch.apply(expected.clone()).is_none()
     }
 

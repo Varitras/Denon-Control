@@ -3,6 +3,7 @@ use crate::change::{
     KnownSoundModeCategory, SleepTimer, SoundMode, Source, StateChange, Zone,
 };
 use crate::device_detail::{DeviceDetail, DeviceDetailKind};
+use crate::equalizer::EqualizerCurve;
 use crate::hdmi_info::{HdmiOutput, HdmiSignalField, HdmiTelevisionField};
 use crate::menu_mask::MenuMask;
 use crate::setup_value::{SetupLine, SetupQuery, SetupValueKind, set_form, starts_all_zone_stereo};
@@ -137,6 +138,9 @@ pub enum Command {
         kind: SetupValueKind,
         value: String,
     },
+    /// One curve of the graphic EQ, on the AVC-X3800H only. Each kind was echoed while in use, one
+    /// for a left and right pair with the EQ off too (2026-12-24).
+    SetEqualizerCurve(EqualizerCurve),
     /// The receiver pads the name to 16 characters and answers the whole name list.
     SetSourceName {
         source: Source,
@@ -655,6 +659,7 @@ impl Command {
             Self::SetSetupValue { kind, value } => {
                 StateChange::SetupValue(SetupLine::single(*kind, value))
             }
+            Self::SetEqualizerCurve(curve) => StateChange::SetupValue(curve.setup_line()),
             Self::SetSourceName { source, name } => StateChange::SourceName {
                 source: source.clone(),
                 name: name.as_str().to_owned(),

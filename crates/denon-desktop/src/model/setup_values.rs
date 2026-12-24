@@ -79,7 +79,9 @@ pub fn label(kind: SetupValueKind) -> Text {
         SetupValueKind::VolumeScale => Text::VolumeDisplay,
         SetupValueKind::AutoLipSync => Text::AutoLipSync,
         SetupValueKind::EqualizerSpeakers => Text::EqualizerSpeakers,
-        SetupValueKind::EqualizerCurves => Text::EqualizerCurves,
+        SetupValueKind::EqualizerCurves
+        | SetupValueKind::EqualizerCurveOfAll
+        | SetupValueKind::EqualizerCurvesOfEach => Text::EqualizerCurves,
         SetupValueKind::VideoSelect
         | SetupValueKind::VideoSelectSource
         | SetupValueKind::VideoSelectInputs

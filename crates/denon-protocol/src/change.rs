@@ -40,7 +40,7 @@ impl Zone {
 /// `from_token` keeps tokens it does not know as `Unknown`.
 macro_rules! token_enumeration {
     ($(#[$meta:meta])* $name:ident, $known:ident { $($variant:ident => $token:literal),+ $(,)? }) => {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub enum $known {
             $($variant),+
         }

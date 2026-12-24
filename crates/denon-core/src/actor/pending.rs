@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use denon_protocol::{
     ChangeFamily, Command, ConfirmationRule, DeviceDetail, DeviceDetailKind, QueryTarget,
-    StateChange, Zone,
+    SetupQuery, SetupValueKind, StateChange, Zone,
 };
 use tokio::sync::oneshot;
 use tokio::time::Instant;
@@ -35,6 +35,9 @@ pub(crate) const SPEAKER_SETUP_LIST_CONFIRM_DEADLINE: Duration = Duration::from_
 /// A speaker preset switch is echoed after 0.97-1.94 s, behind the preset's whole speaker setup
 /// (write probe 2026-10-25).
 pub(crate) const SPEAKER_PRESET_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
+/// The receiver answers in order. `SSGEQSPS ?`, asked after a set of the graphic EQ's speakers, and
+/// the set itself are each followed by all curves for up to 0.9 s (X3800H, 2026-12-24).
+pub(crate) const EQUALIZER_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
 /// The on-screen menu echoed its set after 0.17-0.21 s, but after 1.68 s during a state burst
 /// (X3800H probes 2026-12-13).
 pub(crate) const ON_SCREEN_MENU_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
@@ -167,6 +170,9 @@ pub(crate) fn confirm_deadline(command: &Command) -> Duration {
     if is_speaker_preset {
         return SPEAKER_PRESET_CONFIRM_DEADLINE;
     }
+    if waits_behind_equalizer_curves(command) {
+        return EQUALIZER_CONFIRM_DEADLINE;
+    }
     if is_all_zone_stereo(command) {
         return ALL_ZONE_STEREO_CONFIRM_DEADLINE;
     }
@@ -174,6 +180,21 @@ pub(crate) fn confirm_deadline(command: &Command) -> Duration {
         return ON_SCREEN_MENU_CONFIRM_DEADLINE;
     }
     COMMAND_CONFIRM_DEADLINE
+}
+
+/// The lists of curves have the longer deadline of a list anyway.
+fn waits_behind_equalizer_curves(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::SetEqualizerCurve(_)
+            | Command::SetSetupValue {
+                kind: SetupValueKind::EqualizerSpeakers,
+                ..
+            }
+            | Command::Query(QueryTarget::SetupValues(
+                SetupQuery::EqualizerSpeakers | SetupQuery::EqualizerCurveOfAll,
+            ))
+    )
 }
 
 pub(super) type Reply = oneshot::Sender<Result<Confirmation, Error>>;
@@ -523,9 +544,7 @@ pub(super) fn answer(replies: Vec<Reply>, result: &Result<Confirmation, Error>) 
 
 #[cfg(test)]
 mod tests {
-    use denon_protocol::{
-        EqualizerCurve, EqualizerTarget, SetupQuery, SetupValueKind, Volume, Zone,
-    };
+    use denon_protocol::{EqualizerCurve, EqualizerTarget, Volume};
 
     use super::*;
 
