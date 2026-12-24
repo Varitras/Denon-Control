@@ -4,8 +4,8 @@
 
 use denon_core::{
     AutoStandby, Channel, ChannelLevel, CrossoverSetting, DeviceDetail, DeviceDetailKind,
-    DimmerLevel, HdcpSetting, InputField, KnownAutoStandby, KnownDimmerLevel, KnownSource,
-    ReceiverState, SetupValue, SetupValueKind, SignalFormat, SleepTimer, SoundDetail,
+    DimmerLevel, EqualizerCurve, HdcpSetting, InputField, KnownAutoStandby, KnownDimmerLevel,
+    KnownSource, ReceiverState, SetupValue, SetupValueKind, SignalFormat, SleepTimer, SoundDetail,
     SoundDetailKind, SoundMode, SoundModeCategory, Source, Volume, Zone, Zone2Channel,
     Zone2Setting, Zone2SettingKind, Zone2Settings, ZoneState, is_directly_settable,
     is_settable_setup_value, menu_sound_mode,
@@ -63,6 +63,7 @@ pub enum Reported {
     Zone2Setting(Zone2Setting),
     DeviceDetail(DeviceDetail),
     SetupValue(SetupValueKind, String),
+    EqualizerCurve(EqualizerCurve),
     SourceValue(InputValue),
     Hdcp(HdcpSetting),
     SignalFormat(SignalFormat),
@@ -79,6 +80,7 @@ fn recorded_key(action: &Action) -> Option<GroupKey> {
         | Action::RefreshSetupValue(_)
         | Action::ExtendQueue
         | Action::OpenLibrary
+        | Action::OpenGraphicEq
         | Action::OnScreenMenu { .. }
         | Action::MenuKey(_) => None,
         Action::ZonePower { .. }
@@ -116,6 +118,7 @@ fn recorded_key(action: &Action) -> Option<GroupKey> {
         | Action::SetZone2Setting(_)
         | Action::SetDeviceDetail(_)
         | Action::SetSetupValue { .. }
+        | Action::SetEqualizerCurve(_)
         | Action::Playback(_)
         | Action::PlayLibraryItem { .. }
         | Action::PlayBrowseEntry { .. }
@@ -253,6 +256,10 @@ pub fn restore_for(model: &DeviceModel, action: &Action) -> Restore {
             })
         }
         Action::SetSetupValue { kind, .. } => setup_value_restore(model, *kind),
+        Action::SetEqualizerCurve(curve) => set_from(
+            state.equalizer_curve(curve.target),
+            Action::SetEqualizerCurve,
+        ),
         Action::SetSourceValue { source, value } => {
             source_restore(*source, source_value(state, *source, value.field()))
         }
@@ -281,6 +288,7 @@ pub fn restore_for(model: &DeviceModel, action: &Action) -> Restore {
         }
         Action::Queue(_) => Restore::NotReversible(Text::HistoryReasonQueue),
         Action::OpenLibrary
+        | Action::OpenGraphicEq
         | Action::ExtendQueue
         | Action::RefreshHdmi
         | Action::RefreshSetupValue(_)
@@ -299,7 +307,9 @@ pub fn moved_by(key: &GroupKey) -> &'static [ControlId] {
         return &[];
     };
     match control {
-        ControlId::Dirac => &[
+        ControlId::Dirac
+        | ControlId::EqualizerCurve(_)
+        | ControlId::SetupValue(SetupValueKind::EqualizerSpeakers) => &[
             ControlId::Source,
             ControlId::QuickSelect,
             ControlId::Library,
@@ -354,6 +364,16 @@ pub fn moved_by(key: &GroupKey) -> &'static [ControlId] {
 /// Whether the receiver keeps a value of its own for `key` per main zone source.
 pub fn kept_per_source(key: &GroupKey) -> bool {
     *key != GroupKey::Control(ControlId::Source) && moved_by(key).contains(&ControlId::Source)
+}
+
+/// Whether `key` is the graphic EQ's setting or one of its curves.
+pub fn is_of_the_graphic_eq(key: &GroupKey) -> bool {
+    matches!(
+        key,
+        GroupKey::Control(
+            ControlId::EqualizerCurve(_) | ControlId::SetupValue(SetupValueKind::EqualizerSpeakers)
+        )
+    )
 }
 
 /// Whether `action` moves other values besides its own control's; see `moved_by`.
@@ -430,6 +450,7 @@ pub fn sent_value(action: &Action) -> Option<Reported> {
         Action::SetZone2Setting(setting) => Reported::Zone2Setting(*setting),
         Action::SetDeviceDetail(detail) => Reported::DeviceDetail(*detail),
         Action::SetSetupValue { kind, value } => Reported::SetupValue(*kind, value.clone()),
+        Action::SetEqualizerCurve(curve) => Reported::EqualizerCurve(*curve),
         Action::SetSourceValue {
             value: InputValue::Name(_),
             ..
@@ -448,6 +469,7 @@ pub fn sent_value(action: &Action) -> Option<Reported> {
         | Action::AddFavourite
         | Action::RemoveFavourite(_)
         | Action::OpenLibrary
+        | Action::OpenGraphicEq
         | Action::Queue(_)
         | Action::ExtendQueue
         | Action::RefreshHdmi
@@ -531,6 +553,9 @@ fn control_reported(state: &ReceiverState, control: ControlId) -> Option<Reporte
             .map(Reported::DeviceDetail),
         ControlId::SetupValue(kind) => {
             setup_token(state, kind).map(|value| Reported::SetupValue(kind, value.to_owned()))
+        }
+        ControlId::EqualizerCurve(target) => {
+            state.equalizer_curve(target).map(Reported::EqualizerCurve)
         }
         ControlId::SourceSetup(source, field) => {
             source_value(state, source, field).map(Reported::SourceValue)

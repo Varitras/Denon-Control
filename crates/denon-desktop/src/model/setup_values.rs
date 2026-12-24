@@ -10,6 +10,7 @@ use denon_core::{
 
 use super::action::Action;
 use super::device::DeviceModel;
+use super::graphic_eq;
 use super::setting_control::{Choice, choices};
 use crate::text::{Language, Text, measure, on_count, tr};
 
@@ -186,6 +187,7 @@ pub fn refusal_now(state: &ReceiverState, kind: SetupValueKind, value: &str) -> 
             is_set_to(state, SetupValueKind::VideoSelectOffer, ON),
             Text::ReasonVideoSelectNotOffered,
         ),
+        SetupValueKind::EqualizerSpeakers => return graphic_eq::refusal_now(state),
         SetupValueKind::VolumeLimit => {
             let told = state.setup_values.get(&kind).and_then(SetupValue::single);
             let has_known_form = told.is_some_and(|told| {
@@ -334,7 +336,9 @@ fn known_word(kind: SetupValueKind, token: &str) -> Option<Text> {
         (Kind::MuteLevel | Kind::Zone2MuteLevel, "060") => Text::MuteLevelMinus20,
         (Kind::VolumeScale, "ABS") => Text::VolumeDisplayAbsolute,
         (Kind::VolumeScale, "REL") => Text::VolumeDisplayRelative,
+        (Kind::EqualizerSpeakers, "ALL") => Text::AllSpeakers,
         (Kind::EqualizerSpeakers, "LRS") => Text::LeftRight,
+        (Kind::EqualizerSpeakers, "EAC") => Text::EachSpeaker,
         (Kind::HdmiPowerOffControl, "ALL") => Text::PowerOffControlAll,
         (Kind::HdmiPowerOffControl, "VDO") => Text::ConnectorVideo,
         (Kind::HdmiPassThroughSource, "FRO") => Text::InputsHdmiFront,

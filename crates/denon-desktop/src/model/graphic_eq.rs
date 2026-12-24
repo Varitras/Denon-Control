@@ -1,3 +1,331 @@
+//! The graphic EQ's window: which curve is shown, whether it can be changed now and what the
+//! sliders ask for. The curves on their way to the receiver are the device model's.
+
+use denon_core::{
+    Availability, EQUALIZER_BAND_HERTZ, EQUALIZER_STEP_TENTHS, EQUALIZER_TENTHS, EqualizerCurve,
+    EqualizerSpeakers, EqualizerTarget, KnownChannel, KnownMultEqMode, MultEqMode, QueryTarget,
+    ReceiverState, SetupValueKind, SoundDetail, SoundDetailKind, equalizer_decibels,
+    equalizer_targets, is_settable_setup_value,
+};
+
+use super::action::{Action, ControlId};
+use super::device::DeviceModel;
+use super::setup_values::is_answered;
+use super::speaker_setup::{EQUALIZER_BANDS, SetupWord, crossover_name};
+use crate::text::{Language, Text, band_decibels, tr};
+
+const BAND_COUNT: usize = EQUALIZER_BAND_HERTZ.len();
+const FLAT: [i16; BAND_COUNT] = [0; BAND_COUNT];
+const BAND_SEPARATOR: &str = " / ";
+const ARROW: &str = " → ";
+
+/// The read of the receiver's setting and its curves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GraphicEqRead {
+    Reading,
+    /// The queries the receiver answered.
+    Read(Vec<QueryTarget>),
+    Failed,
+}
+
+/// The reads for the open window. Whether the receiver keeps the curves per source, speaker preset
+/// or Dirac slot was not measured, so each switch of them makes the curves read before doubtful.
+#[derive(Debug, Clone, Default)]
+pub struct CurveReads {
+    /// `None` while the window is closed.
+    state: Option<GraphicEqRead>,
+    is_due: bool,
+    number: u64,
+}
+
+impl CurveReads {
+    pub fn state(&self) -> Option<&GraphicEqRead> {
+        self.state.as_ref()
+    }
+
+    pub fn is_due(&self) -> bool {
+        self.is_due
+    }
+
+    pub fn open(&mut self) {
+        self.state = Some(GraphicEqRead::Reading);
+        self.is_due = true;
+        self.number += 1;
+    }
+
+    pub fn close(&mut self) {
+        self.state = None;
+        self.is_due = false;
+        self.number += 1;
+    }
+
+    /// An open window reads again; an answer still on its way tells the curves from before.
+    pub fn repeat(&mut self) {
+        if self.state.is_some() {
+            self.open();
+        }
+    }
+
+    /// The number of the read that starts now.
+    pub fn start(&mut self) -> u64 {
+        self.is_due = false;
+        self.number
+    }
+
+    /// The answer of an older read is dropped.
+    pub fn answer(&mut self, number: u64, answer: GraphicEqRead) {
+        if number == self.number && self.state.is_some() {
+            self.state = Some(answer);
+        }
+    }
+}
+
+/// What the pointer or the keyboard does to one slider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BandInput {
+    /// Dragged to this value and not let go yet.
+    Held(i16),
+    Released,
+    /// By so many steps, up when positive.
+    Steps(i16),
+    Set(i16),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct HeldBand {
+    target: EqualizerTarget,
+    band: usize,
+    tenths: i16,
+}
+
+/// What the window remembers while it is open.
+#[derive(Debug, Clone, Default)]
+pub struct GraphicEqWindow {
+    chosen: Option<EqualizerTarget>,
+    held: Option<HeldBand>,
+}
+
+/// What the window shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphicEqView {
+    pub on: Option<bool>,
+    pub switch_usable: bool,
+    pub speakers: Option<EqualizerSpeakers>,
+    pub speakers_usable: bool,
+    /// The speakers with a curve of their own in this setting.
+    pub targets: Vec<EqualizerTarget>,
+    pub targets_usable: bool,
+    pub target: Option<EqualizerTarget>,
+    /// As the user last asked for them, else as the receiver told them.
+    pub tenths: Option<[i16; BAND_COUNT]>,
+    /// Whether the sliders move.
+    pub usable: bool,
+    pub can_reset: bool,
+    /// Why the sliders do not move, or what the user should know about them.
+    pub note: Option<Text>,
+}
+
+impl GraphicEqWindow {
+    pub fn view(&mut self, model: &DeviceModel) -> GraphicEqView {
+        let speakers = model.state.equalizer_speakers();
+        let targets = speakers.map_or_else(Vec::new, |speakers| offered(&model.state, speakers));
+        let chosen = self.chosen.filter(|chosen| targets.contains(chosen));
+        let target = chosen.or_else(|| targets.first().copied());
+        let curve = target.and_then(|target| model.equalizer_curve(target));
+        let lock = lock(model, curve.is_some());
+        self.held = self
+            .held
+            .filter(|held| lock.is_none() && Some(held.target) == target);
+        let tenths = curve.map(|curve| with_held(curve.tenths, self.held));
+        let on = is_on(&model.state);
+        let is_reachable =
+            model.unavailable_reason().is_none() && refusal_now(&model.state).is_none();
+        let waits = |control| model.pending().is_pending(control);
+        let is_reading = lock == Some(Text::EqualizerReading);
+        let is_off = on == Some(false);
+        GraphicEqView {
+            on,
+            switch_usable: is_reachable
+                && on.is_some()
+                && !waits(ControlId::SoundDetail(SoundDetailKind::GraphicEq)),
+            speakers,
+            speakers_usable: is_reachable && speakers.is_some() && !is_reading,
+            targets,
+            targets_usable: is_reachable,
+            target,
+            tenths,
+            usable: lock.is_none(),
+            can_reset: lock.is_none() && tenths.is_some_and(|tenths| tenths != FLAT),
+            note: lock.or_else(|| is_off.then_some(Text::EqualizerIsOff)),
+        }
+    }
+
+    pub fn choose(&mut self, target: EqualizerTarget) {
+        self.chosen = Some(target);
+    }
+
+    /// What `input` on the slider of `band` asks the receiver for, if anything.
+    pub fn input(&mut self, model: &DeviceModel, band: usize, input: BandInput) -> Option<Action> {
+        let view = self.view(model);
+        let target = view.target.filter(|_| view.usable)?;
+        let current = *view.tenths?.get(band)?;
+        let tenths = match input {
+            BandInput::Held(tenths) => {
+                let tenths = on_the_scale(tenths);
+                self.held = Some(HeldBand {
+                    target,
+                    band,
+                    tenths,
+                });
+                return None;
+            }
+            BandInput::Released => self.held.take()?.tenths,
+            BandInput::Steps(steps) => current.saturating_add(steps * EQUALIZER_STEP_TENTHS),
+            BandInput::Set(tenths) => tenths,
+        };
+        let known = model.equalizer_curve(target)?;
+        let mut wanted = known;
+        *wanted.tenths.get_mut(band)? = on_the_scale(tenths);
+        (wanted != known).then_some(Action::SetEqualizerCurve(wanted))
+    }
+
+    /// Sets every band of the shown curve to 0.
+    pub fn reset(&mut self, model: &DeviceModel) -> Option<Action> {
+        let view = self.view(model);
+        let target = view.target.filter(|_| view.can_reset)?;
+        Some(Action::SetEqualizerCurve(EqualizerCurve {
+            target,
+            tenths: FLAT,
+        }))
+    }
+}
+
+fn with_held(mut tenths: [i16; BAND_COUNT], held: Option<HeldBand>) -> [i16; BAND_COUNT] {
+    if let Some(held) = held {
+        tenths[held.band] = held.tenths;
+    }
+    tenths
+}
+
+fn on_the_scale(tenths: i16) -> i16 {
+    tenths.clamp(*EQUALIZER_TENTHS.start(), *EQUALIZER_TENTHS.end())
+}
+
+fn is_on(state: &ReceiverState) -> Option<bool> {
+    match state.audio.sound_details.get(&SoundDetailKind::GraphicEq) {
+        Some(SoundDetail::GraphicEq(on)) => Some(*on),
+        _ => None,
+    }
+}
+
+/// The speakers of the receiver's layout that have a curve it told; without the layout every curve
+/// told.
+fn offered(state: &ReceiverState, speakers: EqualizerSpeakers) -> Vec<EqualizerTarget> {
+    let labels: Vec<&str> = match &state.speaker_map {
+        Some(map) => map.active_speakers.iter().map(|cell| cell.label).collect(),
+        None => KnownChannel::ALL
+            .iter()
+            .map(|channel| channel.token())
+            .collect(),
+    };
+    let target_of = |label: &str| match speakers {
+        EqualizerSpeakers::All => Some(EqualizerTarget::All),
+        EqualizerSpeakers::LeftRight => equalizer_targets(label).group,
+        EqualizerSpeakers::Each => equalizer_targets(label).channel,
+    };
+    let mut targets: Vec<EqualizerTarget> = labels
+        .into_iter()
+        .filter_map(target_of)
+        .filter(|target| state.equalizer_curve(*target).is_some())
+        .collect();
+    targets.sort();
+    targets.dedup();
+    targets
+}
+
+/// Why the sliders do not move now.
+fn lock(model: &DeviceModel, is_told: bool) -> Option<Text> {
+    let refusal = model
+        .unavailable_reason()
+        .or_else(|| refusal_now(&model.state));
+    if refusal.is_some() {
+        return refusal;
+    }
+    let mode_waits = model
+        .pending()
+        .is_pending(ControlId::SetupValue(SetupValueKind::EqualizerSpeakers));
+    let answered = match model.graphic_eq_read() {
+        None | Some(GraphicEqRead::Reading) => return Some(Text::EqualizerReading),
+        Some(_) if mode_waits => return Some(Text::EqualizerReading),
+        Some(GraphicEqRead::Failed) => return Some(Text::EqualizerNotRead),
+        Some(GraphicEqRead::Read(answered)) => answered,
+    };
+    let speakers = model.state.equalizer_speakers();
+    let is_read = speakers.is_some_and(|speakers| is_answered(answered, speakers.curves()));
+    (!is_read || !is_told).then_some(Text::EqualizerNotRead)
+}
+
+/// Why the receiver would not take a change of the graphic EQ now. It ignored switching it on with
+/// Dirac or MultEQ on (X3800H, 2026-12-24).
+pub fn refusal_now(state: &ReceiverState) -> Option<Text> {
+    let audio = &state.audio;
+    if matches!(audio.dirac_active_slot, Some(Some(_))) {
+        return Some(Text::ReasonEqualizerDirac);
+    }
+    let mult_eq_off = MultEqMode::Known(KnownMultEqMode::Off);
+    if audio
+        .mult_eq
+        .as_ref()
+        .is_some_and(|mode| *mode != mult_eq_off)
+    {
+        return Some(Text::ReasonEqualizerMultEq);
+    }
+    let offer = audio
+        .sound_detail_availability
+        .get(&SoundDetailKind::GraphicEq);
+    let is_offered = offer.is_none_or(|offer| *offer == Availability::Available);
+    (!is_offered).then_some(Text::ReasonEqualizerNotOffered)
+}
+
+/// Whether this receiver takes the graphic EQ's speakers and curves.
+pub fn is_adjustable(model: &DeviceModel) -> bool {
+    is_settable_setup_value(
+        SetupValueKind::EqualizerSpeakers,
+        EqualizerSpeakers::All.token(),
+        model.capabilities.as_ref(),
+    )
+}
+
+/// The speakers a curve is for, as the rest of the app names them.
+pub fn target_name(target: EqualizerTarget) -> SetupWord {
+    match target {
+        EqualizerTarget::All => SetupWord::Known(Text::AllSpeakers),
+        EqualizerTarget::Group(group) => crossover_name(group),
+        EqualizerTarget::Channel(channel) => SetupWord::Raw(channel.token().to_owned()),
+    }
+}
+
+/// The value of one band, without its unit.
+pub fn band_text(language: Language, tenths: i16) -> String {
+    band_decibels(language, equalizer_decibels(tenths))
+}
+
+/// Every band of a curve, from the lowest.
+pub fn curve_text(language: Language, curve: &EqualizerCurve) -> String {
+    let bands = curve.tenths.map(|tenths| band_text(language, tenths));
+    format!("{} dB", bands.join(BAND_SEPARATOR))
+}
+
+/// What changed between two curves: the band if it was a single one.
+pub fn change_text(language: Language, before: &EqualizerCurve, after: &EqualizerCurve) -> String {
+    let mut changed = (0..BAND_COUNT).filter(|band| before.tenths[*band] != after.tenths[*band]);
+    let (Some(band), None) = (changed.next(), changed.next()) else {
+        return tr(language, Text::EqualizerCurveChanged).to_owned();
+    };
+    let [from, to] = [before, after].map(|curve| band_text(language, curve.tenths[band]));
+    format!("{} {from}{ARROW}{to} dB", EQUALIZER_BANDS[band])
+}
+
 #[cfg(test)]
 mod tests {
     use denon_core::{

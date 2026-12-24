@@ -4,17 +4,19 @@ use std::ops::RangeInclusive;
 
 use denon_core::{
     BrowseEntry, Channel, ChannelLevel, Command, CrossoverGroup, DeviceDetail, DeviceDetailKind,
-    Error, HdcpSetting, InputField, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
-    KnownSoundMode, KnownSoundModeCategory, KnownSource, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS,
-    LibraryItem, MAXIMUM_DISTANCE_RAW, MenuKey, PlaybackCommand, ProtocolError, QueueCommand,
-    QueueMode, QuietRefusal, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS,
-    SETTABLE_ZONE2_SETTINGS, SetupValueKind, SignalFormat, SoundDetail, SoundDetailKind, SoundMode,
-    Source, SourceName, TACTILE_LEVEL_DECIBELS, Volume, ZONE2_BASS_TREBLE_DECIBELS,
-    ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2Channel, Zone2Setting, Zone2SettingKind, check_step,
-    check_volume, is_settable_setup_value, offered_crossover_hertz, starts_all_zone_stereo,
+    EqualizerCurve, EqualizerTarget, Error, HdcpSetting, InputField, KnownAutoStandby,
+    KnownChannel, KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource,
+    LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, LibraryItem, MAXIMUM_DISTANCE_RAW, MenuKey,
+    PlaybackCommand, ProtocolError, QueueCommand, QueueMode, QuietRefusal, SETTABLE_DEVICE_DETAILS,
+    SETTABLE_SOUND_DETAILS, SETTABLE_ZONE2_SETTINGS, SetupValueKind, SignalFormat, SoundDetail,
+    SoundDetailKind, SoundMode, Source, SourceName, TACTILE_LEVEL_DECIBELS, Volume,
+    ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2Channel, Zone2Setting,
+    Zone2SettingKind, check_step, check_volume, is_settable_setup_value, offered_crossover_hertz,
+    starts_all_zone_stereo,
 };
 
 use super::device::DeviceModel;
+use super::graphic_eq;
 use super::hdmi::HdmiSettingKind;
 use super::history::DecidedValues;
 use super::inputs::InputValue;
@@ -112,6 +114,10 @@ pub enum Action {
         kind: SetupValueKind,
         value: String,
     },
+    /// Sets the whole curve of one group of speakers.
+    SetEqualizerCurve(EqualizerCurve),
+    /// Opens the graphic EQ's window; handled as `OpenLibrary`.
+    OpenGraphicEq,
     /// Controls the HEOS source; the core sends it over HEOS, never as a Telnet command.
     Playback(PlaybackCommand),
     /// Plays a library entry; with `switch_to_net` the main zone switches to NET first, which
@@ -201,6 +207,7 @@ pub enum ControlId {
     Zone2Setting(Zone2SettingKind),
     DeviceDetail(DeviceDetailKind),
     SetupValue(SetupValueKind),
+    EqualizerCurve(EqualizerTarget),
     /// The whole playback row: one HEOS command at a time.
     Playback,
     /// The library dialog and the save-as-favourite button: one library request at a time.
@@ -288,6 +295,8 @@ impl Action {
             Self::SetSetupValue { kind, .. } | Self::RefreshSetupValue(kind) => {
                 ControlId::SetupValue(*kind)
             }
+            Self::SetEqualizerCurve(curve) => ControlId::EqualizerCurve(curve.target),
+            Self::OpenGraphicEq => ControlId::SetupValue(SetupValueKind::EqualizerSpeakers),
             Self::Playback(_) => ControlId::Playback,
             Self::PlayLibraryItem { .. }
             | Self::PlayBrowseEntry { .. }
@@ -590,6 +599,7 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
         | Action::AddFavourite
         | Action::RemoveFavourite(_)
         | Action::OpenLibrary
+        | Action::OpenGraphicEq
         | Action::RefreshHdmi
         | Action::RefreshSetupValue(_)
         | Action::Queue(_)
@@ -714,6 +724,13 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
                 kind: *kind,
                 value: value.clone(),
             }
+        }
+        Action::SetEqualizerCurve(curve) => {
+            require_settable(graphic_eq::is_adjustable(model))?;
+            if let Some(reason) = graphic_eq::refusal_now(&model.state) {
+                return Err(Refusal::NotNow(reason));
+            }
+            Command::SetEqualizerCurve(*curve)
         }
         Action::OnScreenMenu { open } => Command::OnScreenMenu { open: *open },
         Action::MenuKey(key) => Command::MenuKey(*key),

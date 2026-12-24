@@ -72,6 +72,12 @@ pub enum BridgeMessage {
         read: u64,
         result: Result<SpeakerSetupRead, Error>,
     },
+    /// The answer to `read_graphic_eq`, with the read's number: the queries the receiver answered.
+    GraphicEq {
+        device: String,
+        read: u64,
+        result: Result<Vec<QueryTarget>, Error>,
+    },
     /// The answer to `read_input_setup` and to `set_input_defaults`, with the read's number.
     InputSetup {
         device: String,
@@ -154,6 +160,7 @@ enum Work {
     /// Answered by no message, as `RefreshHdmi`.
     RefreshSetupValues(BTreeSet<SetupQuery>),
     ReadSpeakerSetup(u64),
+    ReadGraphicEq(u64),
     ReadInputSetup(u64),
     ReadSetupValue(SetupValueKind, u64),
     SetInputDefaults(InputDefaults, u64),
@@ -370,6 +377,12 @@ impl Bridge {
     /// and speakers as `BridgeMessage::SpeakerSetup`, numbered `read`.
     pub fn read_speaker_setup(&self, device: &str, read: u64) -> Result<(), SubmitError> {
         self.queue(device, Work::ReadSpeakerSetup(read))
+    }
+
+    /// Reads the graphic EQ's setting and its curves; the snapshot holds them when the answer
+    /// arrives as `BridgeMessage::GraphicEq`, numbered `read`.
+    pub fn read_graphic_eq(&self, device: &str, read: u64) -> Result<(), SubmitError> {
+        self.queue(device, Work::ReadGraphicEq(read))
     }
 
     /// Reads the source lists and the Inputs pages; the answer arrives as
@@ -632,13 +645,24 @@ async fn run_job(job: Job, outbox: Outbox) {
             read,
             result: job.handle.read_speaker_setup().await,
         },
+        Work::ReadGraphicEq(read) => BridgeMessage::GraphicEq {
+            device: job.device,
+            read,
+            result: job.handle.read_graphic_eq().await,
+        },
         Work::ReadInputSetup(read) => BridgeMessage::InputSetup {
             device: job.device,
             read,
             result: job.handle.read_input_setup().await,
         },
         Work::ReadSetupValue(kind, read) => {
-            let query = Command::Query(QueryTarget::SetupValue(kind));
+            // Asked for by its kind, a list counts as answered with its first entry.
+            let target = if kind.is_of_the_graphic_eq() {
+                QueryTarget::SetupValues(kind.query())
+            } else {
+                QueryTarget::SetupValue(kind)
+            };
+            let query = Command::Query(target);
             BridgeMessage::SetupValue {
                 device: job.device,
                 read,

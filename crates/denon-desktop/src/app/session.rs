@@ -14,6 +14,7 @@ use crate::model::action::{Outcome, Request, UndoRequest};
 use crate::model::device::{
     DeviceModel, DiracDetails, InputSetupDetails, Notice, ReceiverHistory, SpeakerSetupDetails,
 };
+use crate::model::graphic_eq::GraphicEqRead;
 use crate::model::inputs::reset_history_text;
 use crate::model::library::{LibraryChange, LibraryFailure, LibraryView};
 use crate::model::pending::RequestId;
@@ -104,6 +105,7 @@ impl Session {
         for message in self.bridge.drain() {
             self.apply(message);
         }
+        self.read_due_curves();
         self.request_covers();
     }
 
@@ -273,6 +275,28 @@ impl Session {
                 }
                 model.answer_setup_value_read(read, result.is_ok());
             }
+            BridgeMessage::GraphicEq {
+                device,
+                read,
+                result,
+            } => {
+                let snapshot = self.bridge.snapshot(&device);
+                let Some(model) = model_named(&mut self.models, &device) else {
+                    return;
+                };
+                let answer = match result {
+                    Ok(answered) => GraphicEqRead::Read(answered),
+                    Err(error) => {
+                        tracing::warn!(%device, %error, "graphic EQ unavailable");
+                        GraphicEqRead::Failed
+                    }
+                };
+                // As for a setup value.
+                if let Some(snapshot) = snapshot {
+                    model.resync(snapshot);
+                }
+                model.answer_graphic_eq_read(read, answer);
+            }
             BridgeMessage::Overview {
                 device,
                 read,
@@ -318,6 +342,33 @@ impl Session {
         if let Err(error) = self.bridge.read_speaker_setup(device, read) {
             tracing::warn!(%device, ?error, "speaker setup read not handed to the bridge");
             model.answer_speaker_setup_read(read, SpeakerSetupDetails::Failed);
+        }
+    }
+
+    /// The graphic EQ's window opened: its curves are read now and after every switch that may
+    /// change them.
+    pub fn open_graphic_eq(&mut self, device: &str) {
+        if let Some(model) = model_named(&mut self.models, device) {
+            model.open_graphic_eq();
+        }
+        self.read_due_curves();
+    }
+
+    pub fn close_graphic_eq(&mut self, device: &str) {
+        if let Some(model) = model_named(&mut self.models, device) {
+            model.close_graphic_eq();
+        }
+    }
+
+    fn read_due_curves(&mut self) {
+        for model in &mut self.models {
+            let Some(read) = model.take_graphic_eq_read() else {
+                continue;
+            };
+            if let Err(error) = self.bridge.read_graphic_eq(&model.name, read) {
+                tracing::warn!(device = %model.name, ?error, "graphic EQ read not handed to the bridge");
+                model.answer_graphic_eq_read(read, GraphicEqRead::Failed);
+            }
         }
     }
 
@@ -532,6 +583,8 @@ impl Session {
                 send(&self.bridge, model, request, command, loud);
             }
         }
+        // The wait for a new source's values ends with time alone.
+        self.read_due_curves();
     }
 
     /// Hands what the user asked of which device (by name) to the models; what they accept goes
