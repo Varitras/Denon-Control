@@ -385,18 +385,33 @@ pub(crate) const SETUP_RULES: &[(&str, SetupRule)] = {
     ]
 };
 
+/// The words, then every volume offered. Louder ones are left out: a wrong power-on volume is heard
+/// only at the next power-on.
+#[rustfmt::skip]
+macro_rules! power_on_volumes {
+    ($($word:literal),+) => {
+        &[
+            $($word,)+
+            "01", "02", "03", "04", "05", "06", "07", "08", "09", "10",
+            "11", "12", "13", "14", "15", "16", "17", "18", "19", "20",
+            "21", "22", "23", "24", "25", "26", "27", "28", "29", "30",
+            "31", "32", "33", "34", "35", "36", "37", "38", "39", "40",
+            "41", "42", "43", "44", "45", "46", "47", "48", "49", "50",
+            "51", "52", "53", "54", "55", "56", "57", "58", "59", "60",
+        ]
+    };
+}
+
 /// The settings the receiver takes a set for and the tokens offered for each, in the order shown.
-/// Set on the X3800H (2026-12-19/20), of the power-on numbers 10, 40, 45 and 60, of zone 2's volume
-/// level 40. The limit has two digits for the main zone and three for zone 2: `SSVCTZMALIM 080` got
-/// no echo, nor did `SSOSDPBS OFF`.
+/// Set on the X3800H (2026-12-19/24), of the power-on numbers 01, 05, 10, 40, 45, 47 and 60 (zone
+/// 2: 40 and 60), of zone 2's volume level 40. The limit has two digits for the main zone and three
+/// for zone 2: `SSVCTZMALIM 080` got no echo, nor did `SSOSDPBS OFF`.
 #[rustfmt::skip]
 pub const SETTABLE_SETUP_VALUES: &[(SetupValueKind, &[&str])] = {
     use SetupValueKind as Kind;
     &[
         (Kind::VolumeScale, &["ABS", "REL"]),
-        (Kind::PowerOnVolume, &[
-            "LAS", "MUT", "10", "15", "20", "25", "30", "35", "40", "45", "50", "55", "60",
-        ]),
+        (Kind::PowerOnVolume, power_on_volumes!["LAS", "MUT"]),
         (Kind::MuteLevel, &["MUT", "040", "060"]),
         (Kind::VolumeLimit, &["60", "70", "80", "OFF"]),
         (Kind::AllZoneStereo, &["ON", "OFF"]),
@@ -404,9 +419,7 @@ pub const SETTABLE_SETUP_VALUES: &[(SetupValueKind, &[&str])] = {
             "VAR", "10", "15", "20", "25", "30", "35", "40", "45", "50", "55", "60",
         ]),
         (Kind::Zone2VolumeLimit, &["070", "080"]),
-        (Kind::Zone2PowerOnVolume, &[
-            "LAS", "10", "15", "20", "25", "30", "35", "40", "45", "50", "55", "60",
-        ]),
+        (Kind::Zone2PowerOnVolume, power_on_volumes!["LAS"]),
         (Kind::Zone2MuteLevel, &["MUT", "040", "060"]),
         (Kind::AutoLipSync, &["ON", "OFF"]),
         (Kind::HdmiControl, &["ON", "OFF"]),
@@ -422,9 +435,9 @@ pub const SETTABLE_SETUP_VALUES: &[(SetupValueKind, &[&str])] = {
     ]
 };
 
-/// Louder ones are never sent: a wrong power-on volume is heard only at the next power-on.
-const SETTABLE_VOLUMES: RangeInclusive<u8> = 10..=60;
-const SETTABLE_VOLUME_DIGITS: usize = 2;
+/// A fixed level louder than those offered is never sent.
+const SETTABLE_LEVELS: RangeInclusive<u8> = 10..=60;
+const SETTABLE_LEVEL_DIGITS: usize = 2;
 /// Spells the lip sync `SSALS` and the main zone's limit with three digits; a set was never tried
 /// for either.
 const MODEL_WITH_OTHER_SPELLINGS: &str = "AVR-X3600H";
@@ -449,23 +462,17 @@ pub fn settable_setup_tokens(
         .map_or(&[], |(_, tokens)| tokens)
 }
 
-/// Whether `value` can be set on this receiver: the offered tokens and the volumes
-/// between them, so a change can be taken back to a value set at the receiver.
+/// Whether `value` can be set on this receiver: the offered tokens and zone 2's levels between
+/// them, so a change can be taken back to a level set at the receiver.
 pub fn is_settable_setup_value(
     kind: SetupValueKind,
     value: &str,
     capabilities: Option<&Capabilities>,
 ) -> bool {
-    let takes_any_volume = matches!(
-        kind,
-        SetupValueKind::PowerOnVolume
-            | SetupValueKind::Zone2PowerOnVolume
-            | SetupValueKind::Zone2VolumeLevel
-    );
-    let is_settable_volume = value.len() == SETTABLE_VOLUME_DIGITS
-        && setup_volume(value).is_some_and(|volume| SETTABLE_VOLUMES.contains(&volume));
-    settable_setup_tokens(kind, capabilities).contains(&value)
-        || (takes_any_volume && is_settable_volume)
+    let is_settable_level = kind == SetupValueKind::Zone2VolumeLevel
+        && value.len() == SETTABLE_LEVEL_DIGITS
+        && setup_volume(value).is_some_and(|level| SETTABLE_LEVELS.contains(&level));
+    settable_setup_tokens(kind, capabilities).contains(&value) || is_settable_level
 }
 
 /// Whether this set starts All Zone Stereo: zone 2 switches on and plays the main zone's source.

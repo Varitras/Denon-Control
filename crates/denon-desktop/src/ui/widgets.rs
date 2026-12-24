@@ -471,10 +471,13 @@ pub fn choice_row<'a, T>(
     combo_row(ui, label, label.text, selected_text, pending, |ui| {
         let mut picked = None;
         for choice in choices {
-            let clicked = ui
-                .selectable_label(choice.current, text(&choice.text))
-                .clicked();
-            if clicked && !choice.current {
+            let response = ui.selectable_label(choice.current, text(&choice.text));
+            // egui measures the list unseen when it opens; from then on the user scrolls.
+            if choice.current && ui.is_sizing_pass() {
+                let at_once = egui::style::ScrollAnimation::none();
+                response.scroll_to_me_animation(Some(Align::Center), at_once);
+            }
+            if response.clicked() && !choice.current {
                 picked = Some(choice.action.clone());
             }
         }
