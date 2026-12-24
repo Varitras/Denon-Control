@@ -31,6 +31,7 @@ use crate::model::customisation::{
 };
 use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::{DeviceModel, Notice, SpeakerSetupDetails};
+use crate::model::graphic_eq::GraphicEqWindow;
 use crate::model::hdmi::{HdmiSettingKind, value_text};
 use crate::model::history::{DecidedValues, UndoPlan, UndoRead};
 use crate::model::inputs::InputWindow;
@@ -110,6 +111,13 @@ pub struct Dashboard {
     /// A speaker setup read was asked for, by opening the window or by an undo that needs the
     /// values; the app answers it.
     speaker_setup_read_requested: Option<String>,
+    /// The device whose graphic EQ window is open, and what the window remembers.
+    showing_graphic_eq: Option<String>,
+    graphic_eq_window: GraphicEqWindow,
+    /// The device whose curves the open window needs; the app answers it.
+    graphic_eq_opened: Option<String>,
+    /// The devices whose graphic EQ window closed; the app ends its reads.
+    graphic_eq_closed: Vec<String>,
     /// The device whose Inputs window is open, and the window's draft.
     showing_inputs: Option<String>,
     input_window: InputWindow,
@@ -320,6 +328,10 @@ impl Dashboard {
             dirac_read_requested: None,
             showing_speaker_setup: None,
             speaker_setup_read_requested: None,
+            showing_graphic_eq: None,
+            graphic_eq_window: GraphicEqWindow::default(),
+            graphic_eq_opened: None,
+            graphic_eq_closed: Vec::new(),
             showing_inputs: None,
             input_window: InputWindow::default(),
             input_setup_read_requested: None,
@@ -422,6 +434,10 @@ impl Dashboard {
             self.library_request = Some((model.name.clone(), Some(LibrarySection::Favourites)));
         }
         actions.retain(|action| *action != Action::OpenLibrary);
+        if actions.contains(&Action::OpenGraphicEq) {
+            self.showing_graphic_eq = Some(model.name.clone());
+        }
+        actions.retain(|action| *action != Action::OpenGraphicEq);
         if actions.contains(&Action::RefreshHdmi) {
             self.hdmi_card_drawn = Some(model.name.clone());
         }
@@ -456,6 +472,7 @@ impl Dashboard {
         self.device_info(ui.ctx(), devices);
         self.dirac_details(ui.ctx(), devices);
         requests.extend(self.speaker_setup(ui.ctx(), devices));
+        requests.extend(self.graphic_eq(ui.ctx(), devices));
         requests.extend(self.inputs(ui.ctx(), devices));
         requests.extend(self.library(ui.ctx(), devices));
         requests.extend(self.library_confirmation(ui.ctx()));
@@ -984,6 +1001,16 @@ impl Dashboard {
         self.speaker_setup_read_requested.take()
     }
 
+    /// The device whose graphic EQ window opened since the last call.
+    pub fn take_graphic_eq_opened(&mut self) -> Option<String> {
+        self.graphic_eq_opened.take()
+    }
+
+    /// The devices whose graphic EQ window closed since the last call.
+    pub fn take_graphic_eq_closes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.graphic_eq_closed)
+    }
+
     /// The device whose source setup the Inputs window asked to read since the last call.
     pub fn take_input_setup_read_request(&mut self) -> Option<String> {
         self.input_setup_read_requested.take()
@@ -1108,6 +1135,30 @@ impl Dashboard {
         requests
     }
 
+    fn graphic_eq(&mut self, ctx: &Context, devices: &[DeviceModel]) -> Vec<Request> {
+        let Some(name) = &self.showing_graphic_eq else {
+            return Vec::new();
+        };
+        let Some(model) = devices.iter().find(|model| &model.name == name) else {
+            self.showing_graphic_eq = None;
+            return Vec::new();
+        };
+        let window = &mut self.graphic_eq_window;
+        let response = ui::graphic_eq::show(ctx, self.view.language, model, window);
+        if response.closed {
+            self.showing_graphic_eq = None;
+            self.graphic_eq_window = GraphicEqWindow::default();
+            self.graphic_eq_closed.push(model.name.clone());
+        } else if model.graphic_eq_read().is_none() {
+            // Just opened, or the model was replaced under the open window.
+            self.graphic_eq_opened = Some(model.name.clone());
+        }
+        let actions = response.actions.into_iter();
+        actions
+            .map(|action| Request::click(&model.name, action))
+            .collect()
+    }
+
     fn dirac_details(&mut self, ctx: &Context, devices: &[DeviceModel]) {
         let Some(name) = &self.showing_dirac else {
             return;
@@ -1195,6 +1246,7 @@ impl Dashboard {
             || self.showing_settings
             || self.app_dialog_open
             || self.showing_library.is_some()
+            || self.showing_graphic_eq.is_some()
             || self.inputs_question_open()
     }
 

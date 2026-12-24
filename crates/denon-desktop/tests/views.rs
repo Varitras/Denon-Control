@@ -16040,12 +16040,13 @@ fn a_click_on_the_rail_steps_towards_it_and_two_set_zero() {
         click_at(&mut harness, at);
         assert_eq!(curves_sent(&mut harness), [front_curve(tenths)]);
     }
+    // A test clicks every few seconds: the next two make a pair, the ones before are too old.
+    harness.ctx.options_mut(|options| {
+        options.input_options.max_double_click_delay = 4.0;
+    });
+    harness.run_steps(SCROLL_FRAMES);
     click_at(&mut harness, knob_at);
     assert!(curves_sent(&mut harness).is_empty(), "on the knob");
-    // The clicks of a test are seconds apart.
-    harness.ctx.options_mut(|options| {
-        options.input_options.max_double_click_delay = 60.0;
-    });
     click_at(&mut harness, knob_at);
     assert_eq!(curves_sent(&mut harness), [front_curve(0)]);
 }

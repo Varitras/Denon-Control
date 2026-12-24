@@ -933,14 +933,16 @@ mod tests {
     /// The receiver did not take the first, so the slider goes back to what it has.
     #[test]
     fn a_curve_not_confirmed_takes_the_waiting_one_with_it() {
-        let failed = |model: &mut DeviceModel, request| {
-            let command = String::new();
-            model.on_result(request, Err(Error::Unconfirmed { command }));
-        };
-        let expired = |model: &mut DeviceModel, _| {
-            model.tick(1.0 + PENDING_TIMEOUT_SECONDS, false);
-        };
-        let ends: [&dyn Fn(&mut DeviceModel, RequestId); 2] = [&failed, &expired];
+        type End = fn(&mut DeviceModel, RequestId);
+        let ends: [End; 2] = [
+            |model, request| {
+                let command = String::new();
+                model.on_result(request, Err(Error::Unconfirmed { command }));
+            },
+            |model, _| {
+                model.tick(1.0 + PENDING_TIMEOUT_SECONDS, false);
+            },
+        ];
         for end in ends {
             let (mut model, mut window) = opened(state());
             let (request, _) = sent(submit(&mut model, &set(FRONT, 5), 1.0));

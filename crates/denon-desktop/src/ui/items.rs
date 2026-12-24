@@ -1,7 +1,7 @@
 //! Draws a section or an item of the dashboard layout by its identity; which ones apply is
 //! decided in `model::layout`.
 
-use denon_core::{ConnectionState, Zone};
+use denon_core::{ConnectionState, SetupValueKind, Zone};
 use eframe::egui::{Response, RichText, Role, Sense, Ui, WidgetInfo};
 
 use super::cover::cover;
@@ -13,7 +13,7 @@ use super::theme::Tokens;
 use super::widgets::{
     RowLabel, UNKNOWN_VALUE, card, focus_ring, section_label, value_chips, value_rows_marked,
 };
-use super::{ViewState, controls, detail_rows, device_settings, icons, signal, sound};
+use super::{ViewState, controls, detail_rows, device_settings, graphic_eq, icons, signal, sound};
 use crate::model::action::Action;
 use crate::model::dashboard::{signal_chips, signal_line};
 use crate::model::device::DeviceModel;
@@ -490,6 +490,9 @@ pub fn draw_item(
         }
         ItemId::Dimmer => device_settings::dimmer_row(ui, model, language, actions),
         ItemId::AutoStandby => device_settings::auto_standby_row(ui, model, language, actions),
+        ItemId::SetupValue(SetupValueKind::EqualizerSpeakers) => {
+            graphic_eq::sound_row(ui, model, language, actions);
+        }
         ItemId::SetupValue(kind) => {
             detail_rows::setup_value(ui, model, language, *kind, actions);
         }

@@ -15,6 +15,7 @@ use super::device_details::{
     DEVICE_KINDS, DetailRow, SIGNAL_KINDS, device_detail_rows, label as device_detail_label,
     signal_detail_rows,
 };
+use super::graphic_eq;
 use super::hdmi::{HdmiSettingKind, HdmiSignalRow, setting_rows, signal_rows};
 use super::setup_values::{
     self, HDMI_CONTROL_KINDS, ON_SCREEN_KINDS, VOLUME_KINDS, ZONE2_KINDS,
@@ -849,6 +850,7 @@ fn split_by_control(rows: Vec<DetailRow>) -> (Vec<ItemId>, Vec<ItemId>) {
 pub fn is_chip(model: &DeviceModel, item: &ItemId) -> bool {
     match item {
         ItemId::SignalChip(_) | ItemId::EcoChip | ItemId::DiracFilter | ItemId::Service(_) => true,
+        ItemId::SetupValue(SetupValueKind::EqualizerSpeakers) => !graphic_eq::is_adjustable(model),
         ItemId::SetupValue(kind) => setup_values::setup_choices(model, *kind).is_empty(),
         ItemId::DeviceDetail(_) => detail_row(model, item).is_some_and(|row| row.control.is_none()),
         _ => false,
