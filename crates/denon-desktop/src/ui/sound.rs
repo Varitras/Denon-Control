@@ -552,13 +552,21 @@ pub(crate) fn channel_level_row(
         value_row(ui, &channel.to_string(), &value_text);
         return;
     };
-    let can_step = StepperLimits::from(&steps::level(Some(level.decibels())));
+    let is_taken = model.takes_channel_levels();
+    let can_step = if is_taken {
+        StepperLimits::from(&steps::level(Some(level.decibels())))
+    } else {
+        StepperLimits::NONE
+    };
     let pending = pending(model, ControlId::ChannelLevel(known));
-    let step = ui
-        .push_id(("channel-level", known.token()), |ui| {
-            limited_stepper_row(ui, known.token(), &value_text, pending, can_step)
-        })
-        .inner;
+    let row = ui.push_id(("channel-level", known.token()), |ui| {
+        limited_stepper_row(ui, known.token(), &value_text, pending, can_step)
+    });
+    if !is_taken {
+        let hint = tr(language, Text::ReasonDiracOn);
+        row.response.on_hover_text(hint);
+    }
+    let step = row.inner;
     let requested = step.up || step.down;
     if requested {
         actions.push(Action::StepChannelLevel {

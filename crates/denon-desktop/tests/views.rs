@@ -1815,6 +1815,7 @@ fn zone2_offers_following_the_main_zone() {
 fn lfe_and_channel_levels_step() {
     let mut state = playing_state();
     state.audio.lfe = Some(-3);
+    state.audio.dirac_active_slot = Some(None);
     state.audio.channel_volumes.insert(
         Channel::Known(KnownChannel::FrontLeft),
         ChannelLevel::from_decibels(0.0).unwrap(),
@@ -1839,6 +1840,25 @@ fn lfe_and_channel_levels_step() {
             ),
         ]
     );
+}
+
+/// The receiver sends the levels with every source, also with one that has Dirac on.
+#[test]
+fn channel_levels_are_greyed_with_a_hint_while_dirac_is_on() {
+    let hint = english(Text::ReasonDiracOn);
+    for (slot, is_greyed) in [(Some(1), true), (None, false)] {
+        let mut state = playing_state();
+        state.audio.dirac_active_slot = Some(slot);
+        state.audio.channel_volumes.insert(
+            Channel::Known(KnownChannel::FrontLeft),
+            ChannelLevel::from_decibels(0.0).unwrap(),
+        );
+        let model = device(LIVING_ROOM, 2, true, state);
+        let mut harness = harness_on(Text::TabSound, vec![model], WIDE);
+        assert_eq!(shows_on_hover(&mut harness, "FL", hint), is_greyed);
+        click_in_row(&mut harness, "FL", "+");
+        assert_eq!(harness.state().actions.is_empty(), is_greyed);
+    }
 }
 
 #[test]

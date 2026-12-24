@@ -749,6 +749,12 @@ impl DeviceModel {
         self.may_still_move(&GroupKey::Control(ControlId::SoundMode))
     }
 
+    /// Whether the receiver takes a channel level step: with Dirac on it ignored one without an
+    /// echo (X3800H, 2026-12-24).
+    pub fn takes_channel_levels(&self) -> bool {
+        !matches!(self.dirac_slot(), Some(Some(_)))
+    }
+
     /// Whether All Zone Stereo runs, during which the receiver takes no sound mode (X3800H,
     /// 2026-12-20). The sound mode tells it on a receiver not asked for the setting yet.
     pub fn all_zone_stereo_runs(&self) -> bool {
@@ -1781,6 +1787,10 @@ impl DeviceModel {
         {
             let refusal = Refusal::NotNow(Text::ReasonAllZoneStereoRuns);
             self.notice = Some(Notice::Refused(refusal));
+            return Outcome::Refused;
+        }
+        if matches!(action, Action::StepChannelLevel { .. }) && !self.takes_channel_levels() {
+            self.notice = Some(Notice::Refused(Refusal::NotNow(Text::ReasonDiracOn)));
             return Outcome::Refused;
         }
         if let Action::SoundModeEntry { category, name } = action {
@@ -6638,6 +6648,37 @@ mod tests {
         model.on_result(request, Err(Error::Shutdown));
         let after = model.submit(&entry, Origin::Click, 5.0, CLOCK, false);
         assert!(after.request().is_some(), "{after:?}");
+    }
+
+    #[test]
+    fn no_channel_level_is_sent_or_taken_back_while_dirac_is_on() {
+        let reason = Text::ReasonDiracOn;
+        let front = denon_core::KnownChannel::FrontLeft;
+        let level = |decibels| denon_core::ChannelLevel::from_decibels(decibels).unwrap();
+        let step = |up| Action::StepChannelLevel { channel: front, up };
+        let mut model = online_model();
+        model.state.audio.dirac_active_slot = Some(None);
+        let shown = |model: &mut DeviceModel, decibels| {
+            let channel = denon_core::Channel::Known(front);
+            let levels = &mut model.state.audio.channel_volumes;
+            levels.insert(channel, level(decibels));
+        };
+        shown(&mut model, 0.0);
+        let request = send(&mut model, &step(true), 1.0);
+        shown(&mut model, 0.5);
+        model.on_result(request, Ok(()));
+        let entry = entries(&model)[0].id;
+        assert!(matches!(plan(&model, entry, true), UndoPlan::Send(_)));
+
+        model.state.audio.dirac_active_slot = Some(Some(1));
+        let outcome = model.submit(&step(true), Origin::Click, 60.0, CLOCK, false);
+        assert_eq!(outcome, Outcome::Refused);
+        assert_eq!(model.notice().map(Notice::text), Some(reason));
+        assert_eq!(plan(&model, entry, true), UndoPlan::Blocked(reason));
+
+        model.state.audio.dirac_active_slot = Some(None);
+        let outcome = model.submit(&step(true), Origin::Click, 120.0, CLOCK, false);
+        assert!(outcome.request().is_some(), "{outcome:?}");
     }
 
     /// The receiver does not take a sound mode then: it repeats `MSALL ZONE STEREO` (X3800H,

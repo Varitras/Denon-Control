@@ -637,15 +637,18 @@ fn restores_source_of_zone2_not_on(entry: &Entry, model: &DeviceModel) -> bool {
     restores_zone2_source && !model.takes_zone2_source()
 }
 
-/// Why the receiver would not take a sound mode or setup menu value of the entry back now.
+/// Why the receiver would not take a value of the entry back now.
 fn refused_now(entry: &Entry, model: &DeviceModel) -> Option<Text> {
     let restores = entry.changes.iter().filter_map(|change| {
-        let Restore::Set(restore) = &change.restore else {
+        let (Restore::Set(restore) | Restore::Steps(restore)) = &change.restore else {
             return None;
         };
         Some(restore)
     });
     restores.flatten().find_map(|action| match action {
+        Action::StepChannelLevel { .. } => {
+            (!model.takes_channel_levels()).then_some(Text::ReasonDiracOn)
+        }
         Action::SetSetupValue { kind, value } => {
             setup_values::refusal_now(&model.state, *kind, value)
         }

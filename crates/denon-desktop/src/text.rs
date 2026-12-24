@@ -602,6 +602,7 @@ texts! {
     HistoryReasonOtherSource => ("Inzwischen ist eine andere Quelle gewählt; der Receiver merkt sich diesen Wert je Quelle", "Another source is selected now; the receiver keeps this value per source"),
     HistoryReasonZone2Off => ("Zone 2 ist nicht an; eine Quelle würde sie einschalten", "Zone 2 is not on; a source would switch it on"),
     ReasonHdmiControlOff => ("Geht nur bei eingeschalteter HDMI-Steuerung", "Works only while HDMI control is on"),
+    ReasonDiracOn => ("Nimmt der Receiver bei eingeschaltetem Dirac nicht an", "The receiver does not take this while Dirac is on"),
     ReasonVideoSelectNotOffered => ("Bietet der Receiver bei der laufenden Quelle nicht an", "The receiver does not offer this with the current source"),
     ReasonMainZoneOff => ("Geht nur bei eingeschalteter Hauptzone", "Works only while the main zone is on"),
     ReasonZone2VolumeFixed => ("Geht nur bei variabler Lautstärke von Zone 2", "Works only while zone 2's volume is variable"),
