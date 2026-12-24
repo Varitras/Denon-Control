@@ -2549,6 +2549,66 @@ async fn setup_values_are_read_after_going_online() {
     assert_eq!(trigger.entries().len(), 7);
 }
 
+/// The option menu's digits with the source NET and with TV (X3800H, 2026-12-24).
+const OPTION_MENU_WITH_NET: &str = "0000000000000022020002222020";
+const OPTION_MENU_WITH_TV: &str = "0000000000000022020002220020";
+
+fn video_select(value: &str) -> Command {
+    Command::SetSetupValue {
+        kind: SetupValueKind::VideoSelect,
+        value: value.to_owned(),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn video_select_shows_a_source_and_goes_off_again() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    receiver.change_in_setup_menu("OPSTS", OPTION_MENU_WITH_NET);
+    for value in ["MPLAY", "BD", "OFF", "BD", "OFF"] {
+        handle.send(video_select(value)).await.expect(value);
+        wait_for_snapshot(&handle, |snapshot| {
+            setup_value(snapshot, SetupValueKind::VideoSelect) == Some(value)
+        })
+        .await;
+    }
+    let snapshot = handle.snapshot();
+    let stored = setup_value(&snapshot, SetupValueKind::VideoSelectSource);
+    assert_eq!(stored, Some("BD"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn video_select_the_receiver_ignores_is_reported_and_changes_nothing() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    receiver.change_in_setup_menu("OPSTS", OPTION_MENU_WITH_TV);
+    let snapshot = handle.snapshot();
+    let stored = setup_value(&snapshot, SetupValueKind::VideoSelectSource);
+    assert_eq!(stored, Some("SAT/CBL"), "named after the set, too");
+    for value in ["MPLAY", "SAT/CBL"] {
+        assert!(handle.send(video_select(value)).await.is_err(), "{value}");
+        let snapshot = handle.snapshot();
+        let shown = setup_value(&snapshot, SetupValueKind::VideoSelect);
+        assert_eq!(shown, Some("OFF"), "{value}");
+    }
+}
+
+/// The receiver does not tell by itself that another source offers Video Select.
+#[tokio::test(start_paused = true)]
+async fn whether_video_select_is_offered_is_asked_again_after_a_source_change() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    for (source, digits, offered) in [
+        ("SINET", OPTION_MENU_WITH_NET, "ON"),
+        ("SITV", OPTION_MENU_WITH_TV, "OFF"),
+    ] {
+        receiver.change_in_setup_menu("OPSTS", digits);
+        receiver.inject_line(source);
+        tokio::time::sleep(SOON).await;
+        let snapshot = handle.snapshot();
+        let told = setup_value(&snapshot, SetupValueKind::VideoSelectOffer);
+        assert_eq!(told, Some(offered), "{source}");
+    }
+}
+
 /// The X3600H leaves some queries unanswered and has spellings of its own for others.
 #[tokio::test(start_paused = true)]
 async fn the_older_receiver_tells_its_setup_values_too() {
@@ -2572,7 +2632,12 @@ async fn the_older_receiver_tells_its_setup_values_too() {
 async fn each_setup_query_is_sent_at_most_once_after_going_online() {
     let (receiver, _handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
     let lines = sent(&receiver);
+    // Asked again a while after every change of the sound, which the first reads are.
+    let asked_with_the_sound = |query: &SetupQuery| *query == SetupQuery::VideoSelectOffer;
     for query in SetupQuery::ALL {
+        if asked_with_the_sound(&query) {
+            continue;
+        }
         let count = lines.iter().filter(|line| *line == query.query()).count();
         let on_demand = READ_ON_DEMAND.iter().any(|kind| query.reads(*kind));
         assert_eq!(count, usize::from(!on_demand), "{query:?}");

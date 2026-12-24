@@ -15414,6 +15414,45 @@ fn a_settable_setup_value_is_a_drop_down_that_sends_its_token() {
     }
 }
 
+/// By the user's name for the source; with a source that does not offer it, it is only shown.
+#[test]
+fn video_select_is_a_drop_down_only_while_the_receiver_offers_it() {
+    use SetupValueKind as Kind;
+    let name = english(Text::VideoSelect);
+    for offer in ["ON", "OFF"] {
+        let mut state = playing_state();
+        state.sources.insert(
+            "MPLAY".to_owned(),
+            SourceInfo {
+                name: Some("Cinema box".to_owned()),
+                ..SourceInfo::default()
+            },
+        );
+        state.setup_values.extend([
+            (Kind::VideoSelect, setup_single("OFF")),
+            (Kind::VideoSelectInputs, setup_list(&[("MPLAY", "ON")])),
+            (Kind::VideoSelectOffer, setup_single(offer)),
+        ]);
+        let mut model = device(LIVING_ROOM, 2, true, state);
+        let receiver = model.capabilities.as_mut().expect("capabilities");
+        receiver.model = "AVC-X3800H".to_owned();
+        let mut harness = harness_on(Text::TabSignal, vec![model], WIDE);
+        let combo = harness.query_by_role_and_label(Role::ComboBox, name);
+        assert_eq!(combo.is_some(), offer == "ON");
+        if combo.is_none() {
+            assert!(harness.query_by_label_contains(name).is_some());
+            continue;
+        }
+        pick_in_named_combo(&mut harness, name, "Cinema box");
+        let action = Action::SetSetupValue {
+            kind: Kind::VideoSelect,
+            value: "MPLAY".to_owned(),
+        };
+        let sent = vec![(LIVING_ROOM.to_owned(), action)];
+        assert_eq!(harness.state().actions, sent);
+    }
+}
+
 /// Zone 2 starts playing, and the TV can switch or change its source.
 const ASKED_ABOUT: [(Text, SetupValueKind, Text, Text); 2] = [
     (
