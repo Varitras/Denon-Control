@@ -122,6 +122,42 @@ fn the_digits_say_what_the_web_says() {
     }
 }
 
+/// X3800H, Dolby, after `PSLOM OFF` and `PSLOM ON` (2026-12-24): Loudness Management could still be
+/// set while the other digit was greyed.
+#[test]
+fn dynamic_compression_is_greyed_without_loudness_management() {
+    let cases = [
+        ("SSSDPSTS 22012000000000000000000000000000", NotAdjustable),
+        ("SSSDPSTS 22022000000000000000000000000000", Available),
+    ];
+    for (line, compression) in cases {
+        let availability = told(line).unwrap_or_else(|| panic!("{line} is understood"));
+        let loudness = availability.get(&Kind::LoudnessManagement);
+        assert_eq!(loudness, Some(&Available), "{line}");
+        let told_compression = availability.get(&Kind::DynamicCompression);
+        assert_eq!(told_compression, Some(&compression), "{line}");
+    }
+}
+
+/// Each follows its own digit, whatever the other says.
+#[test]
+fn loudness_management_and_dynamic_compression_are_read_apart() {
+    let digits = [('0', NotAvailable), ('1', NotAdjustable), ('2', Available)];
+    for (loudness_digit, loudness) in digits {
+        for (compression_digit, compression) in digits {
+            let line = format!(
+                "SSSDPSTS 2{loudness_digit}0{compression_digit}2{}",
+                "0".repeat(27)
+            );
+            let availability = told(&line).unwrap_or_else(|| panic!("{line} is understood"));
+            let told_loudness = availability.get(&Kind::LoudnessManagement);
+            assert_eq!(told_loudness, Some(&loudness), "{line}");
+            let told_compression = availability.get(&Kind::DynamicCompression);
+            assert_eq!(told_compression, Some(&compression), "{line}");
+        }
+    }
+}
+
 /// What the digits cannot tell stays out, so a value from another source is kept.
 #[test]
 fn settings_without_a_digit_are_not_told() {
@@ -155,7 +191,9 @@ fn digits_never_seen_are_not_read() {
         "SSSDPSTS 20202000000000000000000000000000",
         "SSSDPSTS 20002000000000000000000020000000",
         "SSSDPSTS 10002000000000000000000000000000",
-        "SSSDPSTS 22002000000000000000000000000000",
+        "SSSDPSTS 20001000000000000000000000000000",
+        "SSSDPSTS 23022000000000000000000000000000",
+        "SSSDPSTS 00002000000000110000000000000000",
         "SSSDPSTS 00002000000000200000000000000000",
     ] {
         assert_eq!(told(line), None, "{line}");
