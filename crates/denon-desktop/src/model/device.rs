@@ -15,7 +15,8 @@ use denon_core::{
     SoundModeMenu, Source, SpeakerCurves, SpeakerPreset, SpeakerSetupRead, Volume, Zone,
     Zone2Channel, Zone2Setting, Zone2Settings, check_cable_test, check_hdmi_test,
     is_all_zone_stereo_mode, is_asked_about, is_directly_settable, menu_sound_mode,
-    selection_deadline, starts_all_zone_stereo, waits_behind_all_zone_stereo, waits_behind_source,
+    selection_deadline, significant_identifier, starts_all_zone_stereo,
+    waits_behind_all_zone_stereo, waits_behind_source,
 };
 
 use super::action::{
@@ -267,16 +268,8 @@ pub struct ReceiverHistory {
     identity: KnownIdentity,
 }
 
-/// The device info and Telnet's `VIALL` block both tell the MAC address, not necessarily with the
-/// same separators or case.
 fn same_identifier(one: &str, other: &str) -> bool {
-    let significant = |text: &str| {
-        text.chars()
-            .filter(char::is_ascii_alphanumeric)
-            .map(|character| character.to_ascii_uppercase())
-            .collect::<String>()
-    };
-    significant(one) == significant(other)
+    significant_identifier(one) == significant_identifier(other)
 }
 
 /// The main zone's source changed a moment ago, whoever changed it: the values the receiver keeps
