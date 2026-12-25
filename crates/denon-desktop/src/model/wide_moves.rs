@@ -75,6 +75,7 @@ impl WideTab<'_> {
     /// The tabs, then the parts of the shown one as read on screen, column by column.
     fn reading_order(&self, customisation: Option<&Customisation>) -> Vec<CustomKey> {
         let tabs = shown_layout(self.layout.to_vec(), customisation, false);
+        let tabs = self.shown.strip.without_parts(tabs);
         let mut order: Vec<CustomKey> = tabs.iter().map(|tab| CustomKey::Tab(tab.tab)).collect();
         let cards = tabs
             .iter()

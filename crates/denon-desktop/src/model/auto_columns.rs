@@ -26,7 +26,7 @@ impl ColumnLimits {
     /// Cards without frames: a short column shows no empty space, and without the player's rows
     /// most columns are short beside the queue.
     pub const PLAYER_HEADER: Self = Self {
-        shortest_divisor: 3,
+        shortest_divisor: 5,
     };
 }
 

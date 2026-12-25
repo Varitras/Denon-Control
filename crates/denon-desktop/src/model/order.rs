@@ -656,7 +656,7 @@ impl Screen {
 /// Every key on the `shown` tab and every tab, hidden ones included, without the strip's parts.
 fn keys_in_tabs(layout: &[TabLayout], shown: ShownTab) -> HashSet<String> {
     let mut keys = HashSet::new();
-    for tab in layout {
+    for tab in shown.strip.without_parts(layout.to_vec()) {
         keys.insert(CustomKey::Tab(tab.tab).key());
         if tab.tab != shown.tab {
             continue;
@@ -684,8 +684,7 @@ fn visible_keys(
     let mut keys = HashSet::new();
     let visible = visible_layout(receiver_tabs, customisation);
     let tabs = home.into_iter().chain(visible).collect();
-    let tabs: Vec<TabLayout> = tabs;
-    for tab in tabs {
+    for tab in shown.strip.without_parts(tabs) {
         keys.insert(CustomKey::Tab(tab.tab).key());
         if tab.tab != shown.tab {
             continue;
