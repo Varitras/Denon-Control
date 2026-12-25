@@ -1,8 +1,11 @@
 //! The Web Control Inputs pages of the X3800H (read 2026-10-19): what Telnet does not tell.
 
+use std::collections::BTreeSet;
+
 use denon_protocol::{
-    Connector, ConnectorKind, InputDefaults, InputField, InputSetupPage, Source, SourceInputMode,
-    input_defaults_request, parse_input_setup, parse_xml_tree,
+    Connector, ConnectorKind, HDMI_SETTING_SOURCES, InputDefaults, InputField, InputSetupPage,
+    KnownSource, Source, SourceInputMode, input_defaults_request, parse_input_setup,
+    parse_xml_tree, web_source_index,
 };
 
 fn page() -> InputSetupPage {
@@ -267,4 +270,16 @@ fn an_unrelated_document_is_not_an_inputs_page() {
     assert!(parse_input_setup(&error, &rename, &hide).is_err());
     assert!(parse_input_setup(&assign, &error, &hide).is_err());
     assert!(parse_input_setup(&assign, &rename, &error).is_err());
+}
+
+/// The user can give two sources the same name, so the pages are matched by index only.
+#[test]
+fn every_hdmi_source_has_a_web_index_of_its_own() {
+    let indices: BTreeSet<&str> = HDMI_SETTING_SOURCES
+        .into_iter()
+        .filter_map(web_source_index)
+        .collect();
+    assert_eq!(indices.len(), HDMI_SETTING_SOURCES.len());
+    assert_eq!(web_source_index(KnownSource::MediaPlayer), Some("5"));
+    assert_eq!(web_source_index(KnownSource::Network), None);
 }

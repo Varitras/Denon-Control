@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ProtocolError;
-use crate::change::Source;
+use crate::change::{KnownSource, Source};
 use crate::heos::malformed;
 use crate::source_setup::{Connector, ConnectorKind, SOURCE_NAME_LIMIT, SourceInputMode};
 use crate::web_sound_mode::encode_uri_component;
@@ -228,6 +228,14 @@ fn web_source_token(index: &str) -> Option<&'static str> {
         .iter()
         .find(|(web, _)| *web == index)
         .map(|(_, token)| *token)
+}
+
+/// The index the Web Control pages name `source` by; `None` for one they were never seen with.
+pub fn web_source_index(source: KnownSource) -> Option<&'static str> {
+    WEB_SOURCES
+        .iter()
+        .find(|(_, token)| *token == source.token())
+        .map(|(web, _)| *web)
 }
 
 fn column_element(kind: ConnectorKind) -> &'static str {

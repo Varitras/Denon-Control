@@ -1,12 +1,31 @@
-//! The receiver's own HDMI tests: what is needed to start one and what came of it.
+//! The receiver's own HDMI tests: what is needed to start one, what came of it, and the one
+//! routine that starts, follows and ends each of them over Web Control.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use denon_protocol::{
-    Capabilities, HdmiFault, HdmiOutput, KnownSource, ReceiverState, TestedSignals,
+    Capabilities, HDMI_SETTING_SOURCES, HDMI_TESTS_AREA, HdmiFault, HdmiOutput, HdmiTestCourse,
+    HdmiTestPage, KnownSource, NO_RESOLUTION, ReceiverState, Source, TestedSignals,
+    course_before_start, offers_hdmi_diagnostics, parse_found_devices, parse_hdmi_test_status,
+    parse_tested_signals, web_source_index,
 };
+use tokio::sync::{MutexGuard, watch};
 
+use crate::actor::Snapshot;
+use crate::auxiliary::{AJAX_PREFIX, AJAX_SET_SUFFIX, AJAX_SUFFIX, Auxiliary};
 use crate::connection::ConnectionState;
+use crate::error::Error;
+
+/// The web page asks for the status about as often.
+const POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// Both took about 3 s (X3800H, 2026-12-25).
+const SIGNAL_TEST_LIMIT: Duration = Duration::from_secs(30);
+/// The search took under 1 s and the test of one input 11 s (X3800H, 2026-12-25).
+const DEVICE_SEARCH_LIMIT: Duration = Duration::from_secs(30);
+const INPUT_TEST_LIMIT: Duration = Duration::from_secs(60);
+/// Without its end the receiver keeps the result, and the next test finds it there.
+const END_ATTEMPTS: usize = 3;
 
 /// A test of the source the main zone plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -74,6 +93,305 @@ pub fn check_hdmi_test(
     state: &ReceiverState,
     capabilities: Option<&Capabilities>,
 ) -> Result<KnownSource, HdmiTestRefusal> {
-    let _ = (connection, state, capabilities);
-    Err(HdmiTestRefusal::OtherModel)
+    if connection != ConnectionState::Online {
+        return Err(HdmiTestRefusal::Offline);
+    }
+    if !offers_hdmi_diagnostics(capabilities) {
+        return Err(HdmiTestRefusal::OtherModel);
+    }
+    if state.main.power != Some(true) {
+        return Err(HdmiTestRefusal::MainZoneOff);
+    }
+    let source = match &state.main.source {
+        Some(Source::Known(source)) if HDMI_SETTING_SOURCES.contains(source) => *source,
+        _ => return Err(HdmiTestRefusal::NoHdmiSource),
+    };
+    let resolution = state.signal.input_resolution.as_deref();
+    if resolution.is_none_or(|resolution| resolution == NO_RESOLUTION) {
+        return Err(HdmiTestRefusal::NoPicture);
+    }
+    Ok(source)
+}
+
+/// How one page ended: with a status that is a result, or without.
+struct PageRun {
+    result: Result<PageResult, NoHdmiTestResult>,
+    is_ended: bool,
+}
+
+struct PageResult {
+    is_passed: bool,
+    status: u16,
+    body: String,
+}
+
+/// Tells whether the test still runs on what it was started for.
+struct Watch<'a> {
+    snapshot: &'a watch::Receiver<Snapshot>,
+    source: KnownSource,
+}
+
+impl Watch<'_> {
+    fn check(&self) -> Result<(), NoHdmiTestResult> {
+        let snapshot = self.snapshot.borrow();
+        if snapshot.connection != ConnectionState::Online {
+            return Err(NoHdmiTestResult::Disconnected);
+        }
+        let main = &snapshot.state.main;
+        let is_same = main.source == Some(Source::Known(self.source));
+        if main.power != Some(true) || !is_same {
+            return Err(NoHdmiTestResult::SourceChanged);
+        }
+        Ok(())
+    }
+}
+
+impl Auxiliary {
+    /// Runs `test` on the source playing. From the start on, every way out goes through the end of
+    /// the test; the caller must not drop this in between.
+    pub(crate) async fn run_hdmi_test(
+        &self,
+        test: HdmiTest,
+        snapshot: &watch::Receiver<Snapshot>,
+    ) -> Result<HdmiTestRun, Error> {
+        let already_running = Error::HdmiTestRefused(HdmiTestRefusal::AlreadyRunning);
+        let _only_test = self.hdmi_test.try_lock().map_err(|_| already_running)?;
+        let source = {
+            let now = snapshot.borrow();
+            check_hdmi_test(now.connection, &now.state, now.capabilities.as_ref())
+                .map_err(Error::HdmiTestRefused)?
+        };
+        let watch = Watch { snapshot, source };
+        match test {
+            HdmiTest::Video => self.run_signal_test(HdmiTestPage::Video, &watch).await,
+            HdmiTest::Audio => self.run_signal_test(HdmiTestPage::Audio, &watch).await,
+            HdmiTest::Input => self.run_input_test(&watch).await,
+        }
+    }
+
+    /// Resolves once no HDMI test runs any more.
+    pub(crate) async fn hdmi_test_over(&self) {
+        drop(self.hdmi_test.lock().await);
+    }
+
+    async fn run_signal_test(
+        &self,
+        page: HdmiTestPage,
+        watch: &Watch<'_>,
+    ) -> Result<HdmiTestRun, Error> {
+        let run = self.run_test_page(page, SIGNAL_TEST_LIMIT, watch).await?;
+        Ok(HdmiTestRun {
+            source: watch.source,
+            result: test_result(page, &run.result),
+            signals: None,
+            television_hdcp: BTreeMap::new(),
+            is_ended: run.is_ended,
+        })
+    }
+
+    async fn run_input_test(&self, watch: &Watch<'_>) -> Result<HdmiTestRun, Error> {
+        let index = web_source_index(watch.source)
+            .ok_or(Error::HdmiTestRefused(HdmiTestRefusal::NoHdmiSource))?;
+        let search = self
+            .run_test_page(HdmiTestPage::DeviceSearch, DEVICE_SEARCH_LIMIT, watch)
+            .await?;
+        let mut run = HdmiTestRun {
+            source: watch.source,
+            result: HdmiTestResult::NoDevice,
+            signals: None,
+            television_hdcp: BTreeMap::new(),
+            is_ended: search.is_ended,
+        };
+        let found = match search.result {
+            Ok(page) if page.is_passed => parse_found_devices(&page.body),
+            Ok(_) => {
+                run.result = HdmiTestResult::None(NoHdmiTestResult::NotRead);
+                return Ok(run);
+            }
+            Err(reason) => {
+                run.result = HdmiTestResult::None(reason);
+                return Ok(run);
+            }
+        };
+        let Ok(found) = found else {
+            run.result = HdmiTestResult::None(NoHdmiTestResult::NotRead);
+            return Ok(run);
+        };
+        run.television_hdcp = found.television_hdcp;
+        if !found.inputs.contains(index) {
+            return Ok(run);
+        }
+        let page = HdmiTestPage::Input(index);
+        let test = self.run_test_page(page, INPUT_TEST_LIMIT, watch).await?;
+        run.result = test_result(page, &test.result);
+        run.is_ended &= test.is_ended;
+        if let Ok(page) = &test.result {
+            run.signals = parse_tested_signals(&page.body).ok();
+        }
+        Ok(run)
+    }
+
+    /// Starts `page`, follows it to its result for at most `limit` and ends it. An error means
+    /// that nothing was started.
+    async fn run_test_page(
+        &self,
+        page: HdmiTestPage,
+        limit: Duration,
+        watch: &Watch<'_>,
+    ) -> Result<PageRun, Error> {
+        let before = self.status_before_start(page).await?;
+        let started = {
+            let _turn = self.take_turn_after_all().await?;
+            if let Err(reason) = watch.check() {
+                return Ok(PageRun {
+                    result: Err(reason),
+                    is_ended: true,
+                });
+            }
+            let url = self.test_url(AJAX_SET_SUFFIX, &page.start_query()).await?;
+            self.http()?.get(&url).await
+        };
+        let result = match started {
+            // Without an answer the start may have been taken all the same; the page tells.
+            Ok(_) | Err(Error::Connection(_)) => {
+                let following = self.follow_test_page(page, before, watch);
+                tokio::time::timeout(limit, following)
+                    .await
+                    .unwrap_or(Err(NoHdmiTestResult::TimedOut))
+            }
+            Err(error) => {
+                tracing::warn!(%error, ?page, "HDMI test not started");
+                Err(NoHdmiTestResult::NotRead)
+            }
+        };
+        let is_ended = self.end_test_page(page).await;
+        Ok(PageRun { result, is_ended })
+    }
+
+    /// Refuses while the page runs a test. A result nobody acknowledged is acknowledged; the
+    /// status it leaves is handed back, as the page may go on showing it.
+    async fn status_before_start(&self, page: HdmiTestPage) -> Result<Option<u16>, Error> {
+        let mut status = self.read_test_status(page).await?;
+        let is_old_result = matches!(
+            status.map(course_before_start),
+            Some(HdmiTestCourse::Passed | HdmiTestCourse::Failed)
+        );
+        if is_old_result {
+            self.end_test_page(page).await;
+            status = self.read_test_status(page).await?;
+        }
+        if status.map(course_before_start) == Some(HdmiTestCourse::Running) {
+            return Err(Error::HdmiTestRefused(HdmiTestRefusal::AlreadyRunning));
+        }
+        // The page of an input was never seen before a start; the others tell their status then.
+        let may_lack_it = matches!(page, HdmiTestPage::Input(_));
+        if status.is_none() && !may_lack_it {
+            return Err(Error::Malformed(
+                "HDMI test page without a status".to_owned(),
+            ));
+        }
+        Ok(status)
+    }
+
+    /// Until the page was seen running, its status from `before` the start says nothing yet.
+    async fn follow_test_page(
+        &self,
+        page: HdmiTestPage,
+        before: Option<u16>,
+        watch: &Watch<'_>,
+    ) -> Result<PageResult, NoHdmiTestResult> {
+        let mut has_run = false;
+        loop {
+            tokio::time::sleep(POLL_INTERVAL).await;
+            let body = self.read_test_page(page).await;
+            // Asked after the page: what it told while the source changed could be about either.
+            watch.check()?;
+            let status = body.and_then(|body| Ok((parse_hdmi_test_status(&body)?, body)));
+            let Ok((Some(status), body)) = status else {
+                return Err(NoHdmiTestResult::NotRead);
+            };
+            let course = page.course(status);
+            if course == HdmiTestCourse::Running {
+                has_run = true;
+                continue;
+            }
+            let is_from_before = course == HdmiTestCourse::Idle || Some(status) == before;
+            if !has_run && is_from_before {
+                continue;
+            }
+            if course == HdmiTestCourse::Idle {
+                return Err(NoHdmiTestResult::EndedElsewhere);
+            }
+            return Ok(PageResult {
+                is_passed: course == HdmiTestCourse::Passed,
+                status,
+                body,
+            });
+        }
+    }
+
+    /// Whether the receiver took every step of the end.
+    async fn end_test_page(&self, page: HdmiTestPage) -> bool {
+        let mut is_ended = true;
+        for query in page.end_queries() {
+            is_ended &= self.send_end(&query).await;
+        }
+        if !is_ended {
+            tracing::warn!(?page, "HDMI test not ended");
+        }
+        is_ended
+    }
+
+    async fn send_end(&self, query: &str) -> bool {
+        for attempt in 1..=END_ATTEMPTS {
+            let sent = async {
+                let _turn = self.take_turn_for_an_end().await;
+                let url = self.test_url(AJAX_SET_SUFFIX, query).await?;
+                self.http()?.get(&url).await
+            };
+            match sent.await {
+                Ok(_) => return true,
+                Err(error) => tracing::debug!(%error, attempt, "end of an HDMI test not taken"),
+            }
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+        false
+    }
+
+    /// The end goes out also after the actor stopped, whose queue then holds nothing.
+    async fn take_turn_for_an_end(&self) -> MutexGuard<'_, ()> {
+        match self.take_turn().await {
+            Ok(turn) => turn,
+            Err(_) => self.turn.lock().await,
+        }
+    }
+
+    async fn read_test_status(&self, page: HdmiTestPage) -> Result<Option<u16>, Error> {
+        let body = self.read_test_page(page).await?;
+        Ok(parse_hdmi_test_status(&body)?)
+    }
+
+    async fn read_test_page(&self, page: HdmiTestPage) -> Result<String, Error> {
+        let _turn = self.take_turn().await?;
+        let url = self.test_url(AJAX_SUFFIX, &page.read_query()).await?;
+        self.http()?.get(&url).await
+    }
+
+    async fn test_url(&self, suffix: &str, query: &str) -> Result<String, Error> {
+        let base = self.web_control_base().await?;
+        Ok(format!(
+            "{base}{AJAX_PREFIX}{HDMI_TESTS_AREA}{suffix}?{query}"
+        ))
+    }
+}
+
+fn test_result(
+    page: HdmiTestPage,
+    result: &Result<PageResult, NoHdmiTestResult>,
+) -> HdmiTestResult {
+    match result {
+        Ok(result) if result.is_passed => HdmiTestResult::Passed,
+        Ok(result) => HdmiTestResult::Failed(page.fault(result.status)),
+        Err(reason) => HdmiTestResult::None(*reason),
+    }
 }

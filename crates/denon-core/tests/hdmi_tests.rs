@@ -7,7 +7,7 @@ use denon_core::{
     Command, ConnectionState, DeviceConfiguration, Error, HdmiFault, HdmiFaultPart, HdmiList,
     HdmiOutput, HdmiTest, HdmiTestRefusal, HdmiTestResult, HdmiTestRun, KnownSource, LastInputTest,
     NoHdmiTestResult, QueryTarget, Receiver, ReceiverHandle, SetupQuery, SimulatedReceiver,
-    SimulatorProfile, Snapshot,
+    SimulatorProfile, Snapshot, Source, Zone,
 };
 
 const VIDEO: &str = "5";
@@ -358,28 +358,34 @@ async fn a_test_is_ended_when_its_caller_goes_away_or_the_app_closes() {
     assert_no_result(&run, NoHdmiTestResult::Disconnected);
 }
 
-/// The start belongs behind the commands asked for before it.
+/// A source asked for behind a quick select waits in the core until the recall settled; a test
+/// asked for after it must not start before that source.
 #[tokio::test(start_paused = true)]
-async fn a_test_waits_for_the_commands_before_it() {
+async fn a_test_waits_for_the_source_asked_for_before_it() {
     let (receiver, handle) = playing().await;
-    let before = receiver.sent_lines().len();
-    let lists = HdmiList::ALL.map(|list| QueryTarget::SetupValues(list.setup_query()));
-    for list in lists {
+    let recall = Command::QuickSelectRecall {
+        zone: Zone::Main,
+        slot: 1,
+    };
+    let source = Command::SelectSource {
+        zone: Zone::Main,
+        source: Source::Known(KnownSource::BluRay),
+    };
+    for command in [recall, source] {
         let handle = handle.clone();
-        tokio::spawn(async move { handle.send(Command::Query(list)).await });
+        tokio::spawn(async move { handle.send(command).await });
+        tokio::time::sleep(POLL).await;
     }
-    tokio::task::yield_now().await;
+    let was_sent = || {
+        let lines = receiver.sent_lines();
+        lines.iter().any(|(_, line)| line == "SIBD")
+    };
+    assert!(!was_sent(), "held behind the recall");
     let running = start(&handle, HdmiTest::Video);
     wait_for_set(&receiver, VIDEO_START).await;
-    let sent: Vec<String> = receiver.sent_lines()[before..]
-        .iter()
-        .map(|(_, line)| line.clone())
-        .collect();
-    for list in HdmiList::ALL {
-        let query = list.setup_query().query();
-        assert!(sent.iter().any(|line| line == query), "{query} in {sent:?}");
-    }
-    running.await.expect("task").expect("test");
+    assert!(was_sent());
+    let run = running.await.expect("task").expect("test");
+    assert_no_result(&run, NoHdmiTestResult::SourceChanged);
 }
 
 #[tokio::test(start_paused = true)]
