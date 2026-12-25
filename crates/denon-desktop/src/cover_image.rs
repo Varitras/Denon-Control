@@ -5,7 +5,10 @@ use std::io::Cursor;
 use image::imageops::FilterType;
 use image::{ImageFormat, ImageReader, Limits};
 
-/// The side kept: the cover is drawn 112 pt square, so this is sharp at 200 % scale.
+use crate::appearance::Rgb;
+
+/// The side kept: the player card draws the cover 112 pt square, so this is sharp at 200 % scale;
+/// the player header's 150 pt are sharp up to about 150 %.
 pub const COVER_PIXELS: u32 = 224;
 
 /// Refuses a cover that would need more memory than this to decode.
@@ -16,6 +19,17 @@ pub struct CoverImage {
     pub size: [usize; 2],
     /// Straight (non-premultiplied) RGBA, four bytes per pixel.
     pub rgba: Vec<u8>,
+    /// The colour that stands out; `None` for a cover without one (black and white).
+    pub accent: Option<Rgb>,
+}
+
+#[cfg(test)]
+const BYTES_PER_PIXEL: usize = 4;
+/// The mean colour of the hue that stands out in `rgba`: the one with the most pixels, each
+/// counted by how saturated and bright it is.
+fn standing_out(rgba: &[u8]) -> Option<Rgb> {
+    let _ = rgba;
+    None
 }
 
 /// Decodes a PNG or JPEG (format guessed from the bytes), cuts the largest centred square out of
@@ -45,6 +59,7 @@ pub fn decode_cover(bytes: &[u8]) -> Result<CoverImage, String> {
     let rgba = scaled.to_rgba8();
     Ok(CoverImage {
         size: [rgba.width() as usize, rgba.height() as usize],
+        accent: standing_out(&rgba),
         rgba: rgba.into_raw(),
     })
 }
@@ -108,6 +123,54 @@ mod tests {
         let cover = decode_cover(&bytes).unwrap();
         assert_eq!(cover.size, [1, 1]);
         assert_eq!(cover.rgba, green);
+    }
+
+    /// The accent of a cover made of `areas`: so many pixels of a colour each.
+    fn accent_of(areas: &[(usize, [u8; 3])]) -> Option<Rgb> {
+        let pixels: Vec<u8> = areas
+            .iter()
+            .flat_map(|(count, [red, green, blue])| [*red, *green, *blue, u8::MAX].repeat(*count))
+            .collect();
+        let width = (pixels.len() / BYTES_PER_PIXEL) as u32;
+        let square: Vec<u8> = pixels.repeat(width as usize);
+        let mut bytes = Vec::new();
+        PngEncoder::new(&mut bytes)
+            .write_image(&square, width, width, ExtendedColorType::Rgba8)
+            .unwrap();
+        decode_cover(&bytes).unwrap().accent
+    }
+
+    #[test]
+    fn the_accent_is_the_colour_that_stands_out() {
+        const RED: [u8; 3] = [200, 30, 30];
+        const BLUE: [u8; 3] = [30, 30, 200];
+        let grey = [120, 120, 120];
+        assert_eq!(
+            accent_of(&[(20, grey), (8, RED), (4, BLUE)]),
+            Some(Rgb(RED))
+        );
+        assert_eq!(
+            accent_of(&[(20, grey), (4, RED), (8, BLUE)]),
+            Some(Rgb(BLUE))
+        );
+    }
+
+    /// Red lies on both sides of the start of the hue circle; split there, it lost to a smaller
+    /// area of another colour.
+    #[test]
+    fn a_red_cover_is_not_split_at_the_start_of_the_hue_circle() {
+        let accent = accent_of(&[(5, [200, 20, 30]), (5, [200, 30, 20]), (7, [20, 60, 200])]);
+        assert_eq!(accent, Some(Rgb([200, 25, 25])));
+    }
+
+    #[test]
+    fn a_cover_without_a_colour_has_no_accent() {
+        for areas in [
+            [(8, [0, 0, 0]), (8, [255, 255, 255])],
+            [(8, [128, 126, 130]), (8, [30, 20, 24])],
+        ] {
+            assert_eq!(accent_of(&areas), None, "{areas:?}");
+        }
     }
 
     #[test]

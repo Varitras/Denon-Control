@@ -3853,6 +3853,7 @@ fn the_placeholder_shows_without_a_cover() {
     let picture = CoverImage {
         size: [2, 2],
         rgba: vec![u8::MAX; 16],
+        accent: None,
     };
     harness.state_mut().devices[0]
         .covers

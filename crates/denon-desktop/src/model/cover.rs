@@ -82,6 +82,7 @@ mod tests {
         CoverImage {
             size: [1, 1],
             rgba: vec![0; 4],
+            accent: None,
         }
     }
 
