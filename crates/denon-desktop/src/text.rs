@@ -621,7 +621,7 @@ texts! {
     HdmiTestNotEnded => ("Der Receiver hat das Ende des Tests nicht bestätigt", "The receiver did not confirm the end of the test"),
     HdmiTestNeedsPicture => ("Tests gehen erst, wenn ein HDMI-Bild ankommt", "Tests need an HDMI picture coming in"),
     HdmiTestNoSource => ("Für diese Quelle gibt es keine HDMI-Tests", "There are no HDMI tests for this source"),
-    HdmiTestOtherModel => ("Dieses Modell kennt die HDMI-Tests nicht", "This model does not have the HDMI tests"),
+    HdmiTestOtherModel => ("Für dieses Modell werden die HDMI-Tests nicht angeboten", "The HDMI tests are not offered for this model"),
     HdmiTestAlreadyRunning => ("Am Receiver läuft schon ein Test", "A test is already running on the receiver"),
     HdmiTestOtherSockets => ("Dieser Receiver prüft Kabel an anderen Buchsen als HDMI 6 und MONITOR 1. Das kann die App nicht.", "This receiver tests cables at other sockets than HDMI 6 and MONITOR 1. The app cannot do that."),
     HdmiTestSettingsNotRead => ("Nicht gestartet: Die HDMI-Einstellungen ließen sich nicht alle lesen und wären nicht sicher zurückzustellen", "Not started: not every HDMI setting could be read, so they could not be put back safely"),
@@ -1029,6 +1029,18 @@ pub fn hdmi_tests_note(language: Language, source: &str) -> String {
         ),
         Language::English => format!(
             "The tests check {source}. Picture and sound can drop out for a moment. The picture and sound tests take about 3 seconds, the input test about 15."
+        ),
+    }
+}
+
+/// Why the cable test is not offered for `source`.
+pub fn format_not_restorable(language: Language, source: &str) -> String {
+    match language {
+        Language::German => format!(
+            "Mit {source} geht der Kabeltest nicht: Er ändert das 4K/8K-Format, und das jetzige Format dieser Quelle kann die App nicht wieder einstellen. Bitte für den Test eine andere HDMI-Quelle wählen."
+        ),
+        Language::English => format!(
+            "The cable test does not work with {source}: it changes the 4K/8K format, and the app cannot set the present format of this source again. Please select another HDMI source for the test."
         ),
     }
 }

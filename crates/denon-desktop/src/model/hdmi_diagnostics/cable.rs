@@ -211,9 +211,10 @@ impl Diagnosis<'_> {
 
     fn cable_result(&self, attempt: &Attempt) -> Toned {
         let warning = |text: &str| Toned::new(Tone::Warning, text);
+        let not_started = self.word(Text::HdmiTestNotStarted);
         let refused = |refusal: Option<HdmiTestRefusal>| {
             let reason = refusal.map(|refusal| self.refusal_text(refusal));
-            warning(reason.unwrap_or(self.word(Text::HdmiTestNotStarted)))
+            warning(reason.as_deref().unwrap_or(not_started))
         };
         let run = match attempt {
             Attempt::Run(run) => run,
@@ -420,6 +421,22 @@ MPLAY = \"{maximum}\"
             text.contains(". Der Receiver hat das Ende"),
             "the result and what is wrong: {text}"
         );
+    }
+
+    #[test]
+    fn a_source_whose_format_the_app_cannot_set_is_named_beside_the_button() {
+        let mut model = opened(state());
+        let player = model.state.sources.get_mut("MPLAY").expect("a source");
+        player.signal_format = Some(SignalFormat::parse("8KE"));
+        let shown = german(&model);
+        assert!(!shown.cable.is_usable && shown.tests_usable);
+        assert_eq!(shown.cable.result.tone, Tone::Warning);
+        let text = &shown.cable.result.text;
+        assert!(text.starts_with("Mit Media Player geht der"), "{text}");
+        assert_eq!(ask(&mut model, Action::TestHdmiCable), Outcome::Dropped);
+        play(&mut model, KnownSource::Cd);
+        let text = view(&model, Language::English).cable.result.text;
+        assert!(text.contains("does not work with CD"), "{text}");
     }
 
     #[test]

@@ -54,6 +54,9 @@ pub enum HdmiTestRefusal {
     OtherSockets,
     /// A setting the cable test may change is not known, so it could not be put back.
     SettingsNotRead,
+    /// The cable test changes the 4K/8K format of this source, and the app cannot set the one it
+    /// has now again.
+    FormatNotRestorable(KnownSource),
 }
 
 /// Why a test that was started has no result.

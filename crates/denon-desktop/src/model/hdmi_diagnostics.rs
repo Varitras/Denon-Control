@@ -21,9 +21,9 @@ use super::hdmi::{
 };
 use super::window_reads::{WindowRead, WindowReads};
 use crate::text::{
-    Language, Text, colour_bits, failed_with_code, hdmi_tests_note, limited_input, no_hdmi_source,
-    no_longer_selected, no_picture_from, signal_in_and_out, television_lacks, television_name, tr,
-    up_to_resolution,
+    Language, Text, colour_bits, failed_with_code, format_not_restorable, hdmi_tests_note,
+    limited_input, no_hdmi_source, no_longer_selected, no_picture_from, signal_in_and_out,
+    television_lacks, television_name, tr, up_to_resolution,
 };
 
 /// The inputs of the table, with the names the receiver gives them by default. The lists hold one
@@ -547,9 +547,9 @@ impl Diagnosis<'_> {
             .collect()
     }
 
-    fn refusal_text(&self, refusal: HdmiTestRefusal) -> &'static str {
+    fn refusal_text(&self, refusal: HdmiTestRefusal) -> String {
         let offline = self.model.unavailable_reason();
-        self.word(match refusal {
+        let text = match refusal {
             HdmiTestRefusal::Offline => offline.unwrap_or(Text::HdmiTestDisconnected),
             HdmiTestRefusal::OtherModel => Text::HdmiTestOtherModel,
             HdmiTestRefusal::MainZoneOff => Text::ReasonMainZoneOff,
@@ -558,7 +558,11 @@ impl Diagnosis<'_> {
             HdmiTestRefusal::AlreadyRunning => Text::HdmiTestAlreadyRunning,
             HdmiTestRefusal::OtherSockets => Text::HdmiTestOtherSockets,
             HdmiTestRefusal::SettingsNotRead => Text::HdmiTestSettingsNotRead,
-        })
+            HdmiTestRefusal::FormatNotRestorable(source) => {
+                return format_not_restorable(self.language, &self.source_name(source));
+            }
+        };
+        self.word(text).to_owned()
     }
 
     fn test_row(&self, test: HdmiTest) -> TestRow {
@@ -592,7 +596,8 @@ impl Diagnosis<'_> {
             Ok(run) => run,
             Err(refusal) => {
                 let reason = refusal.map(|refusal| self.refusal_text(refusal));
-                let text = reason.unwrap_or(self.word(Text::HdmiTestNotStarted));
+                let not_started = self.word(Text::HdmiTestNotStarted);
+                let text = reason.unwrap_or_else(|| not_started.to_owned());
                 return Toned::new(Tone::Warning, text);
             }
         };

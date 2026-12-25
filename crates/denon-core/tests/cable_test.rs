@@ -612,6 +612,25 @@ async fn a_cable_test_is_refused_where_it_cannot_work() {
     }
 }
 
+/// `8KE` stands for any format the app was never seen to set. TV Audio and CD take no set at all.
+#[tokio::test(start_paused = true)]
+async fn a_format_that_could_not_be_put_back_refuses_the_test() {
+    let lab = Lab::with_format("8KE", "NO").await;
+    let refused = lab.handle.prepare_cable_test().await;
+    let player = HdmiTestRefusal::FormatNotRestorable(KnownSource::MediaPlayer);
+    assert_eq!(refused, Err(Error::HdmiTestRefused(player)));
+    for (line, source) in [("SITV", KnownSource::Tv), ("SICD", KnownSource::Cd)] {
+        let lab = Lab::new().await;
+        lab.receiver.inject_line(line);
+        tokio::time::sleep(SETTLE).await;
+        let refused = lab.handle.prepare_cable_test().await;
+        let expected = HdmiTestRefusal::FormatNotRestorable(source);
+        assert_eq!(refused, Err(Error::HdmiTestRefused(expected)));
+        assert!(lab.receiver.hdmi_test_sets().is_empty());
+    }
+    assert!(lab.receiver.hdmi_test_sets().is_empty());
+}
+
 #[tokio::test(start_paused = true)]
 async fn nothing_else_starts_during_a_cable_test_and_it_outlives_its_caller() {
     let lab = Lab::new().await;
