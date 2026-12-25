@@ -3,6 +3,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use denon_core::CableTestRecord;
 use denon_core::files::{backup_file, toml_problem};
 use serde::de::IntoDeserializer;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -16,6 +17,9 @@ use crate::text::Language;
 pub const STATE_FILE: &str = "denon-desktop.state.toml";
 /// Shown unless switched off: factory names keep the app's own labels anyway.
 pub const RECEIVER_NAMES_BY_DEFAULT: bool = true;
+/// The HDMI settings from before each cable test whose undoing was not read as right yet, by the
+/// mark of the receiver. No choice of the user: `DesktopState` leaves the entry alone.
+const CABLE_TESTS_KEY: &str = "cable_tests";
 const TEMPORARY_SUFFIX: &str = ".tmp";
 /// The field holding the customisations; see `merge_levels`.
 const CUSTOMISATIONS_KEY: &str = "customisations";
@@ -142,6 +146,24 @@ pub fn load_state(folder: &Path) -> DesktopState {
             .collect(),
         ..state
     }
+}
+
+/// What the cable tests left to put back. An entry this version cannot read is left out here and
+/// stays in the file.
+pub fn load_cable_tests(_folder: &Path) -> Vec<CableTestRecord> {
+    Vec::new()
+}
+
+/// Writes `record` to the disk before its cable test starts. An error means that the test must not
+/// start; so does a record of an earlier test, whose old values must not be replaced.
+pub fn keep_cable_test(_folder: &Path, _record: &CableTestRecord) -> io::Result<()> {
+    let _ = CABLE_TESTS_KEY;
+    Ok(())
+}
+
+/// Removes `record` once its settings were read as right.
+pub fn forget_cable_test(_folder: &Path, _record: &CableTestRecord) -> io::Result<()> {
+    Ok(())
 }
 
 /// Writes what changed from `before` to `now` over the file as it is now, so the choices another
@@ -286,6 +308,108 @@ mod tests {
             .map(|entry| entry.expect("entry").file_name())
             .collect();
         assert_eq!(names, [STATE_FILE]);
+    }
+
+    /// As a receiver with this MAC mark had it before its test.
+    fn cable_test(mark: &str) -> CableTestRecord {
+        let text = format!(
+            "source = \"MPLAY\"
+[receiver]
+mac = \"{mark}\"
+[settings.limits.5]
+2 = \"6\"
+[settings.formats]
+MPLAY = \"ENH\"
+\"SAT/CBL\" = \"STD\"
+[settings.hdcp]
+MPLAY = \"AUT\"
+[settings.lists.hdmi_maximum_resolutions]
+MPLAY = \"4K18G\"
+"
+        );
+        toml::from_str(&text).expect("a record")
+    }
+
+    #[test]
+    fn a_cable_test_is_kept_on_disk_until_it_is_forgotten() {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        let (one, other) = (cable_test("aa"), cable_test("bb"));
+        assert!(load_cable_tests(folder.path()).is_empty());
+        for record in [&one, &other] {
+            keep_cable_test(folder.path(), record).expect("kept");
+        }
+        assert_eq!(
+            load_cable_tests(folder.path()),
+            [one.clone(), other.clone()]
+        );
+        forget_cable_test(folder.path(), &one).expect("forgotten");
+        assert_eq!(
+            load_cable_tests(folder.path()),
+            std::slice::from_ref(&other)
+        );
+        forget_cable_test(folder.path(), &other).expect("forgotten");
+        let stored = fs::read_to_string(folder.path().join(STATE_FILE)).expect("read");
+        assert!(!stored.contains(CABLE_TESTS_KEY), "{stored}");
+    }
+
+    /// The values of the second would already be those the first test had changed.
+    #[test]
+    fn a_kept_cable_test_is_never_replaced() {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        let first = cable_test("aa");
+        keep_cable_test(folder.path(), &first).expect("kept");
+        let changed = toml::to_string(&first).expect("text").replace("ENH", "CTM");
+        let second = toml::from_str(&changed).expect("a record");
+        assert_ne!(first, second);
+        let refused = keep_cable_test(folder.path(), &second).expect_err("refused");
+        assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(load_cable_tests(folder.path()), [first]);
+    }
+
+    #[test]
+    fn a_cable_test_and_the_choices_do_not_touch_each_other() {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        let record = cable_test("aa");
+        let german = DesktopState {
+            language: Some(Language::German),
+            ..DesktopState::default()
+        };
+        store_changes(folder.path(), &DesktopState::default(), &german).expect("store");
+        keep_cable_test(folder.path(), &record).expect("kept");
+        assert_eq!(load_state(folder.path()), german);
+        let english = DesktopState {
+            language: Some(Language::English),
+            ..german.clone()
+        };
+        store_changes(folder.path(), &german, &english).expect("store");
+        assert_eq!(
+            load_cable_tests(folder.path()),
+            std::slice::from_ref(&record)
+        );
+        forget_cable_test(folder.path(), &record).expect("forgotten");
+        assert_eq!(load_state(folder.path()), english);
+    }
+
+    #[test]
+    fn a_cable_test_that_cannot_be_written_is_an_error() {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        let missing = folder.path().join("missing");
+        assert!(keep_cable_test(&missing, &cable_test("aa")).is_err());
+        fs::create_dir(folder.path().join(STATE_FILE)).expect("a folder in its place");
+        assert!(keep_cable_test(folder.path(), &cable_test("aa")).is_err());
+    }
+
+    /// Kept by a newer version, whose old values this one must neither use nor lose.
+    #[test]
+    fn a_kept_cable_test_this_version_cannot_read_stays() {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        let unreadable = "[cable_tests.aa]\nfuture = 3\n";
+        fs::write(folder.path().join(STATE_FILE), unreadable).expect("write");
+        keep_cable_test(folder.path(), &cable_test("bb")).expect("kept");
+        assert_eq!(load_cable_tests(folder.path()), [cable_test("bb")]);
+        assert!(keep_cable_test(folder.path(), &cable_test("aa")).is_err());
+        let stored = fs::read_to_string(folder.path().join(STATE_FILE)).expect("read");
+        assert!(stored.contains("future = 3"), "{stored}");
     }
 
     #[test]
