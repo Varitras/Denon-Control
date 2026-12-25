@@ -11,6 +11,7 @@ mod error;
 mod hdmi_diagnostics;
 mod hdmi_info;
 mod hdmi_page;
+mod hdmi_test_page;
 mod heos;
 mod heos_browse;
 mod heos_library;
@@ -61,6 +62,11 @@ pub use hdmi_info::{
     ResolutionEntry, SignalSide, split_resolution,
 };
 pub use hdmi_page::parse_hdmi_resolutions;
+pub use hdmi_test_page::{
+    FoundDevices, HDMI_TESTS_AREA, HdmiFault, HdmiFaultPart, HdmiTestCourse, HdmiTestPage,
+    TestedSignal, TestedSignals, course_before_start, parse_found_devices, parse_hdmi_test_status,
+    parse_tested_signals,
+};
 pub use heos::{
     ENABLE_CHANGE_EVENTS, GET_MUSIC_SOURCES_COMMAND, GET_NOW_PLAYING_COMMAND, GET_PLAYERS_COMMAND,
     HEOS_SCHEME, HeosMessage, HeosPlayer, HeosResult, NOW_PLAYING_CHANGED_EVENT, NowPlaying,
