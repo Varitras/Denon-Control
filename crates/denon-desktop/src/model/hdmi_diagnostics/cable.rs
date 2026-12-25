@@ -841,7 +841,7 @@ MPLAY = \"{maximum}\"
 
         ask(&mut model, Action::AskToKeepHdmiSettings);
         model.hdmi_diagnostics.finish_comparison(Ok(Vec::new()));
-        assert!(question(&model).contains("Alle Werte sind wie vor dem Test."));
+        assert!(question(&model).contains("Was der Test geändert hatte, ist wieder wie vorher."));
         let kept = ask(&mut model, Action::KeepHdmiSettings);
         assert_eq!(kept, Outcome::KeepHdmiSettings(Box::new(left)));
         assert_eq!(keep_question(&model, Language::German), None);

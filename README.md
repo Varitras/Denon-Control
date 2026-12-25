@@ -153,7 +153,9 @@ and the volume is grey; you can still change it.
   - The **cable test** asks you to plug the cable between two sockets of the receiver and tells up
     to which resolution it works. The receiver lifts a resolution limit for this test and does not
     set it back itself; the app does that. If the app is closed or the connection is lost before
-    that, it offers **Put back** the next time it reaches the receiver.
+    that, it offers **Put back** the next time it reaches the receiver. If that fails, **Keep as
+    they are** leaves the settings as they stand. The test is not offered for TV Audio, CD and
+    4K/8K formats the app cannot set again afterwards; choose another HDMI source for it.
   - **Copy report** copies everything the window shows as text, without the receiver's name,
     serial number or network address.
 - **History** (in the header): the changes the receiver confirmed in this session, newest first,

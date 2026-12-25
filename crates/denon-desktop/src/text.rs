@@ -615,7 +615,7 @@ texts! {
     HdmiCouldNotForget => ("Der gespeicherte Eintrag ließ sich nicht löschen. Bitte noch einmal versuchen.", "The saved entry could not be deleted. Please try again."),
     HdmiKeepQuestion => ("Die HDMI-Einstellungen so lassen, wie sie jetzt sind?", "Keep the HDMI settings as they are now?"),
     HdmiKeepNotRead => ("Was jetzt anders ist, ließ sich nicht lesen.", "What differs now could not be read."),
-    HdmiKeepNoDifference => ("Alle Werte sind wie vor dem Test.", "Every value is as before the test."),
+    HdmiKeepNoDifference => ("Was der Test geändert hatte, ist wieder wie vorher.", "What the test had changed is as before again."),
     HdmiKeepConsequence => ("An den Receiver wird nichts gesendet. Die alten Werte werden vergessen, und der nächste Test nimmt die jetzigen als die alten.", "Nothing is sent to the receiver. The old values are forgotten, and the next test takes the present ones as the old ones."),
     HdmiHdcpLimit => ("HDCP-Einschränkung", "HDCP limit"),
     HdmiRestoreNotRead => ("Der Receiver hat beim Zurückstellen nicht geantwortet. Bitte noch einmal versuchen.", "The receiver did not answer while putting it back. Please try again."),
