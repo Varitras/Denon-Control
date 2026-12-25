@@ -16916,6 +16916,8 @@ fn giving_up_the_settings_left_asks_first() {
     diagnostics.set_left_settings(Some(left_after_a_cable_test()));
     diagnostics.start_restore();
     diagnostics.finish_restore(Ok(CableTestRestore::Different));
+    confirmed_change(&mut model, &main_mute(true), 0.0);
+    model.state.main.muted = Some(true);
     let size = Vec2::new(1200.0, 900.0);
     let mut harness = harness_on(Text::TabSignal, vec![model], size);
     let keep = english(Text::HdmiKeep);
@@ -16940,6 +16942,8 @@ fn giving_up_the_settings_left_asks_first() {
         let question = harness.query_by_label_contains("Nothing is sent to the receiver.");
         assert!(question.is_some());
         press_ctrl_z(&mut harness);
+        let undos = &harness.state().undos;
+        assert!(undos.is_empty(), "the question keeps the keys");
         let button = harness
             .query_all_by_role_and_label(Role::Button, english(button))
             .last();

@@ -2590,6 +2590,18 @@ Connection: close
         says_so(&fixture.session);
         assert_eq!(fixture.kept(), 1);
 
+        // Neither when the file cannot even be read now.
+        let path = fixture.folder.path().join(STATE_FILE);
+        let content = std::fs::read(&path).expect("a file");
+        std::fs::write(&path, "[cable_tests").expect("write");
+        fixture.ask(Action::AskToKeepHdmiSettings);
+        fixture
+            .receive_until(|session| !shown(session).is_locked)
+            .await;
+        fixture.ask(Action::KeepHdmiSettings);
+        says_so(&fixture.session);
+        std::fs::write(&path, content).expect("write");
+
         std::fs::remove_dir(&in_its_way).expect("out of the way");
         fixture.ask(Action::PutHdmiSettingsBack);
         fixture
