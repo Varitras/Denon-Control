@@ -88,6 +88,8 @@ fn recorded_key(action: &Action) -> Option<GroupKey> {
             Some(GroupKey::Hdmi(HdmiSettingKind::SignalFormat, *source))
         }
         Action::RefreshHdmi
+        | Action::OpenHdmiDiagnostics
+        | Action::RunHdmiTest(_)
         | Action::RefreshSetupValue(_)
         | Action::ExtendQueue
         | Action::OpenLibrary
@@ -302,6 +304,8 @@ pub fn restore_for(model: &DeviceModel, action: &Action) -> Restore {
         | Action::OpenGraphicEq
         | Action::ExtendQueue
         | Action::RefreshHdmi
+        | Action::OpenHdmiDiagnostics
+        | Action::RunHdmiTest(_)
         | Action::RefreshSetupValue(_)
         | Action::OnScreenMenu { .. }
         | Action::MenuKey(_) => Restore::NotReversible(Text::HistoryReasonNothingChanged),
@@ -484,6 +488,8 @@ pub fn sent_value(action: &Action) -> Option<Reported> {
         | Action::Queue(_)
         | Action::ExtendQueue
         | Action::RefreshHdmi
+        | Action::OpenHdmiDiagnostics
+        | Action::RunHdmiTest(_)
         | Action::RefreshSetupValue(_)
         | Action::OnScreenMenu { .. }
         | Action::MenuKey(_) => return None,
@@ -579,6 +585,7 @@ fn control_reported(state: &ReceiverState, control: ControlId) -> Option<Reporte
         | ControlId::QueueLoad
         | ControlId::HdmiSetting(_)
         | ControlId::HdmiRead
+        | ControlId::HdmiTest
         | ControlId::OnScreenMenu
         | ControlId::MenuKey(_) => None,
     }
@@ -751,7 +758,7 @@ mod tests {
     use denon_core::{
         BrowseEntry, BrowseEntryKind, Capabilities, Channel, ChannelLevel, Command,
         ConnectionState, Connector, ConnectorKind, CrossoverGroup, CrossoverSetting, DeviceDetail,
-        EqualizerCurve, EqualizerTarget, HdcpSetting, KnownAutoStandby, KnownChannel,
+        EqualizerCurve, EqualizerTarget, HdcpSetting, HdmiTest, KnownAutoStandby, KnownChannel,
         KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource, LibraryIds,
         LibraryItem, LibraryItemKind, MenuKey, MenuMode, PlaybackCommand, QueueCommand, QueueMode,
         ReceiverState, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS, SetupEntry, SignalFormat,
@@ -1429,6 +1436,8 @@ mod tests {
             | Action::Queue(_)
             | Action::ExtendQueue
             | Action::RefreshHdmi
+            | Action::OpenHdmiDiagnostics
+            | Action::RunHdmiTest(_)
             | Action::RefreshSetupValue(_)
             | Action::MenuKey(_)
             | Action::OnScreenMenu { .. } => {}
@@ -1697,6 +1706,8 @@ mod tests {
                 Set,
             ),
             (Action::RefreshHdmi, Unrecorded),
+            (Action::OpenHdmiDiagnostics, Unrecorded),
+            (Action::RunHdmiTest(HdmiTest::Video), Unrecorded),
             (
                 Action::RefreshSetupValue(SetupValueKind::ScreenSaver),
                 Unrecorded,

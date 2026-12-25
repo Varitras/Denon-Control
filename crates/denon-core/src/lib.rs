@@ -71,12 +71,13 @@ pub use denon_protocol::{
     SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source,
     SourceInfo, SourceInputMode, SourceName, SourceNameProblem, SpeakerCurves, SpeakerLayout,
     SpeakerMap, SpeakerPreset, SpeakerSelection, SpeakerSetup, SpeakerSetupKind, SpeakerSetupLine,
-    TACTILE_LEVEL_DECIBELS, TactileTransducer, UNRECOGNISED_LINE_CAPACITY, VideoProcessing, Volume,
-    VolumeDisplay, XmlElement, ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone,
-    Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind,
-    Zone2Settings, ZoneState, equalizer_decibels, equalizer_targets, is_all_zone_stereo_mode,
-    is_directly_settable, is_settable_setup_value, menu_sound_mode, offered_crossover_hertz,
-    offers_hdmi_diagnostics, settable_setup_tokens, setup_volume, starts_all_zone_stereo,
+    TACTILE_LEVEL_DECIBELS, TactileTransducer, TestedSignal, TestedSignals,
+    UNRECOGNISED_LINE_CAPACITY, VideoProcessing, Volume, VolumeDisplay, XmlElement,
+    ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2AutoStandby, Zone2Channel,
+    Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind, Zone2Settings, ZoneState,
+    equalizer_decibels, equalizer_targets, is_all_zone_stereo_mode, is_directly_settable,
+    is_settable_setup_value, menu_sound_mode, offered_crossover_hertz, offers_hdmi_diagnostics,
+    settable_setup_tokens, setup_volume, starts_all_zone_stereo,
 };
 #[cfg(feature = "test-support")]
 pub use devices::discover_via_heos_with_port;

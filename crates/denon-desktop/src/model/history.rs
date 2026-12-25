@@ -1051,7 +1051,7 @@ impl Words<'_> {
             ControlId::Library => self.tr(Text::Library),
             ControlId::Queue | ControlId::QueueLoad => self.tr(Text::Queue),
             ControlId::HdmiSetting(kind) => self.tr(kind.label()),
-            ControlId::HdmiRead => self.tr(Text::HdmiCard),
+            ControlId::HdmiRead | ControlId::HdmiTest => self.tr(Text::HdmiCard),
             ControlId::OnScreenMenu | ControlId::MenuKey(_) => self.tr(Text::RemoteTitle),
         }
     }

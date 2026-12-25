@@ -106,6 +106,7 @@ impl Session {
             self.apply(message);
         }
         self.read_due_curves();
+        self.read_due_hdmi_lists();
         self.request_covers();
     }
 
@@ -297,6 +298,37 @@ impl Session {
                 }
                 model.answer_graphic_eq_read(read, answer);
             }
+            BridgeMessage::HdmiDiagnostics {
+                device,
+                read,
+                result,
+            } => {
+                let snapshot = self.bridge.snapshot(&device);
+                let Some(model) = model_named(&mut self.models, &device) else {
+                    return;
+                };
+                let answer = match result {
+                    Ok(answered) => WindowRead::Read(answered),
+                    Err(error) => {
+                        tracing::warn!(%device, %error, "HDMI lists unavailable");
+                        WindowRead::Failed
+                    }
+                };
+                // As for a setup value.
+                if let Some(snapshot) = snapshot {
+                    model.resync(snapshot);
+                }
+                model.hdmi_diagnostics.reads.answer(read, answer);
+            }
+            BridgeMessage::HdmiTest { device, result } => {
+                let Some(model) = model_named(&mut self.models, &device) else {
+                    return;
+                };
+                if let Err(error) = &result {
+                    tracing::warn!(%device, %error, "HDMI test not run");
+                }
+                model.hdmi_diagnostics.finish(result);
+            }
             BridgeMessage::Overview {
                 device,
                 read,
@@ -368,6 +400,34 @@ impl Session {
             if let Err(error) = self.bridge.read_graphic_eq(&model.name, read) {
                 tracing::warn!(device = %model.name, ?error, "graphic EQ read not handed to the bridge");
                 model.answer_graphic_eq_read(read, WindowRead::Failed);
+            }
+        }
+    }
+
+    /// The window of the HDMI diagnostics opened: its lists are read now, after each test and after
+    /// a reconnect.
+    pub fn open_hdmi_diagnostics(&mut self, device: &str) {
+        if let Some(model) = model_named(&mut self.models, device) {
+            model.hdmi_diagnostics.reads.open();
+        }
+        self.read_due_hdmi_lists();
+    }
+
+    pub fn close_hdmi_diagnostics(&mut self, device: &str) {
+        if let Some(model) = model_named(&mut self.models, device) {
+            model.hdmi_diagnostics.reads.close();
+        }
+    }
+
+    fn read_due_hdmi_lists(&mut self) {
+        for model in &mut self.models {
+            let Some(read) = model.take_hdmi_diagnostics_read() else {
+                continue;
+            };
+            if let Err(error) = self.bridge.read_hdmi_diagnostics(&model.name, read) {
+                tracing::warn!(device = %model.name, ?error, "HDMI list read not handed to the bridge");
+                let reads = &mut model.hdmi_diagnostics.reads;
+                reads.answer(read, WindowRead::Failed);
             }
         }
     }
@@ -694,6 +754,12 @@ fn hand_outcome(bridge: &Bridge, model: &mut DeviceModel, outcome: Outcome, loud
             let handed = bridge.set_equalizer_curves(&model.name, request, curves);
             hand_over(model, request, handed);
         }
+        Outcome::RunHdmiTest(test) => {
+            if let Err(error) = bridge.run_hdmi_test(&model.name, test) {
+                tracing::warn!(device = %model.name, ?error, "HDMI test not handed to the bridge");
+                model.hdmi_diagnostics.finish(Err(Error::Shutdown));
+            }
+        }
         Outcome::Playback { command, request } => {
             control_playback(bridge, model, request, command);
         }
@@ -782,9 +848,10 @@ mod tests {
 
     use denon_core::{
         Availability, Capabilities, Configuration, ConnectionState, DeviceConfiguration,
-        EqualizerSpeakers, EqualizerTarget, KnownChannel, KnownSource, LibraryPage, LibrarySection,
-        MacAddress, OverviewArea, QuietRefusal, ReceiverState, SetupValue, SimulatedReceiver,
-        SimulatorProfile, Snapshot, SoundDetailKind, Source, SpeakerCurves, Volume, Zone,
+        EqualizerSpeakers, EqualizerTarget, HdmiTest, KnownChannel, KnownSource, LibraryPage,
+        LibrarySection, MacAddress, OverviewArea, QuietRefusal, ReceiverState, SetupValue,
+        SimulatedReceiver, SimulatorProfile, Snapshot, SoundDetailKind, Source, SpeakerCurves,
+        Volume, Zone,
     };
     use tokio::sync::mpsc;
 
@@ -793,6 +860,7 @@ mod tests {
     use crate::model::action::{Action, ControlId, Refusal};
     use crate::model::cover::CoverState;
     use crate::model::graphic_eq::{GraphicEqView, GraphicEqWindow};
+    use crate::model::hdmi_diagnostics::{Tone, view};
     use crate::model::history::{EntryKind, UndoPlan, UndoRead};
     use crate::model::library::{LibraryFailure, LibraryView};
     use crate::model::overview_cards::testing::lines;
@@ -2069,5 +2137,51 @@ Connection: close
         let model = &fixture.session.models()[0];
         assert_eq!(model.history().entries().count(), 0);
         assert_eq!(model.notice(), None);
+    }
+
+    /// The whole way: the lists of the open window, a test at the receiver and the lists after it.
+    #[tokio::test]
+    async fn an_hdmi_test_runs_at_the_receiver_and_its_result_is_shown() {
+        const LIST_QUERY: &str = "SYIPTRES ?";
+        let reads_of_the_lists = |simulator: &SimulatedReceiver| {
+            let lines = simulator.sent_lines();
+            lines.iter().filter(|(_, line)| line == LIST_QUERY).count()
+        };
+        let shown = |session: &Session| view(&session.models()[0], Language::English);
+        let lists_are_read = |session: &Session| {
+            let reads = &session.models()[0].hdmi_diagnostics.reads;
+            matches!(reads.state(), Some(WindowRead::Read(_)))
+        };
+        let mut fixture = Fixture::online().await;
+        fixture.simulator.set_resolution("4K60", "4K60");
+        fixture.simulator.inject_line("SIMPLAY");
+        assert_eq!(reads_of_the_lists(&fixture.simulator), 0);
+        fixture
+            .receive_until(|session| shown(session).tests_usable)
+            .await;
+        fixture.session.open_hdmi_diagnostics(DEVICE);
+        fixture.receive_until(lists_are_read).await;
+        let inputs = shown(&fixture.session).inputs;
+        assert!(inputs.iter().all(|input| input.limits.text == "none"));
+        assert_eq!(reads_of_the_lists(&fixture.simulator), 1);
+
+        let run = Request::click(DEVICE, Action::RunHdmiTest(HdmiTest::Video));
+        let session = &mut fixture.session;
+        session.dispatch(vec![run], FIRST_SEND, CLOCK, false);
+        assert!(shown(&fixture.session).is_locked);
+        fixture
+            .receive_until(|session| !shown(session).is_locked)
+            .await;
+        let result = shown(&fixture.session).tests[0].result.clone();
+        assert_eq!(result.tone, Tone::Good, "{result:?}");
+        let expected = ["5 <value>0</value>", "5 <value>1</value>"];
+        assert_eq!(fixture.simulator.hdmi_test_sets(), expected);
+        fixture.receive_until(lists_are_read).await;
+        assert_eq!(reads_of_the_lists(&fixture.simulator), 2);
+        fixture.session.close_hdmi_diagnostics(DEVICE);
+        assert_eq!(
+            fixture.session.models()[0].hdmi_diagnostics.reads.state(),
+            None
+        );
     }
 }

@@ -36,6 +36,7 @@ use denon_core::{
 };
 use denon_core::{EqualizerTarget, SpeakerCurves};
 use denon_core::{Error, OverviewArea, OverviewEntry, OverviewGroup, OverviewPage};
+use denon_core::{HdmiFault, HdmiFaultPart, HdmiTest, HdmiTestResult, HdmiTestRun};
 use denon_desktop::Dashboard;
 use denon_desktop::appearance::{Appearance, BaseColour, Rgb, StatusColour, ThemeChoice};
 use denon_desktop::cover_image::CoverImage;
@@ -65,8 +66,8 @@ use denon_desktop::ui::theme::{FAMILY_MEDIUM, Tokens};
 use denon_desktop::ui::widgets::UNKNOWN_VALUE;
 use eframe::egui::accesskit::Toggled;
 use eframe::egui::{
-    Color32, Context, FontFamily, FontId, Key, Modifiers, PointerButton, Pos2, RawInput, Rect,
-    Role, TextStyle, Theme, Vec2,
+    Color32, Context, FontFamily, FontId, Key, Modifiers, OutputCommand, PointerButton, Pos2,
+    RawInput, Rect, Role, TextStyle, Theme, Vec2,
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -252,6 +253,20 @@ fn follow_graphic_eq(fixture: &mut Fixture) {
     }
 }
 
+/// What the app's session does for the window of the HDMI diagnostics; no read is answered.
+fn follow_hdmi_diagnostics(fixture: &mut Fixture) {
+    let closed = fixture.dashboard.take_hdmi_diagnostics_close();
+    let opened = fixture.dashboard.take_hdmi_diagnostics_opened();
+    for model in &mut fixture.devices {
+        if closed.as_ref() == Some(&model.name) {
+            model.hdmi_diagnostics.reads.close();
+        }
+        if opened.as_ref() == Some(&model.name) {
+            model.hdmi_diagnostics.reads.open();
+        }
+    }
+}
+
 fn harness_in(
     devices: Vec<DeviceModel>,
     language: Language,
@@ -334,6 +349,7 @@ fn harness_in(
                 fixture.speaker_setups_closed.push(device);
             }
             follow_graphic_eq(fixture);
+            follow_hdmi_diagnostics(fixture);
             for (device, kind) in fixture.dashboard.take_setup_value_read_ends() {
                 let model = fixture
                     .devices
@@ -16433,4 +16449,192 @@ fn with_the_main_zone_off_the_graphic_eq_is_greyed() {
     assert!(harness.query_by_label(reason).is_some());
     assert!(band(&harness, "1 kHz").accesskit_node().is_disabled());
     assert!(first_switch_disabled(&harness, english(Text::GraphicEq)));
+}
+
+/// A 1080p24 picture from the media player on a receiver with the HDMI diagnostics.
+fn with_hdmi_diagnostics() -> DeviceModel {
+    let mut state = playing_state();
+    state.main.source = Some(Source::from_token("MPLAY"));
+    state.signal.input_resolution = Some("1080p24".to_owned());
+    state.signal.output_resolution = Some("1080p24".to_owned());
+    let television = HdmiTelevision {
+        connected: Some(true),
+        hdr: vec!["HDR10".to_owned(), "HLG".to_owned()],
+        ..HdmiTelevision::default()
+    };
+    state.hdmi.televisions = BTreeMap::from([(HdmiOutput::One, television)]);
+    let info = SourceInfo {
+        name: Some("Media Player".to_owned()),
+        hdcp: Some(HdcpSetting::Auto),
+        signal_format: Some(SignalFormat::Enhanced),
+        ..SourceInfo::default()
+    };
+    state.sources.insert("MPLAY".to_owned(), info);
+    let mut model = device(LIVING_ROOM, 2, true, state);
+    let capabilities = model.capabilities.as_mut().expect("set by `device`");
+    capabilities.model = "AVC-X3800H".to_owned();
+    model
+}
+
+/// The window of the HDMI diagnostics, opened with the button of its card.
+fn hdmi_diagnostics_in(
+    model: DeviceModel,
+    language: Language,
+    size: Vec2,
+) -> Harness<'static, Fixture> {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let mut harness = harness_in(vec![model], language, size, folder.path());
+    harness.state_mut()._state_folder = Some(folder);
+    let signal = tr(language, Text::TabSignal);
+    harness.get_by_role_and_label(Role::Tab, signal).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let open = tr(language, Text::HdmiDiagnosticsOpen);
+    harness.get_by_label(open).scroll_to_me();
+    harness.run_steps(SCROLL_FRAMES);
+    click_button(&mut harness, open);
+    harness
+}
+
+fn shows_hdmi_diagnostics(harness: &Harness<'_, Fixture>) -> bool {
+    let report = english(Text::HdmiReport);
+    harness.query_by_label(report).is_some()
+}
+
+const HDMI_TESTS: [(Text, HdmiTest); 3] = [
+    (Text::HdmiVideoTest, HdmiTest::Video),
+    (Text::HdmiAudioTest, HdmiTest::Audio),
+    (Text::HdmiInputTest, HdmiTest::Input),
+];
+
+fn is_reading_hdmi_lists(harness: &Harness<'_, Fixture>) -> bool {
+    let model = &harness.state().devices[0];
+    model.hdmi_diagnostics.reads.state().is_some()
+}
+
+#[test]
+fn the_hdmi_card_opens_the_diagnostics_and_each_button_runs_its_test() {
+    let size = Vec2::new(1200.0, 900.0);
+    let mut harness = hdmi_diagnostics_in(with_hdmi_diagnostics(), Language::English, size);
+    assert!(is_reading_hdmi_lists(&harness));
+    for (name, test) in HDMI_TESTS {
+        harness.state_mut().actions.clear();
+        click_button(&mut harness, english(name));
+        let run = (LIVING_ROOM.to_owned(), Action::RunHdmiTest(test));
+        assert_eq!(harness.state().actions, [run], "{name:?}");
+    }
+    click_button(&mut harness, english(Text::Close));
+    assert!(!shows_hdmi_diagnostics(&harness));
+    assert!(!is_reading_hdmi_lists(&harness));
+}
+
+#[test]
+fn a_running_hdmi_test_locks_the_window() {
+    let size = Vec2::new(1200.0, 900.0);
+    let mut harness = hdmi_diagnostics_in(with_hdmi_diagnostics(), Language::English, size);
+    let diagnostics = &mut harness.state_mut().devices[0].hdmi_diagnostics;
+    diagnostics.start(HdmiTest::Video, KnownSource::MediaPlayer);
+    harness.run_steps(SETTLE_FRAMES);
+    let running = english(Text::HdmiTestRunning);
+    assert!(harness.query_by_label(running).is_some());
+    let tests = HDMI_TESTS.map(|(name, _)| name);
+    let locked = tests.into_iter().chain([Text::HdmiReport, Text::Close]);
+    for name in locked.clone() {
+        assert!(button_disabled(&harness, english(name)), "{name:?}");
+    }
+    harness.key_press(Key::Escape);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(shows_hdmi_diagnostics(&harness), "closed by Escape");
+
+    let diagnostics = &mut harness.state_mut().devices[0].hdmi_diagnostics;
+    diagnostics.finish(Err(Error::Shutdown));
+    harness.run_steps(SETTLE_FRAMES);
+    for name in locked {
+        assert!(!button_disabled(&harness, english(name)), "{name:?}");
+    }
+    harness.key_press(Key::Escape);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(!shows_hdmi_diagnostics(&harness));
+}
+
+#[test]
+fn the_hdmi_report_goes_to_the_clipboard() {
+    let size = Vec2::new(1200.0, 900.0);
+    let mut harness = hdmi_diagnostics_in(with_hdmi_diagnostics(), Language::English, size);
+    let report = english(Text::HdmiReport);
+    harness.get_by_role_and_label(Role::Button, report).click();
+    let mut copied = None;
+    for _ in 0..SETTLE_FRAMES {
+        harness.step();
+        for command in &harness.output().platform_output.commands {
+            if let OutputCommand::CopyText(text) = command {
+                copied = Some(text.clone());
+            }
+        }
+    }
+    let copied = copied.expect("a copied text");
+    assert!(copied.contains("Model: AVC-X3800H"), "{copied}");
+    assert!(!copied.contains(LIVING_ROOM), "{copied}");
+}
+
+/// The longest result and hint in the smallest windows: nothing leaves the window at its side and
+/// the buttons stay.
+#[test]
+fn the_hdmi_diagnostics_fit_small_windows_in_both_languages() {
+    for size in [
+        Vec2::new(640.0, 480.0),
+        Vec2::new(520.0, 480.0),
+        SMALLEST_WINDOW,
+    ] {
+        for language in Language::ALL {
+            let mut model = with_hdmi_diagnostics();
+            let diagnostics = &mut model.hdmi_diagnostics;
+            diagnostics.start(HdmiTest::Video, KnownSource::MediaPlayer);
+            diagnostics.finish(Ok(HdmiTestRun {
+                source: KnownSource::MediaPlayer,
+                result: HdmiTestResult::Failed(HdmiFault::Known(HdmiFaultPart::Player, 11)),
+                signals: None,
+                television_hdcp: BTreeMap::new(),
+                is_ended: false,
+            }));
+            let harness = hdmi_diagnostics_in(model, language, size);
+            let case = format!("{size:?} {language:?}");
+            let window = Rect::from_min_size(Pos2::ZERO, size);
+            for name in [Text::HdmiReport, Text::Close] {
+                let button = harness.get_by_role_and_label(Role::Button, tr(language, name));
+                assert!(window.contains_rect(button.rect()), "{case}: {name:?}");
+            }
+            let close = harness.get_by_role_and_label(Role::Button, tr(language, Text::Close));
+            let edge = close.rect().right();
+            let words = [
+                Text::HdmiPlayerSends,
+                Text::HdmiTelevisionTakes,
+                Text::HdmiVideoTest,
+                Text::HdmiInputTest,
+            ];
+            for name in words {
+                let rect = harness.get_by_label(tr(language, name)).rect();
+                assert!(rect.right() <= edge, "{case}: {name:?} {rect:?}");
+            }
+            let result = harness.query_all_by_role(Role::Label).filter(|label| {
+                let text = label.accesskit_node().value().unwrap_or_default();
+                text.contains("V1-11") || text.contains("4K/8K")
+            });
+            let mut seen = 0;
+            for label in result {
+                seen += 1;
+                assert!(label.rect().right() <= edge, "{case}: {:?}", label.rect());
+            }
+            assert!(seen > 0, "{case}: the result is there");
+        }
+    }
+}
+
+#[test]
+fn a_receiver_without_the_hdmi_tests_has_no_button_for_them() {
+    let mut model = with_hdmi_diagnostics();
+    model.capabilities.as_mut().expect("known").model = "AVR-X3600H".to_owned();
+    let harness = harness_on(Text::TabSignal, vec![model], Vec2::new(1200.0, 900.0));
+    assert!(harness.query_by_label(english(Text::HdmiCard)).is_some());
+    let open = english(Text::HdmiDiagnosticsOpen);
+    assert!(harness.query_by_label(open).is_none());
 }

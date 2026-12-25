@@ -8,13 +8,14 @@ use std::time::SystemTime;
 use denon_core::{
     Capabilities, Changed, Command, ConnectionState, Connector, DeviceDetail, DeviceDetailKind,
     DiracSlot, DistanceUnit, EqualizerSpeakers, EqualizerTarget, Error, Event, HEOS_REPLY_DEADLINE,
-    HdmiOffered, HdmiRead, Identity, InputSetupRead, KnownSoundMode, KnownSoundModeCategory,
-    KnownSource, LibrarySection, MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, PlayState, Progress,
-    QUICK_SELECT_SLOTS, QueryTarget, QuietRefusal, ReceiverState, SetupQuery, SetupValue,
-    SetupValueKind, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, Source, SpeakerCurves,
-    SpeakerPreset, SpeakerSetupRead, Volume, Zone, Zone2Channel, Zone2Setting, Zone2Settings,
-    is_all_zone_stereo_mode, is_asked_about, is_directly_settable, menu_sound_mode,
-    selection_deadline, starts_all_zone_stereo, waits_behind_all_zone_stereo, waits_behind_source,
+    HdmiOffered, HdmiRead, HdmiTest, Identity, InputSetupRead, KnownSoundMode,
+    KnownSoundModeCategory, KnownSource, LibrarySection, MAXIMUM_QUIET_DECIBELS,
+    MAXIMUM_SET_DECIBELS, PlayState, Progress, QUICK_SELECT_SLOTS, QueryTarget, QuietRefusal,
+    ReceiverState, SetupQuery, SetupValue, SetupValueKind, Snapshot, SoundMode, SoundModeCategory,
+    SoundModeMenu, Source, SpeakerCurves, SpeakerPreset, SpeakerSetupRead, Volume, Zone,
+    Zone2Channel, Zone2Setting, Zone2Settings, check_hdmi_test, is_all_zone_stereo_mode,
+    is_asked_about, is_directly_settable, menu_sound_mode, selection_deadline,
+    starts_all_zone_stereo, waits_behind_all_zone_stereo, waits_behind_source,
 };
 
 use super::action::{
@@ -23,6 +24,7 @@ use super::action::{
 use super::cover::CoverCache;
 use super::graphic_eq;
 use super::hdmi::PeriodicRead;
+use super::hdmi_diagnostics::HdmiDiagnostics;
 use super::history::{
     Change, DecidedValues, EntryKind, History, HistoryRow, UndoPlan, is_reversible,
     is_speaker_setup, is_up_to_date, other_source, other_speaker_setup, takes_ctrl_z, undo_now,
@@ -255,12 +257,13 @@ impl KnownIdentity {
     }
 }
 
-/// A history with the identity of the receiver it was made on, handed from one model to the one
+/// A history and the HDMI test results with the identity of the receiver they were made on, handed from one model to the one
 /// that replaces it after a restart: a new model knows no identity, and would take another
 /// receiver answering first for the one the history belongs to.
 #[derive(Debug)]
 pub struct ReceiverHistory {
     history: History,
+    hdmi_diagnostics: HdmiDiagnostics,
     identity: KnownIdentity,
 }
 
@@ -382,6 +385,8 @@ pub struct DeviceModel {
     /// The curves sent until the receiver reports them; see `speaker_curves`.
     sent_curves: BTreeMap<EqualizerTarget, AwaitedReport<SpeakerCurves>>,
     waiting_curves: BTreeMap<EqualizerTarget, WaitingCurve>,
+    /// The reads of the HDMI diagnostics' window and the tests run in it.
+    pub hdmi_diagnostics: HdmiDiagnostics,
     /// The overview window's reads; nothing is read while it is closed.
     pub setup_overview: SetupOverview,
     /// Read on demand only; `None` while the library dialog is closed.
@@ -477,6 +482,7 @@ impl DeviceModel {
             curve_reads: WindowReads::default(),
             sent_curves: BTreeMap::new(),
             waiting_curves: BTreeMap::new(),
+            hdmi_diagnostics: HdmiDiagnostics::default(),
             setup_overview: SetupOverview::default(),
             library: None,
             sources: None,
@@ -642,6 +648,7 @@ impl DeviceModel {
         }
         if back_online {
             self.curve_reads.repeat();
+            self.hdmi_diagnostics.reads.repeat();
         }
         if back_online && self.input_setup.is_some() {
             self.input_setup_reread = true;
@@ -664,6 +671,7 @@ impl DeviceModel {
         if self.known_identity.is_other(&identity) {
             self.known_identity = KnownIdentity::default();
             self.forget_history();
+            self.hdmi_diagnostics.forget_results();
             self.notice = Some(Notice::OtherReceiver);
         }
         self.known_identity.learn(&identity);
@@ -961,6 +969,13 @@ impl DeviceModel {
     /// The answer of read `read`; one of an older read is dropped.
     pub fn answer_graphic_eq_read(&mut self, read: u64, answer: WindowRead) {
         self.curve_reads.answer(read, answer);
+    }
+
+    /// Starts the read of the HDMI lists that is due and returns its number.
+    pub fn take_hdmi_diagnostics_read(&mut self) -> Option<u64> {
+        let reads = &mut self.hdmi_diagnostics.reads;
+        let starts = reads.is_due() && self.connection == ConnectionState::Online;
+        starts.then(|| reads.start())
     }
 
     /// The curves of the speakers `target` covers: those last asked for that the receiver has not
@@ -1558,6 +1573,7 @@ impl DeviceModel {
         history.close_all_batches();
         ReceiverHistory {
             history,
+            hdmi_diagnostics: std::mem::take(&mut self.hdmi_diagnostics).into_results(),
             identity: std::mem::take(&mut self.known_identity),
         }
     }
@@ -1616,6 +1632,7 @@ impl DeviceModel {
     /// receiver answering at the address drops it as on a reconnect.
     pub fn continue_history(&mut self, carried: ReceiverHistory) {
         self.history = carried.history;
+        self.hdmi_diagnostics = carried.hdmi_diagnostics;
         self.known_identity = carried.identity;
         self.note_identity();
     }
@@ -2002,6 +2019,9 @@ impl DeviceModel {
         if let Action::SetEqualizerCurves(curves) = action {
             return self.submit_curves(curves, now);
         }
+        if let Action::RunHdmiTest(test) = action {
+            return self.submit_hdmi_test(*test);
+        }
         if let Some(change) = action.library_change() {
             let request =
                 self.pending
@@ -2154,6 +2174,21 @@ impl DeviceModel {
             Action::SetZone2Setting(setting) => is_reported(&self.state.zone2_settings, *setting),
             _ => false,
         }
+    }
+
+    /// The window tells why a test cannot run and locks its buttons, so one asked for all the same
+    /// is dropped.
+    fn submit_hdmi_test(&mut self, test: HdmiTest) -> Outcome {
+        let capabilities = self.capabilities.as_ref();
+        let checked = check_hdmi_test(self.connection, &self.state, capabilities);
+        let Ok(source) = checked else {
+            return Outcome::Dropped;
+        };
+        if self.hdmi_diagnostics.is_running() {
+            return Outcome::Dropped;
+        }
+        self.hdmi_diagnostics.start(test, source);
+        Outcome::RunHdmiTest(test)
     }
 
     /// Kept pending for as many sets as the core may send, one after another.

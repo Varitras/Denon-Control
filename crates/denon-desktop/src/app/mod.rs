@@ -338,6 +338,12 @@ impl DenonApp {
                 if let Some(device) = dashboard.take_graphic_eq_opened() {
                     session.open_graphic_eq(&device);
                 }
+                if let Some(device) = dashboard.take_hdmi_diagnostics_close() {
+                    session.close_hdmi_diagnostics(&device);
+                }
+                if let Some(device) = dashboard.take_hdmi_diagnostics_opened() {
+                    session.open_hdmi_diagnostics(&device);
+                }
                 for (device, kind) in dashboard.take_setup_value_read_ends() {
                     session.forget_setup_value_read(&device, kind);
                 }

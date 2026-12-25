@@ -165,6 +165,7 @@ item.hdmi_signal.colorimetry
 item.hdmi_signal.frl_rate
 item.hdmi_setting.hdcp
 item.hdmi_setting.signal_format
+item.hdmi_diagnostics
 item.setup_value.auto_lip_sync
 item.setup_value.equalizer_speakers
 item.setup_value.video_select

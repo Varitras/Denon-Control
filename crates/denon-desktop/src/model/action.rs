@@ -4,7 +4,7 @@ use std::ops::RangeInclusive;
 
 use denon_core::{
     BrowseEntry, Channel, ChannelLevel, Command, CrossoverGroup, DeviceDetail, DeviceDetailKind,
-    EqualizerTarget, Error, HdcpSetting, InputField, KnownAutoStandby, KnownChannel,
+    EqualizerTarget, Error, HdcpSetting, HdmiTest, InputField, KnownAutoStandby, KnownChannel,
     KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource, LEVEL_LIMIT_DECIBELS,
     LFE_DECIBELS, LibraryItem, MAXIMUM_DISTANCE_RAW, MenuKey, PlaybackCommand, ProtocolError,
     QueueCommand, QueueMode, QuietRefusal, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS,
@@ -157,6 +157,10 @@ pub enum Action {
     /// The TV and HDMI card was drawn; the dashboard takes it and the app asks the core for a
     /// read when one is due. It never reaches a device as a command.
     RefreshHdmi,
+    /// Opens the window of the HDMI diagnostics; handled as `OpenLibrary`.
+    OpenHdmiDiagnostics,
+    /// Runs one of the receiver's own HDMI tests on the source playing.
+    RunHdmiTest(HdmiTest),
     /// A setup menu value was drawn; handled as `RefreshHdmi`.
     RefreshSetupValue(SetupValueKind),
     /// Opens or closes the receiver's on-screen setup menu.
@@ -221,6 +225,8 @@ pub enum ControlId {
     HdmiSetting(HdmiSettingKind),
     /// Never registered: `RefreshHdmi` does not reach `DeviceModel::submit`.
     HdmiRead,
+    /// Never registered: the model keeps the running test itself, for longer than any request.
+    HdmiTest,
     OnScreenMenu,
     /// One per key: a key held down waits for its own press only, not for another key's.
     MenuKey(MenuKey),
@@ -308,6 +314,7 @@ impl Action {
             Self::SetHdcp { .. } => ControlId::HdmiSetting(HdmiSettingKind::Hdcp),
             Self::SetSignalFormat { .. } => ControlId::HdmiSetting(HdmiSettingKind::SignalFormat),
             Self::RefreshHdmi => ControlId::HdmiRead,
+            Self::OpenHdmiDiagnostics | Self::RunHdmiTest(_) => ControlId::HdmiTest,
             Self::OnScreenMenu { .. } => ControlId::OnScreenMenu,
             Self::MenuKey(key) => ControlId::MenuKey(*key),
         }
@@ -444,6 +451,9 @@ pub enum Outcome {
     },
     /// The next queue page; the id comes back with the revision that shows it.
     ExtendQueue { request: RequestId },
+    /// One of the receiver's own HDMI tests; its result comes back without an id, as only one runs
+    /// at a time.
+    RunHdmiTest(HdmiTest),
     /// A volume that came too soon after the previous one, or a curve while one is on its way;
     /// `DeviceModel::tick` or `next_curve` hands it out later.
     Deferred,
@@ -468,7 +478,11 @@ impl Outcome {
             | Self::Library { request, .. }
             | Self::Queue { request, .. }
             | Self::ExtendQueue { request } => Some(*request),
-            Self::Deferred | Self::Dropped | Self::AlreadyHeld | Self::Refused => None,
+            Self::RunHdmiTest(_)
+            | Self::Deferred
+            | Self::Dropped
+            | Self::AlreadyHeld
+            | Self::Refused => None,
         }
     }
 }
@@ -599,7 +613,8 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
             source: Source::from_token(token),
         },
         Action::SoundMode(mode) => Command::SelectSoundMode(SoundMode::Known(*mode)),
-        // `DeviceModel::submit` hands a menu entry or curves to the core, never as one command.
+        // `DeviceModel::submit` hands a menu entry, curves or a test to the core, never as one
+        // command.
         Action::SoundModeEntry { .. }
         | Action::SetEqualizerCurves(_)
         | Action::Playback(_)
@@ -610,6 +625,8 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
         | Action::OpenLibrary
         | Action::OpenGraphicEq
         | Action::RefreshHdmi
+        | Action::OpenHdmiDiagnostics
+        | Action::RunHdmiTest(_)
         | Action::RefreshSetupValue(_)
         | Action::Queue(_)
         | Action::ExtendQueue => return Err(Refusal::Unsupported),

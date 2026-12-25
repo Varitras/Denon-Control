@@ -6,7 +6,6 @@ use eframe::egui::{Response, RichText, Role, Sense, Ui, WidgetInfo};
 
 use super::cover::cover;
 use super::customise::Edit;
-use super::hdmi;
 use super::playback::PlaybackPart;
 use super::theme::RADIUS_WINDOW;
 use super::theme::Tokens;
@@ -14,6 +13,7 @@ use super::widgets::{
     RowLabel, UNKNOWN_VALUE, card, focus_ring, section_label, value_chips, value_rows_marked,
 };
 use super::{ViewState, controls, detail_rows, device_settings, graphic_eq, icons, signal, sound};
+use super::{hdmi, hdmi_diagnostics};
 use crate::model::action::Action;
 use crate::model::dashboard::{signal_chips, signal_line};
 use crate::model::device::DeviceModel;
@@ -510,6 +510,7 @@ pub fn draw_item(
             hdmi::setting_row(ui, model, language, *kind, actions);
             actions.push(Action::RefreshHdmi);
         }
+        ItemId::HdmiDiagnostics => hdmi_diagnostics::card_row(ui, language, actions),
     }
 }
 

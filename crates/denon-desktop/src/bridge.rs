@@ -12,10 +12,10 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use denon_core::{
-    Command, Configuration, Confirmation, Devices, DiracSlot, Error, Event, InputDefaults,
-    InputSetupRead, KnownSoundModeCategory, LibraryPage, LibrarySection, OverviewPage,
-    PlaybackCommand, QueryTarget, QueueCommand, ReceiverHandle, SetupQuery, SetupValueKind,
-    Snapshot, SpeakerCurves, SpeakerSetupRead,
+    Command, Configuration, Confirmation, Devices, DiracSlot, Error, Event, HdmiTest, HdmiTestRun,
+    InputDefaults, InputSetupRead, KnownSoundModeCategory, LibraryPage, LibrarySection,
+    OverviewPage, PlaybackCommand, QueryTarget, QueueCommand, ReceiverHandle, SetupQuery,
+    SetupValueKind, Snapshot, SpeakerCurves, SpeakerSetupRead,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -77,6 +77,17 @@ pub enum BridgeMessage {
         device: String,
         read: u64,
         result: Result<Vec<QueryTarget>, Error>,
+    },
+    /// The answer to `read_hdmi_diagnostics`, as `GraphicEq`.
+    HdmiDiagnostics {
+        device: String,
+        read: u64,
+        result: Result<Vec<QueryTarget>, Error>,
+    },
+    /// What came of `run_hdmi_test`.
+    HdmiTest {
+        device: String,
+        result: Result<HdmiTestRun, Error>,
     },
     /// The answer to `read_input_setup` and to `set_input_defaults`, with the read's number.
     InputSetup {
@@ -161,6 +172,8 @@ enum Work {
     RefreshSetupValues(BTreeSet<SetupQuery>),
     ReadSpeakerSetup(u64),
     ReadGraphicEq(u64),
+    ReadHdmiDiagnostics(u64),
+    RunHdmiTest(HdmiTest),
     ReadInputSetup(u64),
     ReadSetupValue(SetupValueKind, u64),
     SetInputDefaults(InputDefaults, u64),
@@ -398,6 +411,18 @@ impl Bridge {
     /// arrives as `BridgeMessage::GraphicEq`, numbered `read`.
     pub fn read_graphic_eq(&self, device: &str, read: u64) -> Result<(), SubmitError> {
         self.queue(device, Work::ReadGraphicEq(read))
+    }
+
+    /// Reads the lists of the HDMI diagnostics; the snapshot holds them when the answer arrives as
+    /// `BridgeMessage::HdmiDiagnostics`, numbered `read`.
+    pub fn read_hdmi_diagnostics(&self, device: &str, read: u64) -> Result<(), SubmitError> {
+        self.queue(device, Work::ReadHdmiDiagnostics(read))
+    }
+
+    /// Runs one of the receiver's own HDMI tests, which takes seconds; the outcome arrives as
+    /// `BridgeMessage::HdmiTest`.
+    pub fn run_hdmi_test(&self, device: &str, test: HdmiTest) -> Result<(), SubmitError> {
+        self.queue(device, Work::RunHdmiTest(test))
     }
 
     /// Reads the source lists and the Inputs pages; the answer arrives as
@@ -663,6 +688,15 @@ async fn run_job(job: Job, outbox: Outbox) {
             device: job.device,
             read,
             result: job.handle.read_graphic_eq().await,
+        },
+        Work::ReadHdmiDiagnostics(read) => BridgeMessage::HdmiDiagnostics {
+            device: job.device,
+            read,
+            result: job.handle.read_hdmi_diagnostics().await,
+        },
+        Work::RunHdmiTest(test) => BridgeMessage::HdmiTest {
+            device: job.device,
+            result: job.handle.run_hdmi_test(test).await,
         },
         Work::ReadInputSetup(read) => BridgeMessage::InputSetup {
             device: job.device,

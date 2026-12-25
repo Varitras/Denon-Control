@@ -11,6 +11,7 @@ pub mod device_details;
 pub mod dirac_heading;
 pub mod graphic_eq;
 pub mod hdmi;
+pub mod hdmi_diagnostics;
 pub mod history;
 pub mod history_values;
 pub mod inputs;
