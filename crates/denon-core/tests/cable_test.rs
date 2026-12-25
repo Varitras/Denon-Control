@@ -502,6 +502,27 @@ async fn the_record_of_another_receiver_is_not_used() {
     assert_eq!(other.hdmi_settings(), before);
 }
 
+/// Two receivers swapped their addresses after the settings were read. The settings of the other
+/// one may look the same and say nothing about the first.
+#[tokio::test(start_paused = true)]
+async fn a_test_for_another_receiver_is_not_started() {
+    let lab = Lab::new().await;
+    let other = Lab::new().await;
+    let info = other
+        .receiver
+        .device_info()
+        .replace("MAC_REDACTED", "OTHER");
+    other.receiver.replace_device_info(info);
+    other.receiver.drop_connections();
+    tokio::time::sleep(SETTLE).await;
+    let record = lab.record().await;
+    let run = other.start(&record).await.expect("task").expect("run");
+    let refused = CableTestFailure::NotStarted(Some(HdmiTestRefusal::SettingsNotRead));
+    assert_eq!(run.result, Err(refused));
+    assert_eq!(run.restore, CableTestRestore::NotRead);
+    assert!(other.receiver.hdmi_test_sets().is_empty());
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_test_whose_settings_cannot_all_be_read_is_not_started() {
     let damage: [(&str, Change, HdmiTestRefusal); 5] = [
