@@ -15,8 +15,8 @@ use super::widgets::{
 };
 use super::{ViewState, settings_colours};
 use crate::appearance::{
-    Appearance, LabelStyle, ThemeChoice, VolumeScale, ZOOM_MAX_PERCENT, ZOOM_MIN_PERCENT,
-    ZOOM_STEP_PERCENT,
+    Appearance, DashboardLayout, LabelStyle, ThemeChoice, VolumeScale, ZOOM_MAX_PERCENT,
+    ZOOM_MIN_PERCENT, ZOOM_STEP_PERCENT,
 };
 use crate::model::dashboard::DashboardTab;
 use crate::settings::StartTab;
@@ -195,7 +195,13 @@ fn setting_row<R>(
     .inner
 }
 
-fn switch_row(ui: &mut Ui, name: &str, on: bool, enabled: bool) -> Option<bool> {
+/// Why the setting above cannot be changed.
+pub(super) fn setting_note(ui: &mut Ui, text: &str) {
+    let dim = Tokens::get(ui.ctx()).text_dim;
+    ui.label(RichText::new(text).small().color(dim));
+}
+
+pub(super) fn switch_row(ui: &mut Ui, name: &str, on: bool, enabled: bool) -> Option<bool> {
     setting_row(ui, name, enabled, |ui, _| toggle(ui, name, on, enabled))
 }
 
@@ -300,6 +306,17 @@ fn appearance(ui: &mut Ui, view: &ViewState) -> Option<HeaderRequest> {
     if let Some(theme) = choice_row(ui, tr(language, Text::Theme), current.theme, &themes) {
         chosen.theme = theme;
     }
+    let layouts = [
+        (DashboardLayout::Classic, tr(language, Text::LayoutClassic)),
+        (
+            DashboardLayout::PlayerHeader,
+            tr(language, Text::LayoutPlayerHeader),
+        ),
+    ];
+    let name = tr(language, Text::DashboardLayout);
+    if let Some(layout) = choice_row(ui, name, current.layout, &layouts) {
+        chosen.layout = layout;
+    }
     if let Some(percent) = zoom_row(ui, language, current.zoom_percent) {
         chosen.zoom_percent = percent;
     }
@@ -321,8 +338,12 @@ fn appearance(ui: &mut Ui, view: &ViewState) -> Option<HeaderRequest> {
         chosen.auto_columns = on;
     }
     let name = tr(language, Text::ThirdColumn);
-    if let Some(on) = switch_row(ui, name, current.third_column, two_columns) {
+    let has_header = current.has_player_header();
+    if let Some(on) = switch_row(ui, name, current.third_column, two_columns && !has_header) {
         chosen.third_column = on;
+    }
+    if has_header {
+        setting_note(ui, tr(language, Text::ThirdColumnWithHeader));
     }
     (chosen != current).then_some(HeaderRequest::Appearance(chosen))
 }

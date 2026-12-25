@@ -48,6 +48,8 @@ pub fn panel_width(ui: &Ui) -> Option<f32> {
     fits.then(|| beside(CARD_WIDTH).clamp(PANEL_MINIMUM_WIDTH, PANEL_MAXIMUM_WIDTH))
 }
 
+const TAB_ROW_ID: &str = "tab-row";
+
 /// From this width on the cards of the header layout stand in three columns: without frames they
 /// may be narrower than [`CARD_WIDTH`].
 const WIDE_FROM_WITH_HEADER: f32 = 1080.0;
@@ -80,7 +82,8 @@ pub fn show<'a>(
     edit: &mut Edit<'a>,
     actions: &mut Vec<Action>,
 ) -> Option<DashboardTab> {
-    let strip = HeaderStrip::Absent;
+    let window = vec2(ui.available_width(), ui.ctx().content_rect().height());
+    let strip = HeaderStrip::of(&view.appearance, model, window.x, window.y);
     if let Some(reason) = model.unavailable_reason() {
         notice_line(ui, tr(view.language, reason));
     }
@@ -139,7 +142,15 @@ pub fn show<'a>(
             player_header::show(ui, model, view, strip, actions);
             ui.add_space(CARD_GAP);
         }
-        let picked = tab_row(ui, view, edit, &layout, shown);
+        let picked = if strip.is_low() {
+            // The low strip is for windows the tabs can be wider than. The bar shows only then.
+            ScrollArea::horizontal()
+                .id_salt(TAB_ROW_ID)
+                .show(ui, |ui| tab_row(ui, view, edit, &layout, shown))
+                .inner
+        } else {
+            tab_row(ui, view, edit, &layout, shown)
+        };
         if let Some(note) = strip_note(strip, edit.editing, layout.is_empty()) {
             ui.weak(tr(view.language, note));
         }
