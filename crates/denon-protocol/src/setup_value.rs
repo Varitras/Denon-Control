@@ -7,6 +7,7 @@ use std::ops::RangeInclusive;
 
 use crate::Capabilities;
 use crate::change::{SoundMode, Source, StateChange};
+use crate::equalizer::EqualizerSpeakers;
 use crate::telnet::switch;
 
 /// One setting; a list holds one value per speaker group, source or zone.
@@ -22,9 +23,14 @@ pub enum SetupValueKind {
     PowerOnVolume,
     MuteLevel,
     AutoLipSync,
+    /// Which speakers a graphic EQ curve is set for at once, see `crate::EqualizerSpeakers`.
     EqualizerSpeakers,
-    /// List by speaker group: nine bands in tenths, 500 = 0 dB.
+    /// List by speaker group: nine bands in tenths, 500 = 0 dB, of the group's first speaker.
     EqualizerCurves,
+    /// The curve of the first speaker, front left.
+    EqualizerCurveOfAll,
+    /// List by speaker, the curves the receiver stores.
+    EqualizerCurvesOfEach,
     /// The source whose picture is shown to the sound of another one, or `OFF`. `ON` while its
     /// source is unknown.
     VideoSelect,
@@ -70,7 +76,7 @@ pub enum SetupValueKind {
 }
 
 impl SetupValueKind {
-    pub const ALL: [Self; 43] = [
+    pub const ALL: [Self; 45] = [
         Self::AllZoneStereo,
         Self::Zone2VolumeLevel,
         Self::Zone2VolumeLimit,
@@ -83,6 +89,8 @@ impl SetupValueKind {
         Self::AutoLipSync,
         Self::EqualizerSpeakers,
         Self::EqualizerCurves,
+        Self::EqualizerCurveOfAll,
+        Self::EqualizerCurvesOfEach,
         Self::VideoSelect,
         Self::VideoSelectSource,
         Self::VideoSelectInputs,
@@ -129,6 +137,17 @@ impl SetupValueKind {
         )
     }
 
+    /// Whether this is a curve of the graphic EQ or says which of them it uses.
+    pub fn is_of_the_graphic_eq(self) -> bool {
+        matches!(
+            self,
+            Self::EqualizerSpeakers
+                | Self::EqualizerCurves
+                | Self::EqualizerCurveOfAll
+                | Self::EqualizerCurvesOfEach
+        )
+    }
+
     /// The query that reads this value; of two spellings the one a set was tried in.
     pub fn query(self) -> SetupQuery {
         let rules = SETUP_RULES.iter().map(|(_, rule)| rule);
@@ -152,6 +171,8 @@ impl SetupValueKind {
             Self::AutoLipSync => "auto_lip_sync",
             Self::EqualizerSpeakers => "equalizer_speakers",
             Self::EqualizerCurves => "equalizer_curves",
+            Self::EqualizerCurveOfAll => "equalizer_curve_of_all",
+            Self::EqualizerCurvesOfEach => "equalizer_curves_of_each",
             Self::VideoSelect => "video_select",
             Self::VideoSelectSource => "video_select_source",
             Self::VideoSelectInputs => "video_select_inputs",
@@ -197,8 +218,11 @@ pub enum SetupQuery {
     AutoLipSync,
     /// The X3600H's spelling of `AutoLipSync`.
     AutoLipSyncX3600h,
+    /// The X3800H also answers it with the list the setting names.
     EqualizerSpeakers,
     EqualizerCurves,
+    EqualizerCurveOfAll,
+    EqualizerCurvesOfEach,
     VideoSelect,
     VideoSelectInputs,
     VideoSelectOffer,
@@ -222,7 +246,7 @@ pub enum SetupQuery {
 }
 
 impl SetupQuery {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 28] = [
         Self::AllZoneStereo,
         Self::Zone2Volume,
         Self::MainVolume,
@@ -230,6 +254,8 @@ impl SetupQuery {
         Self::AutoLipSyncX3600h,
         Self::EqualizerSpeakers,
         Self::EqualizerCurves,
+        Self::EqualizerCurveOfAll,
+        Self::EqualizerCurvesOfEach,
         Self::VideoSelect,
         Self::VideoSelectInputs,
         Self::VideoSelectOffer,
@@ -260,6 +286,8 @@ impl SetupQuery {
             Self::AutoLipSyncX3600h => "SSALS ?",
             Self::EqualizerSpeakers => "SSGEQSPS ?",
             Self::EqualizerCurves => "SSAEQLRS ?",
+            Self::EqualizerCurveOfAll => "SSAEQALL ?",
+            Self::EqualizerCurvesOfEach => "SSAEQEAC ?",
             Self::VideoSelect => "SV?",
             Self::VideoSelectInputs => "OPVSE ?",
             Self::VideoSelectOffer => "OPSTS ?",
@@ -370,6 +398,9 @@ pub(crate) const SETUP_RULES: &[(&str, SetupRule)] = {
         ("SSGEQSPS ", (Query::EqualizerSpeakers, Single(Kind::EqualizerSpeakers))),
         ("SSAEQLRS", (Query::EqualizerCurves, Entry(Kind::EqualizerCurves))),
         ("SSAEQLRSEND", (Query::EqualizerCurves, End)),
+        ("SSAEQALLALL ", (Query::EqualizerCurveOfAll, Single(Kind::EqualizerCurveOfAll))),
+        ("SSAEQEAC", (Query::EqualizerCurvesOfEach, Entry(Kind::EqualizerCurvesOfEach))),
+        ("SSAEQEACEND", (Query::EqualizerCurvesOfEach, End)),
         ("SV", (Query::VideoSelect, SetupForm::VideoSelect)),
         ("OPVSE", (Query::VideoSelectInputs, Entry(Kind::VideoSelectInputs))),
         ("OPVSELAST ", (Query::VideoSelectInputs, SetupForm::EndWithWord)),
@@ -469,8 +500,8 @@ const SETTABLE_LEVEL_DIGITS: usize = 2;
 /// for either.
 const MODEL_WITH_OTHER_SPELLINGS: &str = "AVR-X3600H";
 
-/// The only model whose Video Select was set (2026-12-24).
-const MODEL_WITH_VIDEO_SELECT: &str = "AVC-X3800H";
+/// The only model whose Video Select and graphic EQ curves were set (2026-12-24).
+const MODEL_WITH_TRIED_SETS: &str = "AVC-X3800H";
 pub(crate) const VIDEO_SELECT_OFF: &str = "OFF";
 pub(crate) const VIDEO_SELECT_ON: &str = "ON";
 /// The sources the protocol sheet lists for this model.
@@ -510,14 +541,27 @@ pub fn is_settable_setup_value(
         && setup_volume(value).is_some_and(|level| SETTABLE_LEVELS.contains(&level));
     settable_setup_tokens(kind, capabilities).contains(&value)
         || is_settable_level
-        || (kind == SetupValueKind::VideoSelect && is_settable_picture(value, capabilities))
+        || (takes_tried_sets(capabilities) && is_tried_value(kind, value))
 }
 
-/// Whether Video Select can be set to `value` on this model. Which source it takes now is told by
+/// Whether this is the model on which Video Select and the graphic EQ curves were set.
+pub(crate) fn takes_tried_sets(capabilities: Option<&Capabilities>) -> bool {
+    capabilities.is_some_and(|receiver| receiver.model == MODEL_WITH_TRIED_SETS)
+}
+
+/// The values outside `SETTABLE_SETUP_VALUES`, which would offer them on every model.
+fn is_tried_value(kind: SetupValueKind, value: &str) -> bool {
+    match kind {
+        SetupValueKind::VideoSelect => is_settable_picture(value),
+        SetupValueKind::EqualizerSpeakers => EqualizerSpeakers::from_token(value).is_some(),
+        _ => false,
+    }
+}
+
+/// Whether Video Select can be set to `value`. Which source it takes now is told by
 /// `VideoSelectInputs` and `VideoSelectOffer`.
-fn is_settable_picture(value: &str, capabilities: Option<&Capabilities>) -> bool {
-    let is_tried = capabilities.is_some_and(|receiver| receiver.model == MODEL_WITH_VIDEO_SELECT);
-    is_tried && (value == VIDEO_SELECT_OFF || VIDEO_SELECT_SOURCES.contains(&value))
+fn is_settable_picture(value: &str) -> bool {
+    value == VIDEO_SELECT_OFF || VIDEO_SELECT_SOURCES.contains(&value)
 }
 
 /// The line that sets `kind`, as the receiver reports it: Video Select echoes its source.
@@ -555,9 +599,13 @@ pub(crate) fn set_form(kind: SetupValueKind) -> Option<(&'static str, SetupQuery
         SetupValueKind::VideoSelect => SetupForm::VideoSelect,
         _ => SetupForm::Single(kind),
     };
+    prefix_of(set_as)
+}
+
+fn prefix_of(wanted: SetupForm) -> Option<(&'static str, SetupQuery)> {
     SETUP_RULES
         .iter()
-        .find(|(_, (_, form))| *form == set_as)
+        .find(|(_, (_, form))| *form == wanted)
         .map(|(prefix, (query, _))| (*prefix, *query))
 }
 
@@ -575,6 +623,20 @@ impl SetupLine {
             kind,
             entry: None,
             value: value.to_owned(),
+        }
+    }
+
+    /// The Telnet line of a value or a list entry.
+    pub(crate) fn to_telnet(&self) -> String {
+        let form = match self.entry {
+            None => SetupForm::Single(self.kind),
+            Some(_) => SetupForm::Entry(self.kind),
+        };
+        let prefix = prefix_of(form).map_or("", |(prefix, _)| prefix);
+        let value = &self.value;
+        match &self.entry {
+            None => format!("{prefix}{value}"),
+            Some(entry) => format!("{prefix}{entry} {value}"),
         }
     }
 }

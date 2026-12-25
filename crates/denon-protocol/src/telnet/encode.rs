@@ -5,9 +5,10 @@ use super::parse::{FIRST_SUBWOOFER, OFF, ON, SOURCE_DELETED, SOURCE_IN_USE, STAN
 use crate::change::{KnownSoundModeCategory, KnownSource, SoundMode, Source, StateChange, Zone};
 use crate::command::{Command, MenuKey, QueryTarget};
 use crate::device_detail::SETTABLE_DEVICE_DETAILS;
+use crate::equalizer::{EQUALIZER_TENTHS, EqualizerCurve, equalizer_decibels, is_on_a_step};
 use crate::hdmi_info::{HdmiOutput, HdmiSignalField, HdmiTelevisionField};
 use crate::level::LEVEL_ZERO;
-use crate::setup_value::{is_settable_setup_value, set_form, set_line};
+use crate::setup_value::{is_settable_setup_value, set_form, set_line, takes_tried_sets};
 use crate::sound_detail::SETTABLE_SOUND_DETAILS;
 use crate::sound_mode_menu::is_directly_settable;
 use crate::source_setup::ConnectorKind;
@@ -32,6 +33,8 @@ const ZONE2_WHOLE_DECIBELS: &str = "zone 2 accepts whole dB only";
 const FORBIDDEN_LINE: &str = "line contains a forbidden fragment";
 const NOT_SETTABLE: &str = "this value is not settable through this command";
 const VALUE_NOT_IN_SHEET: &str = "value is not in the protocol sheet";
+const NO_EQUALIZER_CURVE: &str = "the receiver has no graphic EQ curve for this speaker";
+const EQUALIZER_BETWEEN_STEPS: &str = "the graphic EQ takes steps of 0.5 dB only";
 const CONNECTOR_NOT_IN_LIST: &str = "this connector belongs to another list";
 const CONNECTOR_READ_ONLY: &str = "this connector is only read, never set";
 const INPUT_MODE_NOT_MEASURED: &str = "the receiver's token for this input mode is not known";
@@ -181,6 +184,7 @@ fn requirement(command: &Command) -> Option<Requirement> {
         | Command::TactileTransducerLowPass(_)
         | Command::SetSoundDetail(_)
         | Command::SetDeviceDetail(_)
+        | Command::SetEqualizerCurve(_)
         | Command::SetSourceName { .. }
         | Command::SetSourceUsage { .. }
         | Command::SetSourceConnector { .. }
@@ -606,6 +610,7 @@ fn encode_line(
                 format!("{prefix}{value}")
             })
         }
+        Command::SetEqualizerCurve(curve) => equalizer_curve(curve, capabilities),
         Command::MenuKey(key) => Ok(key.telnet().to_owned()),
         Command::OnScreenMenu { open } => Ok(format!("{ON_SCREEN_MENU}{}", switch_token(*open))),
         Command::Query(target) => Ok(target.telnet().to_owned()),
@@ -762,6 +767,30 @@ fn subwoofer_level(index: u8, level: ChannelLevel) -> Result<String, ProtocolErr
         return Ok(format!("{SUBWOOFER_LEVEL} {level}"));
     }
     Ok(format!("{SUBWOOFER_LEVEL}{index} {level}"))
+}
+
+fn equalizer_curve(
+    curve: &EqualizerCurve,
+    capabilities: Option<&Capabilities>,
+) -> Result<String, ProtocolError> {
+    if !takes_tried_sets(capabilities) {
+        return Err(unsupported(NOT_SETTABLE));
+    }
+    if !curve.target.has_a_curve() {
+        return Err(unsupported(NO_EQUALIZER_CURVE));
+    }
+    for tenths in curve.tenths {
+        if !EQUALIZER_TENTHS.contains(&tenths) {
+            let [value, minimum, maximum] =
+                [tenths, *EQUALIZER_TENTHS.start(), *EQUALIZER_TENTHS.end()]
+                    .map(equalizer_decibels);
+            return Err(out_of_range(value, minimum, maximum));
+        }
+        if !is_on_a_step(tenths) {
+            return Err(unsupported(EQUALIZER_BETWEEN_STEPS));
+        }
+    }
+    Ok(curve.telnet())
 }
 
 fn dirac_slot(slot: Option<u8>) -> Result<String, ProtocolError> {

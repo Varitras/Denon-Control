@@ -2,13 +2,13 @@ use std::collections::BTreeSet;
 
 use denon_protocol::{
     CROSSOVER_HERTZ, Capabilities, ChannelLevel, CoalescingKey, Command, ConfirmationRule,
-    Connector, ConnectorKind, CrossoverGroup, DeviceDetail, DeviceDetailKind, HdcpSetting,
-    HdmiOutput, HdmiSignalField, HdmiTelevisionField, KnownAutoStandby, KnownChannel,
-    KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource, MENU_NAMES, MenuKey,
-    MenuMask, ProtocolError, QueryTarget, ReceiverState, SETTABLE_SETUP_VALUES, SetupQuery,
-    SetupValueKind, SignalFormat, SoundDetail, SoundDetailKind, SoundMode, Source, SourceInputMode,
-    SourceName, SpeakerSetupKind, StateChange, Volume, Zone, Zone2Channel, Zone2Setting,
-    Zone2SettingKind, encode, parse_line, unread_value_query,
+    Connector, ConnectorKind, CrossoverGroup, DeviceDetail, DeviceDetailKind, EqualizerCurve,
+    EqualizerTarget, HdcpSetting, HdmiOutput, HdmiSignalField, HdmiTelevisionField,
+    KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory,
+    KnownSource, MENU_NAMES, MenuKey, MenuMask, ProtocolError, QueryTarget, ReceiverState,
+    SETTABLE_SETUP_VALUES, SetupQuery, SetupValueKind, SignalFormat, SoundDetail, SoundDetailKind,
+    SoundMode, Source, SourceInputMode, SourceName, SpeakerSetupKind, StateChange, Volume, Zone,
+    Zone2Channel, Zone2Setting, Zone2SettingKind, encode, parse_line, unread_value_query,
 };
 
 const NOT_YET_KNOWN: &str = "capabilities not yet known";
@@ -27,8 +27,12 @@ fn capabilities(has_dirac: bool, zones: u8) -> Capabilities {
     }
 }
 
+/// The one model every set was tried on.
 fn dirac_model() -> Capabilities {
-    capabilities(true, 2)
+    Capabilities {
+        model: "AVC-X3800H".to_owned(),
+        ..capabilities(true, 2)
+    }
 }
 
 fn audyssey_model() -> Capabilities {
@@ -768,6 +772,14 @@ fn queries_use_measured_syntax() {
             QueryTarget::SetupValues(SetupQuery::EqualizerCurves),
             "SSAEQLRS ?",
         ),
+        (
+            QueryTarget::SetupValues(SetupQuery::EqualizerCurveOfAll),
+            "SSAEQALL ?",
+        ),
+        (
+            QueryTarget::SetupValues(SetupQuery::EqualizerCurvesOfEach),
+            "SSAEQEAC ?",
+        ),
         (QueryTarget::SetupValues(SetupQuery::VideoSelect), "SV?"),
         (
             QueryTarget::SetupValues(SetupQuery::VideoSelectInputs),
@@ -1163,6 +1175,10 @@ fn set_command_prototypes() -> Vec<Command> {
             kind: SetupValueKind::VolumeScale,
             value: "REL".to_owned(),
         },
+        Command::SetEqualizerCurve(EqualizerCurve {
+            target: EqualizerTarget::All,
+            tenths: [0; 9],
+        }),
         Command::SetSourceName {
             source: aux2(),
             name: SourceName::new("CD").unwrap(),
@@ -1398,6 +1414,21 @@ fn command_samples(prototype: &Command) -> Vec<Command> {
                 })
             })
             .collect(),
+        Command::SetEqualizerCurve(_) => [
+            EqualizerTarget::All,
+            EqualizerTarget::Group(CrossoverGroup::Surround),
+            EqualizerTarget::Channel(KnownChannel::Center),
+        ]
+        .into_iter()
+        .flat_map(|target| {
+            [-200, 0, 60].map(|tenths| {
+                Command::SetEqualizerCurve(EqualizerCurve {
+                    target,
+                    tenths: [tenths; 9],
+                })
+            })
+        })
+        .collect(),
         Command::SetSourceName { .. } => ["CD", "A&B Ü", "ABCDEFGHIJKLMNOP"]
             .map(|name| Command::SetSourceName {
                 source: aux2(),
@@ -1539,6 +1570,12 @@ fn every_set_command_is_confirmed_by_its_own_echo() {
 #[test]
 fn every_value_set_reads_an_unknown_value_first() {
     for command in set_commands() {
+        // Their own line tells one speaker's curve only; each speaker's is read instead.
+        let sets_several_speakers = matches!(&command, Command::SetEqualizerCurve(curve)
+            if !matches!(curve.target, EqualizerTarget::Channel(_)));
+        if sets_several_speakers {
+            continue;
+        }
         let echo = parse_line(encoded(command.clone()).as_bytes());
         let Some(query) = unread_value_query(&ReceiverState::default(), &command) else {
             let has_no_value = matches!(
@@ -1564,6 +1601,9 @@ fn every_value_set_reads_an_unknown_value_first() {
         );
         let mut state = ReceiverState::default();
         state.apply(echo);
+        if let QueryTarget::SetupValues(list) = query {
+            state.apply(StateChange::SetupListEnd(list));
+        }
         assert_eq!(unread_value_query(&state, &command), None, "{command:?}");
     }
 }
@@ -1805,6 +1845,8 @@ fn every_query_is_confirmed_by_a_line_it_asks_for() {
         "SSALSSET ON",
         "SSGEQSPS LRS",
         "SSAEQLRSEND",
+        "SSAEQEACEND",
+        "SSAEQALLALL 500:500:500:500:500:500:500:500:500",
         "SVOFF",
         "SVMPLAY",
         "SSHOS END",

@@ -12,6 +12,7 @@ pub mod device_settings;
 mod dialog_list;
 pub mod dirac_details;
 pub mod discovery;
+pub mod graphic_eq;
 pub mod hdmi;
 pub mod header;
 pub mod history;

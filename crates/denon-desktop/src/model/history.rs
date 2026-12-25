@@ -12,8 +12,11 @@ use denon_core::{
 use super::action::{Action, CHANNEL_STEP_DECIBELS, ControlId};
 use super::device::{DeviceModel, sound_mode_text};
 use super::device_details::{self, auto_standby_text, dimmer_text};
+use super::graphic_eq;
 use super::hdmi::{self, HdmiSettingKind};
-use super::history_values::{GroupKey, Reported, Restore, group_key, kept_per_source, reported};
+use super::history_values::{
+    GroupKey, Reported, Restore, group_key, is_of_the_graphic_eq, kept_per_source, reported,
+};
 use super::inputs::{InputValue, column_text, connector_text, field_list};
 use super::setup_values;
 use super::sound_details::{self, sound_detail_text};
@@ -111,6 +114,7 @@ pub struct DecidedValues {
 pub enum UndoRead {
     SourceSetup,
     SpeakerSetup,
+    /// The value, or the graphic EQ's curve of every speaker.
     SetupValue(SetupValueKind),
 }
 
@@ -426,14 +430,17 @@ impl History {
             // The receiver drops a set of the value it has, so the undo would never go out.
             // A mode listed after the connector write of its source is set after that write, which
             // resets it: its value now says nothing.
-            let already_back = now.is_some()
-                && now == change.before
-                && !follows_connector_write(&change.key, &actions);
+            let is_still = |value: &Option<Reported>| match (&now, value) {
+                (Some(now), Some(value)) => now.is_still(value),
+                _ => false,
+            };
+            let already_back =
+                is_still(&change.before) && !follows_connector_write(&change.key, &actions);
             if already_back && !confirmed_by_the_core(&change.key) {
                 continue;
             }
             // Two unknown values are no proof that nothing changed.
-            let unchanged = already_back || (now.is_some() && now == change.after);
+            let unchanged = already_back || is_still(&change.after);
             if !unchanged {
                 lines.push(words.changed_since(change, now.as_ref()));
             }
@@ -560,9 +567,11 @@ fn other_speaker_preset(
 }
 
 /// Whether each speaker preset holds its own value of `key`: the speaker setup, and the Dirac
-/// slot the receiver keeps per source and preset.
+/// slot the receiver keeps per source and preset. For the graphic EQ that was not measured.
 fn kept_per_speaker_preset(key: &GroupKey) -> bool {
-    is_speaker_setup(key) || *key == GroupKey::Control(ControlId::Dirac)
+    is_speaker_setup(key)
+        || *key == GroupKey::Control(ControlId::Dirac)
+        || is_of_the_graphic_eq(key)
 }
 
 /// Like the preset, a slot unknown then and known now blocks.
@@ -652,6 +661,8 @@ fn refused_now(entry: &Entry, model: &DeviceModel) -> Option<Text> {
         Action::SetSetupValue { kind, value } => {
             setup_values::refusal_now(&model.state, *kind, value)
         }
+        Action::SetEqualizerCurves(_) => graphic_eq::refusal_now(&model.state),
+        Action::SetSoundDetail(detail) => sound_details::refusal_now(&model.state, detail.kind()),
         Action::SoundMode(_) | Action::SoundModeEntry { .. } => model
             .all_zone_stereo_runs()
             .then_some(Text::ReasonAllZoneStereoRuns),
@@ -744,6 +755,10 @@ fn read_list(key: &GroupKey) -> Option<QueryTarget> {
         | ControlId::TactileTransducerLowPass => speaker(SpeakerSetupKind::TactileTransducer),
         ControlId::SetupValue(SetupValueKind::AllZoneStereo) => None,
         ControlId::SetupValue(kind) => Some(QueryTarget::SetupValue(*kind)),
+        // What the receiver tells for a pair or all may be one speaker's curve only.
+        ControlId::EqualizerCurve(_) => Some(QueryTarget::SetupValue(
+            SetupValueKind::EqualizerCurvesOfEach,
+        )),
         _ => None,
     }
 }
@@ -873,6 +888,11 @@ impl Words<'_> {
     }
 
     fn values(&self, change: &Change) -> String {
+        if let (Some(Reported::EqualizerCurves(before)), Some(Reported::EqualizerCurves(after))) =
+            (&change.before, &change.after)
+        {
+            return graphic_eq::change_text(self.language, before, after);
+        }
         let word = |value: &Option<Reported>| match value {
             Some(value) => self.value(change, value),
             None => self.tr(Text::HistoryValueUnknown),
@@ -1022,6 +1042,10 @@ impl Words<'_> {
                 self.zone(setup_values::label(kind), Zone::Zone2)
             }
             ControlId::SetupValue(kind) => self.tr(setup_values::label(kind)),
+            ControlId::EqualizerCurve(target) => {
+                let speakers = graphic_eq::target_name(target).text(self.language);
+                self.named(Text::GraphicEq, &speakers)
+            }
             ControlId::SourceSetup(source, field) => self.of_source(input_label(field), source),
             ControlId::Playback => self.tr(Text::Playback),
             ControlId::Library => self.tr(Text::Library),
@@ -1069,6 +1093,7 @@ impl Words<'_> {
             Reported::SetupValue(kind, token) => {
                 setup_values::token_name(self.model, language, *kind, token)
             }
+            Reported::EqualizerCurves(curves) => graphic_eq::curves_text(language, curves),
             Reported::SourceValue(value) => self.input_value(value),
             Reported::Hdcp(setting) => {
                 hdmi::value_text(language, HdmiSettingKind::Hdcp, setting.token())

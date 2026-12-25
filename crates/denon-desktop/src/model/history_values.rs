@@ -6,8 +6,8 @@ use denon_core::{
     AutoStandby, Channel, ChannelLevel, CrossoverSetting, DeviceDetail, DeviceDetailKind,
     DimmerLevel, HdcpSetting, InputField, KnownAutoStandby, KnownDimmerLevel, KnownSource,
     ReceiverState, SetupValue, SetupValueKind, SignalFormat, SleepTimer, SoundDetail,
-    SoundDetailKind, SoundMode, SoundModeCategory, Source, Volume, Zone, Zone2Channel,
-    Zone2Setting, Zone2SettingKind, Zone2Settings, ZoneState, is_directly_settable,
+    SoundDetailKind, SoundMode, SoundModeCategory, Source, SpeakerCurves, Volume, Zone,
+    Zone2Channel, Zone2Setting, Zone2SettingKind, Zone2Settings, ZoneState, is_directly_settable,
     is_settable_setup_value, menu_sound_mode,
 };
 
@@ -63,9 +63,21 @@ pub enum Reported {
     Zone2Setting(Zone2Setting),
     DeviceDetail(DeviceDetail),
     SetupValue(SetupValueKind, String),
+    EqualizerCurves(SpeakerCurves),
     SourceValue(InputValue),
     Hdcp(HdcpSetting),
     SignalFormat(SignalFormat),
+}
+
+impl Reported {
+    /// Whether this is still `value`. Of curves the speakers named in `value` count: which ones
+    /// the receiver tells varies from read to read.
+    pub fn is_still(&self, value: &Self) -> bool {
+        match (self, value) {
+            (Self::EqualizerCurves(now), Self::EqualizerCurves(value)) => now.holds(value),
+            _ => self == value,
+        }
+    }
 }
 
 /// `None` for an action that changes nothing on the receiver.
@@ -79,6 +91,7 @@ fn recorded_key(action: &Action) -> Option<GroupKey> {
         | Action::RefreshSetupValue(_)
         | Action::ExtendQueue
         | Action::OpenLibrary
+        | Action::OpenGraphicEq
         | Action::OnScreenMenu { .. }
         | Action::MenuKey(_) => None,
         Action::ZonePower { .. }
@@ -116,6 +129,7 @@ fn recorded_key(action: &Action) -> Option<GroupKey> {
         | Action::SetZone2Setting(_)
         | Action::SetDeviceDetail(_)
         | Action::SetSetupValue { .. }
+        | Action::SetEqualizerCurves(_)
         | Action::Playback(_)
         | Action::PlayLibraryItem { .. }
         | Action::PlayBrowseEntry { .. }
@@ -253,6 +267,10 @@ pub fn restore_for(model: &DeviceModel, action: &Action) -> Restore {
             })
         }
         Action::SetSetupValue { kind, .. } => setup_value_restore(model, *kind),
+        Action::SetEqualizerCurves(curves) => set_from(
+            state.speaker_curves(curves.target),
+            Action::SetEqualizerCurves,
+        ),
         Action::SetSourceValue { source, value } => {
             source_restore(*source, source_value(state, *source, value.field()))
         }
@@ -281,6 +299,7 @@ pub fn restore_for(model: &DeviceModel, action: &Action) -> Restore {
         }
         Action::Queue(_) => Restore::NotReversible(Text::HistoryReasonQueue),
         Action::OpenLibrary
+        | Action::OpenGraphicEq
         | Action::ExtendQueue
         | Action::RefreshHdmi
         | Action::RefreshSetupValue(_)
@@ -299,7 +318,9 @@ pub fn moved_by(key: &GroupKey) -> &'static [ControlId] {
         return &[];
     };
     match control {
-        ControlId::Dirac => &[
+        ControlId::Dirac
+        | ControlId::EqualizerCurve(_)
+        | ControlId::SetupValue(SetupValueKind::EqualizerSpeakers) => &[
             ControlId::Source,
             ControlId::QuickSelect,
             ControlId::Library,
@@ -354,6 +375,16 @@ pub fn moved_by(key: &GroupKey) -> &'static [ControlId] {
 /// Whether the receiver keeps a value of its own for `key` per main zone source.
 pub fn kept_per_source(key: &GroupKey) -> bool {
     *key != GroupKey::Control(ControlId::Source) && moved_by(key).contains(&ControlId::Source)
+}
+
+/// Whether `key` is the graphic EQ's setting or one of its curves.
+pub fn is_of_the_graphic_eq(key: &GroupKey) -> bool {
+    matches!(
+        key,
+        GroupKey::Control(
+            ControlId::EqualizerCurve(_) | ControlId::SetupValue(SetupValueKind::EqualizerSpeakers)
+        )
+    )
 }
 
 /// Whether `action` moves other values besides its own control's; see `moved_by`.
@@ -430,6 +461,7 @@ pub fn sent_value(action: &Action) -> Option<Reported> {
         Action::SetZone2Setting(setting) => Reported::Zone2Setting(*setting),
         Action::SetDeviceDetail(detail) => Reported::DeviceDetail(*detail),
         Action::SetSetupValue { kind, value } => Reported::SetupValue(*kind, value.clone()),
+        Action::SetEqualizerCurves(curves) => Reported::EqualizerCurves(curves.clone()),
         Action::SetSourceValue {
             value: InputValue::Name(_),
             ..
@@ -448,6 +480,7 @@ pub fn sent_value(action: &Action) -> Option<Reported> {
         | Action::AddFavourite
         | Action::RemoveFavourite(_)
         | Action::OpenLibrary
+        | Action::OpenGraphicEq
         | Action::Queue(_)
         | Action::ExtendQueue
         | Action::RefreshHdmi
@@ -532,6 +565,9 @@ fn control_reported(state: &ReceiverState, control: ControlId) -> Option<Reporte
         ControlId::SetupValue(kind) => {
             setup_token(state, kind).map(|value| Reported::SetupValue(kind, value.to_owned()))
         }
+        ControlId::EqualizerCurve(target) => {
+            state.speaker_curves(target).map(Reported::EqualizerCurves)
+        }
         ControlId::SourceSetup(source, field) => {
             source_value(state, source, field).map(Reported::SourceValue)
         }
@@ -564,8 +600,8 @@ fn set_from<T>(before: Option<T>, build: impl FnOnce(T) -> Action) -> Restore {
     Restore::Set(vec![action])
 }
 
-/// Receivers report some values the encoder never sends (the X3600H's front HDMI socket, IMAX
-/// 70 Hz, its `GAME` source); a restore to one would only be refused when sent. The values' own
+/// Receivers report some values the encoder never sends (the X3600H's front HDMI socket, its
+/// `GAME` source); a restore to one would only be refused when sent. The values' own
 /// checks decide; for a source it is the app's test for a token the encoder can name.
 pub fn is_sendable_value(action: &Action) -> bool {
     match action {
@@ -715,12 +751,13 @@ mod tests {
     use denon_core::{
         BrowseEntry, BrowseEntryKind, Capabilities, Channel, ChannelLevel, Command,
         ConnectionState, Connector, ConnectorKind, CrossoverGroup, CrossoverSetting, DeviceDetail,
-        HdcpSetting, KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode,
-        KnownSoundModeCategory, KnownSource, LibraryIds, LibraryItem, LibraryItemKind, MenuKey,
-        MenuMode, PlaybackCommand, QueueCommand, QueueMode, ReceiverState, SETTABLE_DEVICE_DETAILS,
-        SETTABLE_SOUND_DETAILS, SignalFormat, SleepTimer, Snapshot, SoundDetail, SoundMode,
-        SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SourceInputMode,
-        Volume, Zone, Zone2Channel, Zone2Setting, ZoneState, menu_sound_mode, waits_behind_source,
+        EqualizerCurve, EqualizerTarget, HdcpSetting, KnownAutoStandby, KnownChannel,
+        KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource, LibraryIds,
+        LibraryItem, LibraryItemKind, MenuKey, MenuMode, PlaybackCommand, QueueCommand, QueueMode,
+        ReceiverState, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS, SetupEntry, SignalFormat,
+        SleepTimer, Snapshot, SoundDetail, SoundMode, SoundModeCategory, SoundModeMenu,
+        SoundModeMenuEntry, Source, SourceInfo, SourceInputMode, Volume, Zone, Zone2Channel,
+        Zone2Setting, ZoneState, menu_sound_mode, waits_behind_source,
     };
 
     use super::*;
@@ -1220,6 +1257,14 @@ mod tests {
             let value = SetupValue::Single(value.to_owned());
             state.setup_values.insert(kind, value);
         }
+        let flat = ["FL", "FR", "CEN"].map(|name| SetupEntry {
+            name: name.to_owned(),
+            value: "500:500:500:500:500:500:500:500:500".to_owned(),
+        });
+        state.setup_values.insert(
+            SetupValueKind::EqualizerCurvesOfEach,
+            SetupValue::List(flat.to_vec()),
+        );
         state.device.details.insert(
             DeviceDetail::Upscaler(false).kind(),
             DeviceDetail::Upscaler(false),
@@ -1346,6 +1391,14 @@ mod tests {
                 let value = SetupValue::Single(value.clone());
                 state.setup_values.insert(*kind, value);
             }
+            Action::SetEqualizerCurves(curves) => {
+                for (channel, tenths) in &curves.curves {
+                    state.take_equalizer_curve(&EqualizerCurve {
+                        target: EqualizerTarget::Channel(*channel),
+                        tenths: *tenths,
+                    });
+                }
+            }
             Action::SetSourceValue { source, value } => {
                 let info = state.sources.get_mut(source.token()).unwrap();
                 match value {
@@ -1372,6 +1425,7 @@ mod tests {
             | Action::AddFavourite
             | Action::RemoveFavourite(_)
             | Action::OpenLibrary
+            | Action::OpenGraphicEq
             | Action::Queue(_)
             | Action::ExtendQueue
             | Action::RefreshHdmi
@@ -1567,6 +1621,17 @@ mod tests {
             (Action::SetDeviceDetail(DeviceDetail::Upscaler(true)), Set),
             (setup_set(SetupValueKind::PowerOnVolume, "LAS"), Set),
             (setup_set(SetupValueKind::AutoLipSync, "ON"), Set),
+            (
+                Action::SetEqualizerCurves(SpeakerCurves {
+                    target: EqualizerTarget::All,
+                    curves: vec![
+                        (KnownChannel::FrontLeft, [0, 0, 0, 0, 10, 0, 0, 0, -200]),
+                        (KnownChannel::FrontRight, [0; 9]),
+                        (KnownChannel::Center, [0, 0, 0, 0, 10, 0, 0, 0, -200]),
+                    ],
+                }),
+                Set,
+            ),
             (Action::Playback(PlaybackCommand::Next), NotReversible),
             (
                 Action::PlayLibraryItem {
@@ -1586,6 +1651,7 @@ mod tests {
             (Action::AddFavourite, NotReversible),
             (Action::RemoveFavourite(library_item()), NotReversible),
             (Action::OpenLibrary, Unrecorded),
+            (Action::OpenGraphicEq, Unrecorded),
             (Action::Queue(QueueCommand::Clear), NotReversible),
             (Action::ExtendQueue, Unrecorded),
             (
@@ -1684,7 +1750,10 @@ mod tests {
     /// put one back on another source. Both name the same values.
     #[test]
     fn the_values_kept_per_source_are_the_ones_the_core_keeps_behind_a_source() {
-        let model = model_with(baseline());
+        let mut model = model_with(baseline());
+        let receiver = model.capabilities.as_mut().expect("known");
+        // The only model that takes the graphic EQ's speakers and curves.
+        receiver.model = "AVC-X3800H".to_owned();
         let sound_details = crate::model::sound_details::tests::one_of_each()
             .into_iter()
             .filter(|detail| SETTABLE_SOUND_DETAILS.contains(&detail.kind()))
@@ -1703,8 +1772,17 @@ mod tests {
                     Command::SetDeviceDetail(detail),
                 )
             });
-        let others = samples().into_iter().filter_map(|(action, _)| {
-            let command = to_command(&action, &model, true).ok()?;
+        let speakers = setup_set(SetupValueKind::EqualizerSpeakers, "EAC");
+        let samples = samples().into_iter().map(|(action, _)| action);
+        let others = samples.chain([speakers]).filter_map(|action| {
+            let command = match &action {
+                // The core sends them as single curves.
+                Action::SetEqualizerCurves(curves) => {
+                    let mut sets = curves.sets_from(&model.state).into_iter();
+                    Command::SetEqualizerCurve(sets.next()?)
+                }
+                _ => to_command(&action, &model, true).ok()?,
+            };
             Some((action, command))
         });
         let mut kept = Vec::new();
@@ -1727,7 +1805,7 @@ mod tests {
                 kept.push(group_key(&action));
             }
         }
-        assert_eq!(kept.len(), 5, "{kept:?}");
+        assert_eq!(kept.len(), 7, "{kept:?}");
         let entry = Action::SoundModeEntry {
             category: KnownSoundModeCategory::Movie,
             name: "Dolby Surround".to_owned(),

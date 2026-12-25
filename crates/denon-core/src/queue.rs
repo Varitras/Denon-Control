@@ -127,6 +127,12 @@ impl CommandQueue {
         dropped.into()
     }
 
+    /// Whether `command` is still to be sent.
+    pub fn contains(&self, command: &Command) -> bool {
+        let mut queued = self.application.iter().chain(&self.internal);
+        queued.any(|queued| queued.command == *command)
+    }
+
     /// `waits` as in `pop_ready`.
     pub fn load(&self, mut waits: impl FnMut(&Command) -> bool) -> QueueLoad {
         if self.is_empty() {

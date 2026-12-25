@@ -56,6 +56,12 @@ fn place(command: &Command) -> (&'static [Zone], Order) {
             kind: SetupValueKind::AutoLipSync | SetupValueKind::VideoSelect,
             ..
         } => (MAIN, Order::PerSource),
+        // Not measured: the receiver may keep the graphic EQ per source.
+        Command::SetSetupValue {
+            kind: SetupValueKind::EqualizerSpeakers,
+            ..
+        }
+        | Command::SetEqualizerCurve(_) => (MAIN, Order::PerSource),
         _ if starts_all_zone_stereo(command) => (EVERY_ZONE, Order::PerSource),
         _ if is_all_zone_stereo(command) => (EVERY_ZONE, Order::AfterSource),
         Command::SetVolume { zone, .. }
@@ -323,10 +329,12 @@ pub(super) fn moves_besides(command: &Command, change: &StateChange) -> bool {
         }
         Command::SystemPower { .. } => matches!(change, StateChange::ZonePower { .. }),
         Command::ZonePower { .. } => matches!(change, StateChange::SystemPower { .. }),
-        Command::SetDeviceDetail(DeviceDetail::SpeakerPreset(_)) => matches!(
-            change,
-            StateChange::SpeakerSetup(_) | StateChange::DiracActiveSlot(_)
-        ),
+        Command::SetDeviceDetail(DeviceDetail::SpeakerPreset(_)) => {
+            matches!(
+                change,
+                StateChange::SpeakerSetup(_) | StateChange::DiracActiveSlot(_)
+            ) || is_of_the_graphic_eq(change)
+        }
         _ => false,
     }
 }
@@ -352,14 +360,22 @@ fn is_per_source_value(change: &StateChange) -> bool {
         StateChange::SoundMode(_) | StateChange::DiracActiveSlot(_) => true,
         StateChange::SoundDetail(detail) => detail.kind() == SoundDetailKind::BassSync,
         StateChange::DeviceDetail(detail) => is_kept_per_source(detail.kind()),
-        StateChange::SetupValue(line) => matches!(
-            line.kind,
-            SetupValueKind::AutoLipSync
-                | SetupValueKind::VideoSelect
-                | SetupValueKind::VideoSelectSource
-        ),
+        StateChange::SetupValue(line) => {
+            let is_kept = matches!(
+                line.kind,
+                SetupValueKind::AutoLipSync
+                    | SetupValueKind::VideoSelect
+                    | SetupValueKind::VideoSelectSource
+            );
+            is_kept || is_of_the_graphic_eq(change)
+        }
         _ => false,
     }
+}
+
+/// Whether the receiver keeps these values per source or speaker preset was not measured.
+fn is_of_the_graphic_eq(change: &StateChange) -> bool {
+    matches!(change, StateChange::SetupValue(line) if line.kind.is_of_the_graphic_eq())
 }
 
 /// A source switches zone 2 on when it is off.
@@ -377,10 +393,11 @@ fn is_power_of_zone2(switched: Zone, change: &StateChange) -> bool {
 #[cfg(test)]
 mod tests {
     use denon_protocol::{
-        ChannelLevel, ConfirmationRule, Connector, ConnectorKind, CrossoverGroup, HdcpSetting,
-        KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory,
-        KnownSource, MenuKey, QueryTarget, SignalFormat, SoundDetail, SoundMode, Source,
-        SourceInputMode, SourceName, SpeakerPreset, Volume, Zone2Channel, Zone2Setting,
+        ChannelLevel, ConfirmationRule, Connector, ConnectorKind, CrossoverGroup, EqualizerCurve,
+        EqualizerTarget, HdcpSetting, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
+        KnownSoundMode, KnownSoundModeCategory, KnownSource, MenuKey, QueryTarget, SignalFormat,
+        SoundDetail, SoundMode, Source, SourceInputMode, SourceName, SpeakerPreset, Volume,
+        Zone2Channel, Zone2Setting,
     };
 
     use super::*;
@@ -453,6 +470,14 @@ mod tests {
                 kind: SetupValueKind::VideoSelect,
                 value: "MPLAY".to_owned(),
             },
+            Command::SetSetupValue {
+                kind: SetupValueKind::EqualizerSpeakers,
+                value: "EAC".to_owned(),
+            },
+            Command::SetEqualizerCurve(EqualizerCurve {
+                target: EqualizerTarget::All,
+                tenths: [10; 9],
+            }),
         ]
     }
 
@@ -783,6 +808,10 @@ mod tests {
             .filter(|command| matches!(expected(command), Some(StateChange::SpeakerSetup(_))))
             .collect();
         preset_values.push(Command::DiracSlot(Some(1)));
+        let of_the_graphic_eq = per_source_sets()
+            .into_iter()
+            .filter(|command| expected(command).is_some_and(|value| is_of_the_graphic_eq(&value)));
+        preset_values.extend(of_the_graphic_eq);
         let moved_by_all_zone_stereo = || {
             let sound_mode = Command::SelectSoundMode(SoundMode::Known(KnownSoundMode::Direct));
             let zone2 = vec![zone_power(Zone::Zone2), select(Zone::Zone2), sound_mode];

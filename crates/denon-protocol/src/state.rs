@@ -2,11 +2,15 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
 use crate::change::{
-    AutoStandby, Changed, Channel, DimmerLevel, DynamicVolumeLevel, EcoMode, MultEqMode,
-    SleepTimer, SoundMode, SoundModeMenu, SoundModeMenuEntry, Source, StateChange, Zone, shortened,
+    AutoStandby, Changed, Channel, DimmerLevel, DynamicVolumeLevel, EcoMode, KnownChannel,
+    MultEqMode, SleepTimer, SoundMode, SoundModeMenu, SoundModeMenuEntry, Source, StateChange,
+    Zone, shortened,
 };
 use crate::device_detail::{DeviceDetail, DeviceDetailKind, SpeakerPreset};
 use crate::device_services::DeviceServices;
+use crate::equalizer::{
+    EqualizerBands, EqualizerCurve, EqualizerSpeakers, EqualizerTarget, SpeakerCurves,
+};
 use crate::hdmi_info::{
     HdmiOutput, HdmiSignal, HdmiState, HdmiTelevision, InOut, ResolutionEntry, SignalSide,
 };
@@ -250,6 +254,49 @@ impl ReceiverState {
             known.is_some_and(|known| known.filter_loaded == Some(true))
         });
         is_usable.then_some(slot)
+    }
+
+    /// Which speakers a graphic EQ curve is set for at once; `None` while the receiver has not told.
+    pub fn equalizer_speakers(&self) -> Option<EqualizerSpeakers> {
+        let told = self.setup_values.get(&SetupValueKind::EqualizerSpeakers)?;
+        EqualizerSpeakers::from_token(told.single()?)
+    }
+
+    /// The curve of one speaker, the only thing the receiver stores. `None` while it has not told
+    /// it, or not in a form it could be set back in.
+    pub fn equalizer_curve(&self, channel: KnownChannel) -> Option<EqualizerBands> {
+        let target = EqualizerTarget::Channel(channel);
+        let told = self.setup_values.get(&target.speakers().curves())?;
+        let mut entries = told.entries().iter();
+        let entry = entries.find(|entry| Some(entry.name.as_str()) == target.name())?;
+        Some(EqualizerCurve::from_told(target, &entry.value)?.tenths)
+    }
+
+    /// The curves of the speakers `target` covers, from the receiver's list of single speakers:
+    /// what it tells for a pair or all may be one speaker's curve only. `None` while it told none
+    /// of them.
+    pub fn speaker_curves(&self, target: EqualizerTarget) -> Option<SpeakerCurves> {
+        let told = |channel| Some((channel, self.equalizer_curve(channel)?));
+        let curves: Vec<_> = target.channels().into_iter().filter_map(told).collect();
+        (!curves.is_empty()).then_some(SpeakerCurves { target, curves })
+    }
+
+    /// Writes a set the receiver confirmed into the curves of the told speakers it covers: only
+    /// the line of the set is echoed. For denon-core's own use.
+    #[doc(hidden)]
+    pub fn take_equalizer_curve(&mut self, set: &EqualizerCurve) -> Option<Changed> {
+        let kind = SetupValueKind::EqualizerCurvesOfEach;
+        let mut entries = self.setup_values.get(&kind)?.entries().to_vec();
+        for channel in set.target.channels() {
+            let target = EqualizerTarget::Channel(channel);
+            let known = entries
+                .iter_mut()
+                .find(|entry| target.name() == Some(entry.name.as_str()));
+            if let Some(known) = known {
+                known.value = set.setup_line().value;
+            }
+        }
+        self.store_setup_value(kind, SetupValue::List(entries))
     }
 
     /// Applies one parsed line; returns `Some` only when a stored value changed. For
@@ -536,8 +583,7 @@ impl ReceiverState {
                 let Some(name) = entry else {
                     return self.store_single_setup_value(kind, value);
                 };
-                self.stage_setup_entry(kind, SetupEntry { name, value });
-                None
+                self.store_setup_entry(kind, SetupEntry { name, value })
             }
             StateChange::SetupListEnd(query) => self.publish_setup_list(query),
             // What the digits mean depends on the model, which the state does not know.
@@ -688,6 +734,22 @@ impl ReceiverState {
             staged.clear();
         }
         staged.push(entry);
+    }
+
+    /// The echo of a curve is a single line without the end of its list, so it goes into the list
+    /// already complete.
+    fn store_setup_entry(&mut self, kind: SetupValueKind, entry: SetupEntry) -> Option<Changed> {
+        let stored = self.setup_values.get(&kind);
+        let Some(SetupValue::List(entries)) = stored.filter(|_| kind.is_of_the_graphic_eq()) else {
+            self.stage_setup_entry(kind, entry);
+            return None;
+        };
+        let mut entries = entries.clone();
+        match entries.iter_mut().find(|known| known.name == entry.name) {
+            Some(known) => *known = entry,
+            None => entries.push(entry),
+        }
+        self.store_setup_value(kind, SetupValue::List(entries))
     }
 
     /// An entry sent again moves to the end: the staged one is left over from a single pushed

@@ -12,14 +12,14 @@ use denon_protocol::{
     AutoStandby, Availability, BluetoothOutput, Changed, Channel, ChannelLevel, ColourSpace,
     Command, Connector, ConnectorKind, CrossoverGroup, CrossoverSetting, DeviceDetail,
     DeviceDetailKind, DeviceServices, DimmerLevel, DistanceUnit, DynamicCompression,
-    DynamicVolumeLevel, EcoMode, HdcpSetting, HdmiAudioOutput, HdmiOutput, HdmiState,
-    InputDefaults, Intensity, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
-    KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory,
-    KnownSource, MenuKey, MultEqMode, QueryTarget, ReceiverState, SetupQuery, SetupValueKind,
-    SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, Source,
-    SourceInputMode, SpeakerPreset, SpeakerSetupKind, Volume, VolumeDisplay, Zone,
-    Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind,
-    Zone2Settings,
+    DynamicVolumeLevel, EcoMode, EqualizerCurve, EqualizerSpeakers, EqualizerTarget, HdcpSetting,
+    HdmiAudioOutput, HdmiOutput, HdmiState, InputDefaults, Intensity, KnownAutoStandby,
+    KnownChannel, KnownDimmerLevel, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
+    KnownSoundMode, KnownSoundModeCategory, KnownSource, MenuKey, MultEqMode, QueryTarget,
+    ReceiverState, SetupQuery, SetupValueKind, SoundDetail, SoundDetailKind, SoundMode,
+    SoundModeCategory, SoundModeMenu, Source, SourceInputMode, SpeakerCurves, SpeakerPreset,
+    SpeakerSetupKind, Volume, VolumeDisplay, Zone, Zone2AutoStandby, Zone2Channel, Zone2Channels,
+    Zone2HdmiAudio, Zone2Setting, Zone2SettingKind, Zone2Settings,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -2580,8 +2580,8 @@ fn setup_value(snapshot: &Snapshot, kind: SetupValueKind) -> Option<&str> {
     snapshot.state.setup_values.get(&kind)?.single()
 }
 
-/// Read only when the Speaker setup or Inputs window asks for them.
-const READ_ON_DEMAND: [SetupValueKind; 9] = [
+/// Read only when the Speaker setup, Inputs or Graphic EQ window asks for them.
+const READ_ON_DEMAND: [SetupValueKind; 11] = [
     SetupValueKind::EqualizerCurves,
     SetupValueKind::LfeLowPass,
     SetupValueKind::SubwooferOutput,
@@ -2591,6 +2591,8 @@ const READ_ON_DEMAND: [SetupValueKind; 9] = [
     SetupValueKind::AmplifierAssignment,
     SetupValueKind::DolbySpeakerDistance,
     SetupValueKind::AnalogVideoInputs,
+    SetupValueKind::EqualizerCurveOfAll,
+    SetupValueKind::EqualizerCurvesOfEach,
 ];
 
 #[tokio::test(start_paused = true)]
@@ -2717,7 +2719,14 @@ async fn the_speaker_and_input_reads_ask_for_their_setup_values() {
     let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
     let speakers = handle.read_speaker_setup().await.expect("read").answered;
     let inputs = handle.read_input_setup().await.expect("read").answered;
+    let of_the_graphic_eq = [
+        SetupValueKind::EqualizerCurveOfAll,
+        SetupValueKind::EqualizerCurvesOfEach,
+    ];
     for kind in READ_ON_DEMAND {
+        if of_the_graphic_eq.contains(&kind) {
+            continue;
+        }
         let read = if kind == SetupValueKind::AnalogVideoInputs {
             &inputs
         } else {
@@ -2729,7 +2738,438 @@ async fn the_speaker_and_input_reads_ask_for_their_setup_values() {
         assert!(answered, "{kind:?}");
     }
     let held = handle.snapshot().state.setup_values;
-    assert_eq!(held.len(), SetupValueKind::ALL.len());
+    assert_eq!(
+        held.len() + of_the_graphic_eq.len(),
+        SetupValueKind::ALL.len()
+    );
+}
+
+const FRONT: EqualizerTarget = EqualizerTarget::Group(CrossoverGroup::Front);
+const FRONT_LEFT: EqualizerTarget = EqualizerTarget::Channel(KnownChannel::FrontLeft);
+
+/// The curves are sent for up to 0.9 s, at most three times in these tests.
+const PAST_THE_CURVES: Duration = Duration::from_secs(4);
+
+/// 1 kHz raised by `tenths`, the rest flat as in the simulator's fixture.
+fn curve(target: EqualizerTarget, tenths: i16) -> EqualizerCurve {
+    EqualizerCurve {
+        target,
+        tenths: [0, 0, 0, 0, tenths, 0, 0, 0, 0],
+    }
+}
+
+fn equalizer_query(query: SetupQuery) -> QueryTarget {
+    QueryTarget::SetupValues(query)
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_kind_of_equalizer_curve_is_set_and_kept() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    for (target, tenths) in [
+        (EqualizerTarget::All, 10),
+        (FRONT, 15),
+        (EqualizerTarget::Group(CrossoverGroup::Surround), 20),
+        (FRONT_LEFT, 25),
+        (EqualizerTarget::Channel(KnownChannel::Center), 30),
+    ] {
+        let wanted = curve(target, tenths);
+        let set = Command::SetEqualizerCurve(wanted);
+        let first = handle.send(set.clone()).await.expect("confirmed");
+        assert!(first.sent, "{target:?}");
+        assert_eq!(sent(&receiver).last(), Some(&first.line), "{target:?}");
+        let held = handle.snapshot().state.speaker_curves(target);
+        let held = held.and_then(|told| told.common());
+        assert_eq!(held, Some(wanted.tenths));
+        let again = handle.send(set).await.expect("already set");
+        assert!(!again.sent, "{target:?}");
+    }
+}
+
+/// Staged without an end line, the curve of a list never read counted as already set.
+#[tokio::test(start_paused = true)]
+async fn an_equalizer_curve_never_read_is_not_taken_for_already_set() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (handle, mut events) = spawn_quick(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    wait_for_snapshot(&handle, |snapshot| snapshot.capabilities.is_some()).await;
+    let raised = Command::SetEqualizerCurve(curve(FRONT_LEFT, 10));
+    receiver.set_unanswered(&["SSAEQEAC ?"]);
+    let set = handle.send(raised.clone()).await.expect("confirmed");
+    assert!(set.sent);
+    assert_eq!(sent(&receiver)[sent(&receiver).len() - 2], "SSAEQEAC ?");
+    let held = handle
+        .snapshot()
+        .state
+        .equalizer_curve(KnownChannel::FrontLeft);
+    assert_eq!(held, None, "a single line is no list");
+    // The receiver has it now and says nothing, which is no proof here.
+    let unproven = handle.send(raised.clone()).await;
+    assert!(
+        matches!(unproven, Err(Error::Unconfirmed { .. })),
+        "{unproven:?}"
+    );
+    receiver.set_unanswered(&[]);
+    let proven = handle.send(raised).await.expect("read");
+    assert!(!proven.sent);
+    let held = handle
+        .snapshot()
+        .state
+        .equalizer_curve(KnownChannel::FrontLeft);
+    assert_eq!(held, Some(curve(FRONT_LEFT, 10).tenths));
+}
+
+/// The new setting is followed by all its curves, twice with the query after it, and the
+/// receiver answers in order: the echo of the curve came later than a second.
+#[tokio::test(start_paused = true)]
+async fn an_equalizer_curve_is_set_right_after_its_speakers() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let each = setup_set(SetupValueKind::EqualizerSpeakers, "EAC");
+    let speakers = spawn_send(&handle, each);
+    tokio::time::sleep(POLL_INTERVAL).await;
+    let set = handle
+        .send(Command::SetEqualizerCurve(curve(FRONT_LEFT, 10)))
+        .await;
+    assert!(set.is_ok_and(|set| set.sent));
+    speakers.await.expect("task").expect("confirmed");
+    tokio::time::sleep(PAST_THE_CURVES).await;
+    let state = handle.snapshot().state;
+    assert_eq!(state.equalizer_speakers(), Some(EqualizerSpeakers::Each));
+    assert_eq!(
+        state.equalizer_curve(KnownChannel::FrontLeft),
+        Some(curve(FRONT_LEFT, 10).tenths)
+    );
+}
+
+/// The receiver tells only the switch itself (X3800H, 2026-12-24).
+#[tokio::test(start_paused = true)]
+async fn switching_the_graphic_eq_on_delays_no_curve() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    handle.send(Command::DiracSlot(None)).await.expect("off");
+    handle
+        .send(Command::SetSoundDetail(SoundDetail::GraphicEq(true)))
+        .await
+        .expect("on");
+    let set = handle
+        .send(Command::SetEqualizerCurve(curve(FRONT, 10)))
+        .await
+        .expect("confirmed");
+    assert!(set.latency < CONFIRM_DEADLINE, "{set:?}");
+    let held = handle
+        .snapshot()
+        .state
+        .equalizer_curve(KnownChannel::FrontLeft);
+    assert_eq!(held, Some(curve(FRONT, 10).tenths));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_graphic_eq_read_always_asks_for_the_single_speakers() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    for speakers in EqualizerSpeakers::ALL {
+        let mode = setup_set(SetupValueKind::EqualizerSpeakers, speakers.token());
+        handle.send(mode).await.expect("confirmed");
+        let answered = handle.read_graphic_eq().await.expect("read");
+        let expected = [
+            SetupQuery::EqualizerSpeakers,
+            SetupQuery::EqualizerCurvesOfEach,
+        ];
+        assert_eq!(answered, expected.map(equalizer_query), "{speakers:?}");
+        let state = handle.snapshot().state;
+        assert_eq!(state.equalizer_speakers(), Some(speakers));
+        let all = state.speaker_curves(EqualizerTarget::All).expect("told");
+        assert_eq!(all.curves.len(), 27, "{speakers:?}");
+    }
+}
+
+/// Online, with the curve of every speaker read.
+async fn with_curves_read() -> (
+    SimulatedReceiver,
+    ReceiverHandle,
+    broadcast::Receiver<Event>,
+) {
+    let online = start_online_settled(SimulatorProfile::X3800h).await;
+    online.1.read_graphic_eq().await.expect("read");
+    tokio::time::sleep(PAST_THE_CURVES).await;
+    online
+}
+
+async fn set_curve(handle: &ReceiverHandle, target: EqualizerTarget, tenths: i16) -> Confirmation {
+    let set = Command::SetEqualizerCurve(curve(target, tenths));
+    handle.send(set).await.expect("confirmed")
+}
+
+/// The told curves of the speakers in `channels` by their value at 1 kHz.
+fn told_curves(handle: &ReceiverHandle, channels: &[KnownChannel]) -> Vec<Option<i16>> {
+    let told = handle.snapshot().state;
+    let all = told.speaker_curves(EqualizerTarget::All).expect("told");
+    let of = |channel: &KnownChannel| all.curves.iter().find(|(told, _)| told == channel);
+    channels
+        .iter()
+        .map(|channel| of(channel).map(|(_, bands)| bands[4]))
+        .collect()
+}
+
+const FIRST_FOUR: [KnownChannel; 4] = [
+    KnownChannel::FrontLeft,
+    KnownChannel::FrontRight,
+    KnownChannel::Center,
+    KnownChannel::SurroundLeft,
+];
+const EACH_QUERY: &str = "SSAEQEAC ?";
+
+/// The receiver echoes only the line of the set.
+#[tokio::test(start_paused = true)]
+async fn an_equalizer_set_reaches_its_speakers_with_its_confirmation() {
+    let (receiver, handle, _events) = with_curves_read().await;
+    let reads = sent_count(&receiver, EACH_QUERY);
+    for (target, tenths, expected) in [
+        (FRONT, 10, [10, 10, 0, 0]),
+        (FRONT_LEFT, 20, [20, 10, 0, 0]),
+        (EqualizerTarget::All, 30, [30, 30, 30, 30]),
+    ] {
+        set_curve(&handle, target, tenths).await;
+        let told = told_curves(&handle, &FIRST_FOUR);
+        assert_eq!(told, expected.map(Some), "{target:?}");
+    }
+    tokio::time::sleep(PAST_THE_CURVES).await;
+    assert_eq!(sent_count(&receiver, EACH_QUERY), reads, "nothing to ask");
+}
+
+/// With only the center raised the line for all still tells flat, as front left is.
+#[tokio::test(start_paused = true)]
+async fn an_equalizer_set_for_all_goes_out_although_its_line_tells_it() {
+    let (_receiver, handle, _events) = with_curves_read().await;
+    handle
+        .send(Command::Query(equalizer_query(
+            SetupQuery::EqualizerCurveOfAll,
+        )))
+        .await
+        .expect("told");
+    set_curve(&handle, EqualizerTarget::Channel(KnownChannel::Center), 10).await;
+    assert!(set_curve(&handle, EqualizerTarget::All, 0).await.sent);
+    assert_eq!(told_curves(&handle, &FIRST_FOUR), [Some(0); 4]);
+    let again = set_curve(&handle, EqualizerTarget::All, 0).await;
+    assert!(!again.sent, "every speaker has it");
+}
+
+/// The curves may be another source's then; the list of single speakers would not confirm the set.
+#[tokio::test(start_paused = true)]
+async fn an_equalizer_set_already_told_is_asked_about_by_its_own_line() {
+    for (target, query) in [(EqualizerTarget::All, "SSAEQALL ?"), (FRONT, "SSAEQLRS ?")] {
+        let (receiver, handle, _events) = with_curves_read().await;
+        let source = Command::SelectSource {
+            zone: Zone::Main,
+            source: Source::Known(KnownSource::BluRay),
+        };
+        handle.send(source).await.expect("switched");
+        let [before, reads] = [query, EACH_QUERY].map(|query| sent_count(&receiver, query));
+        assert!(set_curve(&handle, target, 0).await.sent);
+        tokio::time::sleep(SIMULATOR_INTERVAL * 2).await;
+        assert_eq!(sent_count(&receiver, query), before + 1, "{target:?}");
+        assert_eq!(sent_count(&receiver, EACH_QUERY), reads, "{target:?}");
+    }
+}
+
+/// A line for all or a pair does not say which speakers have the curve, so another remote's set
+/// is followed by one read of them.
+#[tokio::test(start_paused = true)]
+async fn another_remotes_equalizer_set_is_read_once() {
+    use tokio::io::AsyncWriteExt;
+    let (receiver, handle, _events) = with_curves_read().await;
+    let mut other = tokio::net::TcpStream::connect(receiver.telnet_address())
+        .await
+        .expect("connected");
+    let raised = "500:500:500:500:510:500:500:500:500";
+    let lowered = "500:500:500:500:490:500:500:500:500";
+    let mut reads = sent_count(&receiver, EACH_QUERY);
+    for (set, expected, more) in [
+        (format!("SSAEQALLALL {raised}"), [10, 10, 10, 10], 1),
+        (format!("SSAEQALLALL {raised}"), [10, 10, 10, 10], 0),
+        (format!("SSAEQLRSFRO {lowered}"), [-10, -10, 10, 10], 1),
+        // One speaker's line tells its curve itself.
+        (format!("SSAEQEACFL {raised}"), [10, -10, 10, 10], 0),
+    ] {
+        let line = format!("{set}\r");
+        other.write_all(line.as_bytes()).await.expect("sent");
+        tokio::time::sleep(PAST_THE_CURVES).await;
+        let told = told_curves(&handle, &FIRST_FOUR);
+        assert_eq!(told, expected.map(Some), "{set}");
+        reads += more;
+        assert_eq!(sent_count(&receiver, EACH_QUERY), reads, "{set}");
+    }
+}
+
+/// The receiver takes such a set for every speaker although the line told that curve before.
+#[tokio::test(start_paused = true)]
+async fn another_remotes_equalizer_set_is_read_when_its_line_told_it_before() {
+    use tokio::io::AsyncWriteExt;
+    let flat = "500:500:500:500:500:500:500:500:500";
+    let cases = [
+        (
+            SetupQuery::EqualizerCurveOfAll,
+            EqualizerTarget::Channel(KnownChannel::Center),
+            format!("SSAEQALLALL {flat}"),
+            [0, 0, 0, 0],
+        ),
+        (
+            SetupQuery::EqualizerCurves,
+            EqualizerTarget::All,
+            format!("SSAEQLRSFRO {flat}"),
+            [0, 0, 30, 30],
+        ),
+    ];
+    for (query, raised, set, expected) in cases {
+        let (receiver, handle, _events) = with_curves_read().await;
+        let query = Command::Query(equalizer_query(query));
+        handle.send(query).await.expect("told");
+        set_curve(&handle, raised, 30).await;
+        let mut other = tokio::net::TcpStream::connect(receiver.telnet_address())
+            .await
+            .expect("connected");
+        let line = format!("{set}\r");
+        other.write_all(line.as_bytes()).await.expect("sent");
+        tokio::time::sleep(PAST_THE_CURVES).await;
+        let told = told_curves(&handle, &FIRST_FOUR);
+        assert_eq!(told, expected.map(Some), "{set}");
+    }
+}
+
+/// The query still to be sent brings the curves after the other remote's set.
+#[tokio::test(start_paused = true)]
+async fn a_queued_read_of_the_equalizer_curves_is_not_doubled() {
+    let (receiver, handle, _events) = with_curves_read().await;
+    let reads = sent_count(&receiver, EACH_QUERY);
+    let each = equalizer_query(SetupQuery::EqualizerCurvesOfEach);
+    let queries = [
+        QueryTarget::Bass,
+        QueryTarget::Treble,
+        QueryTarget::Lfe,
+        each,
+    ];
+    let asked = queries.map(|query| spawn_send(&handle, Command::Query(query)));
+    tokio::time::sleep(POLL_INTERVAL).await;
+    assert_eq!(sent_count(&receiver, EACH_QUERY), reads, "still queued");
+    receiver.inject_line("SSAEQALLALL 500:500:500:500:510:500:500:500:500");
+    for query in asked {
+        query.await.expect("task").expect("answered");
+    }
+    tokio::time::sleep(PAST_THE_CURVES).await;
+    assert_eq!(sent_count(&receiver, EACH_QUERY), reads + 1);
+}
+
+/// The wanted curves of the first speakers by their value at 1 kHz, the others flat.
+fn wanted_curves(target: EqualizerTarget, first: &[(KnownChannel, i16)]) -> SpeakerCurves {
+    let of = |channel| {
+        let wanted = first.iter().find(|(wanted, _)| *wanted == channel);
+        let tenths = wanted.map_or(0, |(_, tenths)| *tenths);
+        (channel, curve(target, tenths).tenths)
+    };
+    SpeakerCurves {
+        target,
+        curves: target.channels().into_iter().map(of).collect(),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn different_equalizer_curves_are_set_in_one_call() {
+    let (receiver, handle, _events) = with_curves_read().await;
+    let mixed = [(KnownChannel::FrontLeft, 20), (KnownChannel::Center, -30)];
+    let wanted = wanted_curves(EqualizerTarget::All, &mixed);
+    set_curve(&handle, EqualizerTarget::All, 10).await;
+    let before = sent(&receiver).len();
+    assert_eq!(handle.set_equalizer_curves(&wanted).await, Ok(true));
+    let sets: Vec<String> = sent(&receiver)
+        .split_off(before)
+        .into_iter()
+        .filter(|line| line.starts_with("SSAEQ"))
+        .collect();
+    assert_eq!(
+        sets,
+        [
+            "SSAEQALLALL 500:500:500:500:500:500:500:500:500",
+            "SSAEQEACFL 500:500:500:500:520:500:500:500:500",
+            "SSAEQEACCEN 500:500:500:500:470:500:500:500:500",
+        ]
+    );
+    let expected = [20, 0, -30, 0].map(Some);
+    assert_eq!(told_curves(&handle, &FIRST_FOUR), expected);
+    handle.read_graphic_eq().await.expect("read");
+    assert_eq!(
+        told_curves(&handle, &FIRST_FOUR),
+        expected,
+        "the receiver's"
+    );
+    assert_eq!(handle.set_equalizer_curves(&wanted).await, Ok(false));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_first_equalizer_set_without_an_answer_ends_the_call() {
+    let (receiver, handle, _events) = with_curves_read().await;
+    let mixed = [(KnownChannel::FrontLeft, 20), (KnownChannel::Center, -30)];
+    let wanted = wanted_curves(EqualizerTarget::All, &mixed);
+    let front_left = "SSAEQEACFL 500:500:500:500:520:500:500:500:500";
+    receiver.set_unanswered(&[front_left]);
+    let cut_short = handle.set_equalizer_curves(&wanted).await;
+    let expected = Error::Unconfirmed {
+        command: front_left.to_owned(),
+    };
+    assert_eq!(cut_short, Err(expected));
+    assert_eq!(told_curves(&handle, &FIRST_FOUR), [Some(0); 4]);
+    assert_eq!(sent(&receiver).last().map(String::as_str), Some(front_left));
+    receiver.set_unanswered(&[]);
+    assert_eq!(handle.set_equalizer_curves(&wanted).await, Ok(true));
+}
+
+/// The receiver may keep the curves per source: the rest would land in another source's.
+#[tokio::test(start_paused = true)]
+async fn a_source_switch_ends_the_equalizer_sets_still_to_come() {
+    let (receiver, handle, _events) = with_curves_read().await;
+    let mixed = [(KnownChannel::FrontLeft, 20), (KnownChannel::Center, -30)];
+    let wanted = wanted_curves(EqualizerTarget::All, &mixed);
+    let call = {
+        let handle = handle.clone();
+        tokio::spawn(async move { handle.set_equalizer_curves(&wanted).await })
+    };
+    while !sent(&receiver)
+        .iter()
+        .any(|line| line.starts_with("SSAEQEACFL"))
+    {
+        tokio::time::sleep(POLL_INTERVAL).await;
+    }
+    receiver.inject_line("SIBD");
+    let ended = call.await.expect("task");
+    assert!(matches!(ended, Err(Error::Unconfirmed { .. })), "{ended:?}");
+    let reached_the_center = sent(&receiver)
+        .iter()
+        .any(|line| line.starts_with("SSAEQEACCEN"));
+    assert!(!reached_the_center);
+}
+
+/// What was known before the read is not passed off as read.
+#[tokio::test(start_paused = true)]
+async fn the_graphic_eq_read_tells_what_was_left_unanswered() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    receiver.set_unanswered(&["SSGEQSPS ?"]);
+    assert_eq!(handle.read_graphic_eq().await.expect("read"), []);
+}
+
+/// Sets of the curves were tried on the X3800H only.
+#[tokio::test(start_paused = true)]
+async fn the_older_receiver_gets_no_equalizer_set() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3600h).await;
+    let before = sent(&receiver).len();
+    for command in [
+        Command::SetEqualizerCurve(curve(FRONT, 10)),
+        setup_set(SetupValueKind::EqualizerSpeakers, "ALL"),
+    ] {
+        let refused = handle.send(command).await;
+        assert!(matches!(refused, Err(Error::Unsupported(_))), "{refused:?}");
+    }
+    let sets: Vec<String> = sent(&receiver)
+        .split_off(before)
+        .into_iter()
+        .filter(|line| line.starts_with("SS") && !line.ends_with('?'))
+        .collect();
+    assert_eq!(sets, Vec::<String>::new());
 }
 
 /// The one-shot mode of the command-line tool reads nothing by itself.

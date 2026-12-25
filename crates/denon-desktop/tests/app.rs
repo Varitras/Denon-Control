@@ -2174,3 +2174,54 @@ async fn the_overview_shows_every_setup_value_of_the_receiver() {
     assert!(running.harness.query_by_label(title).is_none());
     running.harness.state_mut().close();
 }
+
+/// Steps faster than the receiver confirms them end on the last one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_graphic_eq_window_reads_and_sets_a_curve() {
+    const BAND: &str = "1 kHz";
+    let mut running = Running::online().await;
+    // The audio menu's digits with Dirac off (X3800H, 2026-12-24): the graphic EQ is offered.
+    let menu = "0222102012200000";
+    running.simulator.change_in_setup_menu("SSAUDSTS", menu);
+    running
+        .harness
+        .get_by_role_and_label(Role::Tab, english(Text::TabSound))
+        .click();
+    running.harness.run_steps(SETTLE_FRAMES);
+    pick(&mut running, Text::DiracSlot, english(Text::DiracOff)).await;
+    let adjust = english(Text::EqualizerAdjust);
+    running
+        .step_until(|harness| harness.query_by_label(adjust).is_some())
+        .await;
+    running.harness.get_by_label(adjust).click();
+    running
+        .step_until(|harness| {
+            let band = harness.query_by_role_and_label(Role::Slider, BAND);
+            band.is_some_and(|band| !band.accesskit_node().is_disabled())
+        })
+        .await;
+    let band = |harness: &Harness<'_, DenonApp>| {
+        let band = harness.get_by_role_and_label(Role::Slider, BAND);
+        band.value()
+    };
+    assert_eq!(band(&running.harness).as_deref(), Some("0.0 dB"));
+    running
+        .harness
+        .get_by_role_and_label(Role::Slider, BAND)
+        .focus();
+    running.harness.run_steps(SETTLE_FRAMES);
+    for _ in 0..3 {
+        running.harness.key_press(Key::ArrowUp);
+        running.harness.run_steps(1);
+    }
+    assert_eq!(band(&running.harness).as_deref(), Some("+1.5 dB"));
+    running.step_until_quiet().await;
+    let sent = running.simulator.sent_lines();
+    let mut sets = sent
+        .iter()
+        .map(|(_, line)| line.as_str())
+        .filter(|line| line.starts_with("SSAEQLRSFRO"));
+    let last = "SSAEQLRSFRO 500:500:500:500:515:500:500:500:500";
+    assert_eq!(sets.next_back(), Some(last));
+    assert_eq!(band(&running.harness).as_deref(), Some("+1.5 dB"));
+}

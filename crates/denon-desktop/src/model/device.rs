@@ -7,28 +7,29 @@ use std::time::SystemTime;
 
 use denon_core::{
     Capabilities, Changed, Command, ConnectionState, Connector, DeviceDetail, DeviceDetailKind,
-    DiracSlot, DistanceUnit, Error, Event, HEOS_REPLY_DEADLINE, HdmiOffered, HdmiRead, Identity,
-    InputSetupRead, KnownSoundMode, KnownSoundModeCategory, KnownSource, LibrarySection,
-    MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, PlayState, Progress, QUICK_SELECT_SLOTS,
-    QueryTarget, QuietRefusal, ReceiverState, SetupQuery, SetupValue, SetupValueKind, Snapshot,
-    SoundMode, SoundModeCategory, SoundModeMenu, Source, SpeakerPreset, SpeakerSetupRead, Volume,
-    Zone, Zone2Channel, Zone2Setting, Zone2Settings, is_all_zone_stereo_mode, is_asked_about,
-    is_directly_settable, menu_sound_mode, selection_deadline, starts_all_zone_stereo,
-    waits_behind_all_zone_stereo, waits_behind_source,
+    DiracSlot, DistanceUnit, EqualizerSpeakers, EqualizerTarget, Error, Event, HEOS_REPLY_DEADLINE,
+    HdmiOffered, HdmiRead, Identity, InputSetupRead, KnownSoundMode, KnownSoundModeCategory,
+    KnownSource, LibrarySection, MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, PlayState, Progress,
+    QUICK_SELECT_SLOTS, QueryTarget, QuietRefusal, ReceiverState, SetupQuery, SetupValue,
+    SetupValueKind, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, Source, SpeakerCurves,
+    SpeakerPreset, SpeakerSetupRead, Volume, Zone, Zone2Channel, Zone2Setting, Zone2Settings,
+    is_all_zone_stereo_mode, is_asked_about, is_directly_settable, menu_sound_mode,
+    selection_deadline, starts_all_zone_stereo, waits_behind_all_zone_stereo, waits_behind_source,
 };
 
 use super::action::{
     Action, ControlId, Origin, Outcome, Refusal, is_selectable_source, to_command,
 };
 use super::cover::CoverCache;
+use super::graphic_eq::{self, CurveReads, GraphicEqRead};
 use super::hdmi::PeriodicRead;
 use super::history::{
     Change, DecidedValues, EntryKind, History, HistoryRow, UndoPlan, is_reversible,
     is_speaker_setup, is_up_to_date, other_source, other_speaker_setup, takes_ctrl_z, undo_now,
 };
 use super::history_values::{
-    ALL_ZONE_STEREO, GroupKey, Reported, Restore, group_key, kept_per_source, moved_by,
-    moves_others, records, reported, restore_for, sent_value, source_restore,
+    ALL_ZONE_STEREO, GroupKey, Reported, Restore, group_key, is_of_the_graphic_eq, kept_per_source,
+    moved_by, moves_others, records, reported, restore_for, sent_value, source_restore,
 };
 use super::inputs::{FieldKey, InputValue, field_list, moved_by_write, source_row};
 use super::library::LibraryView;
@@ -330,6 +331,13 @@ struct UndoRun {
     move_awaited_until: Option<f64>,
 }
 
+/// The newest curve asked for while an earlier one for the same target is on its way.
+#[derive(Debug, Clone)]
+struct WaitingCurve {
+    curves: SpeakerCurves,
+    clock: String,
+}
+
 /// The read of one setup value; `answered` stays `None` while it is under way.
 #[derive(Debug, Clone, Copy)]
 struct SetupValueRead {
@@ -366,6 +374,11 @@ pub struct DeviceModel {
     /// or Dirac slot switch was on its way then; see `setup_read_current`.
     speaker_read_switches: u64,
     speaker_read_during_switch: bool,
+    /// The graphic EQ window's reads; nothing is read while it is closed.
+    curve_reads: CurveReads,
+    /// The curves sent until the receiver reports them; see `speaker_curves`.
+    sent_curves: BTreeMap<EqualizerTarget, AwaitedReport<SpeakerCurves>>,
+    waiting_curves: BTreeMap<EqualizerTarget, WaitingCurve>,
     /// The overview window's reads; nothing is read while it is closed.
     pub setup_overview: SetupOverview,
     /// Read on demand only; `None` while the library dialog is closed.
@@ -458,6 +471,9 @@ impl DeviceModel {
             speaker_setup_switches: 0,
             speaker_read_switches: 0,
             speaker_read_during_switch: false,
+            curve_reads: CurveReads::default(),
+            sent_curves: BTreeMap::new(),
+            waiting_curves: BTreeMap::new(),
             setup_overview: SetupOverview::default(),
             library: None,
             sources: None,
@@ -514,20 +530,32 @@ impl DeviceModel {
     }
 
     /// Replaces everything with a fresh snapshot; also the recovery after the event stream lagged.
+    /// The event of a preset or Dirac slot switch may have been skipped, or still be on its way.
     pub fn resync(&mut self, snapshot: Snapshot) {
-        let source_before = std::mem::replace(&mut self.state, snapshot.state)
-            .main
-            .source;
+        let (preset, slot) = (self.speaker_preset(), self.dirac_slot());
+        self.take_snapshot(snapshot);
+        let has_other_preset = preset.is_some() && self.speaker_preset() != preset;
+        let has_other_slot = slot.is_some() && self.dirac_slot() != slot;
+        self.note_speaker_setup_switch(has_other_preset || has_other_slot);
+    }
+
+    fn take_snapshot(&mut self, snapshot: Snapshot) {
+        let before = std::mem::replace(&mut self.state, snapshot.state);
         self.capabilities = snapshot.capabilities;
         self.speaker_map_expected = snapshot.speaker_map_expected;
         self.hdmi_read = snapshot.hdmi_read;
         self.set_connection(snapshot.connection);
         self.note_identity();
-        self.note_source_change(source_before.as_ref());
+        self.note_source_change(before.main.source.as_ref());
+        self.note_equalizer_speakers(before.equalizer_speakers());
+        if graphic_eq::refusal_now(&self.state).is_some() {
+            self.forget_curves();
+        }
         self.follow_dirac_slot_wait(snapshot.dirac_slot_awaited);
         self.fill_awaited_afters();
         self.file_awaited_moves();
         self.end_reported_volumes();
+        self.end_reported_curves();
         self.end_reported_switches();
     }
 
@@ -562,12 +590,12 @@ impl DeviceModel {
         }
         match event {
             Event::Changed(_) | Event::StateReset => {
-                self.resync(snapshot());
+                self.take_snapshot(snapshot());
                 self.end_queue_waits();
             }
             // A round that found the same values changes nothing else, but ends a stale mark.
             Event::HdmiRead => {
-                self.resync(snapshot());
+                self.take_snapshot(snapshot());
                 self.hdmi_periodic.result_arrived();
             }
             Event::DiracSlotReported => self.note_dirac_slot_reported(),
@@ -585,6 +613,7 @@ impl DeviceModel {
         }
         // The requests of a lost connection get no report on the new one.
         self.sent_volumes.clear();
+        self.forget_curves();
         self.own_switches.clear();
         self.source_follow_up = None;
         self.new_dirac_slot_awaited = false;
@@ -607,6 +636,9 @@ impl DeviceModel {
         }
         if back_online && self.speaker_setup_details.is_some() {
             self.speaker_setup_reread = true;
+        }
+        if back_online {
+            self.curve_reads.repeat();
         }
         if back_online && self.input_setup.is_some() {
             self.input_setup_reread = true;
@@ -649,7 +681,28 @@ impl DeviceModel {
         let has_changed = before.is_some() && now.is_some() && before != now;
         if has_changed && self.can_control() {
             self.source_follow_up = Some(SourceFollowUp::default());
+            self.leave_the_curves();
         }
+    }
+
+    /// Another remote chose how to set the curves, and may have set some. The first setting told
+    /// after connecting is no change.
+    fn note_equalizer_speakers(&mut self, before: Option<EqualizerSpeakers>) {
+        let now = self.state.equalizer_speakers();
+        if before.is_some() && now.is_some() && before != now {
+            self.curve_reads.repeat();
+        }
+    }
+
+    /// The curves may be others now: what was asked for belongs to those before.
+    fn leave_the_curves(&mut self) {
+        self.forget_curves();
+        self.curve_reads.repeat();
+    }
+
+    fn forget_curves(&mut self) {
+        self.sent_curves.clear();
+        self.waiting_curves.clear();
     }
 
     /// Only the core knows whether it can still ask for the new source's slot, so its mark is
@@ -690,6 +743,7 @@ impl DeviceModel {
             return;
         }
         self.speaker_setup_switches += 1;
+        self.leave_the_curves();
         if self.speaker_setup_details.is_some() {
             self.speaker_setup_reread = true;
         }
@@ -705,10 +759,11 @@ impl DeviceModel {
                 .any(|control| self.own_switches.contains_key(control))
     }
 
-    /// Whether speaker setup value `key` waits for a preset or Dirac slot switch: until the
-    /// receiver reports it, nothing tells which setup a read value came from or a write lands in.
+    /// Whether speaker setup or graphic EQ value `key` waits for a preset or Dirac slot switch:
+    /// until the receiver reports it, nothing tells which setup a read value came from or a write
+    /// lands in.
     fn waits_for_speaker_setup_switch(&self, key: &GroupKey) -> bool {
-        self.speaker_setup_switching() && is_speaker_setup(key)
+        self.speaker_setup_switching() && (is_speaker_setup(key) || is_of_the_graphic_eq(key))
     }
 
     /// Whether the value of `key` may still move by itself: a command of this app that is on its
@@ -869,6 +924,116 @@ impl DeviceModel {
         }
         let switched_since = self.speaker_read_switches != self.speaker_setup_switches;
         !switched_since && !self.speaker_read_during_switch
+    }
+
+    /// The graphic EQ's window opened: its curves are read.
+    pub fn open_graphic_eq(&mut self) {
+        self.curve_reads.open();
+    }
+
+    /// The window closed: nothing is read for it any more. A curve still waiting is sent.
+    pub fn close_graphic_eq(&mut self) {
+        self.curve_reads.close();
+    }
+
+    /// `None` while the window is closed.
+    pub fn graphic_eq_read(&self) -> Option<&GraphicEqRead> {
+        self.curve_reads.state()
+    }
+
+    /// Starts the read of the curves that is due and returns its number. It waits while the
+    /// receiver changes to another source, speaker preset or Dirac slot, or it would tell the
+    /// curves from before.
+    pub fn take_graphic_eq_read(&mut self) -> Option<u64> {
+        let starts = self.curve_reads.is_due() && self.can_control() && !self.curves_may_move();
+        starts.then(|| self.curve_reads.start())
+    }
+
+    /// Whether a source, speaker preset or Dirac slot switch under way may bring other curves.
+    pub fn curves_may_move(&self) -> bool {
+        let speakers = ControlId::SetupValue(SetupValueKind::EqualizerSpeakers);
+        self.may_still_move(&GroupKey::Control(speakers))
+    }
+
+    /// The answer of read `read`; one of an older read is dropped.
+    pub fn answer_graphic_eq_read(&mut self, read: u64, answer: GraphicEqRead) {
+        self.curve_reads.answer(read, answer);
+    }
+
+    /// The curves of the speakers `target` covers: those last asked for that the receiver has not
+    /// reported yet, else the ones it told.
+    pub fn speaker_curves(&self, target: EqualizerTarget) -> Option<SpeakerCurves> {
+        let waiting = self.waiting_curves.get(&target).map(|it| &it.curves);
+        let sent = self.sent_curves.get(&target).map(|sent| &sent.value);
+        waiting
+            .or(sent)
+            .cloned()
+            .or_else(|| self.state.speaker_curves(target))
+    }
+
+    fn curve_is_on_its_way(&self, target: EqualizerTarget) -> bool {
+        let control = ControlId::EqualizerCurve(target);
+        self.pending.is_pending(control) || self.sent_curves.contains_key(&target)
+    }
+
+    /// Whether a value of the graphic EQ has to wait: any curve on its way may be for the same
+    /// speakers, and the way to address them stays until it arrived.
+    fn waits_for_a_curve(&self, key: &GroupKey) -> bool {
+        let is_any_on_its_way = !self.sent_curves.is_empty() || !self.waiting_curves.is_empty();
+        is_of_the_graphic_eq(key) && is_any_on_its_way
+    }
+
+    /// Whether an undo sets curves of the graphic EQ now, one speaker after another: a change in
+    /// between would be overwritten or keep bands of the curve taken back.
+    pub fn brings_curves_back(&self) -> bool {
+        self.undo_runs.iter().any(|run| {
+            run.in_flight
+                .as_ref()
+                .is_some_and(|(_, action)| matches!(action, Action::SetEqualizerCurves(_)))
+        })
+    }
+
+    /// Ends each confirmed curve the receiver now reports, as `end_reported_volumes`.
+    fn end_reported_curves(&mut self) {
+        let state = &self.state;
+        self.sent_curves.retain(|target, sent| {
+            let told = state.speaker_curves(*target);
+            !sent.confirmed || !told.is_some_and(|told| told.holds(&sent.value))
+        });
+    }
+
+    /// Keeps a curve that comes while an earlier one for its speakers is on its way, in place of
+    /// one kept before: dropped, the last step of a wheel or a held key would be lost.
+    fn keeps_curve_waiting(&mut self, action: &Action, clock: &str) -> bool {
+        let Action::SetEqualizerCurves(curves) = action else {
+            return false;
+        };
+        let is_taken = graphic_eq::refusal_now(&self.state).is_none()
+            && !self.may_still_move(&group_key(action));
+        if !self.can_control() || !is_taken || !self.curve_is_on_its_way(curves.target) {
+            return false;
+        }
+        let waiting = WaitingCurve {
+            curves: curves.clone(),
+            clock: clock.to_owned(),
+        };
+        self.waiting_curves.insert(curves.target, waiting);
+        true
+    }
+
+    fn sendable_curves(&self) -> impl Iterator<Item = EqualizerTarget> {
+        self.waiting_curves
+            .keys()
+            .copied()
+            .filter(|target| !self.curve_is_on_its_way(*target))
+    }
+
+    /// Submits a waiting curve whose predecessor the receiver reported; `None` when there is none.
+    pub fn next_curve(&mut self, now: f64, loud: bool) -> Option<Outcome> {
+        let target = self.sendable_curves().next()?;
+        let WaitingCurve { curves, clock } = self.waiting_curves.remove(&target)?;
+        let action = Action::SetEqualizerCurves(curves);
+        Some(self.submit(&action, Origin::Click, now, &clock, loud))
     }
 
     /// Starts the read of one setup value; returns its number.
@@ -1106,6 +1271,7 @@ impl DeviceModel {
                 .retain(|_, sent| sent.request != request_id);
             self.own_switches
                 .retain(|_, switch| switch.request != request_id);
+            self.give_up_curves(|sent| sent.request == request_id);
             return;
         }
         for switch in self.own_switches.values_mut() {
@@ -1114,8 +1280,27 @@ impl DeviceModel {
         for sent in self.sent_volumes.values_mut() {
             sent.confirmed |= sent.request == request_id;
         }
+        for sent in self.sent_curves.values_mut() {
+            sent.confirmed |= sent.request == request_id;
+        }
         self.end_reported_volumes();
+        self.end_reported_curves();
         self.end_reported_switches();
+    }
+
+    /// Forgets the sent curves that were `not_taken`, each with the one waiting behind it: the
+    /// sliders then show what the receiver has.
+    fn give_up_curves(&mut self, not_taken: impl Fn(&AwaitedReport<SpeakerCurves>) -> bool) {
+        let given_up: Vec<EqualizerTarget> = self
+            .sent_curves
+            .iter()
+            .filter(|(_, sent)| not_taken(sent))
+            .map(|(target, _)| *target)
+            .collect();
+        for target in given_up {
+            self.sent_curves.remove(&target);
+            self.waiting_curves.remove(&target);
+        }
     }
 
     /// Sources the receiver marks as used; the name is the user's rename when there is one.
@@ -1187,8 +1372,8 @@ impl DeviceModel {
     }
 
     /// Call whenever time has passed. Marks requests nobody answered as unconfirmed and returns
-    /// the volumes whose throttle interval is over; the caller sends them and reports each
-    /// result under the returned request id.
+    /// the volumes whose throttle interval is over; the caller sends them and reports each result
+    /// under the returned request id.
     pub fn tick(&mut self, now: f64, loud: bool) -> Vec<(RequestId, Command)> {
         self.hdmi_periodic.tick(now);
         for read in self.setup_periodic.values_mut() {
@@ -1196,6 +1381,7 @@ impl DeviceModel {
         }
         self.expire_stale(now);
         self.sent_volumes.retain(|_, sent| !sent.given_up(now));
+        self.give_up_curves(|sent| sent.given_up(now));
         self.own_switches.retain(|_, switch| !switch.given_up(now));
         self.expire_awaited_moves(now);
         self.expire_source_follow_up(now);
@@ -1239,6 +1425,11 @@ impl DeviceModel {
                     .unwrap_or_else(|| self.last_tick.unwrap_or_default())
             }))
             .chain(self.sent_volumes.values().map(|sent| sent.ends_at))
+            .chain(self.sent_curves.values().map(|sent| sent.ends_at))
+            .chain(
+                self.sendable_curves()
+                    .map(|_| self.last_tick.unwrap_or_default()),
+            )
             .chain(self.own_switches.values().map(|switch| switch.ends_at))
             .chain(self.source_follow_up.map(|follow_up| {
                 // Not started yet, as for an awaited move.
@@ -1386,7 +1577,7 @@ impl DeviceModel {
             .throttles
             .values()
             .any(|throttle| throttle.waiting().is_some());
-        is_unanswered || holds_volume
+        is_unanswered || holds_volume || !self.waiting_curves.is_empty()
     }
 
     /// Whether Ctrl+Z can do nothing yet because the receiver still has to answer.
@@ -1521,6 +1712,7 @@ impl DeviceModel {
         });
         self.pending.is_pending(control)
             || volume_waiting
+            || self.waits_for_a_curve(&change.key)
             || undo_under_way
             || self.may_still_move(&change.key)
     }
@@ -1557,7 +1749,8 @@ impl DeviceModel {
             return None;
         };
         let key = group_key(&first);
-        if self.changed_since_decided(&decided, &key) || self.may_still_move(&key) {
+        let is_moving = self.may_still_move(&key) || self.waits_for_a_curve(&key);
+        if is_moving || self.changed_since_decided(&decided, &key) {
             self.paused_undos.push(entry);
             return None;
         }
@@ -1744,6 +1937,9 @@ impl DeviceModel {
             self.file(recording);
             return Outcome::AlreadyHeld;
         }
+        if origin == Origin::Click && self.keeps_curve_waiting(action, clock) {
+            return Outcome::Deferred;
+        }
         // Asked before the action itself counts as a command on its way.
         let value_moves = self.may_still_move(&group_key(action));
         let outcome = self.decide(action, origin, now, loud);
@@ -1766,7 +1962,11 @@ impl DeviceModel {
         let menu_unavailable =
             sends_to_the_menu(action) && availability(self) != RemoteAvailability::Available;
         // Into an unknown preset or source: the switch's report tells where a write would land.
-        let place_unknown = self.waits_for_speaker_setup_switch(&group_key(action))
+        let key = group_key(action);
+        let place_unknown = self.waits_for_speaker_setup_switch(&key)
+            || (is_of_the_graphic_eq(&key) && self.may_still_move(&key))
+            || (matches!(action, Action::SetSetupValue { .. }) && self.waits_for_a_curve(&key))
+            || (is_of_the_graphic_eq(&key) && self.brings_curves_back())
             || (matches!(action, Action::Dirac(_)) && self.dirac_waits())
             || (matches!(action, Action::SoundModeEntry { .. }) && self.sound_mode_menu_waits())
             || (matches!(action, Action::Zone2Source(_)) && self.zone2_source_waits());
@@ -1795,6 +1995,9 @@ impl DeviceModel {
         }
         if let Action::SoundModeEntry { category, name } = action {
             return self.submit_menu_entry(*category, name, now);
+        }
+        if let Action::SetEqualizerCurves(curves) = action {
+            return self.submit_curves(curves, now);
         }
         if let Some(change) = action.library_change() {
             let request =
@@ -1940,8 +2143,31 @@ impl DeviceModel {
                 let is_held = held.and_then(SetupValue::single) == Some(value);
                 is_held && is_up_to_date(self, &group_key(action))
             }
+            Action::SetEqualizerCurves(curves) => {
+                let told = self.state.speaker_curves(curves.target);
+                let is_held = told.is_some_and(|told| told.holds(curves));
+                is_held && is_up_to_date(self, &group_key(action))
+            }
             Action::SetZone2Setting(setting) => is_reported(&self.state.zone2_settings, *setting),
             _ => false,
+        }
+    }
+
+    /// Kept pending for as many sets as the core may send, one after another.
+    fn submit_curves(&mut self, curves: &SpeakerCurves, now: f64) -> Outcome {
+        if let Err(refusal) = graphic_eq::check_set(self) {
+            self.notice = Some(Notice::Refused(refusal));
+            return Outcome::Refused;
+        }
+        let sets = curves.sets_from(&self.state).len().max(1);
+        let timeout = PENDING_TIMEOUT_SECONDS * sets as f64;
+        let control = ControlId::EqualizerCurve(curves.target);
+        let request = self.pending.register_with_timeout(control, now, timeout);
+        let sent = AwaitedReport::new(request, curves.clone(), now + timeout);
+        self.sent_curves.insert(curves.target, sent);
+        Outcome::SetEqualizerCurves {
+            curves: curves.clone(),
+            request,
         }
     }
 
@@ -2788,6 +3014,7 @@ fn ends_playback_continuity(event: &Event) -> bool {
 mod tests {
     use std::collections::BTreeSet;
 
+    use denon_core::{Availability, DynamicCompression, SoundDetail, SoundDetailKind};
     use denon_core::{
         Capabilities, Changed, ConnectionState, Error, Event, HeosPlayback, KnownSoundMode,
         KnownSoundModeCategory, MAXIMUM_SET_DECIBELS, MenuKey, PlayState, PlaybackCommand,
@@ -6625,6 +6852,70 @@ mod tests {
             assert_eq!(outcome, Some(Outcome::Refused), "{kind:?}");
             assert_eq!(model.notice().map(Notice::text), Some(reason));
         }
+    }
+
+    /// A confirmed change of a sound detail and the undo planned for it before anything else changed.
+    fn sound_detail_change(before: SoundDetail, after: SoundDetail) -> (DeviceModel, u64) {
+        let mut model = with_main_zone_on();
+        let change = (
+            Action::SetSoundDetail(before),
+            Action::SetSoundDetail(after),
+        );
+        let entry = per_source_change(&mut model, tv(), &change, 1.0);
+        (model, entry)
+    }
+
+    #[test]
+    fn an_undo_of_a_sound_detail_not_offered_now_says_why() {
+        let reason = Text::ReasonNotOfferedNow;
+        let changes = [
+            (
+                SoundDetail::DynamicCompression(DynamicCompression::Off),
+                SoundDetail::DynamicCompression(DynamicCompression::Low),
+            ),
+            (SoundDetail::BassSync(0), SoundDetail::BassSync(3)),
+        ];
+        for (before, after) in changes {
+            for offer in [Availability::NotAdjustable, Availability::NotAvailable] {
+                let (mut model, entry) = sound_detail_change(before, after);
+                let back = vec![Action::SetSoundDetail(before)];
+                assert_eq!(plan(&model, entry, true), UndoPlan::Send(back.clone()));
+                let decided = model.undo_decided(entry);
+
+                let offers = &mut model.state.audio.sound_detail_availability;
+                offers.insert(before.kind(), offer);
+                let case = format!("{before:?} {offer:?}");
+                assert_eq!(
+                    plan(&model, entry, true),
+                    UndoPlan::Blocked(reason),
+                    "{case}"
+                );
+                let rows = model.history_rows(Language::English, VolumeScale::Decibels, None);
+                let row = rows.last().expect("the change");
+                assert_eq!(row.undo, Err(tr(Language::English, reason).to_owned()));
+                let outcome = model.start_undo(entry, back.clone(), decided, 5.0, CLOCK, false);
+                assert_eq!(outcome, Some(Outcome::Refused), "{case}");
+                assert_eq!(model.notice().map(Notice::text), Some(reason));
+
+                let offers = &mut model.state.audio.sound_detail_availability;
+                offers.insert(before.kind(), Availability::Available);
+                assert_eq!(plan(&model, entry, true), UndoPlan::Send(back), "{case}");
+            }
+        }
+    }
+
+    /// The receiver offers no graphic EQ with Dirac on; that it is Dirac says more.
+    #[test]
+    fn an_undo_of_the_graphic_eq_keeps_its_own_reason() {
+        let (off, on) = (SoundDetail::GraphicEq(false), SoundDetail::GraphicEq(true));
+        let (mut model, entry) = sound_detail_change(off, on);
+        let audio = &mut model.state.audio;
+        audio.dirac_active_slot = Some(Some(1));
+        audio
+            .sound_detail_availability
+            .insert(SoundDetailKind::GraphicEq, Availability::NotAvailable);
+        let blocked = UndoPlan::Blocked(Text::ReasonEqualizerDirac);
+        assert_eq!(plan(&model, entry, true), blocked);
     }
 
     fn starting_all_zone_stereo(model: &mut DeviceModel) -> RequestId {

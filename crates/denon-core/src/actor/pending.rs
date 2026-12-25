@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use denon_protocol::{
     ChangeFamily, Command, ConfirmationRule, DeviceDetail, DeviceDetailKind, QueryTarget,
-    StateChange, Zone,
+    SetupQuery, SetupValueKind, StateChange, Zone,
 };
 use tokio::sync::oneshot;
 use tokio::time::Instant;
@@ -35,6 +35,9 @@ pub(crate) const SPEAKER_SETUP_LIST_CONFIRM_DEADLINE: Duration = Duration::from_
 /// A speaker preset switch is echoed after 0.97-1.94 s, behind the preset's whole speaker setup
 /// (write probe 2026-10-25).
 pub(crate) const SPEAKER_PRESET_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
+/// The receiver answers in order. `SSGEQSPS ?`, asked after a set of the graphic EQ's speakers, and
+/// the set itself are each followed by all curves for up to 0.9 s (X3800H, 2026-12-24).
+pub(crate) const EQUALIZER_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
 /// The on-screen menu echoed its set after 0.17-0.21 s, but after 1.68 s during a state burst
 /// (X3800H probes 2026-12-13).
 pub(crate) const ON_SCREEN_MENU_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
@@ -167,6 +170,9 @@ pub(crate) fn confirm_deadline(command: &Command) -> Duration {
     if is_speaker_preset {
         return SPEAKER_PRESET_CONFIRM_DEADLINE;
     }
+    if waits_behind_equalizer_curves(command) {
+        return EQUALIZER_CONFIRM_DEADLINE;
+    }
     if is_all_zone_stereo(command) {
         return ALL_ZONE_STEREO_CONFIRM_DEADLINE;
     }
@@ -174,6 +180,21 @@ pub(crate) fn confirm_deadline(command: &Command) -> Duration {
         return ON_SCREEN_MENU_CONFIRM_DEADLINE;
     }
     COMMAND_CONFIRM_DEADLINE
+}
+
+/// The lists of curves have the longer deadline of a list anyway.
+fn waits_behind_equalizer_curves(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::SetEqualizerCurve(_)
+            | Command::SetSetupValue {
+                kind: SetupValueKind::EqualizerSpeakers,
+                ..
+            }
+            | Command::Query(QueryTarget::SetupValues(
+                SetupQuery::EqualizerSpeakers | SetupQuery::EqualizerCurveOfAll,
+            ))
+    )
 }
 
 pub(super) type Reply = oneshot::Sender<Result<Confirmation, Error>>;
@@ -415,6 +436,14 @@ impl Confirmations {
         awaited.chain(settling).min()
     }
 
+    /// Whether `change` confirms a waiting set of a graphic EQ curve.
+    pub fn sets_equalizer_curve(&self, change: &StateChange) -> bool {
+        self.awaited.iter().any(|awaited| {
+            matches!(awaited.command, Command::SetEqualizerCurve(_))
+                && awaited.rule.is_confirmed_by(change)
+        })
+    }
+
     /// True while a sent command could still move the value `change` describes, so the
     /// current state does not yet say where the receiver ends up.
     pub fn may_change(&self, change: &StateChange) -> bool {
@@ -523,7 +552,7 @@ pub(super) fn answer(replies: Vec<Reply>, result: &Result<Confirmation, Error>) 
 
 #[cfg(test)]
 mod tests {
-    use denon_protocol::{SetupValueKind, Volume, Zone};
+    use denon_protocol::{EqualizerCurve, EqualizerTarget, Volume};
 
     use super::*;
 
@@ -567,9 +596,15 @@ mod tests {
             };
             assert_eq!(confirm_deadline(&command), expected, "{kind:?}");
         }
-        for query in denon_protocol::SetupQuery::ALL {
+        for query in SetupQuery::ALL {
             let command = Command::Query(QueryTarget::SetupValues(query));
-            let expected = if query.has_end_marker() {
+            let waits_behind_curves = matches!(
+                query,
+                SetupQuery::EqualizerSpeakers | SetupQuery::EqualizerCurveOfAll
+            );
+            let expected = if waits_behind_curves {
+                EQUALIZER_CONFIRM_DEADLINE
+            } else if query.has_end_marker() {
                 SPEAKER_SETUP_LIST_CONFIRM_DEADLINE
             } else {
                 COMMAND_CONFIRM_DEADLINE
@@ -605,6 +640,23 @@ mod tests {
             assert_eq!(confirm_deadline(&command), expected, "{kind:?}");
         }
         assert!(ALL_ZONE_STEREO_CONFIRM_DEADLINE <= LONGEST_CONFIRM_DEADLINE);
+    }
+
+    /// The receiver answers in order, and sends its curves after each of these for up to 0.9 s.
+    #[test]
+    fn an_equalizer_set_waits_for_the_curves_sent_before_its_echo() {
+        let curve = Command::SetEqualizerCurve(EqualizerCurve {
+            target: EqualizerTarget::All,
+            tenths: [0; 9],
+        });
+        let speakers = Command::SetSetupValue {
+            kind: SetupValueKind::EqualizerSpeakers,
+            value: "ALL".to_owned(),
+        };
+        for command in [curve, speakers] {
+            assert_eq!(confirm_deadline(&command), EQUALIZER_CONFIRM_DEADLINE);
+        }
+        assert!(EQUALIZER_CONFIRM_DEADLINE <= LONGEST_CONFIRM_DEADLINE);
     }
 
     fn volume_set(digits: &str) -> Command {

@@ -97,7 +97,7 @@ unreachable). Each receiver's dashboard has these tabs:
 |---|---|
 | **Home** | The parts you use most; at first the main zone and the active speakers. |
 | **Listen** | The incoming signal, the main zone, a zone 2 line, sound mode and Dirac slot, what is playing (with cover, progress bar and playback buttons) and the HEOS queue. |
-| **Sound** | Sound mode, Dirac slot, tone, subwoofer and channel levels, Audyssey values and the sound details of the current mode, with Auto Lip Sync. |
+| **Sound** | Sound mode, Dirac slot, tone, subwoofer and channel levels, Audyssey values and the sound details of the current mode, with Auto Lip Sync. On the AVC-X3800H, **Adjust EQ…** opens the graphic EQ with nine sliders, for all speakers, left/right pairs or single speakers; they move only while room correction (Dirac or Audyssey) is off. |
 | **Signal and picture** | Input format, sample rate, channels, resolutions, HDMI and video settings, input signal and active speakers, the TV and HDMI card, and the receiver's HDMI control settings. |
 | **Zone 2** | Receivers with a second zone: power, volume, mute, source, quick select, sleep timer, the zone 2 settings, the zone's fixed or variable volume, volume limit, power-on volume and mute level, and All Zone Stereo (starting it asks first). |
 | **Device** | Display brightness, auto standby, Bluetooth transmitter, speaker preset, the receiver's menu language, read-only device settings, and the volume and on-screen display settings of the receiver's setup menu. Most of these can be changed; the TV format is shown only, and so is the main zone's volume limit on the AVR-X3600H. |
@@ -247,9 +247,10 @@ Good to know:
   output pipe closes. With `--json` it prints one JSON object per line; with `-d all` each line
   names its device. If the output is too slow and events are skipped, it prints the current state
   afterwards.
-- `--json` uses stable field names in `snake_case` (lower case with underscores). `status`
-  always gives an array with one entry per device. `sleep_minutes` and `dirac_slot` are `null`
-  when unknown and `0` when off.
+- `--json` uses field names in `snake_case` (lower case with underscores). While Denon Control is
+  alpha, a new version may rename them; the release notes say so. `status` always gives an array
+  with one entry per device. `sleep_minutes` and `dirac_slot` are `null` when unknown and `0` when
+  off.
 - A value outside the allowed range always ends with exit code 1, and the message names the range.
   This covers volume, bass and treble, subwoofer level, slot numbers, the subwoofer number and
   sleep minutes. The range is checked before the step: `bass 6.5` is out of range.

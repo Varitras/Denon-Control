@@ -15,7 +15,7 @@ use denon_core::{
     Command, Configuration, Confirmation, Devices, DiracSlot, Error, Event, InputDefaults,
     InputSetupRead, KnownSoundModeCategory, LibraryPage, LibrarySection, OverviewPage,
     PlaybackCommand, QueryTarget, QueueCommand, ReceiverHandle, SetupQuery, SetupValueKind,
-    Snapshot, SpeakerSetupRead,
+    Snapshot, SpeakerCurves, SpeakerSetupRead,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -71,6 +71,12 @@ pub enum BridgeMessage {
         device: String,
         read: u64,
         result: Result<SpeakerSetupRead, Error>,
+    },
+    /// The answer to `read_graphic_eq`, with the read's number: the queries the receiver answered.
+    GraphicEq {
+        device: String,
+        read: u64,
+        result: Result<Vec<QueryTarget>, Error>,
     },
     /// The answer to `read_input_setup` and to `set_input_defaults`, with the read's number.
     InputSetup {
@@ -154,6 +160,7 @@ enum Work {
     /// Answered by no message, as `RefreshHdmi`.
     RefreshSetupValues(BTreeSet<SetupQuery>),
     ReadSpeakerSetup(u64),
+    ReadGraphicEq(u64),
     ReadInputSetup(u64),
     ReadSetupValue(SetupValueKind, u64),
     SetInputDefaults(InputDefaults, u64),
@@ -161,6 +168,10 @@ enum Work {
         request: RequestId,
         category: KnownSoundModeCategory,
         name: String,
+    },
+    SetEqualizerCurves {
+        request: RequestId,
+        curves: SpeakerCurves,
     },
     Playback {
         request: RequestId,
@@ -313,6 +324,17 @@ impl Bridge {
         )
     }
 
+    /// Brings each speaker to its curve, in as many commands as the core needs; the outcome
+    /// arrives as `BridgeMessage::Result` carrying `request`.
+    pub fn set_equalizer_curves(
+        &self,
+        device: &str,
+        request: RequestId,
+        curves: SpeakerCurves,
+    ) -> Result<(), SubmitError> {
+        self.queue(device, Work::SetEqualizerCurves { request, curves })
+    }
+
     /// Edits the HEOS queue; the outcome arrives as `BridgeMessage::QueueResult` carrying
     /// `request`.
     pub fn control_queue(
@@ -370,6 +392,12 @@ impl Bridge {
     /// and speakers as `BridgeMessage::SpeakerSetup`, numbered `read`.
     pub fn read_speaker_setup(&self, device: &str, read: u64) -> Result<(), SubmitError> {
         self.queue(device, Work::ReadSpeakerSetup(read))
+    }
+
+    /// Reads the graphic EQ's setting and its curves; the snapshot holds them when the answer
+    /// arrives as `BridgeMessage::GraphicEq`, numbered `read`.
+    pub fn read_graphic_eq(&self, device: &str, read: u64) -> Result<(), SubmitError> {
+        self.queue(device, Work::ReadGraphicEq(read))
     }
 
     /// Reads the source lists and the Inputs pages; the answer arrives as
@@ -561,13 +589,12 @@ async fn run_job(job: Job, outbox: Outbox) {
             request,
             result: send_as_permitted(&job.handle, command, loud)
                 .await
-                .map(|confirmation| {
-                    if confirmation.sent {
-                        Delivery::Sent
-                    } else {
-                        Delivery::AlreadySet
-                    }
-                }),
+                .map(|confirmation| delivery(confirmation.sent)),
+        },
+        Work::SetEqualizerCurves { request, curves } => BridgeMessage::Result {
+            device: job.device,
+            request,
+            result: job.handle.set_equalizer_curves(&curves).await.map(delivery),
         },
         Work::SelectSoundModeEntry {
             request,
@@ -632,13 +659,24 @@ async fn run_job(job: Job, outbox: Outbox) {
             read,
             result: job.handle.read_speaker_setup().await,
         },
+        Work::ReadGraphicEq(read) => BridgeMessage::GraphicEq {
+            device: job.device,
+            read,
+            result: job.handle.read_graphic_eq().await,
+        },
         Work::ReadInputSetup(read) => BridgeMessage::InputSetup {
             device: job.device,
             read,
             result: job.handle.read_input_setup().await,
         },
         Work::ReadSetupValue(kind, read) => {
-            let query = Command::Query(QueryTarget::SetupValue(kind));
+            // Asked for by its kind, a list counts as answered with its first entry.
+            let target = if kind.is_of_the_graphic_eq() {
+                QueryTarget::SetupValues(kind.query())
+            } else {
+                QueryTarget::SetupValue(kind)
+            };
+            let query = Command::Query(target);
             BridgeMessage::SetupValue {
                 device: job.device,
                 read,
@@ -685,6 +723,13 @@ async fn run_job(job: Job, outbox: Outbox) {
         },
     };
     outbox.post(message);
+}
+
+fn delivery(was_sent: bool) -> Delivery {
+    if was_sent {
+        return Delivery::Sent;
+    }
+    Delivery::AlreadySet
 }
 
 fn sent(result: Result<(), Error>) -> Result<Delivery, Error> {

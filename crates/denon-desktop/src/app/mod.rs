@@ -332,6 +332,12 @@ impl DenonApp {
                 for device in dashboard.take_speaker_setup_closes() {
                     session.forget_speaker_setup(&device);
                 }
+                for device in dashboard.take_graphic_eq_closes() {
+                    session.close_graphic_eq(&device);
+                }
+                if let Some(device) = dashboard.take_graphic_eq_opened() {
+                    session.open_graphic_eq(&device);
+                }
                 for (device, kind) in dashboard.take_setup_value_read_ends() {
                     session.forget_setup_value_read(&device, kind);
                 }

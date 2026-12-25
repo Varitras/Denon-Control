@@ -1,7 +1,8 @@
 //! Which sound settings apply right now, as digits over Telnet: one digit per entry of a receiver
 //! menu, `2` for an entry that can be set, `1` for a greyed one, `0` for one that is not there.
 //! The positions were matched with AppCommand0300's `control` flags in every recording of the
-//! X3800H and the X3600H up to 2026-12-24, without a contradiction.
+//! X3800H and the X3600H up to 2026-12-24. Those recordings cannot tell Loudness Management from
+//! Dynamic Compression, see `LOUDNESS_POSITION`.
 
 use std::collections::BTreeMap;
 
@@ -19,6 +20,13 @@ const SURROUND_DIGITS: usize = 32;
 /// The positions seen with a digit other than `0`: LFE (5), Center Spread (7), Room Size (16),
 /// Subwoofer (19) and a Dolby setting (29) beside the ones read below.
 const SURROUND_POSITIONS: [usize; 13] = [1, 2, 4, 5, 7, 14, 15, 16, 19, 20, 21, 24, 29];
+/// Loudness Management and Dynamic Compression always went together in the comparison with the web.
+/// Which is which is inferred from the X3800H with Dolby (2026-12-24): after `PSLOM OFF` this digit
+/// stayed `2` and the other one was `1`, `PSLOM ON` was then taken, and both were `2` again.
+const LOUDNESS_POSITION: usize = 2;
+const COMPRESSION_POSITION: usize = 4;
+/// No other position of the surround menu was seen greyed.
+const SURROUND_GREYED_POSITIONS: [usize; 2] = [LOUDNESS_POSITION, COMPRESSION_POSITION];
 
 const SETTABLE: u8 = b'2';
 const GREYED: u8 = b'1';
@@ -77,11 +85,7 @@ fn audio_availability(digits: &[u8]) -> Option<BTreeMap<SoundDetailKind, Availab
     if !known_entries || rest.iter().any(|digit| *digit != ABSENT) {
         return None;
     }
-    let restorer = match at(digits, 5) {
-        SETTABLE => Availability::Available,
-        GREYED => Availability::NotAdjustable,
-        _ => Availability::NotAvailable,
-    };
+    let restorer = settable_or_greyed(at(digits, 5));
     let bass_sync = settable(at(digits, 3));
     let audyssey = settable(at(digits, 9));
     // Dialogue Enhancer has no digit of its own but goes with Graphic EQ: both only without room
@@ -106,28 +110,31 @@ fn audio_availability(digits: &[u8]) -> Option<BTreeMap<SoundDetailKind, Availab
 
 fn surround_availability(digits: &[u8]) -> Option<BTreeMap<SoundDetailKind, Availability>> {
     let is_known = |(index, digit): (usize, &u8)| {
-        *digit == ABSENT || (*digit == SETTABLE && SURROUND_POSITIONS.contains(&(index + 1)))
+        let position = index + 1;
+        match *digit {
+            ABSENT => true,
+            GREYED => SURROUND_GREYED_POSITIONS.contains(&position),
+            SETTABLE => SURROUND_POSITIONS.contains(&position),
+            _ => false,
+        }
     };
     if digits.len() != SURROUND_DIGITS || !digits.iter().enumerate().all(is_known) {
         return None;
     }
-    // One is Loudness Management and one Dynamic Compression; which is not known.
-    let compression_and_loudness = at(digits, 2);
-    // Effect Level and Room Size, equally unknown which is which.
+    // One is Effect Level and one Room Size; which is not known.
     let effect_and_room = at(digits, 15);
-    if at(digits, 4) != compression_and_loudness || at(digits, 16) != effect_and_room {
+    if at(digits, 16) != effect_and_room {
         return None;
     }
-    let compression_and_loudness = settable(compression_and_loudness);
     let mut availability = BTreeMap::from([
         (SoundDetailKind::CinemaEq, settable(at(digits, 1))),
         (
             SoundDetailKind::DynamicCompression,
-            compression_and_loudness,
+            settable_or_greyed(at(digits, COMPRESSION_POSITION)),
         ),
         (
             SoundDetailKind::LoudnessManagement,
-            compression_and_loudness,
+            settable_or_greyed(at(digits, LOUDNESS_POSITION)),
         ),
         (SoundDetailKind::DelayTime, settable(at(digits, 14))),
         (SoundDetailKind::EffectLevel, settable(effect_and_room)),
@@ -154,6 +161,13 @@ fn surround_availability(digits: &[u8]) -> Option<BTreeMap<SoundDetailKind, Avai
 /// The digit at `position`, counted from 1 like the menu entries.
 fn at(digits: &[u8], position: usize) -> u8 {
     digits[position - 1]
+}
+
+fn settable_or_greyed(digit: u8) -> Availability {
+    if digit == GREYED {
+        return Availability::NotAdjustable;
+    }
+    settable(digit)
 }
 
 fn settable(digit: u8) -> Availability {

@@ -2,8 +2,9 @@
 //! and draws them.
 
 use denon_core::{
-    Channel, ChannelLevel, CrossoverGroup, DistanceUnit, KnownChannel, QueryTarget, ReceiverState,
-    SetupValue, SetupValueKind, SpeakerLayout, SpeakerSetup, SpeakerSetupKind, SpeakerSetupRead,
+    Channel, ChannelLevel, CrossoverGroup, DistanceUnit, EqualizerTarget, KnownChannel,
+    QueryTarget, ReceiverState, SetupValue, SetupValueKind, SpeakerLayout, SpeakerSetup,
+    SpeakerSetupKind, SpeakerSetupRead, equalizer_decibels,
 };
 
 use super::setup_values::{
@@ -306,9 +307,31 @@ fn section_rows(
         Some(SetupValue::List(entries)) => entries
             .iter()
             .filter(|entry| is_group_present(&entry.name, read.layout.as_ref()))
-            .map(|entry| row(setup_name(&entry.name).text(language), &entry.value))
+            .map(|entry| {
+                let mut row = row(setup_name(&entry.name).text(language), &entry.value);
+                if is_read && let Some(own) = pair_curves(language, state, kind, &entry.name) {
+                    row.value = own;
+                }
+                row
+            })
             .collect(),
     }
+}
+
+/// The curves of a pair's own speakers where the receiver told them: its line for the pair may be
+/// one speaker's, or from before a curve for all.
+fn pair_curves(
+    language: Language,
+    state: &ReceiverState,
+    kind: SetupValueKind,
+    name: &str,
+) -> Option<SectionValue> {
+    let target = EqualizerTarget::told_as(kind, Some(name))?;
+    let value = match state.speaker_curves(target)?.common() {
+        Some(curve) => bands_value(language, curve.map(equalizer_decibels)),
+        None => SectionValue::Text(tr(language, Text::EqualizerCurvesDiffer).to_owned()),
+    };
+    Some(value)
 }
 
 fn section_value(language: Language, kind: SetupValueKind, token: &str) -> SectionValue {
@@ -318,6 +341,10 @@ fn section_value(language: Language, kind: SetupValueKind, token: &str) -> Secti
     let Some(bands) = bands else {
         return SectionValue::Text(token_text(language, kind, token));
     };
+    bands_value(language, bands)
+}
+
+fn bands_value(language: Language, bands: [f32; EQUALIZER_BANDS.len()]) -> SectionValue {
     if bands.iter().all(|decibels| *decibels == 0.0) {
         return SectionValue::Text(tr(language, Text::MultEqFlat).to_owned());
     }
