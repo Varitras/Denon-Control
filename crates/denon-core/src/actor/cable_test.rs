@@ -135,13 +135,16 @@ impl ReceiverHandle {
     /// An error means that nothing was started.
     async fn start_cable_test(&self, record: &CableTestRecord) -> Result<PageRun, Error> {
         let not_read = Error::HdmiTestRefused(HdmiTestRefusal::SettingsNotRead);
-        let source = record.source().ok_or(not_read)?;
+        let source = record.source().ok_or(not_read.clone())?;
         let watch = Watch {
             snapshot: &self.snapshot,
             source,
         };
         if let Err(reason) = watch.check() {
             return Ok(PageRun::not_started(reason));
+        }
+        if self.is_receiver_of(record) != Some(true) {
+            return Err(not_read);
         }
         self.check_cable_page(record).await?;
         let page = HdmiTestPage::Cable;
@@ -200,7 +203,12 @@ impl ReceiverHandle {
     }
 
     async fn compare(&self, record: &CableTestRecord) -> CableTestRestore {
-        match self.read_hdmi_settings().await {
+        let settings = self.read_hdmi_settings().await;
+        // Another one may hold the same settings and says nothing about this one.
+        if self.is_receiver_of(record) != Some(true) {
+            return CableTestRestore::NotRead;
+        }
+        match settings {
             Ok(now) if now.hold(&record.settings) => CableTestRestore::Done,
             Ok(_) => CableTestRestore::Different,
             Err(error) => {
