@@ -12,10 +12,11 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use denon_core::{
-    Command, Configuration, Confirmation, Devices, DiracSlot, Error, Event, HdmiTest, HdmiTestRun,
-    InputDefaults, InputSetupRead, KnownSoundModeCategory, LibraryPage, LibrarySection,
-    OverviewPage, PlaybackCommand, QueryTarget, QueueCommand, ReceiverHandle, SetupQuery,
-    SetupValueKind, Snapshot, SpeakerCurves, SpeakerSetupRead,
+    CableTestRecord, CableTestRestore, CableTestRun, Command, Configuration, Confirmation, Devices,
+    DiracSlot, Error, Event, HdmiTest, HdmiTestRun, InputDefaults, InputSetupRead,
+    KnownSoundModeCategory, LibraryPage, LibrarySection, OverviewPage, PlaybackCommand,
+    QueryTarget, QueueCommand, ReceiverHandle, SetupQuery, SetupValueKind, Snapshot, SpeakerCurves,
+    SpeakerSetupRead,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -88,6 +89,23 @@ pub enum BridgeMessage {
     HdmiTest {
         device: String,
         result: Result<HdmiTestRun, Error>,
+    },
+    /// The answer to `prepare_cable_test`: the settings to keep before `run_cable_test`.
+    CableTestPrepared {
+        device: String,
+        result: Result<Box<CableTestRecord>, Error>,
+    },
+    /// What came of `run_cable_test` with `record`.
+    CableTest {
+        device: String,
+        record: Box<CableTestRecord>,
+        result: Result<CableTestRun, Error>,
+    },
+    /// What came of `restore_after_cable_test` with `record`.
+    CableTestRestored {
+        device: String,
+        record: Box<CableTestRecord>,
+        result: Result<CableTestRestore, Error>,
     },
     /// The answer to `read_input_setup` and to `set_input_defaults`, with the read's number.
     InputSetup {
@@ -174,6 +192,9 @@ enum Work {
     ReadGraphicEq(u64),
     ReadHdmiDiagnostics(u64),
     RunHdmiTest(HdmiTest),
+    PrepareCableTest,
+    RunCableTest(Box<CableTestRecord>),
+    RestoreAfterCableTest(Box<CableTestRecord>),
     ReadInputSetup(u64),
     ReadSetupValue(SetupValueKind, u64),
     SetInputDefaults(InputDefaults, u64),
@@ -423,6 +444,32 @@ impl Bridge {
     /// `BridgeMessage::HdmiTest`.
     pub fn run_hdmi_test(&self, device: &str, test: HdmiTest) -> Result<(), SubmitError> {
         self.queue(device, Work::RunHdmiTest(test))
+    }
+
+    /// Reads the HDMI settings a cable test may change; they arrive as
+    /// `BridgeMessage::CableTestPrepared`, to be kept on the disk before `run_cable_test`.
+    pub fn prepare_cable_test(&self, device: &str) -> Result<(), SubmitError> {
+        self.queue(device, Work::PrepareCableTest)
+    }
+
+    /// Runs the cable test and puts the settings of `record` back; the outcome arrives as
+    /// `BridgeMessage::CableTest`.
+    pub fn run_cable_test(
+        &self,
+        device: &str,
+        record: Box<CableTestRecord>,
+    ) -> Result<(), SubmitError> {
+        self.queue(device, Work::RunCableTest(record))
+    }
+
+    /// Puts the settings of `record` back; the outcome arrives as
+    /// `BridgeMessage::CableTestRestored`.
+    pub fn restore_after_cable_test(
+        &self,
+        device: &str,
+        record: Box<CableTestRecord>,
+    ) -> Result<(), SubmitError> {
+        self.queue(device, Work::RestoreAfterCableTest(record))
     }
 
     /// Reads the source lists and the Inputs pages; the answer arrives as
@@ -697,6 +744,20 @@ async fn run_job(job: Job, outbox: Outbox) {
         Work::RunHdmiTest(test) => BridgeMessage::HdmiTest {
             device: job.device,
             result: job.handle.run_hdmi_test(test).await,
+        },
+        Work::PrepareCableTest => BridgeMessage::CableTestPrepared {
+            device: job.device,
+            result: job.handle.prepare_cable_test().await.map(Box::new),
+        },
+        Work::RunCableTest(record) => BridgeMessage::CableTest {
+            device: job.device,
+            result: job.handle.run_cable_test(&record).await,
+            record,
+        },
+        Work::RestoreAfterCableTest(record) => BridgeMessage::CableTestRestored {
+            device: job.device,
+            result: job.handle.restore_after_cable_test(&record).await,
+            record,
         },
         Work::ReadInputSetup(read) => BridgeMessage::InputSetup {
             device: job.device,

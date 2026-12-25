@@ -13,9 +13,9 @@ use denon_core::{
     MAXIMUM_SET_DECIBELS, PlayState, Progress, QUICK_SELECT_SLOTS, QueryTarget, QuietRefusal,
     ReceiverState, SetupQuery, SetupValue, SetupValueKind, Snapshot, SoundMode, SoundModeCategory,
     SoundModeMenu, Source, SpeakerCurves, SpeakerPreset, SpeakerSetupRead, Volume, Zone,
-    Zone2Channel, Zone2Setting, Zone2Settings, check_hdmi_test, is_all_zone_stereo_mode,
-    is_asked_about, is_directly_settable, menu_sound_mode, selection_deadline,
-    starts_all_zone_stereo, waits_behind_all_zone_stereo, waits_behind_source,
+    Zone2Channel, Zone2Setting, Zone2Settings, check_cable_test, check_hdmi_test,
+    is_all_zone_stereo_mode, is_asked_about, is_directly_settable, menu_sound_mode,
+    selection_deadline, starts_all_zone_stereo, waits_behind_all_zone_stereo, waits_behind_source,
 };
 
 use super::action::{
@@ -2022,6 +2022,12 @@ impl DeviceModel {
         if let Action::RunHdmiTest(test) = action {
             return self.submit_hdmi_test(*test);
         }
+        if *action == Action::TestHdmiCable {
+            return self.submit_cable_test();
+        }
+        if *action == Action::PutHdmiSettingsBack {
+            return self.submit_restore();
+        }
         if let Some(change) = action.library_change() {
             let request =
                 self.pending
@@ -2189,6 +2195,32 @@ impl DeviceModel {
         }
         self.hdmi_diagnostics.start(test, source);
         Outcome::RunHdmiTest(test)
+    }
+
+    /// Not while an earlier cable test left settings: the ones read now would be kept as the old
+    /// ones.
+    fn submit_cable_test(&mut self) -> Outcome {
+        let capabilities = self.capabilities.as_ref();
+        let checked = check_cable_test(self.connection, &self.state, capabilities);
+        let diagnostics = &mut self.hdmi_diagnostics;
+        let is_free = !diagnostics.is_running() && diagnostics.left_settings().is_none();
+        if checked.is_err() || !is_free {
+            return Outcome::Dropped;
+        }
+        diagnostics.start_cable_test();
+        Outcome::PrepareCableTest
+    }
+
+    fn submit_restore(&mut self) -> Outcome {
+        let can_control = self.can_control();
+        let diagnostics = &mut self.hdmi_diagnostics;
+        let left = diagnostics.left_settings().cloned();
+        let left = left.filter(|_| can_control && !diagnostics.is_running());
+        let Some(left) = left else {
+            return Outcome::Dropped;
+        };
+        diagnostics.start_restore();
+        Outcome::PutHdmiSettingsBack(Box::new(left))
     }
 
     /// Kept pending for as many sets as the core may send, one after another.

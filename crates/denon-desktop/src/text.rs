@@ -587,6 +587,27 @@ texts! {
     HdmiVideoTest => ("Bildtest", "Picture test"),
     HdmiAudioTest => ("Tontest", "Sound test"),
     HdmiInputTest => ("Eingang testen", "Test input"),
+    HdmiCableTest => ("Kabel testen", "Test cable"),
+    HdmiCableTestOpen => ("Kabel testen…", "Test cable…"),
+    HdmiCableExplained => ("Prüft ein Kabel zwischen HDMI 6 und MONITOR 1, auch ohne Bild", "Checks a cable between HDMI 6 and MONITOR 1, even without a picture"),
+    HdmiCableRunning => ("Test läuft… Bitte den Receiver eingeschaltet lassen", "Test running… Please leave the receiver switched on"),
+    HdmiCablePutBackFirst => ("Geht erst wieder, wenn die Einstellung oben zurückgestellt ist", "Works again once the setting above is put back"),
+    HdmiCableNothingPassed => ("Keine Stufe bestanden. Steckt das Kabel richtig?", "No level passed. Is the cable plugged in properly?"),
+    HdmiCableNotPassed => ("Nicht bestanden", "Failed"),
+    HdmiCableNotKept => ("Nicht gestartet: Die alten HDMI-Einstellungen ließen sich nicht auf der Festplatte sichern", "Not started: the old HDMI settings could not be saved to disk"),
+    HdmiCableTelevisionBack => ("Jetzt das TV-Kabel wieder in MONITOR 1 stecken.", "Now plug the TV cable back into MONITOR 1."),
+    HdmiCableGuidePower => ("Der Receiver bleibt eingeschaltet und am Strom. Der TV hat kein Bild, bis sein Kabel wieder steckt.", "The receiver stays switched on and plugged in to the mains. The TV has no picture until its cable is back."),
+    HdmiCableGuideUnplug => ("Am Receiver das TV-Kabel aus MONITOR 1 ziehen.", "At the receiver, unplug the TV cable from MONITOR 1."),
+    HdmiCableGuidePlug => ("Das Kabel, das geprüft werden soll, von HDMI 6 (Eingang) zu MONITOR 1 stecken.", "Plug the cable to be tested from HDMI 6 (input) to MONITOR 1."),
+    HdmiCableGuideStart => ("„Test starten“ drücken. Nach etwa einer halben Minute steht das Ergebnis hier in der App.", "Press “Start test”. The result appears here in the app after about half a minute."),
+    HdmiCableGuideBack => ("Danach das TV-Kabel wieder in MONITOR 1 stecken.", "Then plug the TV cable back into MONITOR 1."),
+    HdmiCableStart => ("Test starten", "Start test"),
+    HdmiPutBack => ("Zurückstellen", "Put back"),
+    HdmiPuttingBack => ("Wird zurückgestellt…", "Putting it back…"),
+    HdmiRestoreFailed => ("Das Zurückstellen hat nicht geklappt. Bitte noch einmal versuchen.", "Putting it back did not work. Please try again."),
+    HdmiRestoreChooseFormat => ("Das Zurückstellen hat nicht geklappt. Bitte noch einmal versuchen oder in der Karte „TV und HDMI“ das 4K/8K-Format neu wählen.", "Putting it back did not work. Please try again, or choose the 4K/8K format again in the “TV and HDMI” card."),
+    HdmiRestoreNotRead => ("Der Receiver hat beim Zurückstellen nicht geantwortet. Bitte noch einmal versuchen.", "The receiver did not answer while putting it back. Please try again."),
+    HdmiReportCopied => ("Kopiert", "Copied"),
     HdmiTestNeverRun => ("Noch nicht geprüft", "Not tested yet"),
     HdmiTestRunning => ("Test läuft…", "Test running…"),
     HdmiTestPassed => ("Bestanden", "Passed"),
@@ -1008,6 +1029,26 @@ pub fn hdmi_tests_note(language: Language, source: &str) -> String {
         ),
         Language::English => format!(
             "The tests check {source}. Picture and sound can drop out for a moment. The picture and sound tests take about 3 seconds, the input test about 15."
+        ),
+    }
+}
+
+/// The best a cable passed with, `4K (18 Gbit/s)`.
+pub fn carries_up_to(language: Language, rate: &str) -> String {
+    match language {
+        Language::German => format!("Schafft bis {rate}"),
+        Language::English => format!("Carries up to {rate}"),
+    }
+}
+
+/// What a cable test left changed: the values `source` had before.
+pub fn settings_left(language: Language, source: &str, format: &str, maximum: &str) -> String {
+    match language {
+        Language::German => format!(
+            "Nach einem Kabeltest ist noch eine Einstellung zurückzustellen. Vorher bei {source}: 4K/8K-Format {format}, max. Auflösung {maximum}."
+        ),
+        Language::English => format!(
+            "After a cable test, a setting still has to be put back. {source} before: 4K/8K format {format}, max. resolution {maximum}."
         ),
     }
 }

@@ -703,7 +703,7 @@ fn content_from_file(folder: &Path, services: &Services) -> Content {
 /// The dashboard when every configured device could start a connection, otherwise the message
 /// window naming those that could not.
 fn running_or_failed(configuration: Configuration, bridge: Bridge, folder: &Path) -> Content {
-    let session = Session::new(bridge, configuration);
+    let session = Session::new(bridge, configuration, folder.to_path_buf());
     let unstarted = session.unstarted();
     if unstarted.is_empty() {
         return Content::Running(session);

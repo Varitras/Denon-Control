@@ -1,6 +1,8 @@
 //! The window of the HDMI diagnostics: the way of the signal, hints, the receiver's own tests and
 //! the inputs with their limits, as shown and as the report to copy.
 
+mod cable;
+
 use std::collections::BTreeMap;
 
 use denon_core::{
@@ -10,6 +12,8 @@ use denon_core::{
     check_hdmi_test, offers_hdmi_diagnostics,
 };
 
+use self::cable::CableTests;
+pub use self::cable::{CableView, LeftSettings, left_settings};
 use super::device::DeviceModel;
 use super::hdmi::{
     HdmiSettingKind, HdmiSignalRow, TelevisionBlock, raster, signal_value_text, television_block,
@@ -54,13 +58,23 @@ struct TestRecord {
     attempt: Attempt,
 }
 
+/// What the receiver does for the window; one thing at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Running {
+    Test(HdmiTest, KnownSource),
+    Cable,
+    /// Puts back what a cable test left.
+    Restore,
+}
+
 /// The reads of the open window and the tests of this session.
 #[derive(Debug, Clone, Default)]
 pub struct HdmiDiagnostics {
     pub reads: WindowReads,
-    running: Option<(HdmiTest, KnownSource)>,
+    running: Option<Running>,
     /// One per test and source, the newest last.
     records: Vec<TestRecord>,
+    cable: CableTests,
     /// Told by the last input test only.
     television_hdcp: BTreeMap<HdmiOutput, String>,
 }
@@ -71,15 +85,16 @@ impl HdmiDiagnostics {
     }
 
     pub fn start(&mut self, test: HdmiTest, source: KnownSource) {
-        self.running = Some((test, source));
+        self.running = Some(Running::Test(test, source));
     }
 
     /// Keeps what came of the running test; the receiver's lists may tell something else now.
     pub fn finish(&mut self, result: Result<HdmiTestRun, Error>) {
         // Another receiver answered meanwhile.
-        let Some((test, source)) = self.running.take() else {
+        let Some(Running::Test(test, source)) = self.running else {
             return;
         };
+        self.running = None;
         let attempt = match result {
             Ok(run) => Ok(run),
             Err(Error::HdmiTestRefused(refusal)) => Err(Some(refusal)),
@@ -106,6 +121,7 @@ impl HdmiDiagnostics {
         Self {
             reads: WindowReads::default(),
             running: None,
+            cable: self.cable.into_results(),
             ..self
         }
     }
@@ -114,6 +130,7 @@ impl HdmiDiagnostics {
     pub fn forget_results(&mut self) {
         self.running = None;
         self.records.clear();
+        self.cable = CableTests::default();
         self.television_hdcp.clear();
     }
 
@@ -137,6 +154,15 @@ impl HdmiDiagnostics {
             .find(|record| (record.test, record.source) == (HdmiTest::Input, source))?;
         record.attempt.as_ref().ok()
     }
+}
+
+/// What the open window remembers.
+#[derive(Debug, Clone, Default)]
+pub struct HdmiDiagnosticsWindow {
+    /// The guide of the cable test is open.
+    pub shows_guide: bool,
+    /// When the report was copied, in the seconds of the window's clock.
+    pub copied_at: Option<f64>,
 }
 
 /// How a text is meant, for its colour.
@@ -205,6 +231,9 @@ pub struct DiagnosticsView {
     pub tests_note: Toned,
     pub tests_usable: bool,
     pub tests: [TestRow; 3],
+    pub cable: CableView,
+    /// What a cable test left to put back.
+    pub left: Option<LeftSettings>,
     pub inputs: Vec<InputRow>,
     /// A test runs: nothing in the window can be used, nor the window closed.
     pub is_locked: bool,
@@ -276,6 +305,11 @@ pub fn report(model: &DeviceModel, language: Language) -> String {
         let name = word(test_name(row.test));
         lines.push(format!("{name}: {}", row.result.text));
     }
+    let cable = &view.cable;
+    let name = word(Text::HdmiCableTest);
+    lines.push(format!("{name}: {}", cable.result.text));
+    lines.extend(cable.rates.iter().map(|rates| rates.text.clone()));
+    lines.extend(view.left.as_ref().map(|left| left.text.clone()));
     lines.extend([String::new(), word(Text::HdmiInputs).to_owned()]);
     for row in &view.inputs {
         let cells = [
@@ -337,6 +371,8 @@ impl Diagnosis<'_> {
             tests_usable: checked.is_ok() && !is_locked,
             tests: [HdmiTest::Video, HdmiTest::Audio, HdmiTest::Input]
                 .map(|test| self.test_row(test)),
+            cable: self.cable(),
+            left: self.left_settings(),
             inputs: INPUTS.map(|(source, _)| self.input_row(source)).into(),
             is_locked,
         }
@@ -522,9 +558,8 @@ impl Diagnosis<'_> {
 
     fn test_row(&self, test: HdmiTest) -> TestRow {
         let diagnostics = &self.model.hdmi_diagnostics;
-        let is_running = diagnostics
-            .running
-            .is_some_and(|(running, _)| running == test);
+        let is_running =
+            matches!(diagnostics.running, Some(Running::Test(running, _)) if running == test);
         let playing = self.playing();
         let result = if is_running {
             Toned::new(Tone::Plain, self.word(Text::HdmiTestRunning))
@@ -694,12 +729,7 @@ impl Diagnosis<'_> {
 
     fn maximum(&self, source: KnownSource) -> Toned {
         let value = self.list_value(HdmiList::MaximumResolution, source);
-        self.cell(value, |value| {
-            if value == UNLIMITED {
-                return self.word(Text::HdmiMaximumUnlimited).to_owned();
-            }
-            maximum_text(value)
-        })
+        self.cell(value, |value| maximum_text(self.language, value))
     }
 
     /// The limits the receiver told for `source` that hold it back.
@@ -802,7 +832,10 @@ impl Diagnosis<'_> {
 }
 
 /// `4K18G` is 4K at 18 Gbit/s; another form is shown as told.
-fn maximum_text(token: &str) -> String {
+fn maximum_text(language: Language, token: &str) -> String {
+    if token == UNLIMITED {
+        return tr(language, Text::HdmiMaximumUnlimited).to_owned();
+    }
     let parts = token
         .strip_suffix('G')
         .and_then(|rest| rest.split_once('K'));
@@ -892,7 +925,7 @@ mod tests {
 
     const DEVICE: &str = "Living room";
     const USER_NAME: &str = "Uncle's box";
-    const MODEL: &str = "AVC-X3800H";
+    pub(super) const MODEL: &str = "AVC-X3800H";
     const TESTS: [HdmiTest; 3] = [HdmiTest::Video, HdmiTest::Audio, HdmiTest::Input];
     const FAULTS: [(HdmiFaultPart, u16); 4] = [
         (HdmiFaultPart::Player, 11),
@@ -955,7 +988,7 @@ mod tests {
     }
 
     /// The media player shows 1080p24 on a TV that takes 4K at up to 120 Hz.
-    fn state() -> ReceiverState {
+    pub(super) fn state() -> ReceiverState {
         let mut state = ReceiverState::default();
         state.main.power = Some(true);
         state.main.source = Some(Source::Known(KnownSource::MediaPlayer));
@@ -1003,7 +1036,7 @@ mod tests {
         state
     }
 
-    fn snapshot(state: ReceiverState, model: &str) -> Snapshot {
+    pub(super) fn snapshot(state: ReceiverState, model: &str) -> Snapshot {
         Snapshot {
             connection: ConnectionState::Online,
             state,
@@ -1027,7 +1060,7 @@ mod tests {
     }
 
     /// With the window open and its lists read.
-    fn opened(state: ReceiverState) -> DeviceModel {
+    pub(super) fn opened(state: ReceiverState) -> DeviceModel {
         let mut model = DeviceModel::from_snapshot(DEVICE, snapshot(state, MODEL));
         model.hdmi_diagnostics.reads.open();
         answer_reads(&mut model, every_list());
@@ -1084,7 +1117,7 @@ mod tests {
         model.hdmi_diagnostics.finish(Ok(run));
     }
 
-    fn play(model: &mut DeviceModel, source: KnownSource) {
+    pub(super) fn play(model: &mut DeviceModel, source: KnownSource) {
         let mut state = model.state.clone();
         state.main.source = Some(Source::Known(source));
         model.resync(snapshot(state, MODEL));
@@ -1487,7 +1520,7 @@ mod tests {
         assert_eq!(model.take_hdmi_diagnostics_read(), None, "offline");
     }
 
-    fn answers_as(model: &mut DeviceModel, serial: &str) {
+    pub(super) fn answers_as(model: &mut DeviceModel, serial: &str) {
         let mut state = model.state.clone();
         state.identity = Some(Identity {
             model: MODEL.to_owned(),

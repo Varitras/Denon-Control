@@ -54,6 +54,8 @@ pub(super) struct HdmiTests {
     loses_start_answers: AtomicBool,
     ignores_sets: AtomicBool,
     refuses_ends: AtomicBool,
+    /// How long the cable test takes, if not `CABLE_TEST_TIME`.
+    cable_test_time: Mutex<Option<Duration>>,
 }
 
 /// What came of a set.
@@ -76,7 +78,7 @@ impl HdmiTests {
             return Taken::Started;
         }
         if is_start {
-            let ends_at = Instant::now() + time_of(page);
+            let ends_at = Instant::now() + self.time_of(page);
             lock(&self.courses).insert(page.to_owned(), Course::Until(ends_at));
             return Taken::Started;
         }
@@ -165,17 +167,21 @@ impl HdmiTests {
         self.ignores_sets.store(true, Ordering::SeqCst);
     }
 
+    pub(super) fn set_cable_test_time(&self, time: Duration) {
+        *lock(&self.cable_test_time) = Some(time);
+    }
+
+    fn time_of(&self, page: &str) -> Duration {
+        match page {
+            DEVICE_SEARCH_TYPE => DEVICE_SEARCH_TIME,
+            INPUT_TYPE => INPUT_TEST_TIME,
+            CABLE_TYPE => lock(&self.cable_test_time).unwrap_or(CABLE_TEST_TIME),
+            _ => SIGNAL_TEST_TIME,
+        }
+    }
+
     pub(super) fn refuse_ends(&self) {
         self.refuses_ends.store(true, Ordering::SeqCst);
-    }
-}
-
-fn time_of(page: &str) -> Duration {
-    match page {
-        DEVICE_SEARCH_TYPE => DEVICE_SEARCH_TIME,
-        INPUT_TYPE => INPUT_TEST_TIME,
-        CABLE_TYPE => CABLE_TEST_TIME,
-        _ => SIGNAL_TEST_TIME,
     }
 }
 

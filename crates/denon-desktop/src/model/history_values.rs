@@ -90,6 +90,8 @@ fn recorded_key(action: &Action) -> Option<GroupKey> {
         Action::RefreshHdmi
         | Action::OpenHdmiDiagnostics
         | Action::RunHdmiTest(_)
+        | Action::TestHdmiCable
+        | Action::PutHdmiSettingsBack
         | Action::RefreshSetupValue(_)
         | Action::ExtendQueue
         | Action::OpenLibrary
@@ -306,6 +308,8 @@ pub fn restore_for(model: &DeviceModel, action: &Action) -> Restore {
         | Action::RefreshHdmi
         | Action::OpenHdmiDiagnostics
         | Action::RunHdmiTest(_)
+        | Action::TestHdmiCable
+        | Action::PutHdmiSettingsBack
         | Action::RefreshSetupValue(_)
         | Action::OnScreenMenu { .. }
         | Action::MenuKey(_) => Restore::NotReversible(Text::HistoryReasonNothingChanged),
@@ -490,6 +494,8 @@ pub fn sent_value(action: &Action) -> Option<Reported> {
         | Action::RefreshHdmi
         | Action::OpenHdmiDiagnostics
         | Action::RunHdmiTest(_)
+        | Action::TestHdmiCable
+        | Action::PutHdmiSettingsBack
         | Action::RefreshSetupValue(_)
         | Action::OnScreenMenu { .. }
         | Action::MenuKey(_) => return None,
@@ -1438,6 +1444,8 @@ mod tests {
             | Action::RefreshHdmi
             | Action::OpenHdmiDiagnostics
             | Action::RunHdmiTest(_)
+            | Action::TestHdmiCable
+            | Action::PutHdmiSettingsBack
             | Action::RefreshSetupValue(_)
             | Action::MenuKey(_)
             | Action::OnScreenMenu { .. } => {}
@@ -1708,6 +1716,8 @@ mod tests {
             (Action::RefreshHdmi, Unrecorded),
             (Action::OpenHdmiDiagnostics, Unrecorded),
             (Action::RunHdmiTest(HdmiTest::Video), Unrecorded),
+            (Action::TestHdmiCable, Unrecorded),
+            (Action::PutHdmiSettingsBack, Unrecorded),
             (
                 Action::RefreshSetupValue(SetupValueKind::ScreenSaver),
                 Unrecorded,

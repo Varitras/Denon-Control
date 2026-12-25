@@ -3,15 +3,16 @@
 use std::ops::RangeInclusive;
 
 use denon_core::{
-    BrowseEntry, Channel, ChannelLevel, Command, CrossoverGroup, DeviceDetail, DeviceDetailKind,
-    EqualizerTarget, Error, HdcpSetting, HdmiTest, InputField, KnownAutoStandby, KnownChannel,
-    KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource, LEVEL_LIMIT_DECIBELS,
-    LFE_DECIBELS, LibraryItem, MAXIMUM_DISTANCE_RAW, MenuKey, PlaybackCommand, ProtocolError,
-    QueueCommand, QueueMode, QuietRefusal, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS,
-    SETTABLE_ZONE2_SETTINGS, SetupValueKind, SignalFormat, SoundDetail, SoundDetailKind, SoundMode,
-    Source, SourceName, SpeakerCurves, TACTILE_LEVEL_DECIBELS, Volume, ZONE2_BASS_TREBLE_DECIBELS,
-    ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2Channel, Zone2Setting, Zone2SettingKind, check_step,
-    check_volume, is_settable_setup_value, offered_crossover_hertz, starts_all_zone_stereo,
+    BrowseEntry, CableTestRecord, Channel, ChannelLevel, Command, CrossoverGroup, DeviceDetail,
+    DeviceDetailKind, EqualizerTarget, Error, HdcpSetting, HdmiTest, InputField, KnownAutoStandby,
+    KnownChannel, KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource,
+    LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, LibraryItem, MAXIMUM_DISTANCE_RAW, MenuKey,
+    PlaybackCommand, ProtocolError, QueueCommand, QueueMode, QuietRefusal, SETTABLE_DEVICE_DETAILS,
+    SETTABLE_SOUND_DETAILS, SETTABLE_ZONE2_SETTINGS, SetupValueKind, SignalFormat, SoundDetail,
+    SoundDetailKind, SoundMode, Source, SourceName, SpeakerCurves, TACTILE_LEVEL_DECIBELS, Volume,
+    ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2Channel, Zone2Setting,
+    Zone2SettingKind, check_step, check_volume, is_settable_setup_value, offered_crossover_hertz,
+    starts_all_zone_stereo,
 };
 
 use super::device::DeviceModel;
@@ -161,6 +162,10 @@ pub enum Action {
     OpenHdmiDiagnostics,
     /// Runs one of the receiver's own HDMI tests on the source playing.
     RunHdmiTest(HdmiTest),
+    /// Runs the receiver's cable test once the guide was followed.
+    TestHdmiCable,
+    /// Puts the HDMI settings back that a cable test left changed.
+    PutHdmiSettingsBack,
     /// A setup menu value was drawn; handled as `RefreshHdmi`.
     RefreshSetupValue(SetupValueKind),
     /// Opens or closes the receiver's on-screen setup menu.
@@ -314,7 +319,10 @@ impl Action {
             Self::SetHdcp { .. } => ControlId::HdmiSetting(HdmiSettingKind::Hdcp),
             Self::SetSignalFormat { .. } => ControlId::HdmiSetting(HdmiSettingKind::SignalFormat),
             Self::RefreshHdmi => ControlId::HdmiRead,
-            Self::OpenHdmiDiagnostics | Self::RunHdmiTest(_) => ControlId::HdmiTest,
+            Self::OpenHdmiDiagnostics
+            | Self::RunHdmiTest(_)
+            | Self::TestHdmiCable
+            | Self::PutHdmiSettingsBack => ControlId::HdmiTest,
             Self::OnScreenMenu { .. } => ControlId::OnScreenMenu,
             Self::MenuKey(key) => ControlId::MenuKey(*key),
         }
@@ -450,10 +458,15 @@ pub enum Outcome {
         seen_revision: u64,
     },
     /// The next queue page; the id comes back with the revision that shows it.
-    ExtendQueue { request: RequestId },
+    ExtendQueue {
+        request: RequestId,
+    },
     /// One of the receiver's own HDMI tests; its result comes back without an id, as only one runs
     /// at a time.
     RunHdmiTest(HdmiTest),
+    /// Reads the HDMI settings to keep before a cable test, which then starts.
+    PrepareCableTest,
+    PutHdmiSettingsBack(Box<CableTestRecord>),
     /// A volume that came too soon after the previous one, or a curve while one is on its way;
     /// `DeviceModel::tick` or `next_curve` hands it out later.
     Deferred,
@@ -479,6 +492,8 @@ impl Outcome {
             | Self::Queue { request, .. }
             | Self::ExtendQueue { request } => Some(*request),
             Self::RunHdmiTest(_)
+            | Self::PrepareCableTest
+            | Self::PutHdmiSettingsBack(_)
             | Self::Deferred
             | Self::Dropped
             | Self::AlreadyHeld
@@ -627,6 +642,8 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
         | Action::RefreshHdmi
         | Action::OpenHdmiDiagnostics
         | Action::RunHdmiTest(_)
+        | Action::TestHdmiCable
+        | Action::PutHdmiSettingsBack
         | Action::RefreshSetupValue(_)
         | Action::Queue(_)
         | Action::ExtendQueue => return Err(Refusal::Unsupported),

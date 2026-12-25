@@ -493,6 +493,11 @@ impl SimulatedReceiver {
         self.http.cable_test.refuse_sets(count);
     }
 
+    /// How long a cable test takes from now on, for tests on the real clock.
+    pub fn set_cable_test_time(&self, time: Duration) {
+        self.hdmi_tests().set_cable_test_time(time);
+    }
+
     /// Cable tests find no rate that passes from now on.
     pub fn fail_cable_rates(&self) {
         self.http.cable_test.fail_every_rate();
