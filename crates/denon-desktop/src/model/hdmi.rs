@@ -977,4 +977,26 @@ mod tests {
         let (_, rows) = raster(&television);
         assert_eq!(rows[0].family, "8000000K");
     }
+
+    /// The receiver calls it so once a limit of the source was changed by itself (2026-12-25).
+    #[test]
+    fn a_custom_signal_format_is_named_and_not_offered() {
+        let kind = HdmiSettingKind::SignalFormat;
+        for (language, name) in [
+            (Language::German, "eigene Einstellung"),
+            (Language::English, "custom"),
+        ] {
+            assert_eq!(value_text(language, kind, "CTM"), name);
+        }
+        let mut state = playing("BD");
+        let info = state.sources.get_mut("BD").expect("Blu-ray is read");
+        info.signal_format = Some(SignalFormat::parse("CTM"));
+        let model = DeviceModel::from_snapshot("Test", snapshot(state, offered()));
+        let rows = setting_rows(&model);
+        let row = rows.iter().find(|row| row.kind == kind).expect("a row");
+        assert_eq!(row.current, "CTM");
+        assert_eq!(row.choices, ["STD", "ENH"]);
+        assert_eq!(row.pick("CTM"), None);
+        assert!(row.pick("ENH").is_some());
+    }
 }
