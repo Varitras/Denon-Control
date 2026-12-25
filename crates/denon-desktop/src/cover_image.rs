@@ -197,6 +197,13 @@ mod tests {
     }
 
     #[test]
+    fn a_colour_nobody_sees_is_no_accent() {
+        let transparent_red = [255, 0, 0, 0].repeat(16);
+        let white = [u8::MAX; 4].repeat(16);
+        assert_eq!(standing_out(&[transparent_red, white].concat()), None);
+    }
+
+    #[test]
     fn a_cover_without_a_colour_has_no_accent() {
         for areas in [
             [(8, [0, 0, 0]), (8, [255, 255, 255])],

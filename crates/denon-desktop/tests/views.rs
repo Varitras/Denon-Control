@@ -17216,6 +17216,9 @@ fn off_the_zone_keeps_only_its_power_and_offline_nothing_can_be_used() {
         on: true,
     };
     assert_eq!(harness.state().actions, [(LIVING_ROOM.to_owned(), on)]);
+    let low = header_harness(harness.state().devices.clone(), SMALLEST_WINDOW_ZOOMED);
+    let mute = strip_name(Text::Mute);
+    assert!(is_disabled(&low, Role::Button, &mute), "the low strip");
 
     harness.state_mut().devices[0].connection = ConnectionState::Disconnected;
     harness.run_steps(SETTLE_FRAMES);
@@ -17567,6 +17570,21 @@ fn a_menu_move_below_the_player_header_is_offered_only_where_it_shows() {
         stored_order(&harness, "section.main_zone")[..3],
         ["item.power.main", "item.volume.main", "item.mute.main"]
     );
+    // With the strip's rows between two others one click still has to show.
+    let customisations = &mut harness.state_mut().dashboard.customisations;
+    let order = &mut customisations.get_mut(TEST_MODEL).expect("changed").order;
+    let rows = [
+        "source.main",
+        "volume.main",
+        "mute.main",
+        "quick_select.main",
+    ];
+    let rows = rows.map(|row| format!("item.{row}")).to_vec();
+    order.insert("section.main_zone".to_owned(), rows);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(top_of(&harness, source) < top_of(&harness, english(Text::QuickSelect)));
+    pick_from_context_menu(&mut harness, english(Text::QuickSelect), Text::MoveUp);
+    assert!(top_of(&harness, source) > top_of(&harness, english(Text::QuickSelect)));
 }
 
 #[test]
@@ -17612,11 +17630,17 @@ fn the_player_headers_parts_cannot_be_added() {
         let player = listed(&harness, Text::NowPlaying, &whole(Text::NowPlaying));
         assert_eq!(player, volumes);
         assert_eq!(listed(&harness, Text::MainZone, english(Text::Source)), 1);
-        // The card is present once all of it that can appear does.
-        let zone = CustomKey::Section(SectionId::MainZone);
+        // The card is present once all of it that can appear does, row by row.
         let customisations = &mut harness.state_mut().dashboard.customisations;
         let customisation = customisations.entry(TEST_MODEL.to_owned()).or_default();
-        customisation.add_to_tab(DashboardTab::Device, &zone);
+        for row in [
+            ItemId::Source(Zone::Main),
+            ItemId::QuickSelect(Zone::Main),
+            ItemId::Sleep(Zone::Main),
+            ItemId::Zone2Line,
+        ] {
+            customisation.add_to_tab(DashboardTab::Device, &CustomKey::Item(row));
+        }
         harness.run_steps(SETTLE_FRAMES);
         let entry = format!(
             "{}: {} › {} › {}",
@@ -17625,7 +17649,7 @@ fn the_player_headers_parts_cannot_be_added() {
             english(Text::MainZone),
             whole(Text::MainZone)
         );
-        assert!(is_disabled(&harness, Role::Button, &entry), "strip {strip}");
+        assert_eq!(is_disabled(&harness, Role::Button, &entry), strip);
     }
 }
 

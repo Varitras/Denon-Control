@@ -309,7 +309,7 @@ mod tests {
 
     use denon_core::{
         ConnectionState, DiracSlotState, HeosPlayback, KnownSoundMode, PlayState, Progress,
-        ReceiverState, Snapshot, SoundMode, Source, SourceInfo,
+        ReceiverState, Snapshot, SoundMode, Source, SourceInfo, SpeakerMap,
     };
 
     use super::*;
@@ -902,6 +902,48 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// With the strip's cards counted, Home had enough for three columns; without them its signal
+    /// card is split again, and going back into it changes nothing on screen.
+    #[test]
+    fn a_way_back_into_the_card_is_offered_only_where_it_shows() {
+        let mut model = playing();
+        model.state.speaker_map = Some(SpeakerMap {
+            input_signal: Vec::new(),
+            active_speakers: Vec::new(),
+            skipped_entries: 0,
+        });
+        let mut customisation = Customisation::default();
+        for card in [SectionId::Signal, SectionId::NowPlaying] {
+            customisation.collect(&CustomKey::Section(card));
+        }
+        let speakers = CustomKey::Section(SectionId::ActiveSpeakers);
+        let home = CustomKey::Tab(DashboardTab::Home).key();
+        let cards = [
+            SectionId::MainZone,
+            SectionId::NowPlaying,
+            SectionId::Signal,
+            SectionId::ActiveSpeakers,
+        ];
+        let columns = vec![cards.map(section_key).to_vec(), Vec::new()];
+        customisation.columns.insert(home, columns);
+        let layout = dashboard_layout(&model);
+        for (strip, offered) in [
+            (HeaderStrip::Absent, true),
+            (strip(HeaderForm::Wide, false), false),
+        ] {
+            let wide = WideTab {
+                layout: &layout,
+                customisation: Some(&customisation),
+                shown: ShownTab {
+                    tab: DashboardTab::Home,
+                    strip,
+                },
+            };
+            let back = wide.back_in_card(&speakers);
+            assert_eq!(back.is_some(), offered, "{strip:?}");
         }
     }
 

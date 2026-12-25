@@ -97,11 +97,10 @@ pub(super) fn show(
     let size = vec2(ui.available_width(), height);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     paint_background(ui, rect);
-    // An id of its own, not counted from the widgets above: a notice that comes or goes there would
-    // otherwise end a drag of the volume.
+    // The parts have ids of their own, not counted from the widgets above: a notice that comes or
+    // goes there would otherwise end a drag of the volume.
     let id = Id::unique((STRIP_ID, model.name.as_str()));
-    let whole = UiBuilder::new().scope_id(id).max_rect(rect);
-    let ui = &mut ui.new_child(whole);
+    let ui = &mut ui.new_child(UiBuilder::new().max_rect(rect));
     ui.add_enabled_ui(model.can_control(), |ui| match form {
         HeaderForm::Wide => wide(ui, model, view, rect, id, actions),
         HeaderForm::Narrow => narrow(ui, model, view, rect, id, actions),
