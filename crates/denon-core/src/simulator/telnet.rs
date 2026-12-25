@@ -430,6 +430,47 @@ impl TelnetSide {
             .replace_static(&format!("{name} "), &format!("{name} {value}"));
     }
 
+    /// Changes the value `name` and tells every client.
+    pub(super) fn tell_value(&self, name: &str, value: &str) {
+        self.change_in_setup_menu(name, value);
+        let line = format!("{name} {value}");
+        self.clients.broadcast(&encode(&[line]));
+    }
+
+    /// Measured 2026-12-25: what a limit set on its own does to the format of `source`; the whole
+    /// list is told.
+    pub(super) fn make_format_custom(&self, source: &str) {
+        let name = format!("{SOURCE_SIGNAL_FORMAT_FAMILY}{source}");
+        self.change_in_setup_menu(&name, "CTM");
+        self.change_in_setup_menu(&format!("{name}MRC"), "ON");
+        let list = lock(&self.inner)
+            .state
+            .static_answer(SOURCE_SIGNAL_FORMAT_FAMILY);
+        self.clients.broadcast(&encode(&list));
+    }
+
+    /// The Telnet name of the source the main zone plays.
+    pub(super) fn main_source(&self) -> String {
+        let inner = lock(&self.inner);
+        let source = inner.state.main.source.as_ref();
+        source.map(Source::to_string).unwrap_or_default()
+    }
+
+    /// Like `inject_line`, but no client is told.
+    pub(super) fn change_unseen(&self, line: &str) {
+        lock(&self.inner).state.apply_injected(line);
+    }
+
+    /// The lines of every HDMI setting held.
+    pub(super) fn hdmi_settings(&self) -> Vec<String> {
+        let state = &lock(&self.inner).state;
+        let families = ["SYHDD", SOURCE_SIGNAL_FORMAT_FAMILY, SOURCE_HDCP_FAMILY];
+        families
+            .iter()
+            .flat_map(|family| state.static_answer(family))
+            .collect()
+    }
+
     pub(super) fn set_channel_layout(&self, layout: &str) {
         let line = format!("{CHANNEL_LAYOUT_PREFIX}{layout}");
         lock(&self.inner)
@@ -1239,6 +1280,11 @@ impl TelnetState {
             }
             _ => return None,
         };
+        if family == SOURCE_SIGNAL_FORMAT_FAMILY {
+            // Told with a custom format as `ON` (2026-12-25).
+            let extra = format!("{family}{source}MRC ");
+            self.replace_static(&extra, &format!("{extra}OFF"));
+        }
         self.replace_static(
             &format!("{family}{source} "),
             &format!("{family}{source} {value}"),

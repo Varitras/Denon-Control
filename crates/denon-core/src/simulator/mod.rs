@@ -1,6 +1,7 @@
 //! A receiver on localhost for tests. Telnet, HTTP and HEOS reproduce the behaviour measured
 //! on the real devices, fed from the sanitised fixtures of `denon-protocol`.
 
+mod cable_test;
 mod hdmi_tests;
 mod heos;
 mod heos_browse;
@@ -466,6 +467,37 @@ impl SimulatedReceiver {
         self.hdmi_tests().refuse_ends();
     }
 
+    /// Every limit, 4K/8K format and HDCP setting of the HDMI inputs, as Telnet lines and as the
+    /// codes of the web page.
+    pub fn hdmi_settings(&self) -> Vec<String> {
+        let mut settings = self.telnet.hdmi_settings();
+        settings.extend(self.http.cable_test.codes());
+        settings
+    }
+
+    /// Changes the 4K/8K format and the maximum resolution of the source `token` without telling
+    /// it, as in the receiver's own menu.
+    pub fn set_hdmi_format(&self, token: &str, format: &str, maximum: &str) {
+        self.change_in_setup_menu(&format!("SS48K{token}"), format);
+        self.change_in_setup_menu(&format!("SYHDDMAX{token}"), maximum);
+        self.http.cable_test.set_maximum(token, maximum);
+    }
+
+    /// The 4K/8K format changes, and is told, only `delay` after a limit of its source is set.
+    pub fn delay_custom_format(&self, delay: Duration) {
+        self.http.cable_test.delay_formats(delay);
+    }
+
+    /// The next `count` sets of a limit are answered with an error and not carried out.
+    pub fn refuse_hdmi_limits(&self, count: usize) {
+        self.http.cable_test.refuse_sets(count);
+    }
+
+    /// Cable tests find no rate that passes from now on.
+    pub fn fail_cable_rates(&self) {
+        self.http.cable_test.fail_every_rate();
+    }
+
     /// Web Control sound mode sets (entry or category) the simulator applied.
     pub fn web_sound_mode_sets(&self) -> usize {
         self.http.web_sound_mode_sets()
@@ -474,6 +506,11 @@ impl SimulatedReceiver {
     /// Sends `line` to every Telnet client and applies it, like a change made with the remote.
     pub fn inject_line(&self, line: &str) {
         self.telnet.inject_line(line);
+    }
+
+    /// Applies `line` like `inject_line`, but tells no client yet.
+    pub fn change_unseen(&self, line: &str) {
+        self.telnet.change_unseen(line);
     }
 
     /// Changes what the query of a setup value answers without sending it: the receiver does not

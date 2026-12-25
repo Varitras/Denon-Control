@@ -14,7 +14,8 @@ use denon_protocol::{
     WEB_SOUND_MODE_LIST_TYPE, web_category_number,
 };
 
-use super::hdmi_tests::{HdmiTests, Taken, telnet_line};
+use super::cable_test::{CABLE_TYPE, CableTest, LIMITS_TYPE};
+use super::hdmi_tests::{HdmiTests, IDLE, Taken, telnet_line};
 use super::sound_mode_menu::WebSoundModeSet;
 use super::telnet::TelnetSide;
 use super::{Fixtures, fixture, lock};
@@ -154,6 +155,8 @@ pub(super) struct HttpSide {
     input_set_requests: Mutex<Vec<String>>,
     /// `None` for a model without these pages.
     pub(super) hdmi_tests: Option<HdmiTests>,
+    /// The cable test beside them, which also changes the limits of the inputs.
+    pub(super) cable_test: CableTest,
 }
 
 impl HttpSide {
@@ -161,6 +164,7 @@ impl HttpSide {
         let hdmi_tests = fixtures.has_hdmi_tests.then(HdmiTests::default);
         Self {
             hdmi_tests,
+            cable_test: CableTest::default(),
             fixtures,
             telnet,
             web_sound_mode_sets: AtomicUsize::new(0),
@@ -533,7 +537,18 @@ fn hdmi_test_set(side: &HttpSide, query: &str) -> Option<Response> {
     };
     let page = value(AJAX_TYPE_PARAMETER)?;
     let data = percent_decode(value(DATA_PARAMETER)?);
+    if page == LIMITS_TYPE {
+        tests.note(page, &data);
+        return Some(limit_set(side, &data));
+    }
     let taken = tests.set(page, &data);
+    let lifts_a_limit =
+        page == CABLE_TYPE && matches!(taken, Taken::Started) && !tests.ignores_sets();
+    if lifts_a_limit {
+        let playing = side.telnet.main_source();
+        side.cable_test.lift(&playing);
+        tell_maximum(side, &playing);
+    }
     if let Some(line) = telnet_line(page, &taken) {
         side.telnet.inject_line(&line);
     }
@@ -544,6 +559,31 @@ fn hdmi_test_set(side: &HttpSide, query: &str) -> Option<Response> {
         Taken::Started | Taken::Ended => {}
     }
     Some(response)
+}
+
+/// Measured: the format of the source becomes custom, told with the whole list, then the limit.
+fn limit_set(side: &HttpSide, data: &str) -> Response {
+    let Some(source) = side.cable_test.set(data) else {
+        return Response::empty(Status::ServiceUnavailable);
+    };
+    let delay = side.cable_test.format_delay();
+    let telnet = Arc::clone(&side.telnet);
+    let maximum = side.cable_test.maximum_word(&source);
+    tokio::spawn(async move {
+        tokio::time::sleep(delay).await;
+        telnet.make_format_custom(&source);
+        if let Some(word) = maximum {
+            telnet.tell_value(&format!("SYHDDMAX{source}"), word);
+        }
+    });
+    Response::ok(XML_CONTENT_TYPE, "")
+}
+
+fn tell_maximum(side: &HttpSide, source: &str) {
+    if let Some(word) = side.cable_test.maximum_word(source) {
+        let name = format!("SYHDDMAX{source}");
+        side.telnet.tell_value(&name, word);
+    }
 }
 
 /// `data=` holds `<SoundMode>n</SoundMode>` or `<Genre>n</Genre>`, percent-encoded by the app.
@@ -628,6 +668,18 @@ fn ajax_response(side: &HttpSide, path: &str, query: &str) -> Option<Response> {
     }
     let tests = side.hdmi_tests.as_ref();
     let test_page = tests.filter(|_| area == HDMI_TESTS_AREA);
+    if let Some(tests) = test_page
+        && config_type == CABLE_TYPE
+    {
+        let status = tests.status(CABLE_TYPE).unwrap_or(IDLE);
+        let playing = side.telnet.main_source();
+        let page = side.cable_test.cable_page(status, &playing);
+        return Some(Response::ok(XML_CONTENT_TYPE, &page));
+    }
+    if test_page.is_some() && config_type == LIMITS_TYPE {
+        let page = side.cable_test.limits_page();
+        return Some(Response::ok(XML_CONTENT_TYPE, &page));
+    }
     if let Some(page) = test_page.and_then(|tests| tests.page(config_type)) {
         return Some(Response::ok(XML_CONTENT_TYPE, &page));
     }

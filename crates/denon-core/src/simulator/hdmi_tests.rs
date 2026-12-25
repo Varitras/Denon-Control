@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
+use super::cable_test::CABLE_TYPE;
 use super::{fixture, lock};
 
 const VIDEO_TYPE: &str = "5";
@@ -27,8 +28,9 @@ const INPUT_IDLE_PAGE: &str = "<SourceTest></SourceTest>";
 const SIGNAL_TEST_TIME: Duration = Duration::from_millis(2900);
 const DEVICE_SEARCH_TIME: Duration = Duration::from_millis(900);
 const INPUT_TEST_TIME: Duration = Duration::from_secs(11);
+const CABLE_TEST_TIME: Duration = Duration::from_secs(14);
 
-const IDLE: u16 = 1;
+pub(super) const IDLE: u16 = 1;
 const RUNNING: u16 = 2;
 const PASSED: u16 = 3;
 
@@ -64,12 +66,12 @@ pub(super) enum Taken {
 
 impl HdmiTests {
     pub(super) fn set(&self, page: &str, data: &str) -> Taken {
-        lock(&self.sets).push(format!("{page} {data}"));
+        self.note(page, data);
         let is_start = matches!(
             data,
             "<value>0</value>" | "<DeviceDetect><Value>0</Value></DeviceDetect>"
         ) || (data.starts_with("<SourceTest ") && data.ends_with(">0</SourceTest>"));
-        let is_taken = !self.ignores_sets.load(Ordering::SeqCst);
+        let is_taken = !self.ignores_sets();
         if is_start && !is_taken {
             return Taken::Started;
         }
@@ -87,7 +89,16 @@ impl HdmiTests {
         Taken::Ended
     }
 
-    fn status(&self, page: &str) -> Option<u16> {
+    /// Keeps a set of another page of the same area.
+    pub(super) fn note(&self, page: &str, data: &str) {
+        lock(&self.sets).push(format!("{page} {data}"));
+    }
+
+    pub(super) fn ignores_sets(&self) -> bool {
+        self.ignores_sets.load(Ordering::SeqCst)
+    }
+
+    pub(super) fn status(&self, page: &str) -> Option<u16> {
         let course = lock(&self.courses).get(page).copied()?;
         let status = match course {
             Course::Shows(status) => status,
@@ -163,15 +174,17 @@ fn time_of(page: &str) -> Duration {
     match page {
         DEVICE_SEARCH_TYPE => DEVICE_SEARCH_TIME,
         INPUT_TYPE => INPUT_TEST_TIME,
+        CABLE_TYPE => CABLE_TEST_TIME,
         _ => SIGNAL_TEST_TIME,
     }
 }
 
-/// The line the receiver sends over Telnet at a step of the video and the audio test.
+/// The line the receiver sends over Telnet at a step of the video, the audio and the cable test.
 pub(super) fn telnet_line(page: &str, taken: &Taken) -> Option<String> {
     let family = match page {
         VIDEO_TYPE => "SYHDDVDT",
         AUDIO_TYPE => "SYHDDADT",
+        CABLE_TYPE => "SYHDDCBT",
         _ => return None,
     };
     let word = match taken {
