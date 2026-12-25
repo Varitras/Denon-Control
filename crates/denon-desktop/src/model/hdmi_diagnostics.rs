@@ -1480,6 +1480,10 @@ mod tests {
         model.hdmi_diagnostics.reads.close();
         finish(&mut model, HdmiTest::Video, HdmiTestResult::Passed);
         assert_eq!(model.take_hdmi_diagnostics_read(), None, "closed again");
+        let connection = ConnectionState::Disconnected;
+        model.apply(&Event::Connection(connection), || unreachable!());
+        model.hdmi_diagnostics.reads.open();
+        assert_eq!(model.take_hdmi_diagnostics_read(), None, "offline");
     }
 
     fn answers_as(model: &mut DeviceModel, serial: &str) {
