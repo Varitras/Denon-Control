@@ -1020,7 +1020,7 @@ fn dashboard_setup_values() -> impl Iterator<Item = SetupValueKind> {
 
 /// Every item with a closed set of identities; raw channels are open and not listed.
 #[cfg(test)]
-fn every_item() -> Vec<ItemId> {
+pub(super) fn every_item() -> Vec<ItemId> {
     let mut items = vec![
         ItemId::SignalLine,
         ItemId::ListenSoundMode,
