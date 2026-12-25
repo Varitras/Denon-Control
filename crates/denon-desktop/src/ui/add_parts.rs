@@ -353,19 +353,21 @@ fn cards_of_other_tabs(
     shown: &TabLayout,
     search: &str,
 ) -> Vec<CardParts> {
+    // What the strip above the tabs shows cannot be added: it would not appear.
+    let offered = edit.strip.without_parts(edit.layout.clone());
     let keys = KeysNow {
         on_tab: keys_of(std::slice::from_ref(shown)),
         stored: stored_for(edit, shown.tab),
-        offered: keys_of(&edit.layout),
+        offered: keys_of(&offered),
     };
     let mut cards = Vec::new();
-    for tab in catalogue(model) {
+    for tab in edit.strip.without_parts(catalogue(model)) {
         if tab.tab == shown.tab {
             continue;
         }
         let listed = tab.columns.iter().flatten();
         for card in listed.filter(|card| !spans_columns(card.id)) {
-            let parts = parts_of(edit, tab.tab, card, search, &keys);
+            let parts = parts_of(edit, tab.tab, card, search, &offered, &keys);
             if !parts.is_empty() {
                 cards.push(CardParts {
                     tab: tab.tab,
@@ -399,13 +401,14 @@ fn parts_of(
     tab: DashboardTab,
     card: &Section,
     search: &str,
+    offered: &[TabLayout],
     keys: &KeysNow,
 ) -> Vec<Part> {
     let language = edit.language;
     let tab_title = tr(language, tab.title());
     let card_name = edit.name(&CustomKey::Section(card.id));
     let group = format!("{tab_title} › {card_name}");
-    let offered_card = offered_card(&edit.layout, card);
+    let offered_card = offered_card(offered, card);
     let mut parts = Vec::new();
     for key in keys_in(card) {
         let plain = edit.name(&key);

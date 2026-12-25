@@ -10,7 +10,9 @@ use super::add_parts::{self, AddPlace};
 use super::customise::{Edit, HIDDEN_OPACITY};
 use super::icons;
 use super::items::draw_section;
+use super::player_header;
 use super::widgets::{CARD_GAP, notice_line, notice_with_button, tab};
+use crate::appearance::Appearance;
 use crate::model::action::Action;
 use crate::model::auto_columns::{WIDE_COLUMNS, spread_if, widen_tab};
 use crate::model::customisation::{Customisation, shown_layout, visible_layout};
@@ -21,6 +23,7 @@ use crate::model::layout::{
     CustomKey, ItemId, Section, SectionId, TAB_COLUMNS, TabLayout, dashboard_layout,
     layout_with_unavailable, spans_columns,
 };
+use crate::model::player_header::HeaderStrip;
 use crate::text::{Text, tr};
 
 /// Below this width a tab's two columns are stacked.
@@ -45,6 +48,18 @@ pub fn panel_width(ui: &Ui) -> Option<f32> {
     fits.then(|| beside(CARD_WIDTH).clamp(PANEL_MINIMUM_WIDTH, PANEL_MAXIMUM_WIDTH))
 }
 
+/// From this width on the cards of the header layout stand in three columns: without frames they
+/// may be narrower than [`CARD_WIDTH`].
+const WIDE_FROM_WITH_HEADER: f32 = 1080.0;
+
+/// Whether the settings and the window allow [`WIDE_COLUMNS`] columns.
+fn shows_wide(ui: &Ui, appearance: &Appearance, strip: HeaderStrip) -> bool {
+    if strip.is_shown() {
+        return appearance.auto_columns && ui.available_width() >= WIDE_FROM_WITH_HEADER;
+    }
+    appearance.allows_third_column() && has_room_for_wide(ui)
+}
+
 /// Whether [`WIDE_COLUMNS`] cards at their full width fit beside the bar of the tab's scroll area.
 fn has_room_for_wide(ui: &Ui) -> bool {
     let needed = columns_width(ui, WIDE_COLUMNS) + ui.spacing().scroll.allocated_width();
@@ -65,6 +80,7 @@ pub fn show<'a>(
     edit: &mut Edit<'a>,
     actions: &mut Vec<Action>,
 ) -> Option<DashboardTab> {
+    let strip = HeaderStrip::Absent;
     if let Some(reason) = model.unavailable_reason() {
         notice_line(ui, tr(view.language, reason));
     }
@@ -91,6 +107,7 @@ pub fn show<'a>(
     };
     edit.unavailable = missing_items(&full, &now);
     edit.model = Some(model);
+    edit.strip = strip;
     // Decided from the whole width, before the add parts panel takes its part of it: customising
     // must not change the arrangement being customised.
     let side_by_side = ui.available_width() >= STACK_BELOW_WIDTH;
@@ -105,22 +122,33 @@ pub fn show<'a>(
         shown_layout(full.clone(), edit.customisation, edit.editing),
         edit.spread,
     );
+    // After the spread, so a card dropped here lands in the column it is stored in.
+    let layout = strip.without_parts(layout);
     let shown = shown_tab(view.tab, &layout);
     edit.shown = shown;
     let panel_width = match edit.adding {
         AddPlace::Panel(width) if edit.editing => Some(width),
         _ => None,
     };
-    let wide = view.appearance.allows_third_column() && !edit.editing && has_room_for_wide(ui);
+    let wide = !edit.editing && shows_wide(ui, &view.appearance, strip);
     // Decided by the window alone: a tab with too little for three columns keeps its place, or
     // the tab row would jump when the user switches tabs.
     let centred_columns = if wide { WIDE_COLUMNS } else { TAB_COLUMNS };
+    let mut above_the_cards = |ui: &mut Ui| {
+        if strip.is_shown() {
+            player_header::show(ui, model, view, strip, actions);
+            ui.add_space(CARD_GAP);
+        }
+        let picked = tab_row(ui, view, edit, &layout, shown);
+        if let Some(note) = strip_note(strip, edit.editing, layout.is_empty()) {
+            ui.weak(tr(view.language, note));
+        }
+        picked
+    };
     let picked = if panel_width.is_some() {
-        tab_row(ui, view, edit, &layout, shown)
+        above_the_cards(ui)
     } else {
-        centred(ui, centred_columns, |ui| {
-            tab_row(ui, view, edit, &layout, shown)
-        })
+        centred(ui, centred_columns, above_the_cards)
     };
     edit.on_home = shown == DashboardTab::Home;
     ui.add_space(CARD_GAP);
@@ -129,7 +157,7 @@ pub fn show<'a>(
         return picked;
     };
     let tab_layout = if wide {
-        widen_tab(tab_layout, edit.strip.column_limits())
+        widen_tab(tab_layout, strip.column_limits())
     } else {
         tab_layout
     };
@@ -158,6 +186,17 @@ pub fn show<'a>(
     }
     edit.finish_drop(ui);
     picked
+}
+
+/// What has to be said about the parts the strip took out of the tabs.
+fn strip_note(strip: HeaderStrip, editing: bool, no_tab_left: bool) -> Option<Text> {
+    if !strip.is_shown() {
+        return None;
+    }
+    if no_tab_left {
+        return Some(Text::HeaderHoldsEverything);
+    }
+    editing.then_some(Text::HeaderPartsNote)
 }
 
 /// How the shown tab stands in its scroll area.

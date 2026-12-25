@@ -891,10 +891,14 @@ pub fn row_control_width(row_width: f32) -> f32 {
     COMBO_WIDTH.min(row_width / 2.0)
 }
 
+/// The room [`pending_slot`] takes with the gap beside it.
+pub(super) fn pending_slot_width(ui: &Ui) -> f32 {
+    text_width(ui, RichText::new(PENDING_MARKER)) + ui.spacing().item_spacing.x
+}
+
 /// The width left for a row's control once the label and the pending marker have theirs.
 pub fn control_room(ui: &Ui) -> f32 {
-    let marker = text_width(ui, RichText::new(PENDING_MARKER)) + ui.spacing().item_spacing.x;
-    (ui.available_width() - marker).max(0.0)
+    (ui.available_width() - pending_slot_width(ui)).max(0.0)
 }
 
 /// Space above a notice inside a dialog.

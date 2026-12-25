@@ -2,7 +2,7 @@
 //! every window size.
 
 use denon_desktop::appearance::{
-    Appearance, BaseColour, LabelStyle, Rgb, ThemeChoice, VolumeScale,
+    Appearance, BaseColour, DashboardLayout, LabelStyle, Rgb, ThemeChoice, VolumeScale,
 };
 use denon_desktop::model::dashboard::DashboardTab;
 use denon_desktop::settings::StartTab;
@@ -130,6 +130,12 @@ fn every_choice_and_switch_asks_for_its_change() {
             Role::Button,
             Text::ThemeLight,
             looks(|looks| looks.theme = ThemeChoice::Light),
+        ),
+        (
+            Text::Appearance,
+            Role::Button,
+            Text::LayoutPlayerHeader,
+            looks(|looks| looks.layout = DashboardLayout::PlayerHeader),
         ),
         (
             Text::Appearance,
@@ -287,6 +293,8 @@ fn the_reset_of_the_looks_keeps_the_general_settings() {
     own.volume_scale = general.volume_scale;
     own.show_unavailable = general.show_unavailable;
     own.third_column = true;
+    own.layout = DashboardLayout::PlayerHeader;
+    own.accent_from_cover = Some(false);
     for tab in [Text::Appearance, Text::Colours] {
         let mut harness = dialog(own);
         assert!(
@@ -298,6 +306,36 @@ fn the_reset_of_the_looks_keeps_the_general_settings() {
         click(&mut harness, Role::Button, Text::ResetAppearance);
         assert_eq!(harness.state().view.appearance, general, "{tab:?}");
         assert!(disabled(&harness, Text::ResetAppearance), "{tab:?}");
+    }
+}
+
+fn switch_state(harness: &Harness<'_, Dialog>, text: Text) -> (Option<Toggled>, bool) {
+    let switch = harness.get_by_role_and_label(Role::Switch, english(text));
+    let node = switch.accesskit_node();
+    (node.toggled(), node.is_disabled())
+}
+
+fn with_header(change: impl FnOnce(&mut Appearance)) -> Appearance {
+    changed(|looks| {
+        looks.layout = DashboardLayout::PlayerHeader;
+        change(looks);
+    })
+}
+
+/// With the player header the switch for two columns decides about three as well.
+#[test]
+fn the_third_column_is_locked_with_its_reason_in_the_header_layout() {
+    let note = english(Text::ThirdColumnWithHeader);
+    for (looks, locked) in [
+        (Appearance::default(), false),
+        (with_header(|looks| looks.third_column = true), true),
+    ] {
+        let mut harness = dialog(looks);
+        click(&mut harness, Role::Tab, Text::Appearance);
+        let (on, disabled) = switch_state(&harness, Text::ThirdColumn);
+        assert_eq!(disabled, locked);
+        assert_eq!(on == Some(Toggled::True), looks.third_column);
+        assert_eq!(harness.query_by_label(note).is_some(), locked);
     }
 }
 
@@ -425,9 +463,13 @@ fn the_dialog_fits_every_window_and_keeps_its_size() {
 fn no_setting_name_runs_into_its_control() {
     const CONTROLS: [Role; 4] = [Role::Button, Role::Switch, Role::ComboBox, Role::ColorWell];
     for size in [README_WINDOW, SMALLEST_WINDOW, SMALLEST_WINDOW_ZOOMED] {
-        for language in Language::ALL {
+        for (language, looks) in [
+            (Language::English, Appearance::default()),
+            (Language::German, Appearance::default()),
+            (Language::German, with_header(|_| {})),
+        ] {
             for tab in TABS {
-                let mut harness = dialog_in(size, view(language, Appearance::default()));
+                let mut harness = dialog_in(size, view(language, looks));
                 click(&mut harness, Role::Tab, tab);
                 let controls: Vec<Rect> = CONTROLS
                     .into_iter()

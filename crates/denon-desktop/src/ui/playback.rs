@@ -6,12 +6,13 @@ use denon_core::{
     is_heos_source,
 };
 use eframe::egui::{
-    Align, Align2, CornerRadius, FontId, Layout, Rect, Response, RichText, Role, Sense, StrokeKind,
-    Ui, Vec2, WidgetInfo, vec2,
+    Align, Align2, Color32, CornerRadius, FontId, Layout, Rect, Response, RichText, Role, Sense,
+    StrokeKind, TextStyle, Ui, Vec2, WidgetInfo, vec2,
 };
 
 use super::player_icons::{PlayerIcon, paint_icon};
 use super::theme::Tokens;
+use super::widgets::focus_ring;
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
 use crate::model::steps;
@@ -37,7 +38,7 @@ pub fn show_part(
         return;
     };
     let pending = model.pending().is_pending(ControlId::Playback);
-    let on_station = media.kind == Some(MediaKind::Station);
+    let on_station = is_station(Some(media));
     match part {
         PlaybackPart::Buttons => {
             ui.add_enabled_ui(!pending, |ui| {
@@ -59,30 +60,35 @@ pub fn show_part(
     }
 }
 
+pub(super) fn is_station(media: Option<&NowPlaying>) -> bool {
+    media.is_some_and(|media| media.kind == Some(MediaKind::Station))
+}
+
 /// "Library…" also off the HEOS source; "Save as favourite" only while a station plays on it,
 /// because HEOS saves only the station it plays. No star glyph: the app's fonts have none.
-pub fn library_row(
+pub(super) fn library_buttons(
     ui: &mut Ui,
     model: &DeviceModel,
-    media: &NowPlaying,
+    media: Option<&NowPlaying>,
     language: Language,
     actions: &mut Vec<Action>,
-) {
+) -> Vec<Response> {
     let on_heos = is_heos_source(model.state.main.source.as_ref());
-    let savable = on_heos && media.kind == Some(MediaKind::Station);
+    let savable = on_heos && is_station(media);
     let pending = model.pending().is_pending(ControlId::Library);
-    ui.horizontal(|ui| {
-        if ui.button(tr(language, Text::Library)).clicked() {
-            actions.push(Action::OpenLibrary);
-        }
-        if !savable {
-            return;
-        }
-        let save = eframe::egui::Button::new(tr(language, Text::SaveFavourite));
-        if ui.add_enabled(!pending, save).clicked() {
-            actions.push(Action::AddFavourite);
-        }
-    });
+    let library = ui.button(tr(language, Text::Library));
+    if library.clicked() {
+        actions.push(Action::OpenLibrary);
+    }
+    if !savable {
+        return vec![library];
+    }
+    let save = eframe::egui::Button::new(tr(language, Text::SaveFavourite));
+    let save = ui.add_enabled(!pending, save);
+    if save.clicked() {
+        actions.push(Action::AddFavourite);
+    }
+    vec![library, save]
 }
 
 /// The row is shared out by these weights, also while HEOS has not reported shuffle and repeat
@@ -98,6 +104,53 @@ const ICON_SIDE: f32 = 14.0;
 const REPEAT_ONE_MARK: &str = "1";
 const REPEAT_ONE_SIZE: f32 = 9.0;
 const BAR_HEIGHT: f32 = 4.0;
+/// The player header's round buttons.
+const ROUND_PLAY_SIDE: f32 = 34.0;
+const ROUND_BUTTON_SIDE: f32 = 30.0;
+const ROUND_BUTTON_GAP: f32 = 2.0;
+
+/// Which buttons the player header has room for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HeaderButtons {
+    All,
+    OnlyPlay,
+}
+
+/// The buttons of the player header, with the names, commands and locks of the row's.
+pub(super) fn header_buttons(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    language: Language,
+    wanted: HeaderButtons,
+    actions: &mut Vec<Action>,
+) {
+    let Some(playback) = &model.state.playback else {
+        return;
+    };
+    let pending = model.pending().is_pending(ControlId::Playback);
+    let on_station = is_station(model.state.media.as_ref());
+    ui.spacing_mut().item_spacing.x = ROUND_BUTTON_GAP;
+    for button in player_buttons(playback, on_station, language) {
+        let is_play = button.kind == ButtonKind::Primary;
+        if wanted == HeaderButtons::OnlyPlay && !is_play {
+            continue;
+        }
+        let side = if is_play {
+            ROUND_PLAY_SIDE
+        } else {
+            ROUND_BUTTON_SIDE
+        };
+        let clicked = ui
+            .add_enabled_ui(button.enabled && !pending, |ui| {
+                icon_button(ui, &button, Vec2::splat(side), paint_round_button)
+            })
+            .inner
+            .clicked();
+        if clicked {
+            actions.push(Action::Playback(button.command));
+        }
+    }
+}
 
 /// How a button of the row is weighted and drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,7 +197,9 @@ fn transport_row(
         for button in buttons {
             let width = width_per_weight * button.kind.weight();
             let clicked = ui
-                .add_enabled_ui(button.enabled, |ui| icon_button(ui, &button, width))
+                .add_enabled_ui(button.enabled, |ui| {
+                    icon_button(ui, &button, vec2(width, BUTTON_HEIGHT), paint_button)
+                })
                 .inner
                 .clicked();
             if clicked {
@@ -247,30 +302,42 @@ fn player_buttons(
 
 /// A button with a painted symbol; its name is what a screen reader says and the tooltip. A
 /// disabled `ui` disables it, and its painter fades it.
-fn icon_button(ui: &mut Ui, button: &PlayerButton, width: f32) -> Response {
+fn icon_button(
+    ui: &mut Ui,
+    button: &PlayerButton,
+    size: Vec2,
+    paint: fn(&Ui, Rect, &Response, &PlayerButton),
+) -> Response {
     let enabled = ui.is_enabled();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, BUTTON_HEIGHT), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let name = button.name.as_str();
     response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
     if ui.is_rect_visible(rect) {
-        paint_button(ui, rect, &response, button);
+        paint(ui, rect, &response, button);
     }
     response.on_hover_text(name).on_disabled_hover_text(name)
+}
+
+/// Play or pause while it can be pressed is filled with the accent.
+fn is_filled(ui: &Ui, button: &PlayerButton) -> bool {
+    button.kind == ButtonKind::Primary && ui.is_enabled()
+}
+
+fn accent_fill(tokens: &Tokens, response: &Response) -> Color32 {
+    if response.hovered() {
+        tokens.accent_hover
+    } else {
+        tokens.accent
+    }
 }
 
 fn paint_button(ui: &Ui, rect: Rect, response: &Response, button: &PlayerButton) {
     let visuals = ui.style().interact(response);
     let tokens = Tokens::get(ui.ctx());
     let painter = ui.painter();
-    let enabled = ui.is_enabled();
-    let primary = button.kind == ButtonKind::Primary && enabled;
     let framed = button.kind != ButtonKind::Mode || response.hovered();
-    if primary {
-        let fill = if response.hovered() {
-            tokens.accent_hover
-        } else {
-            tokens.accent
-        };
+    if is_filled(ui, button) {
+        let fill = accent_fill(&tokens, response);
         painter.rect_filled(rect, visuals.corner_radius, fill);
     } else if framed {
         painter.rect(
@@ -281,12 +348,36 @@ fn paint_button(ui: &Ui, rect: Rect, response: &Response, button: &PlayerButton)
             StrokeKind::Inside,
         );
     }
-    let colour = if primary {
+    paint_symbol(ui, rect, button, visuals.fg_stroke.color);
+}
+
+/// A button of the player header: no frame, a circle behind play or pause and under the pointer.
+fn paint_round_button(ui: &Ui, rect: Rect, response: &Response, button: &PlayerButton) {
+    let tokens = Tokens::get(ui.ctx());
+    let radius = rect.width() / 2.0;
+    if is_filled(ui, button) {
+        let fill = accent_fill(&tokens, response);
+        ui.painter().circle_filled(rect.center(), radius, fill);
+    } else if response.hovered() && ui.is_enabled() {
+        ui.painter()
+            .circle_filled(rect.center(), radius, tokens.hover);
+    }
+    paint_symbol(ui, rect, button, tokens.text);
+    if response.has_focus() {
+        focus_ring(ui, rect, radius);
+    }
+}
+
+/// The symbol of `button` with its mark, in `resting` unless the button is filled or on.
+fn paint_symbol(ui: &Ui, rect: Rect, button: &PlayerButton, resting: Color32) {
+    let tokens = Tokens::get(ui.ctx());
+    let painter = ui.painter();
+    let colour = if is_filled(ui, button) {
         tokens.accent_text
     } else if button.on {
         tokens.accent_foreground()
     } else {
-        visuals.fg_stroke.color
+        resting
     };
     let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(ICON_SIDE));
     paint_icon(painter, icon_rect, button.icon, colour);
@@ -301,9 +392,14 @@ fn paint_button(ui: &Ui, rect: Rect, response: &Response, button: &PlayerButton)
     }
 }
 
+/// How tall [`progress_bar`] is with its times below.
+pub(super) fn progress_bar_height(ui: &Ui) -> f32 {
+    BAR_HEIGHT + ui.spacing().item_spacing.y + ui.text_style_height(&TextStyle::Small)
+}
+
 /// A bar the width of the card with the elapsed time below on the left and the remaining time on
 /// the right; without a duration (a station) only the elapsed time.
-fn progress_bar(ui: &mut Ui, progress: &Progress) {
+pub(super) fn progress_bar(ui: &mut Ui, progress: &Progress) {
     let tokens = Tokens::get(ui.ctx());
     let time = |text: String| RichText::new(text).small().color(tokens.text_dim);
     let Some(remaining) = progress.remaining_text() else {

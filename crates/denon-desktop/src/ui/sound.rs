@@ -677,7 +677,6 @@ pub(crate) fn library_row(
     language: Language,
     actions: &mut Vec<Action>,
 ) {
-    let empty = NowPlaying::default();
-    let media = model.state.media.as_ref().unwrap_or(&empty);
-    playback::library_row(ui, model, media, language, actions);
+    let media = model.state.media.as_ref();
+    ui.horizontal(|ui| playback::library_buttons(ui, model, media, language, actions));
 }

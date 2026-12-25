@@ -5,8 +5,8 @@ use denon_core::{
     KnownSource, MINIMUM_VOLUME_DECIBELS, SleepTimer, Source, Volume, Zone, ZoneState,
 };
 use eframe::egui::{
-    Align, Button, Layout, PointerButton, Response, RichText, Role, Slider, SliderClamping, Ui,
-    Vec2, WidgetInfo, vec2,
+    Align, Button, Color32, Layout, PointerButton, Response, RichText, Role, Slider,
+    SliderClamping, Ui, Vec2, WidgetInfo, vec2,
 };
 
 use super::theme::{RADIUS_SMALL, Tokens, labels};
@@ -123,26 +123,27 @@ pub(crate) fn mute_row(
     }
 }
 
-/// Mutes or unmutes `zone`: the speaker symbol, or the word where symbols are off; muted, the
-/// whole button takes the warning colour.
-fn mute_button(
-    ui: &mut Ui,
-    model: &DeviceModel,
-    language: Language,
-    zone: Zone,
-    actions: &mut Vec<Action>,
-) -> Response {
-    let tokens = Tokens::get(ui.ctx());
-    let name = tr(language, Text::Mute);
-    let muted = zone_state(model, zone).muted.unwrap_or(false);
-    let pending = model.pending().is_pending(ControlId::Mute(zone));
-    let enabled = ui.is_enabled() && !pending;
+/// How a button that switches something on or off looks.
+struct SwitchFace {
+    icon: char,
+    /// Drawn where symbols are off.
+    word: &'static str,
+    colour: Option<Color32>,
+    fill: Option<Color32>,
+}
+
+/// A small square button for something that is `on` or off: the symbol, or the word where symbols
+/// are off. `name` is what a screen reader says and the tooltip.
+fn switch_button(ui: &mut Ui, face: &SwitchFace, name: &str, on: bool, enabled: bool) -> Response {
     let shows_symbol = labels(ui.ctx()).shows_symbols();
-    let icon = if muted { icons::MUTE } else { icons::VOLUME };
-    let face = if shows_symbol {
-        RichText::new(icon).size(ROW_ICON_SIZE)
+    let text = if shows_symbol {
+        RichText::new(face.icon).size(ROW_ICON_SIZE)
     } else {
-        RichText::new(name)
+        RichText::new(face.word)
+    };
+    let text = match face.colour {
+        Some(colour) => text.color(colour),
+        None => text,
     };
     let side = ui.spacing().interact_size.y;
     let response = ui
@@ -150,26 +151,74 @@ fn mute_button(
             if shows_symbol {
                 ui.spacing_mut().button_padding = Vec2::ZERO;
             }
-            let widget = if muted {
-                Button::new(face.color(tokens.warning_text())).fill(tokens.warning)
-            } else {
-                Button::new(face)
+            let button = Button::new(text).min_size(Vec2::splat(side));
+            let button = match face.fill {
+                Some(fill) => button.fill(fill),
+                None => button,
             };
-            ui.add_enabled(enabled, widget.min_size(Vec2::splat(side)))
+            ui.add_enabled(enabled, button)
         })
         .inner;
-    response.widget_info(|| WidgetInfo::selected(Role::Button, enabled, muted, name));
-    // The fill of a muted button covers the theme's own focus look.
+    response.widget_info(|| WidgetInfo::selected(Role::Button, enabled, on, name));
+    // A fill covers the theme's own focus look.
     if response.has_focus() {
         focus_ring(ui, response.rect, f32::from(RADIUS_SMALL));
     }
+    response.on_hover_text(name)
+}
+
+/// Mutes or unmutes `zone`; muted, the whole button takes the warning colour.
+pub(super) fn mute_button(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    language: Language,
+    zone: Zone,
+    name: &str,
+    actions: &mut Vec<Action>,
+) -> Response {
+    let tokens = Tokens::get(ui.ctx());
+    let muted = zone_state(model, zone).muted.unwrap_or(false);
+    let pending = model.pending().is_pending(ControlId::Mute(zone));
+    let enabled = ui.is_enabled() && !pending;
+    let face = SwitchFace {
+        icon: if muted { icons::MUTE } else { icons::VOLUME },
+        word: tr(language, Text::Mute),
+        colour: muted.then(|| tokens.warning_text()),
+        fill: muted.then_some(tokens.warning),
+    };
+    let response = switch_button(ui, &face, name, muted, enabled);
     if response.clicked() {
         actions.push(Action::Mute {
             zone,
             muted: !muted,
         });
     }
-    response.on_hover_text(name)
+    response
+}
+
+/// Switches `zone` on or off, for a place without room for [`power_row`].
+pub(super) fn power_button(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    language: Language,
+    zone: Zone,
+    name: &str,
+    actions: &mut Vec<Action>,
+) {
+    let tokens = Tokens::get(ui.ctx());
+    let on = zone_state(model, zone).power.unwrap_or(false);
+    let pending = model.pending().is_pending(ControlId::ZonePower(zone));
+    let enabled = ui.is_enabled() && !pending;
+    let colour = if on { tokens.success } else { tokens.text_dim };
+    let face = SwitchFace {
+        icon: icons::POWER,
+        word: tr(language, Text::Power),
+        colour: Some(colour),
+        fill: None,
+    };
+    if switch_button(ui, &face, name, on, enabled).clicked() {
+        actions.push(Action::ZonePower { zone, on: !on });
+    }
 }
 
 /// One zone 2 tone or level stepper; outside the zone's enabled block: the receiver sets these
@@ -211,9 +260,39 @@ pub(crate) fn zone2_stepper_row(
     }
 }
 
-/// The slider is never disabled while a volume is pending: the model paces a drag itself. While
-/// the zone is muted, number and slider only look quiet: the volume can still be changed.
-/// Returns the mute button, drawn if `with_mute`.
+/// A zone's volume as it is read out on screen.
+pub(super) struct VolumeReading {
+    pub text: String,
+    /// While the zone is muted the reading only looks quiet: the volume can still be changed.
+    pub colour: Color32,
+    /// A step is on its way: the step buttons wait for it, the slider does not.
+    pub step_pending: bool,
+}
+
+pub(super) fn volume_reading(
+    ui: &Ui,
+    model: &DeviceModel,
+    view: &ViewState,
+    zone: Zone,
+) -> VolumeReading {
+    let tokens = Tokens::get(ui.ctx());
+    let state = zone_state(model, zone);
+    let is_muted = state.muted == Some(true);
+    VolumeReading {
+        text: state.volume.map_or_else(
+            || UNKNOWN_VALUE.to_owned(),
+            |level| volume(view.language, level, view.appearance.volume_scale, zone),
+        ),
+        colour: if is_muted {
+            tokens.text_faint
+        } else {
+            tokens.text
+        },
+        step_pending: model.pending().is_pending(ControlId::Volume(zone)),
+    }
+}
+
+/// The volume with its steps and its slider. Returns the mute button, drawn if `with_mute`.
 pub(crate) fn volume_rows(
     ui: &mut Ui,
     model: &DeviceModel,
@@ -223,22 +302,9 @@ pub(crate) fn volume_rows(
     actions: &mut Vec<Action>,
 ) -> Option<Response> {
     let language = view.language;
-    let tokens = Tokens::get(ui.ctx());
-    let muted = zone_state(model, zone).muted == Some(true);
-    let reported = zone_state(model, zone).volume;
-    let current = reported.map(Volume::decibels);
-    let value_text = reported.map_or_else(
-        || UNKNOWN_VALUE.to_owned(),
-        |level| volume(language, level, view.appearance.volume_scale, zone),
-    );
-    let step_pending = model.pending().is_pending(ControlId::Volume(zone));
+    let reading = volume_reading(ui, model, view, zone);
     let mute_pending = with_mute && model.pending().is_pending(ControlId::Mute(zone));
-    let enabled = ui.is_enabled() && !step_pending;
-    let reading_colour = if muted {
-        tokens.text_faint
-    } else {
-        tokens.text
-    };
+    let enabled = ui.is_enabled() && !reading.step_pending;
     // A row starts as tall as a button and centres on that height, so the reading's height is
     // given up front; otherwise label and buttons sit above the reading's middle.
     let row = vec2(ui.available_width(), reading_row_height(ui));
@@ -250,10 +316,11 @@ pub(crate) fn volume_rows(
             );
             let (step, mute_response) = ui
                 .with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let name = tr(language, Text::Mute);
                     let mute_response =
-                        with_mute.then(|| mute_button(ui, model, language, zone, actions));
-                    let step = reading_stepper(ui, &value_text, reading_colour, enabled);
-                    pending_slot(ui, step_pending || mute_pending);
+                        with_mute.then(|| mute_button(ui, model, language, zone, name, actions));
+                    let step = reading_stepper(ui, &reading.text, reading.colour, enabled);
+                    pending_slot(ui, reading.step_pending || mute_pending);
                     (step, mute_response)
                 })
                 .inner;
@@ -266,7 +333,23 @@ pub(crate) fn volume_rows(
     if step.up {
         actions.push(Action::StepVolume { zone, up: true });
     }
+    volume_slider(ui, model, view, zone, "", actions).labelled_by(label.id);
+    mute_response
+}
 
+/// The slider is never disabled while a volume is pending: the model paces a drag itself. `name`
+/// is empty where a label names it.
+pub(super) fn volume_slider(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    view: &ViewState,
+    zone: Zone,
+    name: &str,
+    actions: &mut Vec<Action>,
+) -> Response {
+    let language = view.language;
+    let muted = zone_state(model, zone).muted == Some(true);
+    let current = zone_state(model, zone).volume.map(Volume::decibels);
     let ceiling = model.volume_ceiling(zone, view.loud);
     let mut value = model
         .volume_intent(zone)
@@ -281,20 +364,20 @@ pub(crate) fn volume_rows(
     let response = ui
         .scope(|ui| {
             if muted {
-                ui.visuals_mut().selection.bg_fill = tokens.muted_fill();
+                let quiet = Tokens::get(ui.ctx()).muted_fill();
+                ui.visuals_mut().selection.bg_fill = quiet;
             }
             ui.spacing_mut().slider_width = ui.available_width();
             ui.add_enabled_ui(current.is_some(), |ui| slider(ui, volume_slider))
                 .inner
         })
-        .inner
-        .labelled_by(label.id);
+        .inner;
     // The slider runs in decibels; a screen reader hears the value as the screen writes it.
     // While a volume is on its way the slider holds that one, so its text names it too.
     let holds_another = current.is_some() && Some(value) != current;
     let slider_text = match Volume::from_decibels(value) {
         Ok(level) if holds_another => volume(language, level, view.appearance.volume_scale, zone),
-        _ => value_text.clone(),
+        _ => volume_reading(ui, model, view, zone).text,
     };
     let slider_text = if muted {
         format!("{slider_text}, {}", tr(language, Text::Muted))
@@ -302,7 +385,7 @@ pub(crate) fn volume_rows(
         slider_text
     };
     response.widget_info(|| {
-        let mut info = WidgetInfo::slider(current.is_some(), f64::from(value), "");
+        let mut info = WidgetInfo::slider(current.is_some(), f64::from(value), name);
         info.current_text_value = Some(slider_text.clone());
         info
     });
@@ -321,7 +404,7 @@ pub(crate) fn volume_rows(
             decibels: value,
         });
     }
-    mute_response
+    response
 }
 
 pub(crate) fn source_row(

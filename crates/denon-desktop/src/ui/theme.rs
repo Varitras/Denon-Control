@@ -22,7 +22,7 @@ const FONT_ICONS: &str = "TablerIcons-subset";
 
 /// Named families for the heavier Inter weights; egui only knows the regular one by default.
 pub const FAMILY_MEDIUM: &str = FONT_MEDIUM;
-const FAMILY_SEMI_BOLD: &str = FONT_SEMI_BOLD;
+pub(super) const FAMILY_SEMI_BOLD: &str = FONT_SEMI_BOLD;
 
 const SIZE_SMALL: f32 = 11.0;
 const SIZE_BODY: f32 = 13.0;

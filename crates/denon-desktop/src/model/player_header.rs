@@ -70,6 +70,11 @@ impl HeaderStrip {
         self != Self::Absent
     }
 
+    pub fn is_low(self) -> bool {
+        let low = HeaderForm::Low;
+        matches!(self, Self::Shown { form, .. } if form == low)
+    }
+
     pub fn column_limits(self) -> ColumnLimits {
         if self.is_shown() {
             ColumnLimits::PLAYER_HEADER

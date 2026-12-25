@@ -16956,3 +16956,689 @@ fn giving_up_the_settings_left_asks_first() {
         assert_eq!(harness.state().actions, asked(action));
     }
 }
+
+/// The layout with what plays and the volume above the tabs, in `language`; `looks` are further
+/// lines of the settings' `[appearance]`.
+fn header_harness_in(
+    devices: Vec<DeviceModel>,
+    size: Vec2,
+    language: Language,
+    looks: &str,
+) -> Harness<'static, Fixture> {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let state = format!("{RECEIVER_TABS_STATE}\n[appearance]\nlayout = \"player_header\"\n{looks}");
+    std::fs::write(folder.path().join("denon-desktop.state.toml"), state).expect("write");
+    let mut harness = harness_in(devices, language, size, folder.path());
+    harness.state_mut()._state_folder = Some(folder);
+    harness
+}
+
+fn header_harness(devices: Vec<DeviceModel>, size: Vec2) -> Harness<'static, Fixture> {
+    header_harness_in(devices, size, Language::English, "")
+}
+
+/// The window the app opens with.
+const FIRST_WINDOW: Vec2 = Vec2::new(1200.0, 780.0);
+
+fn main_zone(language: Language, part: Text) -> String {
+    format!("{}: {}", tr(language, Text::MainZone), tr(language, part))
+}
+
+fn strip_name(part: Text) -> String {
+    main_zone(Language::English, part)
+}
+
+fn player() -> DeviceModel {
+    let mut model = device(LIVING_ROOM, 2, true, player_state());
+    model.state.main.source = Some(Source::from_token("NET"));
+    model
+}
+
+fn station() -> DeviceModel {
+    let mut model = player();
+    model.state.media = Some(NowPlaying {
+        song: Some("Song A".to_owned()),
+        station: Some("Radio C".to_owned()),
+        source_name: Some("TuneIn".to_owned()),
+        kind: Some(MediaKind::Station),
+        ..NowPlaying::default()
+    });
+    model
+}
+
+fn is_disabled(harness: &Harness<'_, Fixture>, role: Role, label: &str) -> bool {
+    harness
+        .get_by_role_and_label(role, label)
+        .accesskit_node()
+        .is_disabled()
+}
+
+fn tab_names(harness: &Harness<'_, Fixture>) -> Vec<String> {
+    let names = DashboardTab::ALL
+        .into_iter()
+        .chain([DashboardTab::Home])
+        .map(|tab| english(tab.title()).to_owned());
+    names
+        .filter(|name| harness.query_by_role_and_label(Role::Tab, name).is_some())
+        .collect()
+}
+
+#[test]
+fn the_classic_layout_has_no_player_header() {
+    let harness = harness(vec![player()], WIDE);
+    for part in [Text::Volume, Text::Mute, Text::Power] {
+        assert!(harness.query_by_label(&strip_name(part)).is_none());
+    }
+    assert_eq!(Tokens::get(&harness.ctx), Tokens::dark());
+}
+
+/// The choice shows at once and is stored; the way back brings every row back where it was.
+#[test]
+fn the_layout_is_chosen_in_the_settings() {
+    use denon_desktop::appearance::DashboardLayout;
+    let mut harness = harness(vec![player()], FIRST_WINDOW);
+    let rows = |harness: &Harness<'_, Fixture>| {
+        let labels = harness.query_all_by_role(Role::Label);
+        labels.map(|label| label.rect()).collect::<Vec<_>>()
+    };
+    let classic = rows(&harness);
+    open_appearance_menu(&mut harness);
+    click_button(&mut harness, english(Text::LayoutPlayerHeader));
+    let slider = strip_name(Text::Volume);
+    assert!(harness.query_by_label(&slider).is_some());
+    let row = harness.query_by_role_and_label(Role::Slider, english(Text::Volume));
+    assert!(row.is_none(), "left to the strip");
+    assert!(harness.query_by_label(english(Text::NowPlaying)).is_none());
+    assert_eq!(
+        stored_appearance(&harness).layout,
+        DashboardLayout::PlayerHeader
+    );
+    assert_ne!(Tokens::get(&harness.ctx).canvas, Tokens::dark().canvas);
+    click_button(&mut harness, english(Text::LayoutClassic));
+    click_button(&mut harness, english(Text::Close));
+    assert!(harness.query_by_label(&slider).is_none());
+    assert_eq!(rows(&harness), classic);
+    assert_eq!(stored_appearance(&harness).layout, DashboardLayout::Classic);
+    assert!(
+        harness.state().dashboard.customisations[TEST_MODEL]
+            .order
+            .is_empty()
+    );
+}
+
+#[test]
+fn every_control_of_the_player_header_sends_what_its_row_sends() {
+    let zone = Zone::Main;
+    let playback = |command| Action::Playback(command);
+    let presses = [
+        (
+            english(Text::Previous).to_owned(),
+            playback(PlaybackCommand::Previous),
+        ),
+        (
+            english(Text::Pause).to_owned(),
+            playback(PlaybackCommand::Pause),
+        ),
+        (
+            english(Text::Stop).to_owned(),
+            playback(PlaybackCommand::Stop),
+        ),
+        (
+            english(Text::Next).to_owned(),
+            playback(PlaybackCommand::Next),
+        ),
+        (
+            format!("{}: off", english(Text::Shuffle)),
+            playback(PlaybackCommand::SetShuffle(true)),
+        ),
+        (
+            repeat_label(Text::RepeatOff),
+            playback(PlaybackCommand::SetRepeat(Repeat::All)),
+        ),
+        (
+            strip_name(Text::Quieter),
+            Action::StepVolume { zone, up: false },
+        ),
+        (
+            strip_name(Text::Louder),
+            Action::StepVolume { zone, up: true },
+        ),
+        (strip_name(Text::Mute), Action::Mute { zone, muted: true }),
+        (
+            strip_name(Text::Power),
+            Action::ZonePower { zone, on: false },
+        ),
+    ];
+    let mut harness = header_harness(vec![player()], FIRST_WINDOW);
+    for (label, action) in presses {
+        harness.state_mut().actions.clear();
+        click_button(&mut harness, &label);
+        let sent = [(LIVING_ROOM.to_owned(), action)];
+        assert_eq!(harness.state().actions, sent, "{label}");
+    }
+    click_button(&mut harness, english(Text::Library));
+    let library = harness.state_mut().dashboard.take_library_request();
+    assert_eq!(
+        library,
+        Some((LIVING_ROOM.to_owned(), Some(LibrarySection::Favourites)))
+    );
+}
+
+/// The strip is no way past "Allow loud" or the receiver's own limit.
+#[test]
+fn the_player_headers_volume_keeps_its_ceiling() {
+    for size in [FIRST_WINDOW, SMALLEST_WINDOW, SMALLEST_WINDOW_ZOOMED] {
+        let mut model = player();
+        model.state.maximum_volume = Some(volume(10.0));
+        let mut harness = header_harness(vec![model], size);
+        for (loud, ceiling) in [(false, 0.0), (true, 10.0)] {
+            harness.state_mut().dashboard.view.loud = loud;
+            harness.run_steps(SETTLE_FRAMES);
+            harness.state_mut().actions.clear();
+            let name = strip_name(Text::Volume);
+            let slider = harness.get_by_role_and_label(Role::Slider, &name);
+            assert_eq!(slider.accesskit_node().max_numeric_value(), Some(ceiling));
+            let place = slider.rect();
+            let past_the_end = Pos2::new(place.right() + 40.0, place.center().y);
+            drag(&mut harness, place.center(), past_the_end);
+            let highest = harness
+                .state()
+                .actions
+                .iter()
+                .map(|(_, action)| match action {
+                    Action::SetVolume {
+                        zone: Zone::Main,
+                        decibels,
+                    } => *decibels,
+                    other => panic!("{other:?}"),
+                });
+            let highest = highest.fold(f32::MIN, f32::max);
+            assert_eq!(f64::from(highest), ceiling, "{size} loud {loud}");
+        }
+    }
+}
+
+/// Each control waits for its own answer, as its row does; the slider never does.
+#[test]
+fn a_control_of_the_player_header_waits_for_its_answer() {
+    let pause = english(Text::Pause).to_owned();
+    let louder = strip_name(Text::Louder);
+    let quieter = strip_name(Text::Quieter);
+    let (mute, power) = (strip_name(Text::Mute), strip_name(Text::Power));
+    let slider = strip_name(Text::Volume);
+    let zone = Zone::Main;
+    let cases = [
+        (Action::Playback(PlaybackCommand::Pause), vec![&pause]),
+        (
+            Action::StepVolume { zone, up: true },
+            vec![&louder, &quieter],
+        ),
+        (Action::Mute { zone, muted: true }, vec![&mute]),
+        (Action::ZonePower { zone, on: false }, vec![&power]),
+    ];
+    let mut harness = header_harness(vec![player()], FIRST_WINDOW);
+    for (action, locked) in cases {
+        let mut model = player();
+        let sent = model.submit(&action, Origin::Click, 0.0, CLOCK, false);
+        assert!(sent.request().is_some(), "{action:?}");
+        harness.state_mut().devices = vec![model];
+        harness.run_steps(SETTLE_FRAMES);
+        for button in [&pause, &louder, &quieter, &mute, &power] {
+            assert_eq!(
+                is_disabled(&harness, Role::Button, button),
+                locked.contains(&button),
+                "{button} after {action:?}"
+            );
+        }
+        assert!(!is_disabled(&harness, Role::Slider, &slider));
+    }
+}
+
+#[test]
+fn off_the_zone_keeps_only_its_power_and_offline_nothing_can_be_used() {
+    let volume_parts = [Text::Louder, Text::Quieter, Text::Mute].map(strip_name);
+    let (slider, power) = (strip_name(Text::Volume), strip_name(Text::Power));
+    let mut off = player();
+    off.state.main.power = Some(false);
+    let mut harness = header_harness(vec![off], FIRST_WINDOW);
+    for part in &volume_parts {
+        assert!(is_disabled(&harness, Role::Button, part), "{part}");
+    }
+    assert!(is_disabled(&harness, Role::Slider, &slider));
+    assert!(harness.query_by_label(english(Text::ZoneIsOff)).is_some());
+    click_button(&mut harness, &power);
+    let on = Action::ZonePower {
+        zone: Zone::Main,
+        on: true,
+    };
+    assert_eq!(harness.state().actions, [(LIVING_ROOM.to_owned(), on)]);
+
+    harness.state_mut().devices[0].connection = ConnectionState::Disconnected;
+    harness.run_steps(SETTLE_FRAMES);
+    let words = [Text::Library, Text::Pause].map(|text| english(text).to_owned());
+    for part in volume_parts.iter().chain(&words).chain([&power]) {
+        assert!(is_disabled(&harness, Role::Button, part), "{part}");
+    }
+    assert!(is_disabled(&harness, Role::Slider, &slider));
+}
+
+/// A station needs what its rows gave: its name, the service, the way to keep it and why two
+/// buttons do nothing.
+#[test]
+fn a_station_in_the_player_header_can_be_saved() {
+    for size in [FIRST_WINDOW, SMALLEST_WINDOW] {
+        let mut harness = header_harness(vec![station()], size);
+        assert!(harness.query_by_label("Song A").is_some());
+        assert!(harness.query_by_label("Radio C, TuneIn").is_some());
+        let note = english(Text::NotForStation);
+        assert!(harness.query_by_label_contains(note).is_some(), "{size}");
+        for button in [Text::Previous, Text::Next] {
+            assert!(is_disabled(&harness, Role::Button, english(button)));
+        }
+        click_button(&mut harness, english(Text::SaveFavourite));
+        let sent = [(LIVING_ROOM.to_owned(), Action::AddFavourite)];
+        assert_eq!(harness.state().actions, sent);
+        let title = harness.state_mut().devices[0].state.media.as_mut();
+        title.expect("media").kind = Some(MediaKind::Track);
+        harness.run_steps(SETTLE_FRAMES);
+        let save = harness.query_by_label(english(Text::SaveFavourite));
+        assert!(save.is_none(), "only a station is saved");
+    }
+}
+
+/// Without HEOS: the source, how it is heard and what arrives; the signal line would repeat it.
+#[test]
+fn a_source_without_heos_shows_its_name_and_signal() {
+    let mut model = living_room();
+    model.state.signal.sample_rate = Some("48 kHz".to_owned());
+    model.state.signal.output_resolution = Some(denon_core::NO_RESOLUTION.to_owned());
+    let harness = header_harness(vec![model], FIRST_WINDOW);
+    let picture = harness.query_by_role_and_label(Role::Image, "Blu-ray");
+    assert!(picture.is_some());
+    assert!(harness.query_by_label("STEREO, Dirac Movie").is_some());
+    for value in ["Dolby Atmos", "48 kHz"] {
+        assert_eq!(harness.query_all_by_label(value).count(), 1, "{value}");
+    }
+    let no_signal = harness.query_by_label(denon_core::NO_RESOLUTION);
+    assert!(no_signal.is_none(), "not a value to read");
+    assert!(harness.query_by_label(english(Text::Pause)).is_none());
+    let heos = header_harness(vec![player()], FIRST_WINDOW);
+    assert!(heos.query_by_label("Dolby Atmos").is_some(), "the line");
+}
+
+/// Before the receiver has told anything the strip stands as it will: nothing jumps.
+#[test]
+fn an_unknown_receiver_has_the_same_strip() {
+    let empty = device(LIVING_ROOM, 2, true, ReceiverState::default());
+    let unknown = header_harness(vec![empty], FIRST_WINDOW);
+    let known = header_harness(vec![player()], FIRST_WINDOW);
+    let slider = |harness: &Harness<'_, Fixture>| {
+        let name = strip_name(Text::Volume);
+        let slider = harness.get_by_role_and_label(Role::Slider, &name);
+        (slider.rect(), slider.accesskit_node().is_disabled())
+    };
+    let listen = |harness: &Harness<'_, Fixture>| {
+        let tab = harness.get_by_role_and_label(Role::Tab, english(Text::TabListen));
+        tab.rect()
+    };
+    assert_eq!(slider(&unknown), (slider(&known).0, true));
+    assert_eq!(listen(&unknown), listen(&known));
+    assert!(unknown.query_all_by_label(UNKNOWN_VALUE).count() >= 2);
+}
+
+/// On the zone 2 tab both zones have a volume: a screen reader could not tell them apart.
+#[test]
+fn zone_2_and_the_player_header_have_names_of_their_own() {
+    let mut harness = header_harness(vec![player()], FIRST_WINDOW);
+    open_tab(&mut harness, Text::TabZone2);
+    for (role, part) in [
+        (Role::Slider, Text::Volume),
+        (Role::Button, Text::Mute),
+        (Role::Switch, Text::Power),
+    ] {
+        let plain = harness.query_all_by_role_and_label(role, english(part));
+        assert_eq!(plain.count(), 1, "{part:?} of zone 2");
+        assert_eq!(harness.query_all_by_label(&strip_name(part)).count(), 1);
+    }
+    for (part, state) in [(Text::Mute, Toggled::False), (Text::Power, Toggled::True)] {
+        let name = strip_name(part);
+        let button = harness.get_by_role_and_label(Role::Button, &name);
+        assert_eq!(button.accesskit_node().toggled(), Some(state), "{name}");
+    }
+    harness.check_accessibility();
+}
+
+#[test]
+fn tab_walks_the_player_header_in_reading_order() {
+    let mut harness = header_harness(vec![player()], FIRST_WINDOW);
+    let expected = [
+        english(Text::Previous).to_owned(),
+        english(Text::Pause).to_owned(),
+        english(Text::Stop).to_owned(),
+        english(Text::Next).to_owned(),
+        format!("{}: off", english(Text::Shuffle)),
+        repeat_label(Text::RepeatOff),
+        english(Text::Library).to_owned(),
+        strip_name(Text::Quieter),
+        strip_name(Text::Louder),
+        strip_name(Text::Mute),
+        strip_name(Text::Power),
+        strip_name(Text::Volume),
+        english(Text::TabListen).to_owned(),
+    ];
+    harness.get_by_label(&expected[0]).focus();
+    harness.run_steps(2);
+    for name in &expected {
+        let focused = harness.get_by(|node| node.is_focused());
+        assert_eq!(focused.accesskit_node().label().as_ref(), Some(name));
+        let ring = Tokens::get(&harness.ctx).accent_foreground();
+        let place = focused.rect();
+        let has_ring = harness.output().shapes.iter().any(|clipped| {
+            matches!(&clipped.shape, eframe::egui::Shape::Rect(shape)
+                if shape.stroke.color == ring
+                    && shape.stroke.width > 1.0
+                    && shape.rect.expand(0.5).contains_rect(place))
+        });
+        let is_slider = *name == strip_name(Text::Volume);
+        assert!(has_ring || is_slider, "{name}");
+        harness.key_press(Key::Tab);
+        harness.run_steps(2);
+    }
+}
+
+/// A notice above the strip and the next title came while the volume was dragged: the drag must
+/// not end on them.
+#[test]
+fn a_volume_drag_goes_on_while_a_notice_and_a_title_change() {
+    for size in [FIRST_WINDOW, SMALLEST_WINDOW, SMALLEST_WINDOW_ZOOMED] {
+        let mut harness = header_harness(vec![player()], size);
+        let slider = |harness: &Harness<'_, Fixture>| {
+            let name = strip_name(Text::Volume);
+            harness.get_by_role_and_label(Role::Slider, &name).rect()
+        };
+        let place = slider(&harness);
+        harness.hover_at(place.center());
+        harness.run_steps(2);
+        harness.drag_at(place.center());
+        harness.run_steps(2);
+        let steps: [fn(&mut DeviceModel); 3] = [
+            |model| model.note_undo(Notice::Unconfirmed),
+            |model| {
+                let media = model.state.media.as_mut().expect("media");
+                media.song = Some("Another song".to_owned());
+                media.image_url = Some("http://covers.test/another.jpg".to_owned());
+                media.kind = Some(MediaKind::Station);
+            },
+            |model| model.state.playback = None,
+        ];
+        for (index, change) in steps.into_iter().enumerate() {
+            change(&mut harness.state_mut().devices[0]);
+            harness.run_steps(2);
+            harness.state_mut().actions.clear();
+            let x = place.left() + place.width() * (0.2 + 0.1 * index as f32);
+            harness.hover_at(Pos2::new(x, slider(&harness).center().y));
+            harness.run_steps(2);
+            let moves = harness.state().actions.iter();
+            let volumes = moves.filter(|(_, action)| matches!(action, Action::SetVolume { .. }));
+            assert!(volumes.count() > 0, "{size}, change {index}");
+        }
+        assert_ne!(
+            slider(&harness).top(),
+            place.top(),
+            "the notice took a line"
+        );
+    }
+}
+
+/// Everything on Home stood in the strip: an empty tab, and with every other tab hidden an empty
+/// window.
+#[test]
+fn a_tab_the_player_header_empties_leaves_the_row() {
+    let mut harness = header_harness(vec![player()], FIRST_WINDOW);
+    let customisation = |harness: &mut Harness<'_, Fixture>, change: fn(&mut Vec<CustomKey>)| {
+        let dashboard = &mut harness.state_mut().dashboard;
+        let customisation = dashboard
+            .customisations
+            .entry(TEST_MODEL.to_owned())
+            .or_default();
+        let mut hidden = Vec::new();
+        change(&mut hidden);
+        for key in &hidden {
+            customisation.hide(key);
+        }
+        customisation.collect(&CustomKey::Item(ItemId::Volume(Zone::Main)));
+        dashboard.view.tab = DashboardTab::Home;
+        harness.run_steps(SETTLE_FRAMES);
+    };
+    let home = english(Text::TabHome).to_owned();
+    customisation(&mut harness, |_| {});
+    assert!(!tab_names(&harness).contains(&home));
+    assert!(tab_is_chosen(&harness, Text::TabListen));
+    assert_eq!(harness.state().dashboard.view.tab, DashboardTab::Home);
+
+    customisation(&mut harness, |hidden| {
+        let tabs = DashboardTab::ALL.into_iter().skip(1).map(CustomKey::Tab);
+        hidden.extend(tabs);
+        hidden.push(CustomKey::Item(ItemId::Source(Zone::Main)));
+        for card in [
+            SectionId::SignalLine,
+            SectionId::ListenSound,
+            SectionId::Queue,
+        ] {
+            hidden.push(CustomKey::Section(card));
+        }
+        hidden.push(CustomKey::Item(ItemId::QuickSelect(Zone::Main)));
+        hidden.push(CustomKey::Item(ItemId::Sleep(Zone::Main)));
+        hidden.push(CustomKey::Item(ItemId::Zone2Line));
+    });
+    assert_eq!(tab_names(&harness), Vec::<String>::new());
+    let note = english(Text::HeaderHoldsEverything);
+    assert!(harness.query_by_label(note).is_some());
+    start_customising(&mut harness);
+    assert!(harness.query_by_label(note).is_none());
+    assert!(tab_names(&harness).contains(&english(Text::TabSound).to_owned()));
+    harness.get_by_label(english(Text::CustomiseDone)).click();
+    harness.run_steps(SETTLE_FRAMES);
+
+    use denon_desktop::appearance::DashboardLayout;
+    harness.state_mut().dashboard.view.tab = DashboardTab::Home;
+    harness.state_mut().dashboard.view.appearance.layout = DashboardLayout::Classic;
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(tab_is_chosen(&harness, Text::TabHome));
+}
+
+/// The menu worked on rows nobody saw: "Move up" on the source changed the classic order only.
+#[test]
+fn a_menu_move_below_the_player_header_is_offered_only_where_it_shows() {
+    let mut harness = header_harness(vec![living_room()], FIRST_WINDOW);
+    let source = english(Text::Source);
+    let row = harness.get_all_by_label(source).next().expect("the row");
+    row.click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+    let up = english(Text::MoveUp);
+    assert!(is_disabled(&harness, Role::Button, up));
+    harness.key_press(Key::Escape);
+    harness.run_steps(SETTLE_FRAMES);
+    pick_from_context_menu(&mut harness, source, Text::MoveDown);
+    assert!(top_of(&harness, source) > top_of(&harness, english(Text::QuickSelect)));
+    assert_eq!(
+        stored_order(&harness, "section.main_zone")[..3],
+        ["item.power.main", "item.volume.main", "item.mute.main"]
+    );
+}
+
+#[test]
+fn customising_says_where_the_player_headers_parts_are() {
+    let mut harness = header_harness(vec![player()], FIRST_WINDOW);
+    let note = english(Text::HeaderPartsNote);
+    assert!(harness.query_by_label(note).is_none());
+    start_customising(&mut harness);
+    assert!(harness.query_by_label(note).is_some());
+    assert!(harness.query_by_label(&strip_name(Text::Volume)).is_some());
+    for part in [Text::Volume, Text::Mute, Text::Song, Text::LibraryPart] {
+        let check_box = show_label(english(part));
+        assert!(harness.query_by_label(&check_box).is_none(), "{part:?}");
+    }
+    let source = show_label(english(Text::Source));
+    assert!(harness.query_by_label(&source).is_some());
+}
+
+/// A part the strip shows would not appear on the tab it is added to.
+#[test]
+fn the_player_headers_parts_cannot_be_added() {
+    for (strip, volumes) in [(false, 1), (true, 0)] {
+        let model = vec![player()];
+        let mut harness = if strip {
+            header_harness(model, FIRST_WINDOW)
+        } else {
+            harness(model, FIRST_WINDOW)
+        };
+        open_tab(&mut harness, Text::TabDevice);
+        start_customising(&mut harness);
+        let listed = |harness: &Harness<'_, Fixture>, card: Text, part: &str| {
+            let entry = format!(
+                "{}: {} › {} › {part}",
+                english(Text::AddParts),
+                english(Text::TabListen),
+                english(card)
+            );
+            harness.query_all_by_label(&entry).count()
+        };
+        let whole = |card: Text| format!("{} ({})", english(card), english(Text::WholeCard));
+        let volume = listed(&harness, Text::MainZone, english(Text::Volume));
+        assert_eq!(volume, volumes);
+        let player = listed(&harness, Text::NowPlaying, &whole(Text::NowPlaying));
+        assert_eq!(player, volumes);
+        assert_eq!(listed(&harness, Text::MainZone, english(Text::Source)), 1);
+        // The card is present once all of it that can appear does.
+        let zone = CustomKey::Section(SectionId::MainZone);
+        let customisations = &mut harness.state_mut().dashboard.customisations;
+        let customisation = customisations.entry(TEST_MODEL.to_owned()).or_default();
+        customisation.add_to_tab(DashboardTab::Device, &zone);
+        harness.run_steps(SETTLE_FRAMES);
+        let entry = format!(
+            "{}: {} › {} › {}",
+            english(Text::AddParts),
+            english(Text::TabListen),
+            english(Text::MainZone),
+            whole(Text::MainZone)
+        );
+        assert!(is_disabled(&harness, Role::Button, &entry), "strip {strip}");
+    }
+}
+
+/// Without frames the cards stand in three columns in the window the app opens with.
+#[test]
+fn the_player_header_layout_opens_with_three_columns() {
+    let lefts = |harness: &Harness<'_, Fixture>| {
+        [Text::MainZone, Text::Sound, Text::Queue].map(|card| {
+            let titles = harness.query_all_by_role_and_label(Role::Label, english(card));
+            titles.last().expect("the card's title").rect().left()
+        })
+    };
+    let mut harness = header_harness(vec![player()], FIRST_WINDOW);
+    let [zone, sound, queue] = lefts(&harness);
+    assert!(zone < sound && sound < queue, "{zone} {sound} {queue}");
+    let looks = &mut harness.state_mut().dashboard.view.appearance;
+    looks.auto_columns = false;
+    looks.third_column = true;
+    harness.run_steps(SETTLE_FRAMES);
+    let [zone, sound, queue] = lefts(&harness);
+    assert!(zone == sound && sound < queue, "{zone} {sound} {queue}");
+    let narrower = Vec2::new(1080.0, 780.0);
+    let [zone, sound, queue] = lefts(&header_harness(vec![player()], narrower));
+    assert!(zone == sound && sound < queue, "{zone} {sound} {queue}");
+}
+
+/// Every form of the strip in both languages, with symbols and with words: its controls stand in
+/// the window clear of each other, and below them a tab and a card have room.
+#[test]
+fn the_player_header_fits_every_window() {
+    const FORMS: [(Vec2, f32); 4] = [
+        (FIRST_WINDOW, 150.0),
+        (SMALLEST_WINDOW, 178.0),
+        (EQUALIZER_WINDOW, 178.0),
+        (SMALLEST_WINDOW_ZOOMED, 60.0),
+    ];
+    for (size, tallest) in FORMS {
+        for language in Language::ALL {
+            for labels in ["symbols_and_text", "text"] {
+                let looks = format!("labels = \"{labels}\"\n");
+                let mut long = station();
+                let media = long.state.media.as_mut().expect("media");
+                media.song = Some("A very long title ".repeat(20));
+                media.artist = Some("A very long name ".repeat(20));
+                let mute = Action::Mute {
+                    zone: Zone::Main,
+                    muted: true,
+                };
+                long.submit(&mute, Origin::Click, 0.0, CLOCK, false);
+                long.note_undo(Notice::Unconfirmed);
+                let mut harness = header_harness_in(vec![long], size, language, &looks);
+                check_strip_fits(&harness, size, language, tallest);
+                let mut blu_ray = living_room();
+                blu_ray.state.signal.sample_rate = Some("192 kHz".to_owned());
+                blu_ray.state.signal.channel_layout = Some("3/4/.1".to_owned());
+                blu_ray.state.signal.output_resolution = Some("4K24".to_owned());
+                blu_ray.note_undo(Notice::Unconfirmed);
+                harness.state_mut().devices = vec![blu_ray];
+                harness.run_steps(SETTLE_FRAMES);
+                check_strip_fits(&harness, size, language, tallest);
+            }
+        }
+    }
+}
+
+fn check_strip_fits(harness: &Harness<'_, Fixture>, size: Vec2, language: Language, tallest: f32) {
+    let window = Rect::from_min_size(Pos2::ZERO, size);
+    let listen = harness.get_by_role_and_label(Role::Tab, tr(language, Text::TabListen));
+    let tabs = listen.rect();
+    let notice = tr(language, Text::ReceiverDidNotConfirm);
+    let notice = harness.get_by_label(notice).rect();
+    let context = format!("{size} {language:?}");
+    // The strip and the gaps above and below it.
+    let strip = tabs.top() - notice.bottom();
+    assert!(strip <= tallest + 25.0, "{context}: {strip} high");
+    let between = |rect: Rect| rect.top() > notice.bottom() && rect.bottom() < tabs.top();
+    let mut places: Vec<(String, Rect)> = Vec::new();
+    for role in [Role::Button, Role::Slider, Role::Label] {
+        for node in harness.query_all_by_role(role) {
+            let place = node.rect();
+            if !between(place) || !place.is_positive() {
+                continue;
+            }
+            let data = node.accesskit_node();
+            let name = data.label().or(data.value()).unwrap_or_default();
+            assert!(
+                window.contains_rect(place),
+                "{context}: {name} at {place:?}"
+            );
+            let on_one_line = role != Role::Button || place.height() < 36.0;
+            assert!(on_one_line, "{context}: {name} at {place:?}");
+            let hit = places
+                .iter()
+                .find(|(_, other)| other.shrink(0.5).intersects(place.shrink(0.5)));
+            assert!(
+                hit.is_none(),
+                "{context}: {name} at {place:?} meets {hit:?}"
+            );
+            places.push((name, place));
+        }
+    }
+    let slider = main_zone(language, Text::Volume);
+    let slider = harness.get_by_role_and_label(Role::Slider, &slider).rect();
+    assert!(slider.width() >= 60.0, "{context}: {slider:?}");
+    for part in [Text::Mute, Text::Power] {
+        let name = main_zone(language, part);
+        assert!(harness.query_by_label(&name).is_some(), "{context}: {name}");
+    }
+    // Tabs wider than the window widened everything below them past its edge.
+    for slider in harness.query_all_by_role(Role::Slider) {
+        assert!(slider.rect().right() <= size.x, "{context}: {slider:?}");
+    }
+    let card = harness
+        .get_all_by_label(tr(language, Text::MainZone))
+        .next();
+    let card = card.expect("the first card").rect();
+    assert!(card.bottom() + 25.0 < size.y, "{context}: {card:?}");
+}
