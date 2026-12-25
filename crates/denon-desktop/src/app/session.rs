@@ -2450,6 +2450,26 @@ Connection: close
         assert!(fixture.simulator.hdmi_test_sets().is_empty());
     }
 
+    /// Another receiver answered while the settings were read, which ended the request.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn settings_read_for_a_cable_test_nobody_waits_for_start_nothing() {
+        let (mut fixture, _) = Fixture::before_a_cable_test().await;
+        let record = "source = \"MPLAY\"
+[receiver]
+mac = \"0123456789abcdef\"
+[settings]
+limits = {}
+formats = {}
+hdcp = {}
+lists = {}
+";
+        let record = toml::from_str(record).expect("a record");
+        let late = Ok(Box::new(record));
+        fixture.session.start_prepared_cable_test(DEVICE, late);
+        assert_eq!(fixture.kept(), 0);
+        assert!(!shown(&fixture.session).is_locked);
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn settings_that_do_not_come_back_stay_offered() {
         let (mut fixture, settings) = Fixture::before_a_cable_test().await;

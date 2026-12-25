@@ -436,6 +436,17 @@ async fn every_setting_that_differs_after_the_test_is_put_back() {
     lab.assert_all_as_before().await;
 }
 
+/// One silent list must not keep the others from coming back.
+#[tokio::test(start_paused = true)]
+async fn limit_and_format_come_back_although_the_hdcp_list_stays_silent() {
+    let lab = Lab::new().await;
+    let run = lab
+        .test_with(|receiver| receiver.set_unanswered(&["SSHDC ?"]))
+        .await;
+    assert_eq!(run.restore, CableTestRestore::NotRead, "not all was seen");
+    lab.assert_all_as_before().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_setting_that_cannot_be_put_back_is_not_called_right() {
     for name in ["SYHDDHDRBD", "SYHDDEDICD"] {
