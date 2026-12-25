@@ -1204,7 +1204,7 @@ mod tests {
         assert_eq!(
             texts(&german(&model).hints),
             [
-                "Game: Einschränkung Dolby Atmos: OFF",
+                "Game ist eingeschränkt (Dolby Atmos: OFF)",
                 "AUX1: Das 4K/8K-Format ist eine eigene Einstellung"
             ]
         );
@@ -1539,7 +1539,7 @@ mod tests {
             "HDMI-Diagnose\nModell: AVC-X3800H\nFirmware: AVR 1.23\n",
             "Zuspieler sendet: Media Player, 1080p24, SDR, 8 Bit\n",
             "TV kann: TV an HDMI 1, bis 4K 120 Hz, HDR10, Dolby Vision, HLG, HDCP 2.3\n",
-            "\nHinweise\n- Game: Einschränkung Dolby Atmos: OFF\n",
+            "\nHinweise\n- Game ist eingeschränkt (Dolby Atmos: OFF)\n",
             "\nTests\nBildtest: Noch nicht geprüft\n",
             "\nEingang testen: Media Player: Bestanden. Eingang 4K60",
             "\nBlu-ray: 4K/8K-Format Erweitert, HDCP Auto, Max. Auflösung 4K\u{a0}(18\u{a0}Gbit/s), Einschränkung ",

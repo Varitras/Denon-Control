@@ -16629,6 +16629,25 @@ fn the_hdmi_diagnostics_fit_small_windows_in_both_languages() {
     }
 }
 
+/// "up to 4K 120 Hz" ended in dots there, as every longer list of HDR formats did.
+#[test]
+fn what_the_tv_takes_is_never_cut_off_in_a_small_window() {
+    let mut model = with_hdmi_diagnostics();
+    let televisions = &mut model.state.hdmi.televisions;
+    let television = televisions.get_mut(&HdmiOutput::One).expect("a TV");
+    television.hdr.insert(1, "Dolby Vision".to_owned());
+    let size = Vec2::new(520.0, 480.0);
+    let harness = hdmi_diagnostics_in(model, Language::English, size);
+    let formats = rect_of(&harness, "HDR10, Dolby Vision, HLG");
+    let name = rect_of(&harness, "TV on HDMI 1");
+    assert!(
+        formats.height() > 1.5 * name.height(),
+        "one cut line: {formats:?}"
+    );
+    let tests = rect_of(&harness, english(Text::HdmiTests));
+    assert!(formats.bottom() < tests.top());
+}
+
 #[test]
 fn a_receiver_without_the_hdmi_tests_has_no_button_for_them() {
     let mut model = with_hdmi_diagnostics();
