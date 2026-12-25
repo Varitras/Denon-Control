@@ -515,6 +515,8 @@ impl Diagnosis<'_> {
             HdmiTestRefusal::NoHdmiSource => Text::HdmiTestNoSource,
             HdmiTestRefusal::NoPicture => Text::HdmiTestNeedsPicture,
             HdmiTestRefusal::AlreadyRunning => Text::HdmiTestAlreadyRunning,
+            HdmiTestRefusal::OtherSockets => Text::HdmiTestOtherSockets,
+            HdmiTestRefusal::SettingsNotRead => Text::HdmiTestSettingsNotRead,
         })
     }
 

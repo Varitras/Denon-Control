@@ -5,9 +5,10 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use denon_protocol::{
-    Capabilities, HDMI_SETTING_SOURCES, HDMI_TESTS_AREA, HdmiFault, HdmiOutput, HdmiTestCourse,
-    HdmiTestPage, KnownSource, NO_RESOLUTION, ReceiverState, Source, TestedSignals,
-    course_before_start, offers_hdmi_diagnostics, parse_found_devices, parse_hdmi_test_status,
+    CableTestPage, Capabilities, HDMI_SETTING_SOURCES, HDMI_TESTS_AREA, HdmiFault, HdmiLimits,
+    HdmiOutput, HdmiTestCourse, HdmiTestPage, KnownSource, NO_RESOLUTION, ReceiverState, Source,
+    TestedSignals, course_before_start, hdmi_limits_query, offers_hdmi_diagnostics,
+    parse_cable_test, parse_found_devices, parse_hdmi_limits, parse_hdmi_test_status,
     parse_tested_signals, web_source_index,
 };
 use tokio::sync::{MutexGuard, watch};
@@ -49,6 +50,10 @@ pub enum HdmiTestRefusal {
     NoHdmiSource,
     NoPicture,
     AlreadyRunning,
+    /// The receiver tests cables between other sockets than HDMI 6 and MONITOR 1.
+    OtherSockets,
+    /// A setting the cable test may change is not known, so it could not be put back.
+    SettingsNotRead,
 }
 
 /// Why a test that was started has no result.
@@ -93,6 +98,20 @@ pub fn check_hdmi_test(
     state: &ReceiverState,
     capabilities: Option<&Capabilities>,
 ) -> Result<KnownSource, HdmiTestRefusal> {
+    let source = check_cable_test(connection, state, capabilities)?;
+    let resolution = state.signal.input_resolution.as_deref();
+    if resolution.is_none_or(|resolution| resolution == NO_RESOLUTION) {
+        return Err(HdmiTestRefusal::NoPicture);
+    }
+    Ok(source)
+}
+
+/// `check_hdmi_test` for the cable test, which needs a source with HDMI settings but no picture.
+pub fn check_cable_test(
+    connection: ConnectionState,
+    state: &ReceiverState,
+    capabilities: Option<&Capabilities>,
+) -> Result<KnownSource, HdmiTestRefusal> {
     if connection != ConnectionState::Online {
         return Err(HdmiTestRefusal::Offline);
     }
@@ -102,37 +121,44 @@ pub fn check_hdmi_test(
     if state.main.power != Some(true) {
         return Err(HdmiTestRefusal::MainZoneOff);
     }
-    let source = match &state.main.source {
-        Some(Source::Known(source)) if HDMI_SETTING_SOURCES.contains(source) => *source,
-        _ => return Err(HdmiTestRefusal::NoHdmiSource),
-    };
-    let resolution = state.signal.input_resolution.as_deref();
-    if resolution.is_none_or(|resolution| resolution == NO_RESOLUTION) {
-        return Err(HdmiTestRefusal::NoPicture);
+    match &state.main.source {
+        Some(Source::Known(source)) if HDMI_SETTING_SOURCES.contains(source) => Ok(*source),
+        _ => Err(HdmiTestRefusal::NoHdmiSource),
     }
-    Ok(source)
 }
 
 /// How one page ended: with a status that is a result, or without.
-struct PageRun {
-    result: Result<PageResult, NoHdmiTestResult>,
-    is_ended: bool,
+pub(crate) struct PageRun {
+    pub result: Result<PageResult, NoHdmiTestResult>,
+    /// Whether the start went out, which the receiver may have carried out without an answer.
+    pub was_started: bool,
+    pub is_ended: bool,
 }
 
-struct PageResult {
-    is_passed: bool,
+impl PageRun {
+    pub fn not_started(reason: NoHdmiTestResult) -> Self {
+        Self {
+            result: Err(reason),
+            was_started: false,
+            is_ended: true,
+        }
+    }
+}
+
+pub(crate) struct PageResult {
+    pub is_passed: bool,
     status: u16,
-    body: String,
+    pub body: String,
 }
 
 /// Tells whether the test still runs on what it was started for.
-struct Watch<'a> {
-    snapshot: &'a watch::Receiver<Snapshot>,
-    source: KnownSource,
+pub(crate) struct Watch<'a> {
+    pub snapshot: &'a watch::Receiver<Snapshot>,
+    pub source: KnownSource,
 }
 
 impl Watch<'_> {
-    fn check(&self) -> Result<(), NoHdmiTestResult> {
+    pub fn check(&self) -> Result<(), NoHdmiTestResult> {
         let snapshot = self.snapshot.borrow();
         if snapshot.connection != ConnectionState::Online {
             return Err(NoHdmiTestResult::Disconnected);
@@ -154,8 +180,7 @@ impl Auxiliary {
         test: HdmiTest,
         snapshot: &watch::Receiver<Snapshot>,
     ) -> Result<HdmiTestRun, Error> {
-        let already_running = Error::HdmiTestRefused(HdmiTestRefusal::AlreadyRunning);
-        let _only_test = self.hdmi_test.try_lock().map_err(|_| already_running)?;
+        let _only_test = self.only_hdmi_test()?;
         let source = {
             let now = snapshot.borrow();
             check_hdmi_test(now.connection, &now.state, now.capabilities.as_ref())
@@ -167,6 +192,12 @@ impl Auxiliary {
             HdmiTest::Audio => self.run_signal_test(HdmiTestPage::Audio, &watch).await,
             HdmiTest::Input => self.run_input_test(&watch).await,
         }
+    }
+
+    /// Held by the one test that may run at a time.
+    pub(crate) fn only_hdmi_test(&self) -> Result<MutexGuard<'_, ()>, Error> {
+        let already_running = Error::HdmiTestRefused(HdmiTestRefusal::AlreadyRunning);
+        self.hdmi_test.try_lock().map_err(|_| already_running)
     }
 
     /// Resolves once no HDMI test runs any more.
@@ -233,7 +264,7 @@ impl Auxiliary {
 
     /// Starts `page`, follows it to its result for at most `limit` and ends it. An error means
     /// that nothing was started.
-    async fn run_test_page(
+    pub(crate) async fn run_test_page(
         &self,
         page: HdmiTestPage,
         limit: Duration,
@@ -243,10 +274,7 @@ impl Auxiliary {
         let started = {
             let _turn = self.take_turn_after_all().await?;
             if let Err(reason) = watch.check() {
-                return Ok(PageRun {
-                    result: Err(reason),
-                    is_ended: true,
-                });
+                return Ok(PageRun::not_started(reason));
             }
             let url = self.test_url(AJAX_SET_SUFFIX, &page.start_query()).await?;
             self.http()?.get(&url).await
@@ -265,7 +293,11 @@ impl Auxiliary {
             }
         };
         let is_ended = self.end_test_page(page).await;
-        Ok(PageRun { result, is_ended })
+        Ok(PageRun {
+            result,
+            was_started: true,
+            is_ended,
+        })
     }
 
     /// Refuses while the page runs a test. A result nobody acknowledged is acknowledged; the
@@ -372,8 +404,22 @@ impl Auxiliary {
     }
 
     async fn read_test_page(&self, page: HdmiTestPage) -> Result<String, Error> {
+        self.read_advanced_page(&page.read_query()).await
+    }
+
+    pub(crate) async fn read_cable_test(&self) -> Result<CableTestPage, Error> {
+        let body = self.read_test_page(HdmiTestPage::Cable).await?;
+        Ok(parse_cable_test(&body)?)
+    }
+
+    pub(crate) async fn read_hdmi_limits(&self) -> Result<HdmiLimits, Error> {
+        let body = self.read_advanced_page(&hdmi_limits_query()).await?;
+        Ok(parse_hdmi_limits(&body)?)
+    }
+
+    async fn read_advanced_page(&self, query: &str) -> Result<String, Error> {
         let _turn = self.take_turn().await?;
-        let url = self.test_url(AJAX_SUFFIX, &page.read_query()).await?;
+        let url = self.test_url(AJAX_SUFFIX, query).await?;
         self.http()?.get(&url).await
     }
 

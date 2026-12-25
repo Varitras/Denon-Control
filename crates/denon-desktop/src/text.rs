@@ -602,6 +602,8 @@ texts! {
     HdmiTestNoSource => ("Für diese Quelle gibt es keine HDMI-Tests", "There are no HDMI tests for this source"),
     HdmiTestOtherModel => ("Dieses Modell kennt die HDMI-Tests nicht", "This model does not have the HDMI tests"),
     HdmiTestAlreadyRunning => ("Am Receiver läuft schon ein Test", "A test is already running on the receiver"),
+    HdmiTestOtherSockets => ("Dieser Receiver prüft Kabel an anderen Buchsen als HDMI 6 und MONITOR 1. Das kann die App nicht.", "This receiver tests cables at other sockets than HDMI 6 and MONITOR 1. The app cannot do that."),
+    HdmiTestSettingsNotRead => ("Nicht gestartet: Die HDMI-Einstellungen ließen sich nicht alle lesen und wären nicht sicher zurückzustellen", "Not started: not every HDMI setting could be read, so they could not be put back safely"),
     HdmiMaximumResolution => ("Max. Auflösung", "Max. resolution"),
     HdmiMaximumUnlimited => ("unbegrenzt", "no limit"),
     HdmiLimit => ("Einschränkung", "Limits"),

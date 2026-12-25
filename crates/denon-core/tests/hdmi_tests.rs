@@ -1,14 +1,17 @@
 //! The receiver's own HDMI tests and the lists beside them, against the simulator on tokio's
 //! paused clock.
 
+mod hdmi;
+
 use std::time::Duration;
 
 use denon_core::{
-    Command, ConnectionState, DeviceConfiguration, Error, HdcpSetting, HdmiFault, HdmiFaultPart,
-    HdmiList, HdmiOutput, HdmiTest, HdmiTestRefusal, HdmiTestResult, HdmiTestRun, KnownSource,
-    LastInputTest, NoHdmiTestResult, QueryTarget, Receiver, ReceiverHandle, SetupQuery,
-    SignalFormat, SimulatedReceiver, SimulatorProfile, Snapshot, Source, Zone,
+    Command, ConnectionState, Error, HdcpSetting, HdmiFault, HdmiFaultPart, HdmiList, HdmiOutput,
+    HdmiTest, HdmiTestRefusal, HdmiTestResult, HdmiTestRun, KnownSource, LastInputTest,
+    NoHdmiTestResult, QueryTarget, ReceiverHandle, SetupQuery, SignalFormat, SimulatedReceiver,
+    SimulatorProfile, Source, Zone,
 };
+use hdmi::{POLL, SETTLE, online, wait_for_set, wait_for_snapshot};
 
 const VIDEO: &str = "5";
 const AUDIO: &str = "6";
@@ -26,44 +29,8 @@ const INPUT_ENDS: [&str; 2] = [
     "11 <SourceTestCancel>1</SourceTestCancel>",
 ];
 
-const POLL: Duration = Duration::from_millis(20);
-const DEADLINE: Duration = Duration::from_secs(120);
-/// Past every read after going online.
-const SETTLE: Duration = Duration::from_secs(20);
 /// Between the start of the video test and its result.
 const AMID_THE_TEST: Duration = Duration::from_millis(1500);
-
-async fn wait_until(what: &str, is_so: impl Fn() -> bool) {
-    let waiting = async {
-        while !is_so() {
-            tokio::time::sleep(POLL).await;
-        }
-    };
-    tokio::time::timeout(DEADLINE, waiting)
-        .await
-        .unwrap_or_else(|_| panic!("never: {what}"));
-}
-
-async fn wait_for_snapshot(handle: &ReceiverHandle, what: &str, is_so: impl Fn(&Snapshot) -> bool) {
-    wait_until(what, || is_so(&handle.snapshot())).await;
-}
-
-async fn online(profile: SimulatorProfile) -> (SimulatedReceiver, ReceiverHandle) {
-    let receiver = SimulatedReceiver::start(profile).await;
-    let device = DeviceConfiguration {
-        name: "Simulated".to_owned(),
-        host: receiver.telnet_address().ip().to_string(),
-        mac: None,
-        web_control_url: None,
-    };
-    let handle = Receiver::spawn_with_ports(device, receiver.device_ports());
-    wait_for_snapshot(&handle, "online", |snapshot| {
-        snapshot.connection == ConnectionState::Online
-    })
-    .await;
-    tokio::time::sleep(SETTLE).await;
-    (receiver, handle)
-}
 
 /// `SIMPLAY` or another source line, with a 4K picture coming in.
 async fn play(receiver: &SimulatedReceiver, handle: &ReceiverHandle, source: &str) {
@@ -86,13 +53,6 @@ type Running = tokio::task::JoinHandle<Result<HdmiTestRun, Error>>;
 fn start(handle: &ReceiverHandle, test: HdmiTest) -> Running {
     let handle = handle.clone();
     tokio::spawn(async move { handle.run_hdmi_test(test).await })
-}
-
-async fn wait_for_set(receiver: &SimulatedReceiver, set: &str) {
-    wait_until(set, || {
-        receiver.hdmi_test_sets().iter().any(|sent| sent == set)
-    })
-    .await;
 }
 
 /// The video test, `meanwhile` done in its middle.

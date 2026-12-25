@@ -1,6 +1,7 @@
 //! One task per receiver owns its Telnet connection, the paced command queue, the connection
 //! state machine and the state model; consumers talk to it through a `ReceiverHandle`.
 
+mod cable_test;
 mod hdmi_round;
 mod overtaking;
 mod patience;
