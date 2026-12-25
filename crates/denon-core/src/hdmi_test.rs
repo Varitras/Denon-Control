@@ -7,9 +7,9 @@ use std::time::Duration;
 use denon_protocol::{
     CableTestPage, Capabilities, HDMI_SETTING_SOURCES, HDMI_TESTS_AREA, HdmiFault, HdmiLimits,
     HdmiOutput, HdmiTestCourse, HdmiTestPage, KnownSource, NO_RESOLUTION, ReceiverState, Source,
-    TestedSignals, course_before_start, hdmi_limits_query, offers_hdmi_diagnostics,
-    parse_cable_test, parse_found_devices, parse_hdmi_limits, parse_hdmi_test_status,
-    parse_tested_signals, web_source_index,
+    TestedSignals, course_before_start, hdmi_limit_query, hdmi_limits_query,
+    offers_hdmi_diagnostics, parse_cable_test, parse_found_devices, parse_hdmi_limits,
+    parse_hdmi_test_status, parse_tested_signals, web_source_index,
 };
 use tokio::sync::{MutexGuard, watch};
 
@@ -363,7 +363,7 @@ impl Auxiliary {
     }
 
     /// Whether the receiver took every step of the end.
-    async fn end_test_page(&self, page: HdmiTestPage) -> bool {
+    pub(crate) async fn end_test_page(&self, page: HdmiTestPage) -> bool {
         let mut is_ended = true;
         for query in page.end_queries() {
             is_ended &= self.send_end(&query).await;
@@ -404,7 +404,9 @@ impl Auxiliary {
     }
 
     async fn read_test_page(&self, page: HdmiTestPage) -> Result<String, Error> {
-        self.read_advanced_page(&page.read_query()).await
+        let _turn = self.take_turn().await?;
+        let url = self.test_url(AJAX_SUFFIX, &page.read_query()).await?;
+        self.http()?.get(&url).await
     }
 
     pub(crate) async fn read_cable_test(&self) -> Result<CableTestPage, Error> {
@@ -412,15 +414,24 @@ impl Auxiliary {
         Ok(parse_cable_test(&body)?)
     }
 
+    /// Also after the actor stopped, as a part of the end of a cable test.
     pub(crate) async fn read_hdmi_limits(&self) -> Result<HdmiLimits, Error> {
-        let body = self.read_advanced_page(&hdmi_limits_query()).await?;
-        Ok(parse_hdmi_limits(&body)?)
+        let _turn = self.take_turn_for_an_end().await;
+        let url = self.test_url(AJAX_SUFFIX, &hdmi_limits_query()).await?;
+        Ok(parse_hdmi_limits(&self.http()?.get(&url).await?)?)
     }
 
-    async fn read_advanced_page(&self, query: &str) -> Result<String, Error> {
-        let _turn = self.take_turn().await?;
-        let url = self.test_url(AJAX_SUFFIX, query).await?;
-        self.http()?.get(&url).await
+    /// Sets one limit of one source back; belongs to the end of a test like its last step.
+    pub(crate) async fn set_hdmi_limit(
+        &self,
+        source: &str,
+        limit: &str,
+        code: &str,
+    ) -> Result<(), Error> {
+        let _turn = self.take_turn_for_an_end().await;
+        let query = hdmi_limit_query(source, limit, code);
+        let url = self.test_url(AJAX_SET_SUFFIX, &query).await?;
+        self.http()?.get(&url).await.map(|_| ())
     }
 
     async fn test_url(&self, suffix: &str, query: &str) -> Result<String, Error> {

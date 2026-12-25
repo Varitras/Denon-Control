@@ -184,3 +184,93 @@ pub struct CableTestRun {
     pub is_ended: bool,
     pub restore: CableTestRestore,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn values(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
+        let owned = |(name, value): &(&str, &str)| ((*name).to_owned(), (*value).to_owned());
+        entries.iter().map(owned).collect()
+    }
+
+    fn set(values: &mut BTreeMap<String, String>, name: &str, value: &str) {
+        values.insert(name.to_owned(), value.to_owned());
+    }
+
+    fn settings() -> HdmiSettings {
+        let lists = setting_lists().map(|list| {
+            let entries = values(&[("MPLAY", "NO"), ("BD", "NO")]);
+            (list.kind().slug().to_owned(), entries)
+        });
+        HdmiSettings {
+            limits: BTreeMap::from([("5".to_owned(), values(&[("2", "6"), ("4", "2")]))]),
+            formats: values(&[("MPLAY", "ENH"), ("BD", "CTM")]),
+            hdcp: values(&[("MPLAY", "AUT"), ("BD", "2P3")]),
+            lists: lists.collect(),
+        }
+    }
+
+    #[test]
+    fn a_difference_anywhere_is_seen() {
+        let before = settings();
+        assert!(settings().hold(&before));
+        let changes: [fn(&mut HdmiSettings); 7] = [
+            |now| set(now.limits.get_mut("5").unwrap(), "4", "1"),
+            |now| set(&mut now.formats, "BD", "ENH"),
+            |now| set(&mut now.hdcp, "BD", "AUT"),
+            |now| now.limits.clear(),
+            |now| drop(now.formats.remove("BD")),
+            |now| drop(now.hdcp.remove("BD")),
+            |now| now.lists.clear(),
+        ];
+        for (index, change) in changes.into_iter().enumerate() {
+            let mut now = settings();
+            change(&mut now);
+            assert!(!now.hold(&before), "{index}");
+        }
+        let mut now = settings();
+        set(&mut now.formats, "CD", "STD");
+        assert!(now.hold(&before), "a source told only now");
+    }
+
+    #[test]
+    fn a_record_needs_every_value_of_its_source_and_a_known_receiver() {
+        let identity = Identity {
+            model: "AVC-X3800H".to_owned(),
+            mac: None,
+            serial: Some("SERIAL".to_owned()),
+            firmware: BTreeMap::new(),
+        };
+        let player = KnownSource::MediaPlayer;
+        let record = CableTestRecord::new(Some(&identity), player, settings()).expect("record");
+        assert_eq!(record.maximum_code(), Some("6"));
+        assert_eq!(record.maximum(), Some("NO"));
+        assert_eq!(CableTestRecord::new(None, player, settings()), None);
+        let nameless = Identity {
+            serial: None,
+            ..identity.clone()
+        };
+        assert_eq!(
+            CableTestRecord::new(Some(&nameless), player, settings()),
+            None
+        );
+        let losses: [fn(&mut HdmiSettings); 4] = [
+            |settings| settings.limits.clear(),
+            |settings| drop(settings.formats.remove("MPLAY")),
+            |settings| drop(settings.hdcp.remove("MPLAY")),
+            |settings| {
+                let list = settings.lists.values_mut().next();
+                list.unwrap().remove("MPLAY");
+            },
+        ];
+        for lose in losses {
+            let mut settings = settings();
+            lose(&mut settings);
+            assert_eq!(
+                CableTestRecord::new(Some(&identity), player, settings),
+                None
+            );
+        }
+    }
+}

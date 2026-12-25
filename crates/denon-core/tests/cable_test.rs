@@ -28,6 +28,7 @@ struct Lab {
     before: Vec<String>,
 }
 
+type Change = fn(&SimulatedReceiver);
 type Running = tokio::task::JoinHandle<Result<CableTestRun, Error>>;
 
 impl Lab {
@@ -242,12 +243,17 @@ async fn a_source_switched_right_at_the_start_gets_its_limit_back() {
 
 #[tokio::test(start_paused = true)]
 async fn another_source_or_standby_during_the_test_ends_it_and_puts_back() {
-    for line in ["SIBD", "ZMOFF", "PWSTANDBY"] {
+    let changes: [Change; 3] = [
+        |receiver| receiver.inject_line("SIBD"),
+        |receiver| receiver.inject_line("ZMOFF"),
+        |receiver| receiver.set_standby(true),
+    ];
+    for change in changes {
         let lab = Lab::new().await;
-        let run = lab.test_with(|receiver| receiver.inject_line(line)).await;
+        let run = lab.test_with(change).await;
         is_no_result(&run, NoHdmiTestResult::SourceChanged);
         assert!(run.is_ended);
-        assert_eq!(run.restore, CableTestRestore::Done, "{line}");
+        assert_eq!(run.restore, CableTestRestore::Done);
         lab.assert_all_as_before().await;
     }
 }
@@ -396,7 +402,7 @@ async fn a_restore_that_fails_once_is_tried_again() {
 async fn a_restore_that_keeps_failing_says_so_and_can_be_asked_for_again() {
     let refuse_limits = |receiver: &SimulatedReceiver| receiver.refuse_hdmi_limits(usize::MAX);
     let lose_formats = |receiver: &SimulatedReceiver| receiver.set_unanswered(&[ENHANCED]);
-    for fails in [refuse_limits as fn(&SimulatedReceiver), lose_formats] {
+    for fails in [refuse_limits as Change, lose_formats] {
         let lab = Lab::new().await;
         fails(&lab.receiver);
         let record = lab.record().await;
@@ -413,6 +419,30 @@ async fn a_restore_that_keeps_failing_says_so_and_can_be_asked_for_again() {
         let again = lab.handle.restore_after_cable_test(&record).await;
         assert_eq!(again, Ok(CableTestRestore::Done));
         lab.assert_all_as_before().await;
+    }
+}
+
+/// Not only what the test itself lifts: anything else that moved meanwhile, too.
+#[tokio::test(start_paused = true)]
+async fn every_setting_that_differs_after_the_test_is_put_back() {
+    let lab = Lab::new().await;
+    let run = lab
+        .test_with(|receiver| {
+            receiver.set_hdmi_format("GAME1", "STD", "1080P");
+            receiver.change_in_setup_menu("SSHDCAUX1", "1P4");
+        })
+        .await;
+    assert_eq!(run.restore, CableTestRestore::Done);
+    lab.assert_all_as_before().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_setting_that_cannot_be_put_back_is_not_called_right() {
+    for name in ["SYHDDHDRBD", "SYHDDEDICD"] {
+        let lab = Lab::new().await;
+        let changes = |receiver: &SimulatedReceiver| receiver.change_in_setup_menu(name, "NEW");
+        let run = lab.test_with(changes).await;
+        assert_eq!(run.restore, CableTestRestore::Different, "{name}");
     }
 }
 
@@ -474,7 +504,7 @@ async fn the_record_of_another_receiver_is_not_used() {
 
 #[tokio::test(start_paused = true)]
 async fn a_test_whose_settings_cannot_all_be_read_is_not_started() {
-    let damage: [(&str, fn(&SimulatedReceiver), HdmiTestRefusal); 5] = [
+    let damage: [(&str, Change, HdmiTestRefusal); 5] = [
         (
             "a list left out",
             |receiver| receiver.set_unanswered(&["SYHDDHDR ?"]),
