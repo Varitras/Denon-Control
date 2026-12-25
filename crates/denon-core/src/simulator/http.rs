@@ -576,7 +576,11 @@ fn limit_set(side: &HttpSide, data: &str) -> Response {
             telnet.tell_value(&format!("SYHDDMAX{source}"), word);
         }
     });
-    Response::ok(XML_CONTENT_TYPE, "")
+    let mut response = Response::ok(XML_CONTENT_TYPE, "");
+    if side.cable_test.loses_answers() {
+        response.after = NO_ANSWER;
+    }
+    response
 }
 
 fn tell_maximum(side: &HttpSide, source: &str) {

@@ -220,6 +220,46 @@ async fn another_source_before_the_start_starts_nothing() {
     lab.assert_all_as_before().await;
 }
 
+/// The set was carried out all the same, and the format turns custom long after it.
+#[tokio::test(start_paused = true)]
+async fn a_limit_put_back_without_an_answer_is_waited_for_too() {
+    let lab = Lab::new().await;
+    lab.receiver.lose_hdmi_limit_answers();
+    lab.receiver.delay_custom_format(Duration::from_secs(8));
+    assert_eq!(lab.test().await.restore, CableTestRestore::Done);
+    lab.assert_all_as_before().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_hdcp_setting_that_does_not_come_back_is_not_called_right() {
+    let lab = Lab::new().await;
+    lab.receiver.set_unanswered(&["SSHDCMPLAY AUT"]);
+    let changes = |receiver: &SimulatedReceiver| receiver.change_in_setup_menu("SSHDCMPLAY", "1P4");
+    let run = lab.test_with(changes).await;
+    assert_eq!(run.restore, CableTestRestore::Different);
+}
+
+/// The last thing looked at before the start is what the main zone plays, and that it is on.
+#[tokio::test(start_paused = true)]
+async fn a_change_during_the_last_look_at_the_page_starts_nothing() {
+    const PAGE_READS_BEFORE_THE_START: usize = 3;
+    for line in ["SIBD", "ZMOFF"] {
+        let lab = Lab::new().await;
+        let slow = Duration::from_millis(500);
+        lab.receiver.delay_ajax_page("advanced", CABLE, slow);
+        let running = lab.start(&lab.record().await);
+        wait_until("the last look at the page", || {
+            lab.receiver.ajax_arrivals("advanced", CABLE) == PAGE_READS_BEFORE_THE_START
+        })
+        .await;
+        lab.receiver.inject_line(line);
+        let run = running.await.expect("task").expect("run");
+        is_no_result(&run, NoHdmiTestResult::SourceChanged);
+        assert_eq!(run.restore, CableTestRestore::NothingSent);
+        assert!(lab.receiver.hdmi_test_sets().is_empty(), "{line}");
+    }
+}
+
 /// Its record is no reason to claim that something is left to put back.
 #[tokio::test(start_paused = true)]
 async fn a_connection_lost_before_the_start_leaves_nothing_behind() {

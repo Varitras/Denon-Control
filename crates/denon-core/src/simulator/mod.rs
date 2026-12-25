@@ -493,6 +493,11 @@ impl SimulatedReceiver {
         self.http.cable_test.refuse_sets(count);
     }
 
+    /// Sets of a limit are carried out from now on, but their answer never arrives.
+    pub fn lose_hdmi_limit_answers(&self) {
+        self.http.cable_test.lose_answers();
+    }
+
     /// How long a cable test takes from now on, for tests on the real clock.
     pub fn set_cable_test_time(&self, time: Duration) {
         self.hdmi_tests().set_cable_test_time(time);

@@ -34,6 +34,8 @@ pub(super) struct CableTest {
     /// How long after a set of a limit the format of its source changes.
     format_delay: Mutex<Duration>,
     fails_every_rate: Mutex<bool>,
+    /// Sets of a limit are carried out, but never answered.
+    loses_answers: Mutex<bool>,
 }
 
 impl Default for CableTest {
@@ -44,6 +46,7 @@ impl Default for CableTest {
             refusals: Mutex::default(),
             format_delay: Mutex::default(),
             fails_every_rate: Mutex::default(),
+            loses_answers: Mutex::default(),
         }
     }
 }
@@ -159,6 +162,14 @@ impl CableTest {
 
     pub(super) fn format_delay(&self) -> Duration {
         *lock(&self.format_delay)
+    }
+
+    pub(super) fn lose_answers(&self) {
+        *lock(&self.loses_answers) = true;
+    }
+
+    pub(super) fn loses_answers(&self) -> bool {
+        *lock(&self.loses_answers)
     }
 
     pub(super) fn fail_every_rate(&self) {
