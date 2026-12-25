@@ -307,7 +307,12 @@ pub fn report(model: &DeviceModel, language: Language) -> String {
     }
     let cable = &view.cable;
     let name = word(Text::HdmiCableTest);
-    lines.push(format!("{name}: {}", cable.result.text));
+    let result = if model.hdmi_diagnostics.cable.was_tried() {
+        &cable.result.text
+    } else {
+        word(Text::HdmiTestNeverRun)
+    };
+    lines.push(format!("{name}: {result}"));
     lines.extend(cable.rates.iter().map(|rates| rates.text.clone()));
     lines.extend(view.left.as_ref().map(|left| left.text.clone()));
     lines.extend([String::new(), word(Text::HdmiInputs).to_owned()]);
@@ -1576,6 +1581,7 @@ mod tests {
             "\nHinweise\n- Game ist eingeschränkt (Dolby Atmos: OFF)\n",
             "\nTests\nBildtest: Noch nicht geprüft\n",
             "\nEingang testen: Media Player: Bestanden. Eingang 4K60",
+            "\nKabel testen: Noch nicht geprüft\n",
             "\nBlu-ray: 4K/8K-Format Erweitert, HDCP Auto, Max. Auflösung 4K\u{a0}(18\u{a0}Gbit/s), Einschränkung ",
         ] {
             assert!(text.contains(expected), "{expected:?} in\n{text}");

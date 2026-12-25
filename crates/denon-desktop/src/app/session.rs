@@ -112,6 +112,13 @@ impl Session {
                 return model.hdmi_diagnostics.finish_cable_test(Err(error));
             }
         };
+        if let Err(error) = keep_cable_test(&self.folder, &record) {
+            tracing::warn!(%device, %error, "HDMI settings not kept, so no cable test");
+            model.hdmi_diagnostics.cable_test_not_kept();
+            // Another window may have left them.
+            return self.read_left_settings();
+        }
+        self.left_settings.push((*record).clone());
         if let Err(error) = self.bridge.run_cable_test(device, record) {
             tracing::warn!(%device, ?error, "cable test not handed to the bridge");
             let result = Err(Error::Shutdown);
@@ -181,6 +188,7 @@ impl Session {
         for message in self.bridge.drain() {
             self.apply(message);
         }
+        self.offer_left_settings();
         self.read_due_curves();
         self.read_due_hdmi_lists();
         self.request_covers();
@@ -515,6 +523,8 @@ impl Session {
         if let Some(model) = model_named(&mut self.models, device) {
             model.hdmi_diagnostics.reads.open();
         }
+        self.read_left_settings();
+        self.offer_left_settings();
         self.read_due_hdmi_lists();
     }
 

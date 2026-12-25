@@ -35,6 +35,10 @@ pub(super) struct CableTests {
 }
 
 impl CableTests {
+    pub fn was_tried(&self) -> bool {
+        self.attempt.is_some()
+    }
+
     /// The result; what is left belongs to the record on the disk, which is offered again.
     pub fn into_results(self) -> Self {
         Self {
@@ -139,7 +143,7 @@ pub fn left_settings(model: &DeviceModel, language: Language) -> Option<LeftSett
 impl Diagnosis<'_> {
     pub(super) fn left_settings(&self) -> Option<LeftSettings> {
         let diagnostics = &self.model.hdmi_diagnostics;
-        let left = diagnostics.left_settings().filter(|_| false)?;
+        let left = diagnostics.left_settings()?;
         if diagnostics.runs_cable_test() {
             return None;
         }
@@ -178,12 +182,30 @@ impl Diagnosis<'_> {
         let capabilities = model.capabilities.as_ref();
         let checked = check_cable_test(model.connection, &model.state, capabilities);
         let has_left = diagnostics.cable.left.is_some();
-        let view = CableView {
+        let mut view = CableView {
             is_usable: checked.is_ok() && !has_left && !diagnostics.is_running(),
             result: Toned::new(Tone::Quiet, self.word(Text::HdmiCableExplained)),
             rates: Vec::new(),
             reminder: None,
         };
+        if diagnostics.runs_cable_test() {
+            view.result = Toned::new(Tone::Plain, self.word(Text::HdmiCableRunning));
+            return view;
+        }
+        let Some(attempt) = &diagnostics.cable.attempt else {
+            if has_left {
+                let first = self.word(Text::HdmiCablePutBackFirst);
+                view.result = Toned::new(Tone::Quiet, first);
+            }
+            return view;
+        };
+        view.result = self.cable_result(attempt);
+        if let Attempt::Run(run) = attempt
+            && let Ok(rates) = &run.result
+        {
+            view.rates = self.rate_lists(rates);
+        }
+        view.reminder = Some(self.word(Text::HdmiCableTelevisionBack));
         view
     }
 
