@@ -14,6 +14,7 @@ pub const HDMI_TESTS_AREA: &str = "advanced";
 
 const VIDEO_TYPE: u16 = 5;
 const AUDIO_TYPE: u16 = 6;
+const CABLE_TYPE: u16 = 7;
 const DEVICE_SEARCH_TYPE: u16 = 10;
 const INPUT_TYPE: u16 = 11;
 
@@ -31,6 +32,9 @@ const TELEVISIONS: [(HdmiOutput, &str); 2] = [(HdmiOutput::One, "TV1"), (HdmiOut
 pub enum HdmiTestPage {
     Video,
     Audio,
+    /// The test of a cable between an input and an output. It lifts the maximum resolution of the
+    /// source playing and leaves it so.
+    Cable,
     /// The search for devices at the inputs, which the receiver needs before an input test.
     DeviceSearch,
     /// The test of one input, named by its web index.
@@ -51,6 +55,7 @@ impl HdmiTestPage {
         match self {
             Self::Video => VIDEO_TYPE,
             Self::Audio => AUDIO_TYPE,
+            Self::Cable => CABLE_TYPE,
             Self::DeviceSearch => DEVICE_SEARCH_TYPE,
             Self::Input(_) => INPUT_TYPE,
         }
@@ -68,7 +73,7 @@ impl HdmiTestPage {
     /// The query that starts the test.
     pub fn start_query(self) -> String {
         let data = match self {
-            Self::Video | Self::Audio => "<value>0</value>".to_owned(),
+            Self::Video | Self::Audio | Self::Cable => "<value>0</value>".to_owned(),
             Self::DeviceSearch => "<DeviceDetect><Value>0</Value></DeviceDetect>".to_owned(),
             Self::Input(index) => source_test(index, "0"),
         };
@@ -78,7 +83,7 @@ impl HdmiTestPage {
     /// The queries that end the test or acknowledge its result, in order.
     pub fn end_queries(self) -> Vec<String> {
         let data = match self {
-            Self::Video | Self::Audio => vec!["<value>1</value>".to_owned()],
+            Self::Video | Self::Audio | Self::Cable => vec!["<value>1</value>".to_owned()],
             Self::DeviceSearch => vec!["<DeviceDetect><Value>1</Value></DeviceDetect>".to_owned()],
             Self::Input(index) => vec![
                 source_test(index, "4"),
@@ -89,15 +94,16 @@ impl HdmiTestPage {
     }
 
     fn set_query(self, data: &str) -> String {
-        let data = encode_uri_component(data);
-        format!("type={}&data={data}", self.number())
+        advanced_set_query(self.number(), data)
     }
 
     pub fn course(self, status: u16) -> HdmiTestCourse {
         match (self, status) {
             (_, STATUS_RUNNING) | (Self::Input(_), 0) => HdmiTestCourse::Running,
             (_, STATUS_PASSED) => HdmiTestCourse::Passed,
-            (Self::Video | Self::Audio | Self::DeviceSearch, 0 | 1) => HdmiTestCourse::Idle,
+            (Self::Video | Self::Audio | Self::Cable | Self::DeviceSearch, 0 | 1) => {
+                HdmiTestCourse::Idle
+            }
             _ => HdmiTestCourse::Failed,
         }
     }
@@ -111,7 +117,7 @@ impl HdmiTestPage {
                 (HdmiFaultPart::Television(HdmiOutput::Two), 7),
             ],
             Self::Audio => &[(HdmiFaultPart::Sound, 4)],
-            Self::DeviceSearch | Self::Input(_) => &[],
+            Self::Cable | Self::DeviceSearch | Self::Input(_) => &[],
         };
         let mut first = FIRST_FAULT;
         for (part, count) in parts {
@@ -123,6 +129,12 @@ impl HdmiTestPage {
         }
         HdmiFault::Other(status)
     }
+}
+
+/// The query that sets `data` on the page `number`.
+pub(crate) fn advanced_set_query(number: u16, data: &str) -> String {
+    let data = encode_uri_component(data);
+    format!("type={number}&data={data}")
 }
 
 fn source_test(index: &str, step: &str) -> String {

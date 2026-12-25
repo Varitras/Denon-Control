@@ -1,5 +1,6 @@
 mod appcommand;
 mod audyssey;
+mod cable_test_page;
 mod capabilities;
 mod change;
 mod command;
@@ -43,6 +44,10 @@ pub use appcommand::{
     app_command_request, parse_app_command_response,
 };
 pub use audyssey::parse_audyssey_setup;
+pub use cable_test_page::{
+    CableRate, CableTestPage, HdmiLimits, MAXIMUM_RESOLUTION_ITEM, TESTED_SOCKETS,
+    hdmi_limit_query, hdmi_limits_query, parse_cable_test, parse_hdmi_limits,
+};
 pub use capabilities::{Capabilities, parse_device_info};
 pub use device_detail::{
     BluetoothOutput, DeviceDetail, DeviceDetailKind, FrontSpeakers, HdmiAudioOutput, HdmiMonitor,

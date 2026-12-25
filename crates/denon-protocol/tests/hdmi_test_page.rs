@@ -29,6 +29,12 @@ fn the_queries_are_those_of_the_receivers_own_page() {
             vec!["type=6&data=%3Cvalue%3E1%3C%2Fvalue%3E"],
         ),
         (
+            HdmiTestPage::Cable,
+            "type=7",
+            "type=7&data=%3Cvalue%3E0%3C%2Fvalue%3E",
+            vec!["type=7&data=%3Cvalue%3E1%3C%2Fvalue%3E"],
+        ),
+        (
             HdmiTestPage::DeviceSearch,
             "type=10",
             "type=10&data=%3CDeviceDetect%3E%3CValue%3E0%3C%2FValue%3E%3C%2FDeviceDetect%3E",
@@ -56,6 +62,7 @@ fn a_status_means_something_else_on_the_page_of_an_input() {
     for (page, courses) in [
         (HdmiTestPage::Video, [Idle, Idle, Running, Passed, Failed]),
         (HdmiTestPage::Audio, [Idle, Idle, Running, Passed, Failed]),
+        (HdmiTestPage::Cable, [Idle, Idle, Running, Passed, Failed]),
         (
             HdmiTestPage::DeviceSearch,
             [Idle, Idle, Running, Passed, Failed],

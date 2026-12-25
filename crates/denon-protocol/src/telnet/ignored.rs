@@ -120,6 +120,7 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
     ),
     ("SYHDDVDT ", HDMI_TEST_COURSE),
     ("SYHDDADT ", HDMI_TEST_COURSE),
+    ("SYHDDCBT", HDMI_TEST_COURSE),
     ("SYIPT", HDMI_TEST_COURSE),
     (
         "SYDT",
