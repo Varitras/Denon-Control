@@ -35,7 +35,9 @@ pub use actor::{
 #[cfg(feature = "test-support")]
 pub use auxiliary::setup_overview_offered_with_ports;
 pub use auxiliary::{is_heos_source, setup_overview_offered};
-pub use cable_test::{CableTestFailure, CableTestRecord, CableTestRestore, CableTestRun};
+pub use cable_test::{
+    CableTestFailure, CableTestRecord, CableTestRestore, CableTestRun, HdmiDifference, HdmiSetting,
+};
 pub use configuration::{Configuration, DeviceConfiguration};
 pub use connection::ConnectionState;
 pub use cover::fetch_cover;

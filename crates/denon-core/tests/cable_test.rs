@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use denon_core::{
     CableRate, CableTestFailure, CableTestRecord, CableTestRestore, CableTestRun, ConnectionState,
-    Error, HdmiTest, HdmiTestRefusal, KnownSource, NoHdmiTestResult, ReceiverHandle, SignalFormat,
-    SimulatedReceiver, SimulatorProfile,
+    Error, HdmiDifference, HdmiList, HdmiSetting, HdmiTest, HdmiTestRefusal, KnownSource,
+    NoHdmiTestResult, ReceiverHandle, SignalFormat, SimulatedReceiver, SimulatorProfile,
 };
 use hdmi::{SETTLE, connect, online, wait_for_set, wait_for_snapshot, wait_until};
 
@@ -206,7 +206,7 @@ async fn another_source_before_the_start_starts_nothing() {
     tokio::time::sleep(SETTLE).await;
     let run = lab.start(&record).await.expect("task").expect("run");
     is_no_result(&run, NoHdmiTestResult::SourceChanged);
-    assert_eq!(run.restore, CableTestRestore::Done);
+    assert_eq!(run.restore, CableTestRestore::NothingSent);
     assert!(lab.receiver.hdmi_test_sets().is_empty());
 
     // The application has not been told yet, the page knows.
@@ -218,6 +218,22 @@ async fn another_source_before_the_start_starts_nothing() {
     assert_eq!(run.result, Err(refused));
     assert!(lab.receiver.hdmi_test_sets().is_empty());
     lab.assert_all_as_before().await;
+}
+
+/// Its record is no reason to claim that something is left to put back.
+#[tokio::test(start_paused = true)]
+async fn a_connection_lost_before_the_start_leaves_nothing_behind() {
+    let lab = Lab::new().await;
+    let record = lab.record().await;
+    lose(&lab.receiver);
+    wait_for_snapshot(&lab.handle, "offline", |snapshot| {
+        snapshot.connection != ConnectionState::Online
+    })
+    .await;
+    let run = lab.start(&record).await.expect("task").expect("run");
+    is_no_result(&run, NoHdmiTestResult::Disconnected);
+    assert_eq!(run.restore, CableTestRestore::NothingSent);
+    assert!(lab.receiver.hdmi_test_sets().is_empty());
 }
 
 /// The receiver then lifts the limit of a source the record does not name as the tested one.
@@ -422,18 +438,81 @@ async fn a_restore_that_keeps_failing_says_so_and_can_be_asked_for_again() {
     }
 }
 
-/// Not only what the test itself lifts: anything else that moved meanwhile, too.
+/// The one tested may have moved in any way; what somebody chose for the others is theirs.
 #[tokio::test(start_paused = true)]
-async fn every_setting_that_differs_after_the_test_is_put_back() {
+async fn only_the_source_tested_is_put_back() {
+    let theirs = |receiver: &SimulatedReceiver| {
+        receiver.set_hdmi_format("GAME1", "STD", "1080P");
+        receiver.set_hdmi_format("AUX2", "CTM", "1080P");
+        receiver.change_in_setup_menu("SSHDCAUX1", "1P4");
+    };
     let lab = Lab::new().await;
+    let record = lab.record().await;
     let run = lab
         .test_with(|receiver| {
-            receiver.set_hdmi_format("GAME1", "STD", "1080P");
-            receiver.change_in_setup_menu("SSHDCAUX1", "1P4");
+            theirs(receiver);
+            receiver.change_in_setup_menu("SSHDCMPLAY", "1P4");
         })
         .await;
     assert_eq!(run.restore, CableTestRestore::Done);
+    let expected = Lab::new().await;
+    theirs(&expected.receiver);
+    assert_eq!(
+        lab.receiver.hdmi_settings(),
+        expected.receiver.hdmi_settings()
+    );
+
+    // Later, by the button, too.
+    lab.receiver.set_hdmi_format("MPLAY", "CTM", "NO");
+    let restored = lab.handle.restore_after_cable_test(&record).await;
+    assert_eq!(restored, Ok(CableTestRestore::Done));
+    assert_eq!(
+        lab.receiver.hdmi_settings(),
+        expected.receiver.hdmi_settings()
+    );
+}
+
+/// The limit of a source lifted by mistake came back, and the application was gone before its
+/// format did.
+#[tokio::test(start_paused = true)]
+async fn a_half_restored_other_source_is_finished_later() {
+    let lab = Lab::new().await;
+    let record = lab.record().await;
+    lab.receiver.set_hdmi_format("BD", "CTM", "4K18G");
+    lab.receiver.change_in_setup_menu("SS48KBDMRC", "ON");
+    let restored = lab.handle.restore_after_cable_test(&record).await;
+    assert_eq!(restored, Ok(CableTestRestore::Done));
     lab.assert_all_as_before().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_differences_are_told_without_sending_anything() {
+    let lab = Lab::new().await;
+    let record = lab.record().await;
+    let none = lab.handle.differences_after_cable_test(&record).await;
+    assert_eq!(none, Ok(Vec::new()));
+    lab.receiver.set_hdmi_format("MPLAY", "CTM", "NO");
+    lab.receiver.set_hdmi_format("GAME1", "STD", "1080P");
+    let sets = |receiver: &SimulatedReceiver| {
+        let lines = receiver.sent_lines().into_iter().map(|(_, line)| line);
+        lines.filter(|line| !line.contains('?')).count()
+    };
+    let before = sets(&lab.receiver);
+    let told = lab.handle.differences_after_cable_test(&record).await;
+    let difference = |setting, before: &str, now: &str| HdmiDifference {
+        source: KnownSource::MediaPlayer,
+        setting,
+        before: before.to_owned(),
+        now: Some(now.to_owned()),
+    };
+    let maximum = HdmiSetting::List(HdmiList::MaximumResolution);
+    let expected = vec![
+        difference(HdmiSetting::SignalFormat, "ENH", "CTM"),
+        difference(maximum, "4K18G", "NO"),
+    ];
+    assert_eq!(told, Ok(expected));
+    assert_eq!(sets(&lab.receiver), before);
+    assert!(lab.receiver.hdmi_test_sets().is_empty());
 }
 
 /// One silent list must not keep the others from coming back.
@@ -449,7 +528,7 @@ async fn limit_and_format_come_back_although_the_hdcp_list_stays_silent() {
 
 #[tokio::test(start_paused = true)]
 async fn a_setting_that_cannot_be_put_back_is_not_called_right() {
-    for name in ["SYHDDHDRBD", "SYHDDEDICD"] {
+    for name in ["SYHDDHDRMPLAY", "SYHDDEDIMPLAY"] {
         let lab = Lab::new().await;
         let changes = |receiver: &SimulatedReceiver| receiver.change_in_setup_menu(name, "NEW");
         let run = lab.test_with(changes).await;
@@ -530,7 +609,7 @@ async fn a_test_for_another_receiver_is_not_started() {
     let run = other.start(&record).await.expect("task").expect("run");
     let refused = CableTestFailure::NotStarted(Some(HdmiTestRefusal::SettingsNotRead));
     assert_eq!(run.result, Err(refused));
-    assert_eq!(run.restore, CableTestRestore::NotRead);
+    assert_eq!(run.restore, CableTestRestore::NothingSent);
     assert!(other.receiver.hdmi_test_sets().is_empty());
 }
 
@@ -587,7 +666,7 @@ async fn a_test_another_client_runs_is_left_alone() {
     let run = lab.start(&record).await.expect("task").expect("run");
     let refused = CableTestFailure::NotStarted(Some(HdmiTestRefusal::AlreadyRunning));
     assert_eq!(run.result, Err(refused));
-    assert_eq!(run.restore, CableTestRestore::Done);
+    assert_eq!(run.restore, CableTestRestore::NothingSent);
     assert!(lab.receiver.hdmi_test_sets().is_empty());
 }
 

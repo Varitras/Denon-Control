@@ -14,7 +14,7 @@ use tokio::time::Instant;
 
 use super::ReceiverHandle;
 use crate::cable_test::{
-    CableTestFailure, CableTestRecord, CableTestRestore, CableTestRun, HdmiSettings,
+    CableTestFailure, CableTestRecord, CableTestRestore, CableTestRun, HdmiDifference, HdmiSettings,
 };
 use crate::connection::ConnectionState;
 use crate::error::Error;
@@ -87,6 +87,14 @@ impl ReceiverHandle {
             Ok(handle.put_back(&record).await)
         });
         restore.await.map_err(|_| Error::Shutdown)?
+    }
+
+    /// What a cable test left different from `record`; sends queries only.
+    pub async fn differences_after_cable_test(
+        &self,
+        _record: &CableTestRecord,
+    ) -> Result<Vec<HdmiDifference>, Error> {
+        Ok(Vec::new())
     }
 
     async fn cable_test_to_its_end(&self, record: &CableTestRecord) -> Result<CableTestRun, Error> {

@@ -173,6 +173,26 @@ pub enum CableTestRestore {
     Different,
     /// The receiver could not be asked, or did not answer.
     NotRead,
+    /// The test was never started, so it left nothing behind.
+    NothingSent,
+}
+
+/// A setting that is not as before the test.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HdmiDifference {
+    pub source: KnownSource,
+    pub setting: HdmiSetting,
+    /// In the receiver's word.
+    pub before: String,
+    /// `None` where only the web page tells the difference, in codes.
+    pub now: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HdmiSetting {
+    SignalFormat,
+    Hdcp,
+    List(HdmiList),
 }
 
 /// A cable test and the undoing of what it changed.

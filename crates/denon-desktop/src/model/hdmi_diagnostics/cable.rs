@@ -277,7 +277,7 @@ fn advice(failure: CableTestRestore, format: Option<&SignalFormat>) -> Text {
     match failure {
         CableTestRestore::Different if is_a_choice => Text::HdmiRestoreChooseFormat,
         CableTestRestore::Different => Text::HdmiRestoreFailed,
-        CableTestRestore::NotRead | CableTestRestore::Done => Text::HdmiRestoreNotRead,
+        _ => Text::HdmiRestoreNotRead,
     }
 }
 
