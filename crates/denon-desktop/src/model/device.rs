@@ -21,7 +21,7 @@ use super::action::{
     Action, ControlId, Origin, Outcome, Refusal, is_selectable_source, to_command,
 };
 use super::cover::CoverCache;
-use super::graphic_eq::{self, CurveReads, GraphicEqRead};
+use super::graphic_eq;
 use super::hdmi::PeriodicRead;
 use super::history::{
     Change, DecidedValues, EntryKind, History, HistoryRow, UndoPlan, is_reversible,
@@ -45,6 +45,7 @@ use super::setup_overview::{OverviewSection, SetupOverview};
 use super::sources::SourcesView;
 use super::speaker_setup::is_speaker_list;
 use super::throttle::VolumeThrottle;
+use super::window_reads::{WindowRead, WindowReads};
 use crate::appearance::VolumeScale;
 use crate::text::{Language, Text, tr};
 
@@ -374,8 +375,10 @@ pub struct DeviceModel {
     /// or Dirac slot switch was on its way then; see `setup_read_current`.
     speaker_read_switches: u64,
     speaker_read_during_switch: bool,
-    /// The graphic EQ window's reads; nothing is read while it is closed.
-    curve_reads: CurveReads,
+    /// The graphic EQ window's reads; nothing is read while it is closed. Whether the receiver
+    /// keeps the curves per source, speaker preset or Dirac slot was not measured, so each switch
+    /// of them makes the curves read before doubtful.
+    curve_reads: WindowReads,
     /// The curves sent until the receiver reports them; see `speaker_curves`.
     sent_curves: BTreeMap<EqualizerTarget, AwaitedReport<SpeakerCurves>>,
     waiting_curves: BTreeMap<EqualizerTarget, WaitingCurve>,
@@ -471,7 +474,7 @@ impl DeviceModel {
             speaker_setup_switches: 0,
             speaker_read_switches: 0,
             speaker_read_during_switch: false,
-            curve_reads: CurveReads::default(),
+            curve_reads: WindowReads::default(),
             sent_curves: BTreeMap::new(),
             waiting_curves: BTreeMap::new(),
             setup_overview: SetupOverview::default(),
@@ -937,7 +940,7 @@ impl DeviceModel {
     }
 
     /// `None` while the window is closed.
-    pub fn graphic_eq_read(&self) -> Option<&GraphicEqRead> {
+    pub fn graphic_eq_read(&self) -> Option<&WindowRead> {
         self.curve_reads.state()
     }
 
@@ -956,7 +959,7 @@ impl DeviceModel {
     }
 
     /// The answer of read `read`; one of an older read is dropped.
-    pub fn answer_graphic_eq_read(&mut self, read: u64, answer: GraphicEqRead) {
+    pub fn answer_graphic_eq_read(&mut self, read: u64, answer: WindowRead) {
         self.curve_reads.answer(read, answer);
     }
 

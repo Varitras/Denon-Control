@@ -45,7 +45,6 @@ use denon_desktop::model::dashboard::DashboardTab;
 use denon_desktop::model::device::{
     DeviceModel, DiracDetails, InputSetupDetails, Notice, SpeakerSetupDetails,
 };
-use denon_desktop::model::graphic_eq::GraphicEqRead;
 use denon_desktop::model::hdmi::{HdmiSettingKind, HdmiSignalRow};
 use denon_desktop::model::history::HistoryRow;
 use denon_desktop::model::inputs::InputValue;
@@ -54,6 +53,7 @@ use denon_desktop::model::library::{LibraryFailure, LibraryView};
 use denon_desktop::model::pending::{PENDING_TIMEOUT_SECONDS, RequestId};
 use denon_desktop::model::setup_overview::{OverviewRead, OverviewScope, OverviewSection};
 use denon_desktop::model::sources::{ReadState, SourcesFailure, SourcesRead, SourcesView};
+use denon_desktop::model::window_reads::WindowRead;
 use denon_desktop::settings::{StartTab, load_state};
 use denon_desktop::text::{Language, Text, tr};
 use denon_desktop::ui::history::{self, HistoryAnswer};
@@ -241,13 +241,13 @@ fn follow_graphic_eq(fixture: &mut Fixture) {
         };
         fixture.graphic_eq_reads += 1;
         if fixture.graphic_eq_fails {
-            model.answer_graphic_eq_read(read, GraphicEqRead::Failed);
+            model.answer_graphic_eq_read(read, WindowRead::Failed);
             continue;
         }
         if fixture.answers_graphic_eq {
             let curves = SetupQuery::EqualizerCurvesOfEach;
             let answered = vec![QueryTarget::SetupValues(curves)];
-            model.answer_graphic_eq_read(read, GraphicEqRead::Read(answered));
+            model.answer_graphic_eq_read(read, WindowRead::Read(answered));
         }
     }
 }

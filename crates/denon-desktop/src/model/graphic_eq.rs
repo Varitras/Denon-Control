@@ -3,9 +3,8 @@
 
 use denon_core::{
     EQUALIZER_STEP_TENTHS, EQUALIZER_TENTHS, EqualizerBands, EqualizerSpeakers, EqualizerTarget,
-    KnownChannel, KnownMultEqMode, MultEqMode, QueryTarget, ReceiverState, SetupValueKind,
-    SoundDetail, SoundDetailKind, SpeakerCurves, equalizer_decibels, equalizer_targets,
-    is_settable_setup_value,
+    KnownChannel, KnownMultEqMode, MultEqMode, ReceiverState, SetupValueKind, SoundDetail,
+    SoundDetailKind, SpeakerCurves, equalizer_decibels, equalizer_targets, is_settable_setup_value,
 };
 
 use super::action::{Action, ControlId, Refusal};
@@ -13,72 +12,12 @@ use super::device::DeviceModel;
 use super::setup_values::is_answered;
 use super::sound_details;
 use super::speaker_setup::{EQUALIZER_BANDS, SetupWord, crossover_name};
+use super::window_reads::WindowRead;
 use crate::text::{Language, Text, band_decibels, tr};
 
 const FLAT: EqualizerBands = [0; EQUALIZER_BANDS.len()];
 const BAND_SEPARATOR: &str = " / ";
 const ARROW: &str = " → ";
-
-/// The read of the receiver's setting and its curves.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum GraphicEqRead {
-    Reading,
-    /// The queries the receiver answered.
-    Read(Vec<QueryTarget>),
-    Failed,
-}
-
-/// The reads for the open window. Whether the receiver keeps the curves per source, speaker preset
-/// or Dirac slot was not measured, so each switch of them makes the curves read before doubtful.
-#[derive(Debug, Clone, Default)]
-pub struct CurveReads {
-    /// `None` while the window is closed.
-    state: Option<GraphicEqRead>,
-    is_due: bool,
-    number: u64,
-}
-
-impl CurveReads {
-    pub fn state(&self) -> Option<&GraphicEqRead> {
-        self.state.as_ref()
-    }
-
-    pub fn is_due(&self) -> bool {
-        self.is_due
-    }
-
-    pub fn open(&mut self) {
-        self.state = Some(GraphicEqRead::Reading);
-        self.is_due = true;
-        self.number += 1;
-    }
-
-    pub fn close(&mut self) {
-        self.state = None;
-        self.is_due = false;
-        self.number += 1;
-    }
-
-    /// An open window reads again; an answer still on its way tells the curves from before.
-    pub fn repeat(&mut self) {
-        if self.state.is_some() {
-            self.open();
-        }
-    }
-
-    /// The number of the read that starts now.
-    pub fn start(&mut self) -> u64 {
-        self.is_due = false;
-        self.number
-    }
-
-    /// The answer of an older read is dropped.
-    pub fn answer(&mut self, number: u64, answer: GraphicEqRead) {
-        if number == self.number && self.state.is_some() {
-            self.state = Some(answer);
-        }
-    }
-}
 
 /// What the pointer or the keyboard does to one slider.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -308,11 +247,11 @@ fn lock(model: &DeviceModel, is_told: bool) -> Option<Text> {
         .pending()
         .is_pending(ControlId::SetupValue(SetupValueKind::EqualizerSpeakers));
     let answered = match model.graphic_eq_read() {
-        None | Some(GraphicEqRead::Reading) => return Some(Text::EqualizerReading),
+        None | Some(WindowRead::Reading) => return Some(Text::EqualizerReading),
         // A change sent now would be dropped until the receiver reports its switch.
         Some(_) if mode_waits || model.curves_may_move() => return Some(Text::EqualizerReading),
-        Some(GraphicEqRead::Failed) => return Some(Text::EqualizerNotRead),
-        Some(GraphicEqRead::Read(answered)) => answered,
+        Some(WindowRead::Failed) => return Some(Text::EqualizerNotRead),
+        Some(WindowRead::Read(answered)) => answered,
     };
     let is_read = is_answered(answered, SetupValueKind::EqualizerCurvesOfEach);
     (!is_read || !is_told).then_some(Text::EqualizerNotRead)
@@ -400,7 +339,7 @@ mod tests {
     use denon_core::{
         Availability, Capabilities, Changed, ChannelCell, ChannelPresence, ConnectionState,
         CrossoverGroup, DeviceDetail, EqualizerCurve, Error, Event, KnownChannel, KnownMultEqMode,
-        SetupEntry, SetupQuery, SetupValue, Snapshot, SoundDetail, Source, SpeakerMap,
+        QueryTarget, SetupEntry, SetupQuery, SetupValue, Snapshot, SoundDetail, Source, SpeakerMap,
         SpeakerPreset,
     };
 
@@ -510,7 +449,7 @@ mod tests {
     fn answer_read(model: &mut DeviceModel) {
         let read = model.take_graphic_eq_read().expect("a read is due");
         let curves = QueryTarget::SetupValues(SetupQuery::EqualizerCurvesOfEach);
-        model.answer_graphic_eq_read(read, GraphicEqRead::Read(vec![mode_query(), curves]));
+        model.answer_graphic_eq_read(read, WindowRead::Read(vec![mode_query(), curves]));
     }
 
     /// The window over `model`, its curves read.
@@ -756,9 +695,9 @@ mod tests {
         assert_eq!(model.take_graphic_eq_read(), None, "once");
         assert!(!window.view(&model).usable);
         for unread in [
-            GraphicEqRead::Failed,
-            GraphicEqRead::Read(Vec::new()),
-            GraphicEqRead::Read(vec![mode_query()]),
+            WindowRead::Failed,
+            WindowRead::Read(Vec::new()),
+            WindowRead::Read(vec![mode_query()]),
         ] {
             model.answer_graphic_eq_read(read, unread.clone());
             let view = window.view(&model);
@@ -783,8 +722,8 @@ mod tests {
         let old = model.take_graphic_eq_read().expect("due");
         model.close_graphic_eq();
         model.open_graphic_eq();
-        model.answer_graphic_eq_read(old, GraphicEqRead::Failed);
-        assert_eq!(model.graphic_eq_read(), Some(&GraphicEqRead::Reading));
+        model.answer_graphic_eq_read(old, WindowRead::Failed);
+        assert_eq!(model.graphic_eq_read(), Some(&WindowRead::Reading));
     }
 
     #[test]
@@ -895,7 +834,7 @@ mod tests {
         model.open_graphic_eq();
         let old = model.take_graphic_eq_read().expect("due");
         switch_preset(&mut model, SpeakerPreset::Two);
-        model.answer_graphic_eq_read(old, GraphicEqRead::Failed);
+        model.answer_graphic_eq_read(old, WindowRead::Failed);
         assert_eq!(window.view(&model).note, Some(Text::EqualizerReading));
         answer_read(&mut model);
         assert!(window.view(&model).usable);

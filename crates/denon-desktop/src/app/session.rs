@@ -14,12 +14,12 @@ use crate::model::action::{Outcome, Request, UndoRequest};
 use crate::model::device::{
     DeviceModel, DiracDetails, InputSetupDetails, Notice, ReceiverHistory, SpeakerSetupDetails,
 };
-use crate::model::graphic_eq::GraphicEqRead;
 use crate::model::inputs::reset_history_text;
 use crate::model::library::{LibraryChange, LibraryFailure, LibraryView};
 use crate::model::pending::RequestId;
 use crate::model::setup_overview::{OverviewRead, OverviewScope};
 use crate::model::sources::{self, SourcesFailure, SourcesRead};
+use crate::model::window_reads::WindowRead;
 
 pub struct Session {
     bridge: Bridge,
@@ -285,10 +285,10 @@ impl Session {
                     return;
                 };
                 let answer = match result {
-                    Ok(answered) => GraphicEqRead::Read(answered),
+                    Ok(answered) => WindowRead::Read(answered),
                     Err(error) => {
                         tracing::warn!(%device, %error, "graphic EQ unavailable");
-                        GraphicEqRead::Failed
+                        WindowRead::Failed
                     }
                 };
                 // As for a setup value.
@@ -367,7 +367,7 @@ impl Session {
             };
             if let Err(error) = self.bridge.read_graphic_eq(&model.name, read) {
                 tracing::warn!(device = %model.name, ?error, "graphic EQ read not handed to the bridge");
-                model.answer_graphic_eq_read(read, GraphicEqRead::Failed);
+                model.answer_graphic_eq_read(read, WindowRead::Failed);
             }
         }
     }
