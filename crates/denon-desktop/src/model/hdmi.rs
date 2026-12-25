@@ -268,6 +268,7 @@ pub fn value_text(language: Language, kind: HdmiSettingKind, token: &str) -> Str
         HdmiSettingKind::SignalFormat => match SignalFormat::parse(token) {
             SignalFormat::Standard => tr(language, Text::SignalFormatStandard),
             SignalFormat::Enhanced => tr(language, Text::SignalFormatEnhanced),
+            SignalFormat::Custom => tr(language, Text::SignalFormatCustom),
             SignalFormat::Other(_) => token,
         },
     };

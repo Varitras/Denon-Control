@@ -590,6 +590,7 @@ texts! {
     HdcpAuto => ("Auto", "Auto"),
     SignalFormatStandard => ("Standard", "Standard"),
     SignalFormatEnhanced => ("Erweitert", "Enhanced"),
+    SignalFormatCustom => ("eigene Einstellung", "custom"),
     ChangeHdmiSetting => ("Ändern", "Change"),
     HistoryReasonNotKept => ("Der vorherige Stand wird nicht gemerkt", "The previous state is not kept"),
     HistoryReasonPlayback => ("Wiedergabe lässt sich nicht zurücknehmen", "Playback cannot be taken back"),
