@@ -20,7 +20,9 @@ use denon_core::{
 use denon_desktop::DenonApp;
 use denon_desktop::app::search::{BoxFuture, Discoverer, Services};
 use denon_desktop::bridge::{Bridge, SHUTDOWN_DEADLINE};
-use denon_desktop::settings::{DesktopState, STATE_FILE, load_state, store_changes};
+use denon_desktop::settings::{
+    DesktopState, STATE_FILE, load_cable_tests, load_state, store_changes,
+};
 use denon_desktop::text::{Language, Text, tr};
 use denon_desktop::ui::testing;
 use eframe::egui::accesskit::Toggled;
@@ -180,7 +182,7 @@ struct Running {
     simulator: SimulatedReceiver,
     harness: Harness<'static, DenonApp>,
     wakes: mpsc::UnboundedReceiver<()>,
-    _folder: tempfile::TempDir,
+    folder: tempfile::TempDir,
 }
 
 impl Running {
@@ -197,6 +199,11 @@ impl Running {
             window: None,
         };
         store_changes(folder.path(), &DesktopState::default(), &state).expect("state");
+        Self::start_in(folder, simulator)
+    }
+
+    /// The app in a folder it may have run in before.
+    fn start_in(folder: tempfile::TempDir, simulator: SimulatedReceiver) -> Self {
         let configuration = Configuration {
             devices: vec![DeviceConfiguration {
                 name: DEVICE.to_owned(),
@@ -217,7 +224,7 @@ impl Running {
             simulator,
             harness: harness(app),
             wakes,
-            _folder: folder,
+            folder,
         }
     }
 
@@ -2224,4 +2231,81 @@ async fn the_graphic_eq_window_reads_and_sets_a_curve() {
     let last = "SSAEQLRSFRO 500:500:500:500:515:500:500:500:500";
     assert_eq!(sets.next_back(), Some(last));
     assert_eq!(band(&running.harness).as_deref(), Some("+1.5 dB"));
+}
+
+impl Running {
+    /// Clicks the button `text` once it is there and can be used, scrolled into view.
+    async fn click_when_usable(&mut self, text: Text) {
+        let label = english(text);
+        self.step_until(|harness| {
+            let buttons = harness.query_all_by_role_and_label(Role::Button, label);
+            let mut buttons = buttons.filter(|button| !button.accesskit_node().is_disabled());
+            buttons.next().is_some()
+        })
+        .await;
+        self.harness.get_by_label(label).scroll_to_me();
+        self.harness.run_steps(SETTLE_FRAMES);
+        self.step_until_still(label);
+        self.harness.get_by_label(label).click();
+        self.harness.run_steps(SETTLE_FRAMES);
+    }
+
+    fn open_signal_tab(&mut self) {
+        let tab = english(Text::TabSignal);
+        self.harness.get_by_role_and_label(Role::Tab, tab).click();
+        self.harness.run_steps(SETTLE_FRAMES);
+    }
+
+    fn left_by_cable_tests(&self) -> usize {
+        let left = load_cable_tests(self.folder.path());
+        left.expect("readable").len()
+    }
+}
+
+/// The whole way by its buttons: the guide, the test, the window closed in its middle, the next
+/// start with the old settings offered in the card, and the click that brings them back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_app_closed_during_a_cable_test_puts_the_settings_back_next_time() {
+    let mut running = Running::online().await;
+    running.simulator.inject_line("SIMPLAY");
+    let before = running.simulator.hdmi_settings();
+    running.open_signal_tab();
+    for button in [
+        Text::HdmiDiagnosticsOpen,
+        Text::HdmiCableTestOpen,
+        Text::HdmiCableStart,
+    ] {
+        running.click_when_usable(button).await;
+    }
+    let deadline = Instant::now() + WAIT_DEADLINE;
+    while running.simulator.hdmi_test_sets().is_empty() {
+        assert!(Instant::now() < deadline, "the test never started");
+        running.harness.step();
+        tokio::time::sleep(WAIT_SLICE).await;
+    }
+    assert_eq!(running.left_by_cable_tests(), 1);
+    let Running {
+        simulator,
+        harness,
+        folder,
+        ..
+    } = running;
+    let mut harness = harness;
+    harness.state_mut().close();
+    drop(harness);
+
+    let mut running = Running::start_in(folder, simulator);
+    running.step_until(is_online).await;
+    running.open_signal_tab();
+    let is_offered = |harness: &Harness<'_, DenonApp>| {
+        let notice = harness.query_by_label_contains("After a cable test");
+        notice.is_some()
+    };
+    running.step_until(is_offered).await;
+    running.step_until_quiet().await;
+    assert_ne!(running.simulator.hdmi_settings(), before, "only offered");
+    running.click_when_usable(Text::HdmiPutBack).await;
+    running.step_until(|harness| !is_offered(harness)).await;
+    assert_eq!(running.simulator.hdmi_settings(), before);
+    assert_eq!(running.left_by_cable_tests(), 0);
 }
