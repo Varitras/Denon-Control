@@ -23,6 +23,7 @@ use super::library::LibraryChange;
 use super::pending::RequestId;
 use super::setup_values::{refusal_now, switches_hdmi_control_on};
 use super::sound_details;
+use crate::settings::KeptCableTest;
 use crate::text::Text;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -166,6 +167,11 @@ pub enum Action {
     TestHdmiCable,
     /// Puts the HDMI settings back that a cable test left changed.
     PutHdmiSettingsBack,
+    /// Reads what differs and asks whether to give those settings up.
+    AskToKeepHdmiSettings,
+    /// The answers to that question.
+    KeepHdmiSettings,
+    DropKeepQuestion,
     /// A setup menu value was drawn; handled as `RefreshHdmi`.
     RefreshSetupValue(SetupValueKind),
     /// Opens or closes the receiver's on-screen setup menu.
@@ -322,7 +328,10 @@ impl Action {
             Self::OpenHdmiDiagnostics
             | Self::RunHdmiTest(_)
             | Self::TestHdmiCable
-            | Self::PutHdmiSettingsBack => ControlId::HdmiTest,
+            | Self::PutHdmiSettingsBack
+            | Self::AskToKeepHdmiSettings
+            | Self::KeepHdmiSettings
+            | Self::DropKeepQuestion => ControlId::HdmiTest,
             Self::OnScreenMenu { .. } => ControlId::OnScreenMenu,
             Self::MenuKey(key) => ControlId::MenuKey(*key),
         }
@@ -467,6 +476,9 @@ pub enum Outcome {
     /// Reads the HDMI settings to keep before a cable test, which then starts.
     PrepareCableTest,
     PutHdmiSettingsBack(Box<CableTestRecord>),
+    CompareHdmiSettings(Box<CableTestRecord>),
+    /// Forgets what a cable test left; nothing goes to the receiver.
+    KeepHdmiSettings(Box<KeptCableTest>),
     /// A volume that came too soon after the previous one, or a curve while one is on its way;
     /// `DeviceModel::tick` or `next_curve` hands it out later.
     Deferred,
@@ -494,6 +506,8 @@ impl Outcome {
             Self::RunHdmiTest(_)
             | Self::PrepareCableTest
             | Self::PutHdmiSettingsBack(_)
+            | Self::CompareHdmiSettings(_)
+            | Self::KeepHdmiSettings(_)
             | Self::Deferred
             | Self::Dropped
             | Self::AlreadyHeld
@@ -644,6 +658,9 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
         | Action::RunHdmiTest(_)
         | Action::TestHdmiCable
         | Action::PutHdmiSettingsBack
+        | Action::AskToKeepHdmiSettings
+        | Action::KeepHdmiSettings
+        | Action::DropKeepQuestion
         | Action::RefreshSetupValue(_)
         | Action::Queue(_)
         | Action::ExtendQueue => return Err(Refusal::Unsupported),

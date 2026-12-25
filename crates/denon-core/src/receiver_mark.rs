@@ -53,11 +53,23 @@ impl ReceiverMark {
         !known.is_empty() && known.iter().all(|is_same| *is_same)
     }
 
+    /// Whether `key` is the name `key` gives this receiver, also one it was given while it told
+    /// less of itself.
+    fn is_named(&self, key: &str) -> bool {
+        let names = [&self.mac, &self.serial].into_iter().flatten();
+        names.into_iter().any(|name| name == key)
+    }
+
     /// A name for the receiver's entry in a file.
     pub fn key(&self) -> &str {
         let key = self.mac.as_deref().or(self.serial.as_deref());
         key.unwrap_or_default()
     }
+}
+
+/// Whether an entry of a file with the name `key` is about the receiver `identity`.
+pub fn is_receiver_key(key: &str, identity: &Identity) -> bool {
+    ReceiverMark::of(identity).is_some_and(|mark| mark.is_named(key))
 }
 
 fn checksum(identifier: &str) -> String {
@@ -102,6 +114,17 @@ mod tests {
         assert!(!both.is_of(&identity(None, None)));
         assert!(!mark(Some("AABB01"), None).is_of(&identity(None, Some("one"))));
         assert_eq!(ReceiverMark::of(&identity(None, None)), None);
+    }
+
+    #[test]
+    fn a_name_in_a_file_is_recognised_by_either_identifier() {
+        let whole = identity(Some("AABB01"), Some("one"));
+        for named in [mark(Some("AABB01"), Some("one")), mark(None, Some("one"))] {
+            assert!(is_receiver_key(named.key(), &whole));
+        }
+        let other = identity(Some("AABB02"), Some("two"));
+        assert!(!is_receiver_key(mark(Some("AABB01"), None).key(), &other));
+        assert!(!is_receiver_key("", &identity(None, None)));
     }
 
     #[test]

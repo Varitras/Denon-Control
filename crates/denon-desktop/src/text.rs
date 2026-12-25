@@ -591,7 +591,7 @@ texts! {
     HdmiCableTestOpen => ("Kabel testen…", "Test cable…"),
     HdmiCableExplained => ("Prüft ein Kabel zwischen HDMI 6 und MONITOR 1, auch ohne Bild", "Checks a cable between HDMI 6 and MONITOR 1, even without a picture"),
     HdmiCableRunning => ("Test läuft… Bitte den Receiver eingeschaltet lassen", "Test running… Please leave the receiver switched on"),
-    HdmiCablePutBackFirst => ("Geht erst wieder, wenn die Einstellung oben zurückgestellt ist", "Works again once the setting above is put back"),
+    HdmiCablePutBackFirst => ("Geht erst wieder, wenn der Hinweis oben erledigt ist", "Works again once the note above is settled"),
     HdmiCableNothingPassed => ("Keine Stufe bestanden. Steckt das Kabel richtig?", "No level passed. Is the cable plugged in properly?"),
     HdmiCableNotPassed => ("Nicht bestanden", "Failed"),
     HdmiCableNotKept => ("Nicht gestartet: Die alten HDMI-Einstellungen ließen sich nicht auf der Festplatte sichern", "Not started: the old HDMI settings could not be saved to disk"),
@@ -605,7 +605,19 @@ texts! {
     HdmiPutBack => ("Zurückstellen", "Put back"),
     HdmiPuttingBack => ("Wird zurückgestellt…", "Putting it back…"),
     HdmiRestoreFailed => ("Das Zurückstellen hat nicht geklappt. Bitte noch einmal versuchen.", "Putting it back did not work. Please try again."),
-    HdmiRestoreChooseFormat => ("Das Zurückstellen hat nicht geklappt. Bitte noch einmal versuchen oder in der Karte „TV und HDMI“ das 4K/8K-Format neu wählen.", "Putting it back did not work. Please try again, or choose the 4K/8K format again in the “TV and HDMI” card."),
+    HdmiSettingLeft => ("Nach einem Kabeltest ist noch eine Einstellung zurückzustellen.", "After a cable test, a setting still has to be put back."),
+    HdmiLeftUnreadable => ("Nach einem Kabeltest lassen sich die gespeicherten alten HDMI-Einstellungen nicht lesen, die App kann sie nicht zurückstellen.", "After a cable test, the saved old HDMI settings cannot be read, so the app cannot put them back."),
+    HdmiLeftNotice => ("Kabeltest: Eine HDMI-Einstellung ist noch zurückzustellen.", "Cable test: an HDMI setting still has to be put back."),
+    HdmiUnreadableNotice => ("Kabeltest: Die gespeicherten alten HDMI-Einstellungen lassen sich nicht lesen.", "Cable test: the saved old HDMI settings cannot be read."),
+    HdmiGoToDiagnostics => ("Zur HDMI-Diagnose", "Go to HDMI diagnostics"),
+    HdmiKeep => ("So lassen", "Keep as they are"),
+    HdmiComparing => ("Die jetzigen Werte werden gelesen…", "Reading the present values…"),
+    HdmiCouldNotForget => ("Der gespeicherte Eintrag ließ sich nicht löschen. Bitte noch einmal versuchen.", "The saved entry could not be deleted. Please try again."),
+    HdmiKeepQuestion => ("Die HDMI-Einstellungen so lassen, wie sie jetzt sind?", "Keep the HDMI settings as they are now?"),
+    HdmiKeepNotRead => ("Was jetzt anders ist, ließ sich nicht lesen.", "What differs now could not be read."),
+    HdmiKeepNoDifference => ("Alle Werte sind wie vor dem Test.", "Every value is as before the test."),
+    HdmiKeepConsequence => ("An den Receiver wird nichts gesendet. Die alten Werte werden vergessen, und der nächste Test nimmt die jetzigen als die alten.", "Nothing is sent to the receiver. The old values are forgotten, and the next test takes the present ones as the old ones."),
+    HdmiHdcpLimit => ("HDCP-Einschränkung", "HDCP limit"),
     HdmiRestoreNotRead => ("Der Receiver hat beim Zurückstellen nicht geantwortet. Bitte noch einmal versuchen.", "The receiver did not answer while putting it back. Please try again."),
     HdmiReportCopied => ("Kopiert", "Copied"),
     HdmiTestNeverRun => ("Noch nicht geprüft", "Not tested yet"),
@@ -1053,14 +1065,26 @@ pub fn carries_up_to(language: Language, rate: &str) -> String {
     }
 }
 
-/// What a cable test left changed: the values `source` had before.
-pub fn settings_left(language: Language, source: &str, format: &str, maximum: &str) -> String {
+/// The values `source` had before a cable test.
+pub fn old_settings(language: Language, source: &str, format: &str, maximum: &str) -> String {
+    match language {
+        Language::German => {
+            format!("Vorher bei {source}: 4K/8K-Format {format}, max. Auflösung {maximum}.")
+        }
+        Language::English => {
+            format!("{source} before: 4K/8K format {format}, max. resolution {maximum}.")
+        }
+    }
+}
+
+/// What else can be tried by hand; not known to work in every case.
+pub fn choose_format_again(language: Language, source: &str, format: &str) -> String {
     match language {
         Language::German => format!(
-            "Nach einem Kabeltest ist noch eine Einstellung zurückzustellen. Vorher bei {source}: 4K/8K-Format {format}, max. Auflösung {maximum}."
+            "Es kann auch helfen, {source} als Quelle zu wählen und in der Karte „TV und HDMI“ erst ein anderes 4K/8K-Format und dann wieder „{format}“ einzustellen."
         ),
         Language::English => format!(
-            "After a cable test, a setting still has to be put back. {source} before: 4K/8K format {format}, max. resolution {maximum}."
+            "It can also help to select {source} as the source and, in the “TV and HDMI” card, to choose another 4K/8K format first and then “{format}” again."
         ),
     }
 }

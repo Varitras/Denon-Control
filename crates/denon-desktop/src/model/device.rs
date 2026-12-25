@@ -258,9 +258,9 @@ impl KnownIdentity {
     }
 }
 
-/// A history and the HDMI test results with the identity of the receiver they were made on, handed from one model to the one
-/// that replaces it after a restart: a new model knows no identity, and would take another
-/// receiver answering first for the one the history belongs to.
+/// A history and the HDMI test results with the identity of the receiver they were made on, handed
+/// from one model to the one that replaces it after a restart: a new model knows no identity, and
+/// would take another receiver answering first for the one the history belongs to.
 #[derive(Debug)]
 pub struct ReceiverHistory {
     history: History,
@@ -1970,6 +1970,16 @@ impl DeviceModel {
     }
 
     fn decide(&mut self, action: &Action, origin: Origin, now: f64, loud: bool) -> Outcome {
+        // Nothing of it goes to the receiver, so it works offline, too.
+        match action {
+            Action::AskToKeepHdmiSettings => return self.submit_keep_question(),
+            Action::KeepHdmiSettings => return self.submit_keep(),
+            Action::DropKeepQuestion => {
+                self.hdmi_diagnostics.end_keep_question();
+                return Outcome::Dropped;
+            }
+            _ => {}
+        }
         let control = action.control();
         let waiting = self.pending.is_pending(control) && !action.ignores_pending();
         let menu_unavailable =
@@ -2207,13 +2217,41 @@ impl DeviceModel {
     fn submit_restore(&mut self) -> Outcome {
         let can_control = self.can_control();
         let diagnostics = &mut self.hdmi_diagnostics;
-        let left = diagnostics.left_settings().cloned();
+        let left = diagnostics.left_settings();
+        let left = left.and_then(|left| left.record.clone());
         let left = left.filter(|_| can_control && !diagnostics.is_running());
         let Some(left) = left else {
             return Outcome::Dropped;
         };
         diagnostics.start_restore();
         Outcome::PutHdmiSettingsBack(Box::new(left))
+    }
+
+    /// Without a receiver to read from, the question says so at once.
+    fn submit_keep_question(&mut self) -> Outcome {
+        let can_control = self.can_control();
+        let diagnostics = &mut self.hdmi_diagnostics;
+        if diagnostics.is_running() || !diagnostics.may_keep() {
+            return Outcome::Dropped;
+        }
+        let left = diagnostics.left_settings();
+        let record = left.and_then(|left| left.record.clone());
+        let Some(record) = record.filter(|_| can_control) else {
+            diagnostics.ask_to_keep(None);
+            return Outcome::Dropped;
+        };
+        diagnostics.start_comparison();
+        Outcome::CompareHdmiSettings(Box::new(record))
+    }
+
+    fn submit_keep(&mut self) -> Outcome {
+        let diagnostics = &mut self.hdmi_diagnostics;
+        let is_asked = diagnostics.end_keep_question();
+        let left = diagnostics.left_settings().cloned();
+        match left.filter(|_| is_asked && !diagnostics.is_running()) {
+            Some(left) => Outcome::KeepHdmiSettings(Box::new(left)),
+            None => Outcome::Dropped,
+        }
     }
 
     /// Kept pending for as many sets as the core may send, one after another.

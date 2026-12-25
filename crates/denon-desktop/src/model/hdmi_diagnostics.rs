@@ -13,7 +13,7 @@ use denon_core::{
 };
 
 use self::cable::CableTests;
-pub use self::cable::{CableView, LeftSettings, left_settings};
+pub use self::cable::{CableView, LeftSettings, keep_question, left_notice, left_settings};
 use super::device::DeviceModel;
 use super::hdmi::{
     HdmiSettingKind, HdmiSignalRow, TelevisionBlock, raster, signal_value_text, television_block,
@@ -65,6 +65,8 @@ enum Running {
     Cable,
     /// Puts back what a cable test left.
     Restore,
+    /// Reads what differs before that is given up.
+    Compare,
 }
 
 /// The reads of the open window and the tests of this session.
@@ -1326,7 +1328,7 @@ mod tests {
         let shown = german(&model);
         assert_eq!(row(&shown, "Media Player").last_test.text, "4K60, 12 Bit");
         let blu_ray = row(&shown, "Blu-ray").last_test;
-        assert_eq!(blu_ray, Toned::new(Tone::Quiet, "noch nicht geprüft"));
+        assert_eq!(blu_ray, Toned::new(Tone::Quiet, "kein bestandener Test"));
 
         play(&mut model, KnownSource::BluRay);
         let failed = HdmiTestResult::Failed(HdmiFault::Other(4));
@@ -1337,7 +1339,7 @@ mod tests {
         let open = HdmiTestResult::None(NoHdmiTestResult::TimedOut);
         finish(&mut model, HdmiTest::Input, open);
         let blu_ray = row(&german(&model), "Blu-ray").last_test;
-        assert_eq!(blu_ray.text, "noch nicht geprüft");
+        assert_eq!(blu_ray.text, "kein bestandener Test");
     }
 
     #[test]

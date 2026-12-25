@@ -9,7 +9,7 @@ use denon_protocol::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::hdmi_test::{HdmiTestRefusal, NoHdmiTestResult};
+use crate::hdmi_test::{HdmiTestRefusal, NoHdmiTestResult, can_restore_format};
 use crate::receiver_mark::ReceiverMark;
 
 /// The settings the test or its undoing can change, as the receiver tells them.
@@ -146,6 +146,12 @@ impl CableTestRecord {
             Source::Known(source) => Some(source),
             Source::Unknown(_) => None,
         }
+    }
+
+    /// Whether the app can set the format of its source again; a test of another one is refused.
+    pub fn is_restorable(&self) -> bool {
+        let format = self.source().zip(self.format());
+        format.is_some_and(|(source, format)| can_restore_format(source, &format))
     }
 
     /// The 4K/8K format its source had.

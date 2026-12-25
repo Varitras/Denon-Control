@@ -33,7 +33,7 @@ use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::{DeviceModel, Notice, SpeakerSetupDetails};
 use crate::model::graphic_eq::GraphicEqWindow;
 use crate::model::hdmi::{HdmiSettingKind, value_text};
-use crate::model::hdmi_diagnostics::HdmiDiagnosticsWindow;
+use crate::model::hdmi_diagnostics::{HdmiDiagnosticsWindow, keep_question};
 use crate::model::history::{DecidedValues, UndoPlan, UndoRead};
 use crate::model::inputs::InputWindow;
 use crate::model::layout::{TabLayout, catalogue, dashboard_layout};
@@ -122,6 +122,8 @@ pub struct Dashboard {
     /// The device whose HDMI diagnostics are open, and what the window remembers.
     showing_hdmi_diagnostics: Option<String>,
     hdmi_diagnostics_window: HdmiDiagnosticsWindow,
+    /// The question whether to give up what a cable test left was open in the last frame.
+    asks_to_keep_hdmi: bool,
     /// The device whose HDMI lists the open window needs; the app answers it.
     hdmi_diagnostics_opened: Option<String>,
     /// The device whose HDMI diagnostics closed; the app ends their reads.
@@ -342,6 +344,7 @@ impl Dashboard {
             graphic_eq_closed: Vec::new(),
             showing_hdmi_diagnostics: None,
             hdmi_diagnostics_window: HdmiDiagnosticsWindow::default(),
+            asks_to_keep_hdmi: false,
             hdmi_diagnostics_opened: None,
             hdmi_diagnostics_closed: None,
             showing_inputs: None,
@@ -490,6 +493,7 @@ impl Dashboard {
         requests.extend(self.speaker_setup(ui.ctx(), devices));
         requests.extend(self.graphic_eq(ui.ctx(), devices));
         requests.extend(self.hdmi_diagnostics(ui.ctx(), devices));
+        requests.extend(self.keep_hdmi_question(ui.ctx(), devices));
         requests.extend(self.inputs(ui.ctx(), devices));
         requests.extend(self.library(ui.ctx(), devices));
         requests.extend(self.library_confirmation(ui.ctx()));
@@ -1211,6 +1215,21 @@ impl Dashboard {
         requests.into_iter().collect()
     }
 
+    /// Goes to the device it was asked for, whichever tab is shown by then.
+    fn keep_hdmi_question(&mut self, ctx: &Context, devices: &[DeviceModel]) -> Option<Request> {
+        let language = self.view.language;
+        let asked = devices
+            .iter()
+            .find_map(|model| Some((model, keep_question(model, language)?)));
+        self.asks_to_keep_hdmi = asked.is_some();
+        let (model, question) = asked.filter(|_| false)?;
+        let action = match ui::hdmi_diagnostics::confirm_keep(ctx, language, question)? {
+            Answer::Confirmed => Action::KeepHdmiSettings,
+            Answer::Cancelled => Action::DropKeepQuestion,
+        };
+        Some(Request::click(&model.name, action))
+    }
+
     fn dirac_details(&mut self, ctx: &Context, devices: &[DeviceModel]) {
         let Some(name) = &self.showing_dirac else {
             return;
@@ -1300,6 +1319,7 @@ impl Dashboard {
             || self.showing_library.is_some()
             || self.showing_graphic_eq.is_some()
             || self.showing_hdmi_diagnostics.is_some()
+            || self.asks_to_keep_hdmi
             || self.inputs_question_open()
     }
 

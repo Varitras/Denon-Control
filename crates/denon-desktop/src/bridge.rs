@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use denon_core::{
     CableTestRecord, CableTestRestore, CableTestRun, Command, Configuration, Confirmation, Devices,
-    DiracSlot, Error, Event, HdmiTest, HdmiTestRun, InputDefaults, InputSetupRead,
+    DiracSlot, Error, Event, HdmiDifference, HdmiTest, HdmiTestRun, InputDefaults, InputSetupRead,
     KnownSoundModeCategory, LibraryPage, LibrarySection, OverviewPage, PlaybackCommand,
     QueryTarget, QueueCommand, ReceiverHandle, SetupQuery, SetupValueKind, Snapshot, SpeakerCurves,
     SpeakerSetupRead,
@@ -107,6 +107,11 @@ pub enum BridgeMessage {
         record: Box<CableTestRecord>,
         result: Result<CableTestRestore, Error>,
     },
+    /// The answer to `compare_hdmi_settings`.
+    HdmiSettingsCompared {
+        device: String,
+        result: Result<Vec<HdmiDifference>, Error>,
+    },
     /// The answer to `read_input_setup` and to `set_input_defaults`, with the read's number.
     InputSetup {
         device: String,
@@ -195,6 +200,7 @@ enum Work {
     PrepareCableTest,
     RunCableTest(Box<CableTestRecord>),
     RestoreAfterCableTest(Box<CableTestRecord>),
+    CompareHdmiSettings(Box<CableTestRecord>),
     ReadInputSetup(u64),
     ReadSetupValue(SetupValueKind, u64),
     SetInputDefaults(InputDefaults, u64),
@@ -470,6 +476,15 @@ impl Bridge {
         record: Box<CableTestRecord>,
     ) -> Result<(), SubmitError> {
         self.queue(device, Work::RestoreAfterCableTest(record))
+    }
+
+    /// Reads what differs from `record`; it arrives as `BridgeMessage::HdmiSettingsCompared`.
+    pub fn compare_hdmi_settings(
+        &self,
+        device: &str,
+        record: Box<CableTestRecord>,
+    ) -> Result<(), SubmitError> {
+        self.queue(device, Work::CompareHdmiSettings(record))
     }
 
     /// Reads the source lists and the Inputs pages; the answer arrives as
@@ -758,6 +773,10 @@ async fn run_job(job: Job, outbox: Outbox) {
             device: job.device,
             result: job.handle.restore_after_cable_test(&record).await,
             record,
+        },
+        Work::CompareHdmiSettings(record) => BridgeMessage::HdmiSettingsCompared {
+            device: job.device,
+            result: job.handle.differences_after_cable_test(&record).await,
         },
         Work::ReadInputSetup(read) => BridgeMessage::InputSetup {
             device: job.device,

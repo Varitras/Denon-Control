@@ -8,6 +8,7 @@ use eframe::egui::{
     Stroke, TextStyle, Ui, Vec2, vec2,
 };
 
+use super::header::{Answer, Question, confirm};
 use super::theme::{RADIUS_WINDOW, Tokens};
 use super::widgets::{
     ROW_ICON_WIDTH, RowLabel, SECTION_GAP, labelled_row, notice_line, painted_icon, section_label,
@@ -36,6 +37,7 @@ const COLUMN_GAP: f32 = 18.0;
 /// The limits wrap instead of pushing the last column out of the window.
 const LIMITS_WIDTH: f32 = 130.0;
 const GUIDE_ID: &str = "hdmi-cable-guide";
+const KEEP_QUESTION_ID: &str = "hdmi-keep-settings";
 const GUIDE_WIDTH: f32 = 460.0;
 const GUIDE_STEPS: [Text; 4] = [
     Text::HdmiCableGuideUnplug,
@@ -69,13 +71,41 @@ pub fn card_row(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &
     });
 }
 
-/// What a cable test left changed, with the button that puts it back.
+/// What a cable test left changed, with the buttons that settle it.
 fn settings_left(ui: &mut Ui, language: Language, left: &LeftSettings) -> Option<Action> {
     notice_line(ui, &left.text);
-    let button = Button::new(tr(language, Text::HdmiPutBack));
-    let is_asked = ui.add_enabled(left.is_usable, button).clicked();
+    let buttons = [
+        (
+            left.put_back,
+            Text::HdmiPutBack,
+            Action::PutHdmiSettingsBack,
+        ),
+        (left.keep, Text::HdmiKeep, Action::AskToKeepHdmiSettings),
+    ];
+    let mut asked = None;
+    ui.horizontal(|ui| {
+        for (is_usable, name, action) in buttons {
+            let Some(is_usable) = is_usable else {
+                continue;
+            };
+            let button = Button::new(tr(language, name));
+            if ui.add_enabled(is_usable, button).clicked() {
+                asked = Some(action);
+            }
+        }
+    });
     ui.add_space(ui.spacing().item_spacing.y);
-    is_asked.then_some(Action::PutHdmiSettingsBack)
+    asked
+}
+
+/// Asks before the settings left are given up.
+pub fn confirm_keep(ctx: &Context, language: Language, question: String) -> Option<Answer> {
+    let question = Question {
+        id: KEEP_QUESTION_ID,
+        text: question,
+        confirm: Text::HdmiKeep,
+    };
+    confirm(ctx, language, &question)
 }
 
 /// Draws the window over the dashboard. While a test runs it stays open and takes no input.

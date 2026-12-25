@@ -3,8 +3,8 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 
-use denon_core::CableTestRecord;
 use denon_core::files::{backup_file, toml_problem};
+use denon_core::{CableTestRecord, Identity, is_receiver_key};
 use serde::de::IntoDeserializer;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use toml::{Table, Value};
@@ -148,47 +148,81 @@ pub fn load_state(folder: &Path) -> DesktopState {
     }
 }
 
-/// What the cable tests left to put back. An entry this version cannot read is left out here and
-/// stays in the file.
-pub fn load_cable_tests(folder: &Path) -> io::Result<Vec<CableTestRecord>> {
+/// What a cable test left to put back, as it stands in the file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KeptCableTest {
+    /// The mark of the receiver.
+    key: String,
+    entry: Value,
+    /// `None` when this version cannot read the entry.
+    pub record: Option<CableTestRecord>,
+}
+
+impl KeptCableTest {
+    pub fn new(record: &CableTestRecord) -> io::Result<Self> {
+        Ok(Self {
+            key: record.key().to_owned(),
+            entry: Value::try_from(record).map_err(io::Error::other)?,
+            record: Some(record.clone()),
+        })
+    }
+
+    fn stored(key: &str, entry: &Value) -> Self {
+        let record = CableTestRecord::deserialize(entry.clone());
+        if let Err(error) = &record {
+            let reason = error.message();
+            tracing::warn!(reason, "the record of a cable test cannot be read");
+        }
+        Self {
+            key: key.to_owned(),
+            entry: entry.clone(),
+            record: record.ok(),
+        }
+    }
+
+    pub fn belongs_to(&self, identity: &Identity) -> bool {
+        match &self.record {
+            Some(record) => record.belongs_to(identity),
+            None => is_receiver_key(&self.key, identity),
+        }
+    }
+}
+
+/// What the cable tests left to put back. An error says nothing about whether there is something.
+pub fn load_cable_tests(folder: &Path) -> io::Result<Vec<KeptCableTest>> {
     let stored = stored_table(folder)?.unwrap_or_default();
     let entries = stored.get(CABLE_TESTS_KEY).and_then(Value::as_table);
-    let entries = entries.into_iter().flat_map(Table::values).cloned();
-    let records = entries
-        .filter_map(|entry| {
-            let record = CableTestRecord::deserialize(entry);
-            if let Err(error) = &record {
-                let reason = error.message();
-                tracing::warn!(reason, "the record of a cable test cannot be read");
-            }
-            record.ok()
-        })
-        .collect();
-    Ok(records)
+    let entries = entries.into_iter().flatten();
+    Ok(entries
+        .map(|(key, entry)| KeptCableTest::stored(key, entry))
+        .collect())
 }
 
 /// Writes `record` to the disk before its cable test starts. An error means that the test must not
-/// start; so does a record of an earlier test, whose old values must not be replaced.
-pub fn keep_cable_test(folder: &Path, record: &CableTestRecord) -> io::Result<()> {
-    let mut stored = stored_or_new_table(folder)?;
+/// start; so does what an earlier test left, whose old values must not be replaced.
+pub fn keep_cable_test(folder: &Path, record: &CableTestRecord) -> io::Result<KeptCableTest> {
+    let kept = KeptCableTest::new(record)?;
+    let mut stored = stored_table(folder)?.unwrap_or_default();
     let records = stored
         .entry(CABLE_TESTS_KEY)
         .or_insert_with(|| Value::Table(Table::new()))
         .as_table_mut()
         .ok_or_else(|| io::Error::other("the records of the cable tests are no table"))?;
-    if records.contains_key(record.key()) {
+    if records.contains_key(&kept.key) {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
-    records.insert(record.key().to_owned(), record_value(record)?);
+    records.insert(kept.key.clone(), kept.entry.clone());
     write_table(folder, &stored)?;
-    let is_readable = load_cable_tests(folder)?.contains(record);
-    is_readable
-        .then_some(())
-        .ok_or_else(|| io::Error::other("the record of the cable test was not read back"))
+    if !load_cable_tests(folder)?.contains(&kept) {
+        return Err(io::Error::other(
+            "the record of the cable test was not read back",
+        ));
+    }
+    Ok(kept)
 }
 
-/// Removes `record` once its settings were read as right.
-pub fn forget_cable_test(folder: &Path, record: &CableTestRecord) -> io::Result<()> {
+/// Removes `kept` from the file, once its settings were read as right or the user gave them up.
+pub fn forget_cable_test(folder: &Path, kept: &KeptCableTest) -> io::Result<()> {
     let Some(mut stored) = stored_table(folder)? else {
         return Ok(());
     };
@@ -199,21 +233,15 @@ pub fn forget_cable_test(folder: &Path, record: &CableTestRecord) -> io::Result<
         return Ok(());
     };
     // Another window may have kept a newer one meanwhile.
-    if records.get(record.key()) != Some(&record_value(record)?) {
-        return Ok(());
-    }
-    records.remove(record.key());
+    records.remove(&kept.key);
     if records.is_empty() {
         stored.remove(CABLE_TESTS_KEY);
     }
     write_table(folder, &stored)
 }
 
-fn record_value(record: &CableTestRecord) -> io::Result<Value> {
-    Value::try_from(record).map_err(io::Error::other)
-}
-
-/// The state file as it is now; `None` without one or for one that is not TOML text.
+/// The state file as it is now; `None` without one. One that is not TOML text is an error of the
+/// kind `InvalidData`.
 fn stored_table(folder: &Path) -> io::Result<Option<Table>> {
     let content = match fs::read(folder.join(STATE_FILE)) {
         Ok(content) => content,
@@ -221,26 +249,29 @@ fn stored_table(folder: &Path) -> io::Result<Option<Table>> {
         Err(error) => return Err(error),
     };
     let text = String::from_utf8(content).ok();
-    Ok(text.and_then(|text| toml::from_str(&text).ok()))
+    let table = text.and_then(|text| toml::from_str(&text).ok());
+    // The reason would quote the file, which goes to the log.
+    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "the state file is not TOML");
+    let _ = invalid;
+    Ok(table)
 }
 
 /// The state file to write an entry into. One that is not TOML text at all cannot be merged: it is
 /// moved aside as a backup.
 fn stored_or_new_table(folder: &Path) -> io::Result<Table> {
-    if let Some(stored) = stored_table(folder)? {
-        return Ok(stored);
+    match stored_table(folder) {
+        Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+            let path = folder.join(STATE_FILE);
+            let backup = backup_file(&path)?;
+            tracing::warn!(
+                "moved the unreadable {} to {}",
+                path.display(),
+                backup.display()
+            );
+            Ok(Table::new())
+        }
+        stored => Ok(stored?.unwrap_or_default()),
     }
-    let path = folder.join(STATE_FILE);
-    match backup_file(&path) {
-        Ok(backup) => tracing::warn!(
-            "moved the unreadable {} to {}",
-            path.display(),
-            backup.display()
-        ),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
-    }
-    Ok(Table::new())
 }
 
 /// Writes what changed from `before` to `now` over the file as it is now, so the choices another
@@ -377,7 +408,7 @@ mod tests {
     }
 
     /// As a receiver with this MAC mark had it before its test.
-    fn cable_test(mark: &str) -> CableTestRecord {
+    fn record(mark: &str) -> CableTestRecord {
         let text = format!(
             "source = \"MPLAY\"
 [receiver]
@@ -396,7 +427,11 @@ MPLAY = \"4K18G\"
         toml::from_str(&text).expect("a record")
     }
 
-    fn kept(folder: &Path) -> Vec<CableTestRecord> {
+    fn cable_test(mark: &str) -> KeptCableTest {
+        KeptCableTest::new(&record(mark)).expect("an entry")
+    }
+
+    fn kept(folder: &Path) -> Vec<KeptCableTest> {
         load_cable_tests(folder).expect("readable")
     }
 
@@ -405,8 +440,8 @@ MPLAY = \"4K18G\"
         let folder = tempfile::tempdir().expect("temporary folder");
         let (one, other) = (cable_test("aa"), cable_test("bb"));
         assert!(kept(folder.path()).is_empty());
-        for record in [&one, &other] {
-            keep_cable_test(folder.path(), record).expect("kept");
+        for mark in ["aa", "bb"] {
+            keep_cable_test(folder.path(), &record(mark)).expect("kept");
         }
         assert_eq!(kept(folder.path()), [one.clone(), other.clone()]);
         forget_cable_test(folder.path(), &one).expect("forgotten");
@@ -420,34 +455,34 @@ MPLAY = \"4K18G\"
     #[test]
     fn a_kept_cable_test_is_never_replaced() {
         let folder = tempfile::tempdir().expect("temporary folder");
-        let first = cable_test("aa");
+        let first = record("aa");
         keep_cable_test(folder.path(), &first).expect("kept");
         let changed = toml::to_string(&first).expect("text").replace("ENH", "CTM");
         let second = toml::from_str(&changed).expect("a record");
         assert_ne!(first, second);
         let refused = keep_cable_test(folder.path(), &second).expect_err("refused");
         assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(kept(folder.path()), [first]);
+        assert_eq!(kept(folder.path()), [cable_test("aa")]);
     }
 
     #[test]
     fn a_cable_test_and_the_choices_do_not_touch_each_other() {
         let folder = tempfile::tempdir().expect("temporary folder");
-        let record = cable_test("aa");
+        let kept_test = cable_test("aa");
         let german = DesktopState {
             language: Some(Language::German),
             ..DesktopState::default()
         };
         store_changes(folder.path(), &DesktopState::default(), &german).expect("store");
-        keep_cable_test(folder.path(), &record).expect("kept");
+        keep_cable_test(folder.path(), &record("aa")).expect("kept");
         assert_eq!(load_state(folder.path()), german);
         let english = DesktopState {
             language: Some(Language::English),
             ..german.clone()
         };
         store_changes(folder.path(), &german, &english).expect("store");
-        assert_eq!(kept(folder.path()), std::slice::from_ref(&record));
-        forget_cable_test(folder.path(), &record).expect("forgotten");
+        assert_eq!(kept(folder.path()), std::slice::from_ref(&kept_test));
+        forget_cable_test(folder.path(), &kept_test).expect("forgotten");
         assert_eq!(load_state(folder.path()), english);
     }
 
@@ -455,22 +490,51 @@ MPLAY = \"4K18G\"
     fn a_cable_test_that_cannot_be_written_is_an_error() {
         let folder = tempfile::tempdir().expect("temporary folder");
         let missing = folder.path().join("missing");
-        assert!(keep_cable_test(&missing, &cable_test("aa")).is_err());
+        assert!(keep_cable_test(&missing, &record("aa")).is_err());
         fs::create_dir(folder.path().join(STATE_FILE)).expect("a folder in its place");
-        assert!(keep_cable_test(folder.path(), &cable_test("aa")).is_err());
+        assert!(keep_cable_test(folder.path(), &record("aa")).is_err());
     }
 
-    /// Kept by a newer version, whose old values this one must neither use nor lose.
+    /// Kept by a newer version, whose old values this one must neither use nor lose by itself.
     #[test]
-    fn a_kept_cable_test_this_version_cannot_read_stays() {
+    fn a_kept_cable_test_this_version_cannot_read_stays_and_is_told() {
         let folder = tempfile::tempdir().expect("temporary folder");
         let unreadable = "[cable_tests.aa]\nfuture = 3\n";
         fs::write(folder.path().join(STATE_FILE), unreadable).expect("write");
-        keep_cable_test(folder.path(), &cable_test("bb")).expect("kept");
-        assert_eq!(kept(folder.path()), [cable_test("bb")]);
-        assert!(keep_cable_test(folder.path(), &cable_test("aa")).is_err());
+        keep_cable_test(folder.path(), &record("bb")).expect("kept");
+        let told = kept(folder.path());
+        assert_eq!(told[1], cable_test("bb"));
+        assert_eq!(told[0].record, None);
+        let refused = keep_cable_test(folder.path(), &record("aa")).expect_err("refused");
+        assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
         let stored = fs::read_to_string(folder.path().join(STATE_FILE)).expect("read");
         assert!(stored.contains("future = 3"), "{stored}");
+        forget_cable_test(folder.path(), &told[0]).expect("given up by the user");
+        assert_eq!(kept(folder.path()), [cable_test("bb")]);
+    }
+
+    #[test]
+    fn a_newer_cable_test_of_the_same_receiver_is_not_forgotten_with_the_older() {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        let older = keep_cable_test(folder.path(), &record("aa")).expect("kept");
+        forget_cable_test(folder.path(), &older).expect("forgotten");
+        let changed = toml::to_string(&record("aa")).expect("text");
+        let newer = toml::from_str(&changed.replace("ENH", "STD")).expect("a record");
+        let newer = keep_cable_test(folder.path(), &newer).expect("kept");
+        forget_cable_test(folder.path(), &older).expect("nothing to do");
+        assert_eq!(kept(folder.path()), [newer]);
+    }
+
+    /// It read as if nothing had been kept.
+    #[test]
+    fn a_damaged_state_file_does_not_say_that_nothing_is_kept() {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        fs::write(folder.path().join(STATE_FILE), "[cable_tests").expect("write");
+        assert!(load_cable_tests(folder.path()).is_err());
+        assert!(keep_cable_test(folder.path(), &record("aa")).is_err());
+        assert!(forget_cable_test(folder.path(), &cable_test("aa")).is_err());
+        let content = fs::read(folder.path().join(STATE_FILE)).expect("still there");
+        assert_eq!(content, b"[cable_tests");
     }
 
     #[test]

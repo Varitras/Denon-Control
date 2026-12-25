@@ -56,7 +56,7 @@ use denon_desktop::model::pending::{PENDING_TIMEOUT_SECONDS, RequestId};
 use denon_desktop::model::setup_overview::{OverviewRead, OverviewScope, OverviewSection};
 use denon_desktop::model::sources::{ReadState, SourcesFailure, SourcesRead, SourcesView};
 use denon_desktop::model::window_reads::WindowRead;
-use denon_desktop::settings::{StartTab, load_state};
+use denon_desktop::settings::{KeptCableTest, StartTab, load_state};
 use denon_desktop::text::{Language, Text, tr};
 use denon_desktop::ui::history::{self, HistoryAnswer};
 use denon_desktop::ui::icons;
@@ -11880,7 +11880,20 @@ fn history_ctrl_z_is_ignored_while_typing_or_asking() {
         model.state.main.muted = Some(true);
         model
     };
-    let cases: [Case; 11] = [
+    let with_hdmi_window = || {
+        let mut model = with_hdmi_diagnostics();
+        confirmed_change(&mut model, &main_mute(true), 0.0);
+        model.state.main.muted = Some(true);
+        model
+    };
+    let cases: [Case; 12] = [
+        ("HDMI diagnostics", with_hdmi_window, |harness| {
+            open_tab(harness, Text::TabSignal);
+            let open = english(Text::HdmiDiagnosticsOpen);
+            harness.get_by_label(open).scroll_to_me();
+            harness.run_steps(SCROLL_FRAMES);
+            click_button(harness, open);
+        }),
         ("typing", with_two_changes, |harness| {
             start_customising(harness);
             harness.get_by_label(english(Text::Search)).click();
@@ -16660,7 +16673,7 @@ fn a_receiver_without_the_hdmi_tests_has_no_button_for_them() {
 }
 
 /// What a cable test left on the media player; the card and the window offer it.
-fn left_after_a_cable_test() -> CableTestRecord {
+fn left_after_a_cable_test() -> KeptCableTest {
     let text = "source = \"MPLAY\"
 [receiver]
 mac = \"0123456789abcdef\"
@@ -16671,7 +16684,8 @@ MPLAY = \"ENH\"
 [settings.lists.hdmi_maximum_resolutions]
 MPLAY = \"4K18G\"
 ";
-    toml::from_str(text).expect("a record")
+    let record: CableTestRecord = toml::from_str(text).expect("a record");
+    KeptCableTest::new(&record).expect("an entry")
 }
 
 fn cable_result(passed_from: usize) -> CableTestRun {
@@ -16743,6 +16757,8 @@ fn settings_left_are_offered_in_the_card_and_in_the_window() {
     let left = Some(left_after_a_cable_test());
     model.hdmi_diagnostics.set_left_settings(left);
     let mut harness = hdmi_diagnostics_in(model, Language::English, size);
+    let keep = english(Text::HdmiKeep);
+    assert!(harness.query_by_label(keep).is_none(), "nothing failed yet");
     // The card behind the window has the same button; the window's is drawn last.
     let buttons: Vec<Rect> = harness
         .query_all_by_role_and_label(Role::Button, put_back)
@@ -16804,6 +16820,11 @@ fn the_cable_test_fits_small_windows_in_both_languages() {
                 .last();
             let put_back = put_back.expect("the window's button").rect();
             assert!(window.contains_rect(put_back), "{case}: {put_back:?}");
+            let keep = harness
+                .query_all_by_role_and_label(Role::Button, word(Text::HdmiKeep))
+                .last();
+            let keep = keep.expect("the window's button").rect();
+            assert!(window.contains_rect(keep), "{case}: {keep:?}");
         }
     }
 }
@@ -16859,4 +16880,74 @@ hidden = [HIDDEN]
     click_button(&mut harness, english(Text::HdmiDiagnosticsOpen));
     let asked = harness.state_mut().dashboard.take_hdmi_card_drawn();
     assert_eq!(asked.as_deref(), Some(LIVING_ROOM));
+}
+
+/// After a restart nothing pointed at the settings left when the card was hidden or not looked at.
+#[test]
+fn settings_left_are_noted_for_the_device_on_every_tab() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let hidden = "start_tab = \"last_used\"
+
+[customisations.AVC-X3800H]
+collected = []
+hidden = [\"section.hdmi\"]
+";
+    std::fs::write(folder.path().join("denon-desktop.state.toml"), hidden).expect("write");
+    let mut model = with_hdmi_diagnostics();
+    let left = Some(left_after_a_cable_test());
+    model.hdmi_diagnostics.set_left_settings(left);
+    let size = Vec2::new(1200.0, 900.0);
+    let mut harness = harness_in(vec![model], Language::English, size, folder.path());
+    let notice = english(Text::HdmiLeftNotice);
+    for tab in [Text::TabSignal, Text::TabListen, Text::TabSound] {
+        open_tab(&mut harness, tab);
+        assert!(harness.query_by_label(notice).is_some(), "{tab:?}");
+    }
+    click_button(&mut harness, english(Text::HdmiGoToDiagnostics));
+    assert!(shows_hdmi_diagnostics(&harness));
+    let put_back = english(Text::HdmiPutBack);
+    assert!(harness.query_by_label(put_back).is_some());
+}
+
+#[test]
+fn giving_up_the_settings_left_asks_first() {
+    let mut model = with_hdmi_diagnostics();
+    let diagnostics = &mut model.hdmi_diagnostics;
+    diagnostics.set_left_settings(Some(left_after_a_cable_test()));
+    diagnostics.start_restore();
+    diagnostics.finish_restore(Ok(CableTestRestore::Different));
+    let size = Vec2::new(1200.0, 900.0);
+    let mut harness = harness_on(Text::TabSignal, vec![model], size);
+    let keep = english(Text::HdmiKeep);
+    harness.get_by_label(keep).scroll_to_me();
+    harness.run_steps(SCROLL_FRAMES);
+    click_button(&mut harness, keep);
+    let asked = |action| [(LIVING_ROOM.to_owned(), action)];
+    assert_eq!(
+        harness.state().actions,
+        asked(Action::AskToKeepHdmiSettings)
+    );
+
+    let answers = [
+        (Text::Cancel, Action::DropKeepQuestion),
+        (Text::HdmiKeep, Action::KeepHdmiSettings),
+    ];
+    for (button, action) in answers {
+        let state = harness.state_mut();
+        state.actions.clear();
+        state.devices[0].hdmi_diagnostics.ask_to_keep(None);
+        harness.run_steps(SETTLE_FRAMES);
+        let question = harness.query_by_label_contains("Nothing is sent to the receiver.");
+        assert!(question.is_some());
+        press_ctrl_z(&mut harness);
+        let button = harness
+            .query_all_by_role_and_label(Role::Button, english(button))
+            .last();
+        button.expect("the question's button").click();
+        harness.step();
+        let model = &mut harness.state_mut().devices[0];
+        model.hdmi_diagnostics.end_keep_question();
+        harness.run_steps(SETTLE_FRAMES);
+        assert_eq!(harness.state().actions, asked(action));
+    }
 }

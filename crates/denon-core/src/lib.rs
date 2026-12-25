@@ -97,7 +97,7 @@ pub use hdmi_test::{
 };
 pub use heos_link::HEOS_REPLY_DEADLINE;
 pub use mac::MacAddress;
-pub use receiver_mark::significant_identifier;
+pub use receiver_mark::{is_receiver_key, significant_identifier};
 #[cfg(feature = "test-support")]
 pub use simulator::{SimulatedReceiver, SimulatorProfile, SsdpAnswer};
 pub use volume_guard::{MAXIMUM_QUIET_DECIBELS, QuietRefusal, check_step, check_volume};
