@@ -17,7 +17,7 @@ use super::hdmi::{
 };
 use super::window_reads::{WindowRead, WindowReads};
 use crate::text::{
-    Language, Text, colour_bits, failed_with_code, hdmi_tests_note, no_hdmi_source,
+    Language, Text, colour_bits, failed_with_code, hdmi_tests_note, limited_input, no_hdmi_source,
     no_longer_selected, no_picture_from, signal_in_and_out, television_lacks, television_name, tr,
     up_to_resolution,
 };
@@ -455,8 +455,7 @@ impl Diagnosis<'_> {
             let limits = self.told_limits(source);
             if !limits.is_empty() {
                 let limits = limits.join(LIST_SEPARATOR);
-                let label = self.word(Text::HdmiLimit);
-                let text = format!("{}: {label} {limits}", self.source_name(source));
+                let text = limited_input(self.language, &self.source_name(source), &limits);
                 hints.push(Toned::new(Tone::Warning, text));
             }
         }

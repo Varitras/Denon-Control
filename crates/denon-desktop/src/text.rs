@@ -990,6 +990,14 @@ pub fn television_lacks(language: Language, television: &str, format: &str) -> S
     }
 }
 
+/// The hint for an input whose limits hold it back, named as in the table.
+pub fn limited_input(language: Language, source: &str, limits: &str) -> String {
+    match language {
+        Language::German => format!("{source} ist eingeschränkt ({limits})"),
+        Language::English => format!("{source} is limited ({limits})"),
+    }
+}
+
 /// What the HDMI tests do, before one is started.
 pub fn hdmi_tests_note(language: Language, source: &str) -> String {
     match language {
