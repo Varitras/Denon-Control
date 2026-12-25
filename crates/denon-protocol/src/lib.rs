@@ -46,7 +46,8 @@ pub use appcommand::{
 pub use audyssey::parse_audyssey_setup;
 pub use cable_test_page::{
     CableRate, CableTestPage, HdmiLimits, MAXIMUM_RESOLUTION_ITEM, TESTED_SOCKETS,
-    hdmi_limit_query, hdmi_limits_query, parse_cable_test, parse_hdmi_limits,
+    UNLIMITED_RESOLUTION, hdmi_limit_list, hdmi_limit_query, hdmi_limits_query, parse_cable_test,
+    parse_hdmi_limits,
 };
 pub use capabilities::{Capabilities, parse_device_info};
 pub use device_detail::{

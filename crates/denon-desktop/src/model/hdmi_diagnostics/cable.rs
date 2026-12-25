@@ -128,7 +128,11 @@ impl HdmiDiagnostics {
 }
 
 fn failed(restore: CableTestRestore) -> Option<CableTestRestore> {
-    (restore != CableTestRestore::Done).then_some(restore)
+    let leaves_something = matches!(
+        restore,
+        CableTestRestore::Different | CableTestRestore::NotRead
+    );
+    leaves_something.then_some(restore)
 }
 
 /// What the window and the card say while settings are left; nothing during the test itself.

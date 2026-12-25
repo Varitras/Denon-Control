@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use crate::ProtocolError;
+use crate::hdmi_diagnostics::HdmiList;
 use crate::hdmi_test_page::advanced_set_query;
 use crate::heos::malformed;
 use crate::xml_tree::{XmlElement, parse_xml_tree};
@@ -11,6 +12,20 @@ use crate::xml_tree::{XmlElement, parse_xml_tree};
 const LIMITS_TYPE: u16 = 8;
 /// The limit the cable test lifts.
 pub const MAXIMUM_RESOLUTION_ITEM: &str = "2";
+/// The code of that limit when there is none.
+pub const UNLIMITED_RESOLUTION: &str = "1";
+/// The limits in the order the page numbers them, from 1.
+const LIMIT_LISTS: [HdmiList; 9] = [
+    HdmiList::Edid,
+    HdmiList::MaximumResolution,
+    HdmiList::Hdcp,
+    HdmiList::Hdr,
+    HdmiList::DeepColour,
+    HdmiList::DolbyVision,
+    HdmiList::DtsX,
+    HdmiList::DolbyAtmos,
+    HdmiList::TwoChannelPcm,
+];
 /// The page's number for a cable from HDMI 6 to MONITOR 1. Other models have other sockets.
 pub const TESTED_SOCKETS: &str = "2";
 const RATE_PASSED: &str = "1";
@@ -70,6 +85,12 @@ pub struct CableTestPage {
 
 /// The code of each limit, by the web index of the source and the number of the limit.
 pub type HdmiLimits = BTreeMap<String, BTreeMap<String, String>>;
+
+/// The Telnet list that tells the limit the page numbers `item`.
+pub fn hdmi_limit_list(item: &str) -> Option<HdmiList> {
+    let place = item.parse::<usize>().ok()?.checked_sub(1)?;
+    LIMIT_LISTS.get(place).copied()
+}
 
 /// The query that reads the limits of every input.
 pub fn hdmi_limits_query() -> String {

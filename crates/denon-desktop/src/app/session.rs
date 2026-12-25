@@ -126,10 +126,14 @@ impl Session {
         }
     }
 
-    /// Drops `record` once its settings were read as right. One the file could not lose is offered
+    /// Drops `record` once its settings were read as right, or never touched. One the file could not lose is offered
     /// again.
     fn forget_restored(&mut self, record: &CableTestRecord, restore: CableTestRestore) {
-        if restore != CableTestRestore::Done {
+        let is_settled = matches!(
+            restore,
+            CableTestRestore::Done | CableTestRestore::NothingSent
+        );
+        if !is_settled {
             return;
         }
         if let Err(error) = forget_cable_test(&self.folder, record) {

@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use denon_protocol::{
-    Command, HDMI_SETTING_SOURCES, HdcpSetting, HdmiTestPage, KnownSource, QueryTarget,
+    Command, HDMI_SETTING_SOURCES, HdcpSetting, HdmiLimits, HdmiTestPage, KnownSource, QueryTarget,
     ReceiverState, SignalFormat, Source, TESTED_SOCKETS, offers_hdmi_diagnostics, parse_cable_test,
     web_source_index,
 };
@@ -75,13 +75,7 @@ impl ReceiverHandle {
         let (handle, record) = (self.clone(), record.clone());
         let restore = tokio::spawn(async move {
             let _only_test = handle.auxiliary.only_hdmi_test()?;
-            if handle.snapshot.borrow().connection != ConnectionState::Online {
-                return Err(Error::HdmiTestRefused(HdmiTestRefusal::Offline));
-            }
-            if handle.is_receiver_of(&record) != Some(true) {
-                let reason = "the HDMI settings kept are those of another receiver";
-                return Err(Error::Unsupported(reason.to_owned()));
-            }
+            handle.require_receiver_of(&record)?;
             // The test itself may have been cut off, too.
             handle.auxiliary.end_test_page(HdmiTestPage::Cable).await;
             Ok(handle.put_back(&record).await)
@@ -92,9 +86,24 @@ impl ReceiverHandle {
     /// What a cable test left different from `record`; sends queries only.
     pub async fn differences_after_cable_test(
         &self,
-        _record: &CableTestRecord,
+        record: &CableTestRecord,
     ) -> Result<Vec<HdmiDifference>, Error> {
-        Ok(Vec::new())
+        let _only_test = self.auxiliary.only_hdmi_test()?;
+        self.require_receiver_of(record)?;
+        let now = self.read_hdmi_settings().await?;
+        self.require_receiver_of(record)?;
+        Ok(record.differences(&now))
+    }
+
+    fn require_receiver_of(&self, record: &CableTestRecord) -> Result<(), Error> {
+        if self.snapshot.borrow().connection != ConnectionState::Online {
+            return Err(Error::HdmiTestRefused(HdmiTestRefusal::Offline));
+        }
+        if self.is_receiver_of(record) != Some(true) {
+            let reason = "the HDMI settings kept are those of another receiver";
+            return Err(Error::Unsupported(reason.to_owned()));
+        }
+        Ok(())
     }
 
     async fn cable_test_to_its_end(&self, record: &CableTestRecord) -> Result<CableTestRun, Error> {
@@ -103,9 +112,7 @@ impl ReceiverHandle {
             Ok(page) if page.was_started => page,
             Ok(page) => {
                 let reason = page.result.err().unwrap_or(NoHdmiTestResult::NotRead);
-                return Ok(self
-                    .not_started(CableTestFailure::NoResult(reason), record)
-                    .await);
+                return Ok(not_started(CableTestFailure::NoResult(reason)));
             }
             Err(error) => {
                 tracing::warn!(%error, "cable test not started");
@@ -113,9 +120,7 @@ impl ReceiverHandle {
                     Error::HdmiTestRefused(refusal) => Some(refusal),
                     _ => None,
                 };
-                return Ok(self
-                    .not_started(CableTestFailure::NotStarted(refusal), record)
-                    .await);
+                return Ok(not_started(CableTestFailure::NotStarted(refusal)));
             }
         };
         let rates = page.result.and_then(|page| {
@@ -129,19 +134,6 @@ impl ReceiverHandle {
             is_ended: page.is_ended,
             restore: self.put_back(record).await,
         })
-    }
-
-    /// Nothing was changed, so nothing is written; the settings are only compared.
-    async fn not_started(
-        &self,
-        reason: CableTestFailure,
-        record: &CableTestRecord,
-    ) -> CableTestRun {
-        CableTestRun {
-            result: Err(reason),
-            is_ended: true,
-            restore: self.compare(record).await,
-        }
     }
 
     /// An error means that nothing was started.
@@ -181,7 +173,7 @@ impl ReceiverHandle {
         Ok(())
     }
 
-    /// Brings every setting back to `record`, writing only what differs from it.
+    /// Brings back what `record` tells to put back, writing only what differs from it.
     async fn put_back(&self, record: &CableTestRecord) -> CableTestRestore {
         let mut turning_custom = BTreeSet::new();
         // At once, before anything over Telnet: the web may answer while that connection is gone.
@@ -206,12 +198,9 @@ impl ReceiverHandle {
     ) -> CableTestRestore {
         self.put_limits_back(record, turning_custom).await;
         self.wait_for_custom_formats(turning_custom).await;
-        let are_sent = self.send_formats_and_hdcp(record).await;
+        self.send_formats_and_hdcp(record).await;
         tokio::time::sleep(SETTLING_TIME).await;
-        match self.compare(record).await {
-            CableTestRestore::Done if !are_sent => CableTestRestore::Different,
-            outcome => outcome,
-        }
+        self.compare(record).await
     }
 
     async fn compare(&self, record: &CableTestRecord) -> CableTestRestore {
@@ -221,7 +210,7 @@ impl ReceiverHandle {
             return CableTestRestore::NotRead;
         }
         match settings {
-            Ok(now) if now.hold(&record.settings) => CableTestRestore::Done,
+            Ok(now) if record.differences(&now).is_empty() => CableTestRestore::Done,
             Ok(_) => CableTestRestore::Different,
             Err(error) => {
                 tracing::warn!(%error, "HDMI settings after a cable test not read");
@@ -241,16 +230,20 @@ impl ReceiverHandle {
             Ok(now) => now,
             Err(error) => return tracing::warn!(%error, "HDMI limits not read"),
         };
-        for (source, limits) in &record.settings.limits {
-            for (limit, code) in limits {
-                let told = now.get(source).and_then(|now| now.get(limit));
+        let now = HdmiSettings::without_lists(&ReceiverState::default(), now);
+        let sources = HDMI_SETTING_SOURCES.into_iter();
+        for source in sources.filter(|source| record.concerns(*source, &now)) {
+            let index = web_source_index(source).unwrap_or_default();
+            let before = record.settings.limits.get(index).into_iter().flatten();
+            for (limit, code) in before {
+                let told = now.limits.get(index).and_then(|now| now.get(limit));
                 if told.is_none_or(|told| told == code) {
                     continue;
                 }
-                turning_custom.extend(source_of(source));
-                let set = self.auxiliary.set_hdmi_limit(source, limit, code).await;
+                turning_custom.insert(Source::Known(source));
+                let set = self.auxiliary.set_hdmi_limit(index, limit, code).await;
                 if let Err(error) = set {
-                    tracing::warn!(%error, source, limit, "HDMI limit not put back");
+                    tracing::warn!(%error, ?source, limit, "HDMI limit not put back");
                 }
             }
         }
@@ -276,17 +269,16 @@ impl ReceiverHandle {
         sources.clear();
     }
 
-    /// Whether every set the comparison asks for went out and was confirmed. A set the receiver
-    /// seems to hold already is not sent and counts as failed: the values just read said
-    /// otherwise.
-    async fn send_formats_and_hdcp(&self, record: &CableTestRecord) -> bool {
-        // The formats last: a custom one ends only with its own set.
-        let hdcp = self.send_after(QueryTarget::SourceHdcp, |state| hdcp_sets(record, state));
-        let is_hdcp_sent = hdcp.await;
-        let formats = self.send_after(QueryTarget::SourceSignalFormats, |state| {
-            format_sets(record, state)
-        });
-        formats.await && is_hdcp_sent
+    /// Whether that worked, the comparison tells. The formats last: a custom one ends only with its
+    /// own set.
+    async fn send_formats_and_hdcp(&self, record: &CableTestRecord) {
+        // Without the page only the source tested is known to be concerned.
+        let limits = self.auxiliary.read_hdmi_limits().await.unwrap_or_default();
+        let hdcp = |state: &ReceiverState| hdcp_sets(record, state, &limits);
+        self.send_after(QueryTarget::SourceHdcp, hdcp).await;
+        let formats = |state: &ReceiverState| format_sets(record, state, &limits);
+        self.send_after(QueryTarget::SourceSignalFormats, formats)
+            .await;
     }
 
     /// Reads `list` and sends what `sets` makes of it; nothing without the list.
@@ -294,23 +286,16 @@ impl ReceiverHandle {
         &self,
         list: QueryTarget,
         sets: impl FnOnce(&ReceiverState) -> Vec<Command>,
-    ) -> bool {
+    ) {
         if let Err(error) = self.send(Command::Query(list)).await {
-            tracing::warn!(%error, "HDMI settings not read");
-            return false;
+            return tracing::warn!(%error, "HDMI settings not read");
         }
         let sets = sets(&self.snapshot.borrow().state);
-        let mut are_sent = true;
         for command in sets {
-            match self.send(command).await {
-                Ok(confirmation) => are_sent &= confirmation.sent,
-                Err(error) => {
-                    tracing::warn!(%error, "HDMI setting not put back");
-                    are_sent = false;
-                }
+            if let Err(error) = self.send(command).await {
+                tracing::warn!(%error, "HDMI setting not put back");
             }
         }
-        are_sent
     }
 
     /// Whether the receiver `record` belongs to is online again; false after a while, when another
@@ -353,21 +338,26 @@ impl ReceiverHandle {
     }
 }
 
-/// The source the web pages name `index`; `None` for the entry that is no source.
-fn source_of(index: &str) -> Option<Source> {
-    let mut sources = HDMI_SETTING_SOURCES.into_iter();
-    let source = sources.find(|source| web_source_index(*source) == Some(index))?;
-    Some(Source::Known(source))
+fn not_started(reason: CableTestFailure) -> CableTestRun {
+    CableTestRun {
+        result: Err(reason),
+        is_ended: true,
+        restore: CableTestRestore::NothingSent,
+    }
 }
 
-/// The sets that bring HDCP to `record`, without those the receiver does not take.
-fn hdcp_sets(record: &CableTestRecord, state: &ReceiverState) -> Vec<Command> {
-    let sets = record.settings.hdcp.iter().filter_map(|(source, token)| {
-        let setting = HdcpSetting::parse(token);
-        let told = state.sources.get(source)?.hdcp.as_ref();
-        let is_due = setting.is_settable() && told != Some(&setting);
-        is_due.then(|| Command::SetSourceHdcp {
-            source: Source::from_token(source),
+/// The sets that bring HDCP to `record`, without those the receiver does not take: another value,
+/// or a source outside `HDMI_SETTING_SOURCES` (TV Audio, CD).
+fn hdcp_sets(record: &CableTestRecord, state: &ReceiverState, limits: &HdmiLimits) -> Vec<Command> {
+    let now = HdmiSettings::without_lists(state, limits.clone());
+    let sources = HDMI_SETTING_SOURCES.into_iter();
+    let concerned = sources.filter(|source| record.concerns(*source, &now));
+    let sets = concerned.filter_map(|source| {
+        let setting = HdcpSetting::parse(record.settings.hdcp.get(source.token())?);
+        let told = now.hdcp.get(source.token())?;
+        let is_due = setting.is_settable() && told != setting.token();
+        is_due.then_some(Command::SetSourceHdcp {
+            source: Source::Known(source),
             setting,
         })
     });
@@ -375,19 +365,22 @@ fn hdcp_sets(record: &CableTestRecord, state: &ReceiverState) -> Vec<Command> {
 }
 
 /// `hdcp_sets` for the 4K/8K formats; a custom one comes with its limits instead.
-fn format_sets(record: &CableTestRecord, state: &ReceiverState) -> Vec<Command> {
-    let sets = record
-        .settings
-        .formats
-        .iter()
-        .filter_map(|(source, token)| {
-            let format = SignalFormat::parse(token);
-            let told = state.sources.get(source)?.signal_format.as_ref();
-            let is_due = format.is_settable() && told != Some(&format);
-            is_due.then(|| Command::SetSourceSignalFormat {
-                source: Source::from_token(source),
-                format,
-            })
-        });
+fn format_sets(
+    record: &CableTestRecord,
+    state: &ReceiverState,
+    limits: &HdmiLimits,
+) -> Vec<Command> {
+    let now = HdmiSettings::without_lists(state, limits.clone());
+    let sources = HDMI_SETTING_SOURCES.into_iter();
+    let concerned = sources.filter(|source| record.concerns(*source, &now));
+    let sets = concerned.filter_map(|source| {
+        let format = SignalFormat::parse(record.settings.formats.get(source.token())?);
+        let told = now.formats.get(source.token())?;
+        let is_due = format.is_settable() && told != format.token();
+        is_due.then_some(Command::SetSourceSignalFormat {
+            source: Source::Known(source),
+            format,
+        })
+    });
     sets.collect()
 }

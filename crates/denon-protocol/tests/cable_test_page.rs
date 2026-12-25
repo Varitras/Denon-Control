@@ -1,8 +1,8 @@
 //! The pages behind the cable test, against those of an X3800H (2026-12-25).
 
 use denon_protocol::{
-    CableRate, MAXIMUM_RESOLUTION_ITEM, TESTED_SOCKETS, hdmi_limit_query, hdmi_limits_query,
-    parse_cable_test, parse_hdmi_limits,
+    CableRate, HdmiList, MAXIMUM_RESOLUTION_ITEM, TESTED_SOCKETS, hdmi_limit_list,
+    hdmi_limit_query, hdmi_limits_query, parse_cable_test, parse_hdmi_limits,
 };
 
 const IDLE: &str = include_str!("fixtures/http/ajax_advanced_7_x3800h.xml");
@@ -63,6 +63,17 @@ fn limits_that_are_not_all_readable_are_refused() {
     ] {
         assert_ne!(damaged, LIMITS);
         assert!(parse_hdmi_limits(&damaged).is_err(), "{damaged}");
+    }
+}
+
+#[test]
+fn each_limit_of_the_page_has_its_list() {
+    assert_eq!(hdmi_limit_list("1"), Some(HdmiList::Edid));
+    let maximum = hdmi_limit_list(MAXIMUM_RESOLUTION_ITEM);
+    assert_eq!(maximum, Some(HdmiList::MaximumResolution));
+    assert_eq!(hdmi_limit_list("9"), Some(HdmiList::TwoChannelPcm));
+    for unknown in ["0", "10", "x"] {
+        assert_eq!(hdmi_limit_list(unknown), None);
     }
 }
 

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use denon_protocol::{
     CableRate, HdmiLimits, HdmiList, Identity, KnownSource, MAXIMUM_RESOLUTION_ITEM, QueryTarget,
-    ReceiverState, SignalFormat, Source, web_source_index,
+    ReceiverState, SignalFormat, Source, UNLIMITED_RESOLUTION, hdmi_limit_list, web_source_index,
 };
 use serde::{Deserialize, Serialize};
 
@@ -31,8 +31,8 @@ impl HdmiSettings {
             .chain([QueryTarget::SourceSignalFormats, QueryTarget::SourceHdcp])
     }
 
-    /// Once every one of `queries` was answered.
-    pub fn told(state: &ReceiverState, limits: HdmiLimits) -> Self {
+    /// The settings every read tells, without the lists, which may be of an earlier one.
+    pub fn without_lists(state: &ReceiverState, limits: HdmiLimits) -> Self {
         let of_sources = |value: fn(&denon_protocol::SourceInfo) -> Option<&str>| {
             let told = state
                 .sources
@@ -40,6 +40,16 @@ impl HdmiSettings {
                 .filter_map(|(source, info)| Some((source.clone(), value(info)?.to_owned())));
             told.collect()
         };
+        Self {
+            limits,
+            formats: of_sources(|info| info.signal_format.as_ref().map(SignalFormat::token)),
+            hdcp: of_sources(|info| info.hdcp.as_ref().map(|setting| setting.token())),
+            lists: BTreeMap::new(),
+        }
+    }
+
+    /// Once every one of `queries` was answered.
+    pub fn told(state: &ReceiverState, limits: HdmiLimits) -> Self {
         let lists = setting_lists().map(|list| {
             let entries = state.setup_values.get(&list.kind());
             let entries = entries.map(|value| value.entries()).unwrap_or_default();
@@ -49,36 +59,41 @@ impl HdmiSettings {
             (list.kind().slug().to_owned(), values.collect())
         });
         Self {
-            limits,
-            formats: of_sources(|info| info.signal_format.as_ref().map(SignalFormat::token)),
-            hdcp: of_sources(|info| info.hdcp.as_ref().map(|setting| setting.token())),
             lists: lists.collect(),
+            ..Self::without_lists(state, limits)
         }
     }
 
-    /// Whether every value of `before` is told again. A value only told now says nothing about
-    /// the time before.
-    pub fn hold(&self, before: &Self) -> bool {
-        let holds = |now: &BTreeMap<String, String>, before: &BTreeMap<String, String>| {
-            before
-                .iter()
-                .all(|(name, value)| now.get(name) == Some(value))
-        };
-        let hold = |now: &HdmiLimits, before: &HdmiLimits| {
-            before
-                .iter()
-                .all(|(name, values)| now.get(name).is_some_and(|now| holds(now, values)))
-        };
-        hold(&self.limits, &before.limits)
-            && holds(&self.formats, &before.formats)
-            && holds(&self.hdcp, &before.hdcp)
-            && hold(&self.lists, &before.lists)
+    fn limits_of(&self, source: KnownSource) -> Option<&BTreeMap<String, String>> {
+        self.limits.get(web_source_index(source)?)
+    }
+
+    fn maximum_code(&self, source: KnownSource) -> Option<&str> {
+        let limits = self.limits_of(source)?;
+        limits.get(MAXIMUM_RESOLUTION_ITEM).map(String::as_str)
+    }
+
+    fn listed(&self, list: HdmiList, source: KnownSource) -> Option<&str> {
+        let values = self.lists.get(list.kind().slug())?;
+        values.get(source.token()).map(String::as_str)
+    }
+
+    /// Whether the maximum resolution of `source` has no limit, as far as told.
+    fn is_unlimited(&self, source: KnownSource) -> bool {
+        let maximum = HdmiList::MaximumResolution;
+        let word = self.listed(maximum, source);
+        self.maximum_code(source) == Some(UNLIMITED_RESOLUTION)
+            || word.is_some_and(|word| !maximum.is_limit(word))
+    }
+
+    fn is_custom(&self, source: KnownSource) -> bool {
+        let format = self.formats.get(source.token());
+        format.is_some_and(|token| SignalFormat::parse(token) == SignalFormat::Custom)
     }
 
     fn is_complete_for(&self, source: KnownSource) -> bool {
         let token = source.token();
-        let limits = web_source_index(source).and_then(|index| self.limits.get(index));
-        limits.is_some_and(|limits| limits.contains_key(MAXIMUM_RESOLUTION_ITEM))
+        self.maximum_code(source).is_some()
             && self.formats.contains_key(token)
             && self.hdcp.contains_key(token)
             && self.lists.values().all(|list| list.contains_key(token))
@@ -148,11 +163,87 @@ impl CableTestRecord {
 
     /// The code of that maximum resolution on the web page.
     pub(crate) fn maximum_code(&self) -> Option<&str> {
-        let limits = self
-            .settings
-            .limits
-            .get(web_source_index(self.source()?)?)?;
-        limits.get(MAXIMUM_RESOLUTION_ITEM).map(String::as_str)
+        self.settings.maximum_code(self.source()?)
+    }
+
+    /// Whether `source` is one to put back: the one tested, and one switched to right at the start,
+    /// whose limit the test lifted instead. That one has no limit now and had one before; once the
+    /// limit is back, all of them are as before and only its format is a custom one. Everything
+    /// else that differs is somebody's choice.
+    pub(crate) fn concerns(&self, source: KnownSource, now: &HdmiSettings) -> bool {
+        let before = &self.settings;
+        let was_lifted = now.is_unlimited(source) && !before.is_unlimited(source);
+        let has_limits_back =
+            now.limits_of(source).is_some() && now.limits_of(source) == before.limits_of(source);
+        let is_half_restored =
+            has_limits_back && now.is_custom(source) && !before.is_custom(source);
+        self.source() == Some(source) || was_lifted || is_half_restored
+    }
+
+    /// The settings to put back that are not in `now` as they were.
+    pub(crate) fn differences(&self, now: &HdmiSettings) -> Vec<HdmiDifference> {
+        let sources = KnownSource::ALL.iter().copied();
+        let concerned = sources.filter(|source| self.concerns(*source, now));
+        concerned
+            .flat_map(|source| self.differences_of(source, now))
+            .collect()
+    }
+
+    fn differences_of(&self, source: KnownSource, now: &HdmiSettings) -> Vec<HdmiDifference> {
+        let before = &self.settings;
+        let token = source.token();
+        let compared = |setting, before: Option<&str>, now: Option<&str>| {
+            let before = before.filter(|before| now != Some(before))?;
+            Some(HdmiDifference {
+                source,
+                setting,
+                before: before.to_owned(),
+                now: now.map(str::to_owned),
+            })
+        };
+        let value = |values: &'_ BTreeMap<String, String>| values.get(token).cloned();
+        let format = compared(
+            HdmiSetting::SignalFormat,
+            value(&before.formats).as_deref(),
+            value(&now.formats).as_deref(),
+        );
+        let hdcp = compared(
+            HdmiSetting::Hdcp,
+            value(&before.hdcp).as_deref(),
+            value(&now.hdcp).as_deref(),
+        );
+        let lists = setting_lists().filter_map(|list| {
+            let setting = HdmiSetting::List(list);
+            compared(
+                setting,
+                before.listed(list, source),
+                now.listed(list, source),
+            )
+        });
+        let mut differences: Vec<HdmiDifference> =
+            format.into_iter().chain(hdcp).chain(lists).collect();
+        let codes = before.limits_of(source).into_iter().flatten();
+        for (item, code) in codes {
+            let told = now.limits_of(source).and_then(|limits| limits.get(item));
+            let setting = hdmi_limit_list(item).map(HdmiSetting::List);
+            let is_told = |known: &HdmiDifference| Some(known.setting) == setting;
+            let Some(setting) = setting.filter(|_| told != Some(code)) else {
+                continue;
+            };
+            if differences.iter().any(is_told) {
+                continue;
+            }
+            let HdmiSetting::List(list) = setting else {
+                continue;
+            };
+            differences.push(HdmiDifference {
+                source,
+                setting,
+                before: before.listed(list, source).unwrap_or(code).to_owned(),
+                now: None,
+            });
+        }
+        differences
     }
 }
 
@@ -231,27 +322,79 @@ mod tests {
         }
     }
 
+    fn record() -> CableTestRecord {
+        let identity = Identity {
+            model: "AVC-X3800H".to_owned(),
+            mac: None,
+            serial: Some("SERIAL".to_owned()),
+            firmware: BTreeMap::new(),
+        };
+        let player = KnownSource::MediaPlayer;
+        CableTestRecord::new(Some(&identity), player, settings()).expect("record")
+    }
+
     #[test]
-    fn a_difference_anywhere_is_seen() {
-        let before = settings();
-        assert!(settings().hold(&before));
-        let changes: [fn(&mut HdmiSettings); 7] = [
+    fn a_difference_anywhere_of_the_source_tested_is_seen() {
+        let record = record();
+        assert!(record.differences(&settings()).is_empty());
+        let changes: [fn(&mut HdmiSettings); 8] = [
             |now| set(now.limits.get_mut("5").unwrap(), "4", "1"),
-            |now| set(&mut now.formats, "BD", "ENH"),
-            |now| set(&mut now.hdcp, "BD", "AUT"),
+            |now| set(&mut now.formats, "MPLAY", "STD"),
+            |now| set(&mut now.hdcp, "MPLAY", "1P4"),
             |now| now.limits.clear(),
-            |now| drop(now.formats.remove("BD")),
-            |now| drop(now.hdcp.remove("BD")),
+            |now| drop(now.formats.remove("MPLAY")),
+            |now| drop(now.hdcp.remove("MPLAY")),
             |now| now.lists.clear(),
+            |now| set(now.lists.get_mut("hdmi_hdr_limits").unwrap(), "MPLAY", "X"),
         ];
         for (index, change) in changes.into_iter().enumerate() {
             let mut now = settings();
             change(&mut now);
-            assert!(!now.hold(&before), "{index}");
+            assert!(!record.differences(&now).is_empty(), "{index}");
         }
-        let mut now = settings();
-        set(&mut now.formats, "CD", "STD");
-        assert!(now.hold(&before), "a source told only now");
+    }
+
+    #[test]
+    fn another_source_counts_only_with_the_marks_of_the_test() {
+        let mut record = record();
+        let limited = values(&[("2", "6"), ("4", "2")]);
+        record.settings.limits.insert("3".to_owned(), limited);
+        set(&mut record.settings.formats, "BD", "ENH");
+        let lists = &mut record.settings.lists;
+        let maximum = lists.get_mut("hdmi_maximum_resolutions").unwrap();
+        for source in ["BD", "TV"] {
+            set(maximum, source, "4K18G");
+        }
+        type Change = fn(&mut HdmiSettings);
+        let cases: [(&str, KnownSource, bool, Change); 6] = [
+            ("lifted", KnownSource::BluRay, true, |now| {
+                set(now.limits.get_mut("3").unwrap(), "2", "1");
+            }),
+            ("lifted, no page tells it", KnownSource::Tv, true, |now| {
+                let maximum = now.lists.get_mut("hdmi_maximum_resolutions");
+                set(maximum.unwrap(), "TV", "NO");
+            }),
+            ("limit back, format not", KnownSource::BluRay, true, |now| {
+                set(&mut now.formats, "BD", "CTM");
+            }),
+            ("another format", KnownSource::BluRay, false, |now| {
+                set(&mut now.formats, "BD", "STD");
+            }),
+            ("another limit", KnownSource::BluRay, false, |now| {
+                set(&mut now.formats, "BD", "CTM");
+                set(now.limits.get_mut("3").unwrap(), "2", "3");
+            }),
+            ("other HDCP", KnownSource::BluRay, false, |now| {
+                set(&mut now.hdcp, "BD", "1P4");
+            }),
+        ];
+        for (what, source, is_concerned, change) in cases {
+            let mut now = record.settings.clone();
+            change(&mut now);
+            assert_eq!(record.concerns(source, &now), is_concerned, "{what}");
+            let told = record.differences(&now);
+            assert_eq!(!told.is_empty(), is_concerned, "{what}: {told:?}");
+        }
     }
 
     #[test]
