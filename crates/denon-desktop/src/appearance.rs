@@ -91,7 +91,7 @@ impl<'de> Deserialize<'de> for Rgb {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Appearance {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient")]
     pub layout: DashboardLayout,
     #[serde(default, deserialize_with = "lenient")]
     pub theme: ThemeChoice,
@@ -346,13 +346,14 @@ impl Appearance {
     /// Whether the cover's colour stands in for the accent, with a layout that shows the cover on
     /// every tab. Until the user decides it, an accent of their own wins.
     pub fn takes_accent_from_cover(&self) -> bool {
-        self.accent_from_cover.unwrap_or(true)
+        self.accent_from_cover.unwrap_or(self.accent.is_none())
     }
 
     /// Sets the accent, `None` for the built-in one, and leaves the cover's colour undecided
     /// again: a colour just picked shows at once, one just taken back makes room for the cover's.
     pub fn choose_accent(&mut self, chosen: Option<Rgb>) {
         self.accent = chosen;
+        self.accent_from_cover = None;
     }
 
     pub fn allows_third_column(&self) -> bool {
