@@ -84,7 +84,7 @@ impl CoverCache {
         match self.state(url) {
             Some(CoverState::Ready(image)) => CoverColour::Known(image.accent),
             Some(CoverState::Failed) => CoverColour::Known(None),
-            Some(CoverState::Loading) => CoverColour::Known(None),
+            Some(CoverState::Loading) => CoverColour::Awaited,
             None if is_web_address(url) => CoverColour::Awaited,
             None => CoverColour::Known(None),
         }

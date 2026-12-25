@@ -6,6 +6,7 @@ use std::sync::Arc;
 use crate::appearance::{
     Appearance, BaseColour, ColourChoices, DashboardLayout, LabelStyle, Rgb, StatusColour,
 };
+use crate::colour::{Hsv, hsv_of, rgb_of};
 
 use eframe::egui::{
     Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Id, Margin,
@@ -61,6 +62,10 @@ const SRGB_GAMMA: f32 = 2.4;
 const CONTRAST_OFFSET: f32 = 0.05;
 /// WCAG 2 minimum contrast for lines and other graphics against their background.
 const MINIMUM_GRAPHIC_CONTRAST: f32 = 3.0;
+/// The same for text.
+const MINIMUM_TEXT_CONTRAST: f32 = 4.5;
+/// How finely the shades of a cover's colour are tried.
+const SHADE_STEPS: u8 = 40;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tokens {
@@ -140,15 +145,45 @@ impl Tokens {
         }
     }
 
+    /// The calmer greys under the player header; the status colours stay.
+    fn player_header(dark: bool) -> Self {
+        let greys = if dark {
+            Self {
+                canvas: Color32::from_rgb(26, 27, 30),
+                card: Color32::from_rgb(34, 36, 39),
+                card_border: Color32::from_rgb(52, 55, 60),
+                separator: Color32::from_rgb(52, 55, 60),
+                field: Color32::from_rgb(42, 44, 48),
+                field_border: Color32::from_rgb(69, 72, 78),
+                hover: Color32::from_rgb(56, 59, 65),
+                pressed: Color32::from_rgb(68, 71, 78),
+                text: Color32::from_rgb(236, 237, 239),
+                text_dim: Color32::from_rgb(166, 170, 178),
+                text_faint: Color32::from_rgb(136, 141, 150),
+                ..Self::dark()
+            }
+        } else {
+            Self {
+                canvas: Color32::from_rgb(244, 244, 245),
+                card: Color32::WHITE,
+                field: Color32::WHITE,
+                field_border: Color32::from_rgb(198, 201, 206),
+                text_dim: Color32::from_rgb(91, 96, 104),
+                ..Self::light()
+            }
+        };
+        Self {
+            layout: DashboardLayout::PlayerHeader,
+            flat_cards: true,
+            ..greys
+        }
+    }
+
     /// The colours of a theme and a layout before the user changes any.
     pub fn built_in(layout: DashboardLayout, dark: bool) -> Self {
         match layout {
             DashboardLayout::Classic => Self::for_mode(dark),
-            DashboardLayout::PlayerHeader => Self {
-                layout,
-                flat_cards: true,
-                ..Self::for_mode(dark)
-            },
+            DashboardLayout::PlayerHeader => Self::player_header(dark),
         }
     }
 
@@ -164,7 +199,10 @@ impl Tokens {
     /// The colour of a cover as the accent, in the shade nearest to it that reads as text on the
     /// canvas and on a card. Unchanged where no shade does, between a light and a dark one.
     pub fn with_cover_accent(self, cover: Rgb) -> Self {
-        self.with_accent(colour_of(cover))
+        match readable_shade(cover, &[self.canvas, self.card]) {
+            Some(shade) => self.with_accent(shade),
+            None => self,
+        }
     }
 
     /// The rail of a slider or progress bar where nothing fills it. The header layout's fields
@@ -172,7 +210,7 @@ impl Tokens {
     pub fn rail(&self) -> Color32 {
         match self.layout {
             DashboardLayout::Classic => self.field,
-            DashboardLayout::PlayerHeader => self.field,
+            DashboardLayout::PlayerHeader => self.field_border,
         }
     }
 
@@ -204,7 +242,8 @@ impl Tokens {
     pub fn accent_foreground(&self) -> Color32 {
         let stands_out =
             |behind: Color32| contrast_between(self.accent, behind) >= MINIMUM_GRAPHIC_CONTRAST;
-        if stands_out(self.card) {
+        let on_canvas = !self.flat_cards || stands_out(self.canvas);
+        if stands_out(self.card) && on_canvas {
             self.accent
         } else {
             self.text
@@ -270,11 +309,15 @@ impl Tokens {
         let slot = match colour {
             BaseColour::Canvas => &mut self.canvas,
             // A card or border colour of the user's own shows only on cards with a frame.
-            BaseColour::Card => &mut self.card,
+            BaseColour::Card => {
+                self.flat_cards = false;
+                &mut self.card
+            }
             // The lines between parts of a card share the card's border colour, so one choice
             // recolours both.
             BaseColour::CardBorder => {
                 self.separator = chosen;
+                self.flat_cards = false;
                 &mut self.card_border
             }
             BaseColour::Field => &mut self.field,
@@ -326,6 +369,40 @@ fn readable_on(fill: Color32) -> Color32 {
         Color32::WHITE
     } else {
         Color32::BLACK
+    }
+}
+
+/// The shade of `colour` nearest to it that reads as text on all of `behind`: lighter up to
+/// white or darker down to black, in its own hue.
+fn readable_shade(colour: Rgb, behind: &[Color32]) -> Option<Color32> {
+    let hsv = hsv_of(colour);
+    let shades = (0..=SHADE_STEPS).flat_map(|step| {
+        let share = f32::from(step) / f32::from(SHADE_STEPS);
+        [lighter(hsv, share), darker(hsv, share)]
+    });
+    shades.map(|shade| colour_of(rgb_of(shade))).find(|shade| {
+        behind
+            .iter()
+            .all(|colour| contrast_between(*shade, *colour) >= MINIMUM_TEXT_CONTRAST)
+    })
+}
+
+/// `share` of the way to white: full brightness first, as a paler colour looks washed out.
+fn lighter(hsv: Hsv, share: f32) -> Hsv {
+    let brighter = (2.0 * share).min(1.0);
+    let paler = (2.0 * share - 1.0).max(0.0);
+    Hsv {
+        value: hsv.value + (1.0 - hsv.value) * brighter,
+        saturation: hsv.saturation * (1.0 - paler),
+        ..hsv
+    }
+}
+
+/// `share` of the way to black.
+fn darker(hsv: Hsv, share: f32) -> Hsv {
+    Hsv {
+        value: hsv.value * (1.0 - share),
+        ..hsv
     }
 }
 
@@ -538,7 +615,6 @@ mod tests {
     use eframe::egui::{RawInput, ThemePreference};
 
     use super::*;
-    use crate::colour::{Hsv, hsv_of, rgb_of};
     use crate::text::{Language, Text, tr};
 
     /// Whether the font `bytes` alone draws `symbol`.

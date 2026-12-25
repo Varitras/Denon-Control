@@ -200,9 +200,8 @@ impl CoverAccents {
         self.by_receiver
             .retain(|name, _| devices.iter().any(|model| model.name == *name));
         for model in devices {
-            let accent = match cover_colour(model) {
-                CoverColour::Known(accent) => accent,
-                CoverColour::Awaited => None,
+            let CoverColour::Known(accent) = cover_colour(model) else {
+                continue;
             };
             match self.by_receiver.get_mut(&model.name) {
                 Some(known) => *known = accent,

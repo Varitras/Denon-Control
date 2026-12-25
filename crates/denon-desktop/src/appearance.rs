@@ -352,7 +352,7 @@ impl Appearance {
     /// Whether the cover sets the accent on screen: only a layout with the cover on every tab
     /// explains the colour.
     pub fn shows_cover_accent(&self) -> bool {
-        self.takes_accent_from_cover()
+        self.has_player_header() && self.takes_accent_from_cover()
     }
 
     /// Sets the accent, `None` for the built-in one, and leaves the cover's colour undecided
