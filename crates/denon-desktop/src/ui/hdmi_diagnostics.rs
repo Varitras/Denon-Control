@@ -1,10 +1,11 @@
 //! The window of the HDMI diagnostics and the row that opens it. What it shows is decided in
 //! `model::hdmi_diagnostics`; this module only draws.
 
-use denon_core::HdmiTest;
+use std::time::Duration;
+
 use eframe::egui::{
-    Align, Button, Color32, Context, Frame, Grid, Label, Layout, Margin, RichText, Stroke,
-    TextStyle, Ui, Vec2, vec2,
+    Align, Button, Color32, Context, Frame, Grid, Id, Label, Layout, Margin, Modal, RichText,
+    Stroke, TextStyle, Ui, Vec2, vec2,
 };
 
 use super::theme::{RADIUS_WINDOW, Tokens};
@@ -15,7 +16,8 @@ use super::{dialog_list, icons};
 use crate::model::action::Action;
 use crate::model::device::DeviceModel;
 use crate::model::hdmi_diagnostics::{
-    DiagnosticsView, InputRow, Step, TestRow, Tone, Toned, report, test_name, view,
+    CableView, DiagnosticsView, HdmiDiagnosticsWindow, InputRow, LeftSettings, Step, TestRow, Tone,
+    Toned, left_settings, report, test_name, view,
 };
 use crate::text::{Language, Text, tr};
 
@@ -33,17 +35,32 @@ const TABLE_MINIMUM_WIDTH: f32 = 690.0;
 const COLUMN_GAP: f32 = 18.0;
 /// The limits wrap instead of pushing the last column out of the window.
 const LIMITS_WIDTH: f32 = 130.0;
+const GUIDE_ID: &str = "hdmi-cable-guide";
+const GUIDE_WIDTH: f32 = 460.0;
+const GUIDE_STEPS: [Text; 4] = [
+    Text::HdmiCableGuideUnplug,
+    Text::HdmiCableGuidePlug,
+    Text::HdmiCableGuideStart,
+    Text::HdmiCableGuideBack,
+];
+const GUIDE_NUMBER_WIDTH: f32 = 20.0;
+/// How long the window says that the report was copied.
+const COPIED_SECONDS: f64 = 2.0;
 const HINT_MARKER: &str = "·";
 const CELL_SEPARATOR: &str = "  ·  ";
 
 /// What the window reports for one frame.
 pub struct DiagnosticsResponse {
     pub closed: bool,
-    pub test: Option<HdmiTest>,
+    /// A test, or the settings an earlier one left to put back.
+    pub action: Option<Action>,
 }
 
-/// The last row of the TV and HDMI card.
-pub fn card_row(ui: &mut Ui, language: Language, actions: &mut Vec<Action>) {
+/// The last row of the TV and HDMI card, below what a cable test left to put back.
+pub fn card_row(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut Vec<Action>) {
+    if let Some(left) = left_settings(model, language) {
+        actions.extend(settings_left(ui, language, &left));
+    }
     let label = RowLabel::of(language, Text::HdmiCheckConnection);
     labelled_row(ui, label, |ui| {
         if ui.button(tr(language, Text::HdmiDiagnosticsOpen)).clicked() {
@@ -52,48 +69,134 @@ pub fn card_row(ui: &mut Ui, language: Language, actions: &mut Vec<Action>) {
     });
 }
 
+/// What a cable test left changed, with the button that puts it back.
+fn settings_left(ui: &mut Ui, language: Language, left: &LeftSettings) -> Option<Action> {
+    notice_line(ui, &left.text);
+    let button = Button::new(tr(language, Text::HdmiPutBack));
+    let is_asked = ui.add_enabled(left.is_usable, button).clicked();
+    ui.add_space(ui.spacing().item_spacing.y);
+    is_asked.then_some(Action::PutHdmiSettingsBack)
+}
+
 /// Draws the window over the dashboard. While a test runs it stays open and takes no input.
-pub fn show(ctx: &Context, language: Language, model: &DeviceModel) -> DiagnosticsResponse {
+pub fn show(
+    ctx: &Context,
+    language: Language,
+    model: &DeviceModel,
+    window: &mut HdmiDiagnosticsWindow,
+) -> DiagnosticsResponse {
     let view = view(model, language);
     let modal = dialog_list::show(ctx, MODAL_ID, |ui| {
         let room = ui.ctx().content_rect().width() - WINDOW_SURROUNDINGS;
         ui.set_width(room.min(WINDOW_WIDTH));
         ui.strong(tr(language, Text::HdmiDiagnostics));
         ui.add_space(SECTION_GAP);
+        // Outside the list, so it is seen whatever part of that is shown.
+        let left = view.left.as_ref();
+        let restore = left.and_then(|left| settings_left(ui, language, left));
         let test = dialog_list::list(ui, MODAL_ID, LIST_MAXIMUM_HEIGHT, |ui| {
             way_of_the_signal(ui, language, &view);
             hints(ui, language, &view.hints);
             ui.add_space(SECTION_GAP);
             let test = tests(ui, language, &view);
+            window.shows_guide |= cable_test(ui, language, &view.cable);
             ui.add_space(SECTION_GAP);
             section_label(ui, tr(language, Text::HdmiInputs));
             inputs(ui, language, &view.inputs);
             test
         });
         ui.add_space(SECTION_GAP);
-        let closed = ui.add_enabled_ui(!view.is_locked, |ui| footer(ui, language, model));
-        (test, closed.inner)
+        let closed = ui.add_enabled_ui(!view.is_locked, |ui| footer(ui, language, model, window));
+        (restore.or(test), closed.inner)
     });
     let is_dismissed = modal.should_close();
-    let (test, closed) = modal.inner;
+    let (action, closed) = modal.inner;
+    let is_started = window.shows_guide && guide(ctx, language, &view.cable, window);
     DiagnosticsResponse {
         closed: !view.is_locked && (closed || is_dismissed),
-        test,
+        action: action.or(is_started.then_some(Action::TestHdmiCable)),
     }
 }
 
+/// What to plug where before the cable test. Returns whether the test was started.
+fn guide(
+    ctx: &Context,
+    language: Language,
+    cable: &CableView,
+    window: &mut HdmiDiagnosticsWindow,
+) -> bool {
+    let modal = Modal::new(Id::unique(GUIDE_ID)).show(ctx, |ui| {
+        let room = ui.ctx().content_rect().width() - WINDOW_SURROUNDINGS;
+        ui.set_width(room.min(GUIDE_WIDTH));
+        ui.strong(tr(language, Text::HdmiCableTest));
+        ui.add_space(SECTION_GAP);
+        notice_line(ui, tr(language, Text::HdmiCableGuidePower));
+        ui.add_space(ui.spacing().item_spacing.y);
+        for (number, step) in (1..).zip(GUIDE_STEPS) {
+            guide_step(ui, number, tr(language, step));
+        }
+        ui.add_space(SECTION_GAP);
+        ui.horizontal(|ui| {
+            let start = Button::new(tr(language, Text::HdmiCableStart));
+            let is_started = ui.add_enabled(cable.is_usable, start).clicked();
+            let is_cancelled = ui.button(tr(language, Text::Cancel)).clicked();
+            (is_started, is_cancelled)
+        })
+        .inner
+    });
+    let is_dismissed = modal.should_close();
+    let (is_started, is_cancelled) = modal.inner;
+    window.shows_guide = !(is_started || is_cancelled || is_dismissed);
+    is_started
+}
+
+fn guide_step(ui: &mut Ui, number: usize, text: &str) {
+    let faint = Tokens::get(ui.ctx()).text_faint;
+    ui.horizontal_top(|ui| {
+        let size = vec2(GUIDE_NUMBER_WIDTH, ui.text_style_height(&TextStyle::Body));
+        ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Min), |ui| {
+            ui.set_min_width(GUIDE_NUMBER_WIDTH);
+            ui.label(RichText::new(format!("{number}.")).color(faint));
+        });
+        ui.add(Label::new(text).wrap());
+    });
+}
+
 /// Returns whether the window was closed.
-fn footer(ui: &mut Ui, language: Language, model: &DeviceModel) -> bool {
+fn footer(
+    ui: &mut Ui,
+    language: Language,
+    model: &DeviceModel,
+    window: &mut HdmiDiagnosticsWindow,
+) -> bool {
     ui.horizontal(|ui| {
         if ui.button(tr(language, Text::HdmiReport)).clicked() {
             ui.ctx().copy_text(report(model, language));
+            window.copied_at = Some(ui.input(|input| input.time));
         }
+        copied(ui, language, window);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.button(tr(language, Text::Close)).clicked()
         })
         .inner
     })
     .inner
+}
+
+/// The clipboard shows nothing by itself.
+fn copied(ui: &mut Ui, language: Language, window: &mut HdmiDiagnosticsWindow) {
+    let Some(copied_at) = window.copied_at else {
+        return;
+    };
+    let left = copied_at + COPIED_SECONDS - ui.input(|input| input.time);
+    if left <= 0.0 {
+        window.copied_at = None;
+        return;
+    }
+    let success = Tokens::get(ui.ctx()).success;
+    ui.label(RichText::new(tr(language, Text::HdmiReportCopied)).color(success));
+    ui.ctx()
+        .request_repaint_after(Duration::from_secs_f64(left));
 }
 
 /// The player, the receiver and the TV beside each other.
@@ -187,7 +290,7 @@ fn note(ui: &mut Ui, note: &Toned) {
 }
 
 /// One line per test, the button first; returns the test asked for.
-fn tests(ui: &mut Ui, language: Language, view: &DiagnosticsView) -> Option<HdmiTest> {
+fn tests(ui: &mut Ui, language: Language, view: &DiagnosticsView) -> Option<Action> {
     section_label(ui, tr(language, Text::HdmiTests));
     if view.tests_note.tone == Tone::Warning {
         notice_line(ui, &view.tests_note.text);
@@ -198,19 +301,43 @@ fn tests(ui: &mut Ui, language: Language, view: &DiagnosticsView) -> Option<Hdmi
     let mut asked = None;
     for row in &view.tests {
         if test_row(ui, language, row, view.tests_usable) {
-            asked = Some(row.test);
+            asked = Some(Action::RunHdmiTest(row.test));
         }
     }
     asked
 }
 
 fn test_row(ui: &mut Ui, language: Language, row: &TestRow, is_usable: bool) -> bool {
+    let name = tr(language, test_name(row.test));
+    button_row(ui, name, is_usable, std::slice::from_ref(&row.result))
+}
+
+/// Returns whether the guide is asked for.
+fn cable_test(ui: &mut Ui, language: Language, cable: &CableView) -> bool {
+    let name = tr(language, Text::HdmiCableTestOpen);
+    let reminder = cable.reminder.map(|text| Toned {
+        text: text.to_owned(),
+        tone: Tone::Warning,
+    });
+    let lines = [&cable.result].into_iter().chain(&cable.rates);
+    let lines: Vec<Toned> = lines.cloned().chain(reminder).collect();
+    button_row(ui, name, cable.is_usable, &lines)
+}
+
+/// The button of a test with what is known about it beside it.
+fn button_row(ui: &mut Ui, name: &str, is_usable: bool, lines: &[Toned]) -> bool {
     ui.horizontal(|ui| {
-        let name = tr(language, test_name(row.test));
         let button = Button::new(name).min_size(vec2(TEST_BUTTON_WIDTH, 0.0));
         let button = ui.add_enabled(is_usable, button);
         ui.add_space(ui.spacing().item_spacing.x);
-        ui.add(Label::new(toned(ui, &row.result)).wrap());
+        let above = (button.rect.height() - ui.text_style_height(&TextStyle::Body)) / 2.0;
+        ui.vertical(|ui| {
+            // The first line stands level with the words of the button.
+            ui.add_space(above);
+            for line in lines {
+                ui.add(Label::new(toned(ui, line)).wrap());
+            }
+        });
         button.clicked()
     })
     .inner

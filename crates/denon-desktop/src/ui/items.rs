@@ -510,7 +510,7 @@ pub fn draw_item(
             hdmi::setting_row(ui, model, language, *kind, actions);
             actions.push(Action::RefreshHdmi);
         }
-        ItemId::HdmiDiagnostics => hdmi_diagnostics::card_row(ui, language, actions),
+        ItemId::HdmiDiagnostics => hdmi_diagnostics::card_row(ui, model, language, actions),
     }
 }
 

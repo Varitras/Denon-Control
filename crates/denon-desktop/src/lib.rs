@@ -33,6 +33,7 @@ use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::{DeviceModel, Notice, SpeakerSetupDetails};
 use crate::model::graphic_eq::GraphicEqWindow;
 use crate::model::hdmi::{HdmiSettingKind, value_text};
+use crate::model::hdmi_diagnostics::HdmiDiagnosticsWindow;
 use crate::model::history::{DecidedValues, UndoPlan, UndoRead};
 use crate::model::inputs::InputWindow;
 use crate::model::layout::{TabLayout, catalogue, dashboard_layout};
@@ -118,8 +119,9 @@ pub struct Dashboard {
     graphic_eq_opened: Option<String>,
     /// The devices whose graphic EQ window closed; the app ends its reads.
     graphic_eq_closed: Vec<String>,
-    /// The device whose HDMI diagnostics are open.
+    /// The device whose HDMI diagnostics are open, and what the window remembers.
     showing_hdmi_diagnostics: Option<String>,
+    hdmi_diagnostics_window: HdmiDiagnosticsWindow,
     /// The device whose HDMI lists the open window needs; the app answers it.
     hdmi_diagnostics_opened: Option<String>,
     /// The device whose HDMI diagnostics closed; the app ends their reads.
@@ -339,6 +341,7 @@ impl Dashboard {
             graphic_eq_opened: None,
             graphic_eq_closed: Vec::new(),
             showing_hdmi_diagnostics: None,
+            hdmi_diagnostics_window: HdmiDiagnosticsWindow::default(),
             hdmi_diagnostics_opened: None,
             hdmi_diagnostics_closed: None,
             showing_inputs: None,
@@ -1189,19 +1192,22 @@ impl Dashboard {
         };
         let Some(model) = devices.iter().find(|model| &model.name == name) else {
             self.showing_hdmi_diagnostics = None;
+            self.hdmi_diagnostics_window = HdmiDiagnosticsWindow::default();
             return Vec::new();
         };
-        let response = ui::hdmi_diagnostics::show(ctx, self.view.language, model);
+        let window = &mut self.hdmi_diagnostics_window;
+        let response = ui::hdmi_diagnostics::show(ctx, self.view.language, model, window);
         // The window shows the values of the TV and HDMI card, which may not be drawn itself.
         self.hdmi_card_drawn = Some(model.name.clone());
         if response.closed {
             self.hdmi_diagnostics_closed = self.showing_hdmi_diagnostics.take();
+            self.hdmi_diagnostics_window = HdmiDiagnosticsWindow::default();
         } else if model.hdmi_diagnostics.reads.state().is_none() {
             // Just opened, or the model was replaced under the open window.
             self.hdmi_diagnostics_opened = Some(model.name.clone());
         }
-        let test = response.test.map(Action::RunHdmiTest);
-        let requests = test.map(|action| Request::click(&model.name, action));
+        let action = response.action;
+        let requests = action.map(|action| Request::click(&model.name, action));
         requests.into_iter().collect()
     }
 
