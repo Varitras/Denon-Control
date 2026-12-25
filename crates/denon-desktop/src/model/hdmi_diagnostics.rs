@@ -313,7 +313,7 @@ pub fn report(model: &DeviceModel, language: Language) -> String {
         word(Text::HdmiTestNeverRun)
     };
     lines.push(format!("{name}: {result}"));
-    lines.extend(cable.rates.iter().map(|rates| rates.text.clone()));
+    lines.extend(cable.details.iter().map(|rates| rates.text.clone()));
     lines.extend(view.left.as_ref().map(|left| left.text.clone()));
     lines.extend([String::new(), word(Text::HdmiInputs).to_owned()]);
     for row in &view.inputs {

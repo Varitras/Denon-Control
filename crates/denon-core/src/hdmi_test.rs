@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use denon_protocol::{
     CableTestPage, Capabilities, HDMI_SETTING_SOURCES, HDMI_TESTS_AREA, HdmiFault, HdmiLimits,
-    HdmiOutput, HdmiTestCourse, HdmiTestPage, KnownSource, NO_RESOLUTION, ReceiverState, Source,
-    TestedSignals, course_before_start, hdmi_limit_query, hdmi_limits_query,
+    HdmiOutput, HdmiTestCourse, HdmiTestPage, KnownSource, NO_RESOLUTION, ReceiverState,
+    SignalFormat, Source, TestedSignals, course_before_start, hdmi_limit_query, hdmi_limits_query,
     offers_hdmi_diagnostics, parse_cable_test, parse_found_devices, parse_hdmi_limits,
     parse_hdmi_test_status, parse_tested_signals, web_source_index,
 };
@@ -101,7 +101,10 @@ pub fn check_hdmi_test(
     state: &ReceiverState,
     capabilities: Option<&Capabilities>,
 ) -> Result<KnownSource, HdmiTestRefusal> {
-    let source = check_cable_test(connection, state, capabilities)?;
+    check_receiver(connection, state, capabilities)?;
+    let source = known_source(state)
+        .filter(|source| HDMI_SETTING_SOURCES.contains(source))
+        .ok_or(HdmiTestRefusal::NoHdmiSource)?;
     let resolution = state.signal.input_resolution.as_deref();
     if resolution.is_none_or(|resolution| resolution == NO_RESOLUTION) {
         return Err(HdmiTestRefusal::NoPicture);
@@ -109,12 +112,44 @@ pub fn check_hdmi_test(
     Ok(source)
 }
 
-/// `check_hdmi_test` for the cable test, which needs a source with HDMI settings but no picture.
+/// `check_hdmi_test` for the cable test, which needs no picture, but a source whose 4K/8K format can
+/// be put back after it.
 pub fn check_cable_test(
     connection: ConnectionState,
     state: &ReceiverState,
     capabilities: Option<&Capabilities>,
 ) -> Result<KnownSource, HdmiTestRefusal> {
+    check_receiver(connection, state, capabilities)?;
+    let source = known_source(state).ok_or(HdmiTestRefusal::NoHdmiSource)?;
+    let info = state.sources.get(source.token());
+    match info.and_then(|info| info.signal_format.as_ref()) {
+        Some(format) if !can_restore_format(source, format) => {
+            Err(HdmiTestRefusal::FormatNotRestorable(source))
+        }
+        _ if !HDMI_SETTING_SOURCES.contains(&source) => Err(HdmiTestRefusal::NoHdmiSource),
+        _ => Ok(source),
+    }
+}
+
+/// Whether the app can bring `format` of `source` back: by a set, or for a custom one by the limits
+/// it stands for. The receiver takes sets for `HDMI_SETTING_SOURCES` only.
+pub(crate) fn can_restore_format(source: KnownSource, format: &SignalFormat) -> bool {
+    let is_restorable = format.is_settable() || *format == SignalFormat::Custom;
+    is_restorable && HDMI_SETTING_SOURCES.contains(&source)
+}
+
+fn known_source(state: &ReceiverState) -> Option<KnownSource> {
+    match state.main.source {
+        Some(Source::Known(source)) => Some(source),
+        _ => None,
+    }
+}
+
+fn check_receiver(
+    connection: ConnectionState,
+    state: &ReceiverState,
+    capabilities: Option<&Capabilities>,
+) -> Result<(), HdmiTestRefusal> {
     if connection != ConnectionState::Online {
         return Err(HdmiTestRefusal::Offline);
     }
@@ -124,10 +159,7 @@ pub fn check_cable_test(
     if state.main.power != Some(true) {
         return Err(HdmiTestRefusal::MainZoneOff);
     }
-    match &state.main.source {
-        Some(Source::Known(source)) if HDMI_SETTING_SOURCES.contains(source) => Ok(*source),
-        _ => Err(HdmiTestRefusal::NoHdmiSource),
-    }
+    Ok(())
 }
 
 /// How one page ended: with a status that is a result, or without.

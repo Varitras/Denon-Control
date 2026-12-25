@@ -54,8 +54,9 @@ pub struct CableView {
     pub is_usable: bool,
     /// The result in one sentence, or what the test does.
     pub result: Toned,
-    /// The rates that passed and those that did not, as lists.
-    pub rates: Vec<Toned>,
+    /// The rates that passed and those that did not, as lists, and why the source playing now
+    /// cannot be tested.
+    pub details: Vec<Toned>,
     /// The TV has no picture until its cable is back.
     pub reminder: Option<&'static str>,
 }
@@ -185,17 +186,25 @@ impl Diagnosis<'_> {
         let mut view = CableView {
             is_usable: checked.is_ok() && !has_left && !diagnostics.is_running(),
             result: Toned::new(Tone::Quiet, self.word(Text::HdmiCableExplained)),
-            rates: Vec::new(),
+            details: Vec::new(),
             reminder: None,
         };
         if diagnostics.runs_cable_test() {
             view.result = Toned::new(Tone::Plain, self.word(Text::HdmiCableRunning));
             return view;
         }
+        // The other reasons hold for every test and stand above them.
+        let refusal = match checked {
+            Err(refusal @ HdmiTestRefusal::FormatNotRestorable(_)) => Some(refusal),
+            _ => None,
+        };
+        let refusal = refusal.map(|refusal| Toned::new(Tone::Warning, self.refusal_text(refusal)));
         let Some(attempt) = &diagnostics.cable.attempt else {
             if has_left {
                 let first = self.word(Text::HdmiCablePutBackFirst);
                 view.result = Toned::new(Tone::Quiet, first);
+            } else if let Some(refusal) = refusal {
+                view.result = refusal;
             }
             return view;
         };
@@ -203,8 +212,10 @@ impl Diagnosis<'_> {
         if let Attempt::Run(run) = attempt
             && let Ok(rates) = &run.result
         {
-            view.rates = self.rate_lists(rates);
+            view.details = self.rate_lists(rates);
         }
+        view.details
+            .extend(refusal.filter(|refusal| *refusal != view.result));
         view.reminder = Some(self.word(Text::HdmiCableTelevisionBack));
         view
     }
@@ -358,7 +369,11 @@ MPLAY = \"{maximum}\"
         let cable = german(&model).cable;
         let best = "Schafft bis 4K\u{a0}(18\u{a0}Gbit/s)";
         assert_eq!(cable.result, Toned::new(Tone::Good, best));
-        let lists: Vec<&str> = cable.rates.iter().map(|list| list.text.as_str()).collect();
+        let lists: Vec<&str> = cable
+            .details
+            .iter()
+            .map(|list| list.text.as_str())
+            .collect();
         assert_eq!(
             lists,
             [
@@ -379,13 +394,13 @@ MPLAY = \"{maximum}\"
         let nothing = german(&finished(run_of(Ok(rates("--------"))))).cable;
         let text = "Keine Stufe bestanden. Steckt das Kabel richtig?";
         assert_eq!(nothing.result, Toned::new(Tone::Bad, text));
-        assert_eq!(nothing.rates.len(), 1, "no empty list");
+        assert_eq!(nothing.details.len(), 1, "no empty list");
         assert!(nothing.reminder.is_some());
         let gap = german(&finished(run_of(Ok(rates("---+-+++"))))).cable;
         assert_eq!(gap.result.tone, Tone::Warning);
         let all = german(&finished(run_of(Ok(rates("++++++++"))))).cable;
         assert_eq!(all.result.tone, Tone::Good);
-        assert_eq!(all.rates.len(), 1);
+        assert_eq!(all.details.len(), 1);
     }
 
     #[test]
@@ -405,7 +420,7 @@ MPLAY = \"{maximum}\"
             let cable = german(&finished(run_of(Err(failure)))).cable;
             let expected = Toned::new(Tone::Warning, crate::text::tr(Language::German, text));
             assert_eq!(cable.result, expected);
-            assert!(cable.rates.is_empty() && cable.reminder.is_some());
+            assert!(cable.details.is_empty() && cable.reminder.is_some());
         }
         let mut model = opened(state());
         ask(&mut model, Action::TestHdmiCable);
@@ -437,6 +452,13 @@ MPLAY = \"{maximum}\"
         play(&mut model, KnownSource::Cd);
         let text = view(&model, Language::English).cable.result.text;
         assert!(text.contains("does not work with CD"), "{text}");
+        // Beside the result of another source, too.
+        let mut model = finished(run_of(Ok(rates("---+++++"))));
+        play(&mut model, KnownSource::Cd);
+        let cable = german(&model).cable;
+        assert_eq!(cable.result.tone, Tone::Good);
+        let last = cable.details.last().expect("a reason");
+        assert!(last.text.starts_with("Mit CD geht der"), "{last:?}");
     }
 
     #[test]

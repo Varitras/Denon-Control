@@ -319,7 +319,7 @@ fn cable_test(ui: &mut Ui, language: Language, cable: &CableView) -> bool {
         text: text.to_owned(),
         tone: Tone::Warning,
     });
-    let lines = [&cable.result].into_iter().chain(&cable.rates);
+    let lines = [&cable.result].into_iter().chain(&cable.details);
     let lines: Vec<Toned> = lines.cloned().chain(reminder).collect();
     button_row(ui, name, cable.is_usable, &lines)
 }

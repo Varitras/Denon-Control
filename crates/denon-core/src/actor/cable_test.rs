@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use denon_protocol::{
-    Command, HDMI_SETTING_SOURCES, HdcpSetting, HdmiTestPage, QueryTarget, ReceiverState,
-    SignalFormat, Source, TESTED_SOCKETS, offers_hdmi_diagnostics, parse_cable_test,
+    Command, HDMI_SETTING_SOURCES, HdcpSetting, HdmiTestPage, KnownSource, QueryTarget,
+    ReceiverState, SignalFormat, Source, TESTED_SOCKETS, offers_hdmi_diagnostics, parse_cable_test,
     web_source_index,
 };
 use tokio::time::Instant;
@@ -38,20 +38,24 @@ impl ReceiverHandle {
     /// missing: what was not read could not be put back.
     pub async fn prepare_cable_test(&self) -> Result<CableTestRecord, Error> {
         let _only_test = self.auxiliary.only_hdmi_test()?;
-        let source = {
-            let now = self.snapshot.borrow();
-            check_cable_test(now.connection, &now.state, now.capabilities.as_ref())
-                .map_err(Error::HdmiTestRefused)?
-        };
+        self.check_source_to_test()?;
         let not_read = Error::HdmiTestRefused(HdmiTestRefusal::SettingsNotRead);
         let settings = self.read_hdmi_settings().await.map_err(|error| {
             tracing::warn!(%error, "HDMI settings before a cable test not read");
             not_read.clone()
         })?;
+        // Again with the format just read.
+        let source = self.check_source_to_test()?;
         let identity = self.snapshot.borrow().state.identity.clone();
         let record = CableTestRecord::new(identity.as_ref(), source, settings).ok_or(not_read)?;
         self.check_cable_page(&record).await?;
         Ok(record)
+    }
+
+    fn check_source_to_test(&self) -> Result<KnownSource, Error> {
+        let now = self.snapshot.borrow();
+        check_cable_test(now.connection, &now.state, now.capabilities.as_ref())
+            .map_err(Error::HdmiTestRefused)
     }
 
     /// Runs the cable test on the source of `record`, which the caller has kept safe before, and
