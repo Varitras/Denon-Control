@@ -201,6 +201,8 @@ struct TelnetInner {
     unanswered: Vec<String>,
     /// Commands carried out without an echo; see `SimulatedReceiver::set_silently_taken`.
     silently_taken: Vec<String>,
+    /// Queries whose list arrives in two parts; see `SimulatedReceiver::set_slow_list`.
+    slow_lists: HashMap<String, Duration>,
 }
 
 /// The HDMI field queries (`SSINFMO1INT ?`, `SSINFSIGCOS ?` …); `SSINFSIGRES` is the resolution.
@@ -240,6 +242,7 @@ impl TelnetSide {
                 lost_commands: 0,
                 unanswered: Vec::new(),
                 silently_taken: Vec::new(),
+                slow_lists: HashMap::new(),
             }),
             clients: Clients::default(),
             split_reads: AtomicBool::new(false),
@@ -297,6 +300,10 @@ impl TelnetSide {
         }
         if inner.state.curves_follow_equalizer_speakers && is_of_the_graphic_eq(&line) {
             self.send_equalizer_lines(&mut inner, lines);
+            return;
+        }
+        if let Some(tail_after) = inner.slow_lists.get(&line) {
+            self.send_slowly(lines, *tail_after);
             return;
         }
         if SETUP_LIST_QUERIES.contains(&line.as_str()) {
@@ -448,6 +455,11 @@ impl TelnetSide {
 
     pub(super) fn set_silently_taken(&self, lines: &[&str]) {
         lock(&self.inner).silently_taken = lines.iter().map(|line| (*line).to_owned()).collect();
+    }
+
+    pub(super) fn set_slow_list(&self, query: &str, tail_after: Duration) {
+        let slow = &mut lock(&self.inner).slow_lists;
+        slow.insert(query.to_owned(), tail_after);
     }
 
     pub(super) fn lost_commands(&self) -> usize {

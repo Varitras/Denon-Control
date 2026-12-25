@@ -4,10 +4,10 @@
 use std::time::Duration;
 
 use denon_core::{
-    Command, ConnectionState, DeviceConfiguration, Error, HdmiFault, HdmiFaultPart, HdmiList,
-    HdmiOutput, HdmiTest, HdmiTestRefusal, HdmiTestResult, HdmiTestRun, KnownSource, LastInputTest,
-    NoHdmiTestResult, QueryTarget, Receiver, ReceiverHandle, SetupQuery, SimulatedReceiver,
-    SimulatorProfile, Snapshot, Source, Zone,
+    Command, ConnectionState, DeviceConfiguration, Error, HdcpSetting, HdmiFault, HdmiFaultPart,
+    HdmiList, HdmiOutput, HdmiTest, HdmiTestRefusal, HdmiTestResult, HdmiTestRun, KnownSource,
+    LastInputTest, NoHdmiTestResult, QueryTarget, Receiver, ReceiverHandle, SetupQuery,
+    SignalFormat, SimulatedReceiver, SimulatorProfile, Snapshot, Source, Zone,
 };
 
 const VIDEO: &str = "5";
@@ -474,6 +474,26 @@ async fn the_lists_are_read_on_demand_only() {
         state.last_input_test(source),
         Some(LastInputTest::Passed(_))
     ));
+}
+
+/// The first line of a list was taken for its end, so the last sources still had their old values.
+#[tokio::test(start_paused = true)]
+async fn the_lists_of_the_card_are_read_to_their_end() {
+    const REST_OF_THE_LIST: Duration = Duration::from_secs(2);
+    let (receiver, handle) = online(SimulatorProfile::X3800h).await;
+    receiver.change_in_setup_menu("SS48KCD", "STD");
+    receiver.change_in_setup_menu("SSHDCAUX2", "1P4");
+    for (target, query) in [
+        (QueryTarget::SourceSignalFormats, "SS48K ?"),
+        (QueryTarget::SourceHdcp, "SSHDC ?"),
+    ] {
+        receiver.set_slow_list(query, REST_OF_THE_LIST);
+        let read = handle.send(Command::Query(target)).await;
+        assert!(read.is_ok(), "{read:?}");
+    }
+    let sources = handle.snapshot().state.sources;
+    assert_eq!(sources["CD"].signal_format, Some(SignalFormat::Standard));
+    assert_eq!(sources["AUX2"].hdcp, Some(HdcpSetting::Hdcp14));
 }
 
 /// Its web server hung on pages it does not know.

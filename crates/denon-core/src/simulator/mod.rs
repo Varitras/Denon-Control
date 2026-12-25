@@ -522,6 +522,11 @@ impl SimulatedReceiver {
         self.telnet.set_silently_taken(lines);
     }
 
+    /// Answers `query` from now on with the first line at once and the others `tail_after` later.
+    pub fn set_slow_list(&self, query: &str, tail_after: Duration) {
+        self.telnet.set_slow_list(query, tail_after);
+    }
+
     /// While `false`, the HDMI field queries go unanswered and everything else is answered, like
     /// a model without them or a receiver that stopped answering them.
     pub fn set_hdmi_answering(&self, answering: bool) {
