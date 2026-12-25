@@ -1222,7 +1222,7 @@ impl Dashboard {
             .iter()
             .find_map(|model| Some((model, keep_question(model, language)?)));
         self.asks_to_keep_hdmi = asked.is_some();
-        let (model, question) = asked.filter(|_| false)?;
+        let (model, question) = asked?;
         let action = match ui::hdmi_diagnostics::confirm_keep(ctx, language, question)? {
             Answer::Confirmed => Action::KeepHdmiSettings,
             Answer::Cancelled => Action::DropKeepQuestion,

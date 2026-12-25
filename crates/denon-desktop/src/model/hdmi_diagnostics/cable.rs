@@ -146,7 +146,7 @@ impl HdmiDiagnostics {
         cable
             .left
             .as_ref()
-            .is_some_and(|left| false && (has_failed || !is_restorable(left)))
+            .is_some_and(|left| has_failed || !is_restorable(left))
     }
 
     /// Reads what differs before the question.
@@ -322,8 +322,7 @@ impl Diagnosis<'_> {
         };
         let format = value_text(self.language, HdmiSettingKind::SignalFormat, format.token());
         let advice = choose_format_again(self.language, &self.source_name(source), &format);
-        let _ = advice;
-        Some(failed)
+        Some(format!("{failed} {advice}"))
     }
 
     pub(super) fn left_settings(&self) -> Option<LeftSettings> {
@@ -412,6 +411,9 @@ impl Diagnosis<'_> {
         if !run.is_ended {
             let not_ended = self.word(Text::HdmiTestNotEnded);
             result.text = format!("{}. {not_ended}", result.text);
+            if result.tone == Tone::Good {
+                result.tone = Tone::Warning;
+            }
         }
         result
     }

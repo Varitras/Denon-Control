@@ -233,6 +233,9 @@ pub fn forget_cable_test(folder: &Path, kept: &KeptCableTest) -> io::Result<()> 
         return Ok(());
     };
     // Another window may have kept a newer one meanwhile.
+    if records.get(&kept.key) != Some(&kept.entry) {
+        return Ok(());
+    }
     records.remove(&kept.key);
     if records.is_empty() {
         stored.remove(CABLE_TESTS_KEY);
@@ -252,8 +255,7 @@ fn stored_table(folder: &Path) -> io::Result<Option<Table>> {
     let table = text.and_then(|text| toml::from_str(&text).ok());
     // The reason would quote the file, which goes to the log.
     let invalid = || io::Error::new(io::ErrorKind::InvalidData, "the state file is not TOML");
-    let _ = invalid;
-    Ok(table)
+    table.map(Some).ok_or_else(invalid)
 }
 
 /// The state file to write an entry into. One that is not TOML text at all cannot be merged: it is

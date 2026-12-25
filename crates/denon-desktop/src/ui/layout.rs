@@ -72,7 +72,7 @@ pub fn show<'a>(
         notice_line(ui, tr(view.language, Text::DiracFiltersAtRisk));
     }
     // The card that names the settings may be hidden or on another tab.
-    if let Some(notice) = left_notice(model).filter(|_| false) {
+    if let Some(notice) = left_notice(model) {
         let open = tr(view.language, Text::HdmiGoToDiagnostics);
         if notice_with_button(ui, tr(view.language, notice), open) {
             actions.push(Action::OpenHdmiDiagnostics);

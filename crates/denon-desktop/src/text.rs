@@ -642,7 +642,7 @@ texts! {
     HdmiLimit => ("Einschränkung", "Limits"),
     HdmiNoLimit => ("keine", "none"),
     HdmiLastInputTest => ("Eingangstest", "Input test"),
-    HdmiInputNotTested => ("noch nicht geprüft", "not tested yet"),
+    HdmiInputNotTested => ("kein bestandener Test", "no passed test"),
     HdmiInputFailed => ("nicht bestanden", "failed"),
     HdmiCustomFormat => ("Das 4K/8K-Format ist eine eigene Einstellung", "The 4K/8K format is a custom setting"),
     HdmiOnlyTwoChannels => ("Nur PCM 2.0", "PCM 2.0 only"),

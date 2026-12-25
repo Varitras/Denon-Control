@@ -135,7 +135,7 @@ impl Session {
         let Some(model) = model_named(&mut self.models, device) else {
             return;
         };
-        if false {
+        if model.hdmi_diagnostics.left_settings().is_some() {
             return model.hdmi_diagnostics.abandon_cable_test();
         }
         model.hdmi_diagnostics.cable_test_not_kept();
@@ -143,7 +143,10 @@ impl Session {
 
     /// Drops `record` once its settings were read as right, or were never touched.
     fn settle(&mut self, device: &str, record: &CableTestRecord, restore: CableTestRestore) {
-        let is_settled = matches!(restore, CableTestRestore::Done);
+        let is_settled = matches!(
+            restore,
+            CableTestRestore::Done | CableTestRestore::NothingSent
+        );
         let mut left = self.left_settings.iter();
         let kept = left.find(|left| left.record.as_ref() == Some(record));
         if let Some(kept) = kept.filter(|_| is_settled).cloned() {
@@ -156,8 +159,9 @@ impl Session {
         if let Err(error) = forget_cable_test(&self.folder, kept) {
             tracing::warn!(%device, %error, "record of a cable test not removed");
             if let Some(model) = model_named(&mut self.models, device) {
-                let _ = model;
+                model.hdmi_diagnostics.could_not_forget();
             }
+            return;
         }
         self.left_settings.retain(|left| left != kept);
         // Another window may have kept a newer one.
@@ -562,6 +566,8 @@ impl Session {
         if let Some(model) = model_named(&mut self.models, device) {
             model.hdmi_diagnostics.reads.open();
         }
+        self.read_left_settings();
+        self.offer_left_settings();
         self.read_due_hdmi_lists();
     }
 
@@ -812,7 +818,8 @@ impl Session {
             let outcome = model.submit(&request.action, request.origin, now, clock, loud);
             // Stays in the application.
             if let Outcome::KeepHdmiSettings(left) = outcome {
-                let _ = left;
+                self.forget(&request.device, &left);
+                self.offer_left_settings();
                 continue;
             }
             hand_outcome(&self.bridge, model, outcome, loud);
