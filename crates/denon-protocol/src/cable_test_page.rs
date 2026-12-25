@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use crate::ProtocolError;
 use crate::hdmi_test_page::advanced_set_query;
 use crate::heos::malformed;
-use crate::xml_tree::parse_xml_tree;
+use crate::xml_tree::{XmlElement, parse_xml_tree};
 
 const LIMITS_TYPE: u16 = 8;
 /// The limit the cable test lifts.
@@ -83,18 +83,45 @@ pub fn hdmi_limit_query(source: &str, item: &str, code: &str) -> String {
 }
 
 pub fn parse_cable_test(body: &str) -> Result<CableTestPage, ProtocolError> {
-    let _ = (
-        parse_xml_tree(body)?,
-        RATE_PASSED,
-        RATE_FAILED,
-        CableRate::element,
-    );
-    Err(malformed("cable test page not read"))
+    let page = parse_xml_tree(body)?;
+    let missing = || malformed("cable test page without its sockets, source or maximum");
+    let text = |name: &str| page.child_text(name).map(str::to_owned);
+    let rates = CableRate::ALL
+        .into_iter()
+        .filter_map(|rate| match page.child_text(rate.element())? {
+            RATE_PASSED => Some((rate, true)),
+            RATE_FAILED => Some((rate, false)),
+            _ => None,
+        })
+        .collect();
+    Ok(CableTestPage {
+        sockets: page.attributes.get("group").cloned().ok_or_else(missing)?,
+        source: text("Source").ok_or_else(missing)?,
+        maximum: text("MaxResolution").ok_or_else(missing)?,
+        rates,
+    })
 }
 
 /// A page with a limit that cannot be read is refused as a whole: a missing one could not be put
 /// back.
 pub fn parse_hdmi_limits(body: &str) -> Result<HdmiLimits, ProtocolError> {
-    parse_xml_tree(body)?;
-    Ok(HdmiLimits::new())
+    let page = parse_xml_tree(body)?;
+    let entries = page.children.iter().filter(|child| child.name == "Source");
+    let limits: Option<HdmiLimits> = entries.map(limits_of_source).collect();
+    limits
+        .filter(|limits| !limits.is_empty())
+        .ok_or_else(|| malformed("page of the HDMI limits with an unreadable entry"))
+}
+
+fn limits_of_source(source: &XmlElement) -> Option<(String, BTreeMap<String, String>)> {
+    let index = |element: &XmlElement| element.attributes.get("index").cloned();
+    let items = &source.child("List")?.children;
+    let codes: Option<BTreeMap<String, String>> = items
+        .iter()
+        .map(|item| {
+            let code = item.text.clone().filter(|code| !code.is_empty())?;
+            Some((index(item)?, code))
+        })
+        .collect();
+    Some((index(source)?, codes.filter(|codes| !codes.is_empty())?))
 }
