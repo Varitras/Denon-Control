@@ -145,6 +145,17 @@ and the volume is grey; you can still change it.
   the playing source: the HDCP version (the copy protection the player uses) and the 4K/8K
   format; for TV Audio and CD they are only shown. Changing either asks first, because the
   picture can go black. The card reads again every 30 seconds while it is shown.
+- **HDMI diagnostics…** (button in the TV and HDMI card, AVC-X3800H only): helps to find out why a
+  picture is missing or worse than expected. The window shows what the player sends, what the
+  receiver passes on and what the TV supports, gives hints, and lists the HDMI settings of every
+  input. Four tests check the picture, the sound, the input that is playing and an HDMI cable;
+  picture and sound can drop out for a moment.
+  - The **cable test** asks you to plug the cable between two sockets of the receiver and tells up
+    to which resolution it works. The receiver lifts a resolution limit for this test and does not
+    set it back itself; the app does that. If the app is closed or the connection is lost before
+    that, it offers **Put back** the next time it reaches the receiver.
+  - **Copy report** copies everything the window shows as text, without the receiver's name,
+    serial number or network address.
 - **History** (in the header): the changes the receiver confirmed in this session, newest first,
   with **Undo** where the value before is known. **Ctrl+Z** takes back the newest change and
   goes one change further back with each press. When that change cannot be taken back now, a
