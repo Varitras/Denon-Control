@@ -217,7 +217,14 @@ const RULES: &[(&str, Rule)] = &[
     ("SSIPM", source_input_mode),
     ("SSSLV", source_level),
     ("SSHDC", source_hdcp),
+    ("SSHDC END", |rest| {
+        rest.is_empty().then_some(StateChange::SourceHdcpListEnd)
+    }),
     ("SS48K", source_signal_format),
+    ("SS48K END", |rest| {
+        rest.is_empty()
+            .then_some(StateChange::SourceSignalFormatListEnd)
+    }),
     (DEVICE_INFO_FAMILY, device_info),
     ("VSMONI", |value| {
         DeviceDetail::hdmi_monitor(value).map(StateChange::DeviceDetail)

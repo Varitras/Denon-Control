@@ -1657,6 +1657,13 @@ fn reads(query: QueryTarget, line: &StateChange) -> bool {
     ) || matches!(
         (query, line),
         (QueryTarget::SetupValues(query), StateChange::SetupValue(listed)) if query.reads(listed.kind)
+    ) || matches!(
+        (query, line),
+        (QueryTarget::SourceHdcp, StateChange::SourceHdcp { .. })
+            | (
+                QueryTarget::SourceSignalFormats,
+                StateChange::SourceSignalFormat { .. }
+            )
     );
     in_list || Command::Query(query).confirmation().is_confirmed_by(line)
 }
