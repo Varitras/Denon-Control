@@ -6,6 +6,7 @@ use image::imageops::FilterType;
 use image::{ImageFormat, ImageReader, Limits};
 
 use crate::appearance::Rgb;
+use crate::colour::{Hsv, hsv_of};
 
 /// The side kept: the player card draws the cover 112 pt square, so this is sharp at 200 % scale;
 /// the player header's 150 pt are sharp up to about 150 %.
@@ -23,13 +24,45 @@ pub struct CoverImage {
     pub accent: Option<Rgb>,
 }
 
-#[cfg(test)]
 const BYTES_PER_PIXEL: usize = 4;
+/// The hue circle in this many parts of 20 degrees, the first one around red: finer parts would
+/// split one colour of a photo over several.
+const HUE_PARTS: usize = 18;
+const HUE_PART_DEGREES: f32 = 20.0;
+/// Darker or paler pixels have a hue only by rounding, or by the noise of a JPEG.
+const MINIMUM_VALUE: f32 = 0.24;
+const MINIMUM_CHROMA: f32 = 0.16;
+/// A hue that covers less than this of the picture is a speck, not its colour.
+const MINIMUM_SHARE: f32 = 0.001;
+
 /// The mean colour of the hue that stands out in `rgba`: the one with the most pixels, each
 /// counted by how saturated and bright it is.
 fn standing_out(rgba: &[u8]) -> Option<Rgb> {
-    let _ = rgba;
-    None
+    let mut sums = [[0.0_f32; 3]; HUE_PARTS];
+    let mut weights = [0.0_f32; HUE_PARTS];
+    for pixel in rgba.chunks_exact(BYTES_PER_PIXEL) {
+        let colour = [pixel[0], pixel[1], pixel[2]];
+        let Hsv {
+            hue,
+            saturation,
+            value,
+        } = hsv_of(Rgb(colour));
+        if value < MINIMUM_VALUE || value * saturation < MINIMUM_CHROMA {
+            continue;
+        }
+        let opacity = f32::from(pixel[3]) / f32::from(u8::MAX);
+        let weight = saturation * value * value * opacity;
+        let part = (hue / HUE_PART_DEGREES).round() as usize % HUE_PARTS;
+        for (sum, channel) in sums[part].iter_mut().zip(colour) {
+            *sum += f32::from(channel) * weight;
+        }
+        weights[part] += weight;
+    }
+    let strongest = (0..HUE_PARTS).max_by(|&a, &b| weights[a].total_cmp(&weights[b]))?;
+    let weight = weights[strongest];
+    let pixels = (rgba.len() / BYTES_PER_PIXEL) as f32;
+    let stands_out = weight > pixels * MINIMUM_SHARE;
+    stands_out.then(|| Rgb(sums[strongest].map(|sum| (sum / weight).round() as u8)))
 }
 
 /// Decodes a PNG or JPEG (format guessed from the bytes), cuts the largest centred square out of
