@@ -268,16 +268,28 @@ impl ReceiverHandle {
     /// seems to hold already is not sent and counts as failed: the values just read said
     /// otherwise.
     async fn send_formats_and_hdcp(&self, record: &CableTestRecord) -> bool {
-        let lists = [QueryTarget::SourceSignalFormats, QueryTarget::SourceHdcp];
-        for list in lists {
-            if let Err(error) = self.send(Command::Query(list)).await {
-                tracing::warn!(%error, "HDMI settings not read");
-                return false;
-            }
+        // The formats last: a custom one ends only with its own set.
+        let hdcp = self.send_after(QueryTarget::SourceHdcp, |state| hdcp_sets(record, state));
+        let is_hdcp_sent = hdcp.await;
+        let formats = self.send_after(QueryTarget::SourceSignalFormats, |state| {
+            format_sets(record, state)
+        });
+        formats.await && is_hdcp_sent
+    }
+
+    /// Reads `list` and sends what `sets` makes of it; nothing without the list.
+    async fn send_after(
+        &self,
+        list: QueryTarget,
+        sets: impl FnOnce(&ReceiverState) -> Vec<Command>,
+    ) -> bool {
+        if let Err(error) = self.send(Command::Query(list)).await {
+            tracing::warn!(%error, "HDMI settings not read");
+            return false;
         }
-        let state = self.snapshot.borrow().state.clone();
+        let sets = sets(&self.snapshot.borrow().state);
         let mut are_sent = true;
-        for command in sets_towards(record, &state) {
+        for command in sets {
             match self.send(command).await {
                 Ok(confirmation) => are_sent &= confirmation.sent,
                 Err(error) => {
@@ -336,11 +348,9 @@ fn source_of(index: &str) -> Option<Source> {
     Some(Source::Known(source))
 }
 
-/// The sets that bring HDCP and the formats of `state` to `record`; the formats last, as a
-/// custom one ends only with its own set. What the receiver takes no set for is left out.
-fn sets_towards(record: &CableTestRecord, state: &ReceiverState) -> Vec<Command> {
-    let settings = &record.settings;
-    let hdcp = settings.hdcp.iter().filter_map(|(source, token)| {
+/// The sets that bring HDCP to `record`, without those the receiver does not take.
+fn hdcp_sets(record: &CableTestRecord, state: &ReceiverState) -> Vec<Command> {
+    let sets = record.settings.hdcp.iter().filter_map(|(source, token)| {
         let setting = HdcpSetting::parse(token);
         let told = state.sources.get(source)?.hdcp.as_ref();
         let is_due = setting.is_settable() && told != Some(&setting);
@@ -349,14 +359,23 @@ fn sets_towards(record: &CableTestRecord, state: &ReceiverState) -> Vec<Command>
             setting,
         })
     });
-    let formats = settings.formats.iter().filter_map(|(source, token)| {
-        let format = SignalFormat::parse(token);
-        let told = state.sources.get(source)?.signal_format.as_ref();
-        let is_due = format.is_settable() && told != Some(&format);
-        is_due.then(|| Command::SetSourceSignalFormat {
-            source: Source::from_token(source),
-            format,
-        })
-    });
-    hdcp.chain(formats).collect()
+    sets.collect()
+}
+
+/// `hdcp_sets` for the 4K/8K formats; a custom one comes with its limits instead.
+fn format_sets(record: &CableTestRecord, state: &ReceiverState) -> Vec<Command> {
+    let sets = record
+        .settings
+        .formats
+        .iter()
+        .filter_map(|(source, token)| {
+            let format = SignalFormat::parse(token);
+            let told = state.sources.get(source)?.signal_format.as_ref();
+            let is_due = format.is_settable() && told != Some(&format);
+            is_due.then(|| Command::SetSourceSignalFormat {
+                source: Source::from_token(source),
+                format,
+            })
+        });
+    sets.collect()
 }
