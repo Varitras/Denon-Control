@@ -4,6 +4,7 @@
 
 use denon_core::{NowPlaying, Zone, is_heos_source};
 
+use super::auto_columns::ColumnLimits;
 use super::device::{DeviceModel, menu_sound_mode_text, sound_mode_text};
 use super::layout::{ItemId, Section, TabLayout};
 use crate::appearance::Appearance;
@@ -64,6 +65,14 @@ impl HeaderStrip {
 
     pub fn is_shown(self) -> bool {
         self != Self::Absent
+    }
+
+    pub fn column_limits(self) -> ColumnLimits {
+        if self.is_shown() {
+            ColumnLimits::PLAYER_HEADER
+        } else {
+            ColumnLimits::CLASSIC
+        }
     }
 
     /// Whether the strip shows `item` with everything the item's row does, so the tabs leave the
@@ -262,11 +271,18 @@ mod tests {
 
     use super::*;
     use crate::appearance::DashboardLayout;
+    use crate::model::auto_columns::spread_if;
     use crate::model::customisation::{Customisation, shown_layout};
     use crate::model::dashboard::DashboardTab;
     use crate::model::layout::{
         CustomKey, SectionId, catalogue, dashboard_layout, every_item, layout_with_unavailable,
+        own_rows,
     };
+    use crate::model::order::{
+        Container, Placement, ShownTab, Step, accepts_column, can_change_column, can_move,
+        move_part, place_part, to_other_column,
+    };
+    use crate::model::wide_moves::WideTab;
 
     const FORMS: [HeaderForm; 3] = [HeaderForm::Wide, HeaderForm::Narrow, HeaderForm::Low];
 
@@ -538,5 +554,341 @@ mod tests {
         unknown.state = ReceiverState::default();
         let nothing = HeaderWords::of(&unknown, Language::English);
         assert_eq!(nothing, HeaderWords::default());
+    }
+
+    /// A dashboard as the moves see it.
+    struct Moving<'a> {
+        model: &'a DeviceModel,
+        customisation: &'a Customisation,
+        shown: ShownTab,
+        editing: bool,
+        spread: bool,
+    }
+
+    impl Moving<'_> {
+        /// The columns moves are stored in, the strip's parts and hidden ones included.
+        fn stored(&self) -> Vec<TabLayout> {
+            let layout = dashboard_layout(self.model);
+            spread_if(
+                shown_layout(layout, Some(self.customisation), true),
+                self.spread,
+            )
+        }
+
+        /// What can be told apart on screen with `customisation`: the tabs, and the rows and cards
+        /// of the shown one by column.
+        fn drawn(&self, customisation: &Customisation) -> Vec<Vec<String>> {
+            let layout = dashboard_layout(self.model);
+            let shown = shown_layout(layout, Some(customisation), self.editing);
+            let tabs = self
+                .shown
+                .strip
+                .without_parts(spread_if(shown, self.spread));
+            let mut drawn = vec![
+                tabs.iter()
+                    .map(|tab| CustomKey::Tab(tab.tab).key())
+                    .collect(),
+            ];
+            let tab = tabs.iter().find(|tab| tab.tab == self.shown.tab);
+            let columns = tab.map(|tab| tab.columns.as_slice()).unwrap_or_default();
+            drawn.extend(columns.iter().map(|column| {
+                let mut rows = Vec::new();
+                column.iter().for_each(|card| self.read(card, &mut rows));
+                rows
+            }));
+            let line = customisation.line_below(self.shown.tab);
+            drawn.push(vec![line.to_string()]);
+            drawn
+        }
+
+        fn read(&self, section: &Section, rows: &mut Vec<String>) {
+            rows.push(CustomKey::Section(section.id).key());
+            if self.editing {
+                rows.extend(keys_of(section.items.iter()));
+            } else {
+                rows.extend(keys_of(own_rows(&section.items)));
+            }
+            section
+                .subsections
+                .iter()
+                .for_each(|inner| self.read(inner, rows));
+        }
+
+        fn classic(&self) -> Self {
+            let shown = ShownTab {
+                strip: HeaderStrip::Absent,
+                ..self.shown
+            };
+            Moving { shown, ..*self }
+        }
+
+        /// Every menu move on the shown tab: refused, or seen on screen.
+        fn check_every_move(&self) -> usize {
+            let layout = self.stored();
+            let before = self.drawn(self.customisation);
+            let mut offered = 0;
+            for key in all_keys(&layout, self.shown.tab) {
+                for step in [Step::Earlier, Step::Later] {
+                    let mut after = self.customisation.clone();
+                    let (shown, skip) = (self.shown, !self.editing);
+                    let model = self.model;
+                    let can = can_move(Some(&after), model, &layout, shown, &key, step, skip);
+                    let moved = move_part(&mut after, model, &layout, shown, &key, step, skip);
+                    assert_eq!(can, moved, "{key:?} {step:?}");
+                    let seen = self.drawn(&after) != before;
+                    assert_eq!(moved, seen, "{key:?} {step:?} {shown:?}");
+                    offered += usize::from(moved);
+                }
+                let mut after = self.customisation.clone();
+                let (shown, skip) = (self.shown, !self.editing);
+                let can = can_change_column(Some(&after), &layout, shown, &key, skip);
+                let on_screen = before.iter().flatten().any(|drawn| *drawn == key.key());
+                if can && on_screen {
+                    assert!(to_other_column(&mut after, &layout, shown, &key, skip));
+                    let seen = self.drawn(&after) != before;
+                    // The last card of the right column goes back there where the tab is spread,
+                    // in the classic layout too.
+                    let classic = self.classic();
+                    let classic_seen = classic.drawn(&after) != classic.drawn(self.customisation);
+                    assert!(seen || !classic_seen, "{key:?} {shown:?}");
+                }
+            }
+            offered
+        }
+    }
+
+    fn keys_of<'a>(items: impl Iterator<Item = &'a ItemId>) -> Vec<String> {
+        items
+            .map(|item| CustomKey::Item(item.clone()).key())
+            .collect()
+    }
+
+    /// The keys on the `shown` tab and those of the tabs.
+    fn all_keys(layout: &[TabLayout], shown: DashboardTab) -> Vec<CustomKey> {
+        let tabs = layout.iter().map(|tab| CustomKey::Tab(tab.tab));
+        let on_shown = layout.iter().filter(|tab| tab.tab == shown);
+        let on_shown = on_shown.flat_map(keys).collect::<Vec<_>>();
+        tabs.chain(on_shown.iter().filter_map(|key| CustomKey::from_key(key)))
+            .collect()
+    }
+
+    fn section_key(id: SectionId) -> String {
+        CustomKey::Section(id).key()
+    }
+
+    /// Arrangements that put the strip's parts beside others.
+    fn arrangements() -> Vec<Customisation> {
+        let mut home = Customisation::default();
+        for key in [
+            CustomKey::Section(SectionId::NowPlaying),
+            CustomKey::Item(ItemId::ToneControl),
+            CustomKey::Item(ItemId::SoundMode),
+        ] {
+            home.collect(&key);
+        }
+        let mut other_columns = Customisation::default();
+        let listen = CustomKey::Tab(DashboardTab::Listen).key();
+        let columns = vec![
+            vec![section_key(SectionId::MainZone)],
+            vec![
+                section_key(SectionId::Playback),
+                section_key(SectionId::NowPlaying),
+            ],
+        ];
+        other_columns.columns.insert(listen, columns);
+        let mut hidden = Customisation::default();
+        hidden.hide(&CustomKey::Section(SectionId::Queue));
+        hidden.hide(&CustomKey::Item(ItemId::QuickSelect(Zone::Main)));
+        hidden.hide(&CustomKey::Tab(DashboardTab::Sound));
+        vec![Customisation::default(), home, other_columns, hidden]
+    }
+
+    /// "Move up" on the source swapped it with the mute row nobody saw: nothing changed on
+    /// screen, but the classic layout's order did.
+    #[test]
+    fn every_menu_move_below_the_strip_shows() {
+        let mut offered = 0;
+        for model in [playing(), model("BD", None)] {
+            for form in [HeaderForm::Wide, HeaderForm::Low] {
+                for customisation in arrangements() {
+                    for tab in [DashboardTab::Listen, DashboardTab::Home] {
+                        for (editing, spread) in [(false, true), (true, false)] {
+                            let shown = ShownTab {
+                                tab,
+                                strip: strip(form, form != HeaderForm::Low),
+                            };
+                            let moving = Moving {
+                                model: &model,
+                                customisation: &customisation,
+                                shown,
+                                editing,
+                                spread,
+                            };
+                            offered += moving.check_every_move();
+                        }
+                    }
+                }
+            }
+        }
+        assert!(offered > 0);
+    }
+
+    #[test]
+    fn in_three_columns_every_menu_move_below_the_strip_shows() {
+        for model in [playing(), model("BD", None)] {
+            let layout = dashboard_layout(&model);
+            for customisation in arrangements() {
+                for tab in [DashboardTab::Listen, DashboardTab::Home] {
+                    let shown = ShownTab {
+                        tab,
+                        strip: strip(HeaderForm::Wide, true),
+                    };
+                    let moving = Moving {
+                        model: &model,
+                        customisation: &customisation,
+                        shown,
+                        editing: false,
+                        spread: true,
+                    };
+                    let wide = WideTab {
+                        layout: &layout,
+                        customisation: Some(&customisation),
+                        shown,
+                    };
+                    let read = |customisation: &Customisation| moving.drawn(customisation).concat();
+                    let before = read(&customisation);
+                    for key in all_keys(&moving.stored(), tab) {
+                        for after in [
+                            wide.moved(&model, &key, Step::Earlier),
+                            wide.moved(&model, &key, Step::Later),
+                            wide.in_other_column(&key),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        {
+                            assert_ne!(read(&after), before, "{key:?} {tab:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_row_moves_past_the_strips_rows_to_the_next_visible_one() {
+        let model = playing();
+        let mut customisation = Customisation::default();
+        let layout = shown_layout(dashboard_layout(&model), None, true);
+        let shown = ShownTab {
+            tab: DashboardTab::Listen,
+            strip: strip(HeaderForm::Wide, false),
+        };
+        let source = CustomKey::Item(ItemId::Source(Zone::Main));
+        let quick_select = CustomKey::Item(ItemId::QuickSelect(Zone::Main));
+        for skip_hidden in [false, true] {
+            let can = |key, step| can_move(None, &model, &layout, shown, key, step, skip_hidden);
+            assert!(!can(&source, Step::Earlier));
+            assert!(can(&source, Step::Later));
+        }
+        let up = Step::Earlier;
+        let moved = move_part(
+            &mut customisation,
+            &model,
+            &layout,
+            shown,
+            &quick_select,
+            up,
+            true,
+        );
+        assert!(moved);
+        // The volume's rows keep their places for the classic layout.
+        let order = &customisation.order[&section_key(SectionId::MainZone)];
+        assert_eq!(
+            order[..5],
+            [
+                "item.power.main",
+                "item.volume.main",
+                "item.mute.main",
+                "item.quick_select.main",
+                "item.source.main"
+            ]
+        );
+    }
+
+    /// Dropped where it already is, a card passed the player's card nobody sees.
+    #[test]
+    fn a_drop_that_does_not_show_stores_nothing() {
+        let model = playing();
+        let mut customisation = arrangements().remove(2);
+        let stored = customisation.clone();
+        let layout = shown_layout(dashboard_layout(&model), Some(&customisation), true);
+        let shown = ShownTab {
+            tab: DashboardTab::Listen,
+            strip: strip(HeaderForm::Wide, false),
+        };
+        let mut target = Placement {
+            container: Container::Tab(DashboardTab::Listen),
+            column: 1,
+            index: 0,
+        };
+        let queue = CustomKey::Section(SectionId::Queue);
+        let place = |customisation: &mut Customisation, target: &Placement| {
+            place_part(customisation, &layout, shown, &queue, target)
+        };
+        assert!(!place(&mut customisation, &target));
+        assert_eq!(customisation, stored);
+        target.column = 0;
+        assert!(place(&mut customisation, &target));
+        assert_ne!(customisation, stored);
+    }
+
+    /// The left column keeps a card on screen; one of the strip's does not count.
+    #[test]
+    fn the_last_card_seen_in_the_left_column_stays_there() {
+        let model = playing();
+        let mut customisation = Customisation::default();
+        let columns = vec![
+            vec![
+                section_key(SectionId::MainZone),
+                section_key(SectionId::NowPlaying),
+            ],
+            vec![
+                section_key(SectionId::ListenSound),
+                section_key(SectionId::Queue),
+            ],
+        ];
+        let listen = CustomKey::Tab(DashboardTab::Listen).key();
+        customisation.columns.insert(listen, columns);
+        let layout = shown_layout(dashboard_layout(&model), Some(&customisation), true);
+        let main_zone = CustomKey::Section(SectionId::MainZone);
+        for (form, leaves) in [(HeaderForm::Wide, false), (HeaderForm::Low, true)] {
+            let shown = ShownTab {
+                tab: DashboardTab::Listen,
+                strip: strip(form, false),
+            };
+            for skip_hidden in [false, true] {
+                let can = can_change_column(
+                    Some(&customisation),
+                    &layout,
+                    shown,
+                    &main_zone,
+                    skip_hidden,
+                );
+                assert_eq!(can, leaves, "{form:?}");
+            }
+            assert_eq!(
+                accepts_column(&layout, shown, &main_zone),
+                leaves,
+                "{form:?}"
+            );
+            let target = Placement {
+                container: Container::Tab(DashboardTab::Listen),
+                column: 1,
+                index: 0,
+            };
+            let mut after = customisation.clone();
+            let placed = place_part(&mut after, &layout, shown, &main_zone, &target);
+            assert_eq!(placed, leaves, "{form:?}");
+        }
     }
 }

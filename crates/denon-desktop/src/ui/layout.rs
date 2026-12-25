@@ -129,7 +129,7 @@ pub fn show<'a>(
         return picked;
     };
     let tab_layout = if wide {
-        widen_tab(tab_layout)
+        widen_tab(tab_layout, edit.strip.column_limits())
     } else {
         tab_layout
     };

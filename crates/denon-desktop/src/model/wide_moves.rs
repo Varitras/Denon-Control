@@ -4,10 +4,9 @@
 
 use super::auto_columns::{spread_if, spread_tab, widen_tab};
 use super::customisation::{Customisation, shown_layout};
-use super::dashboard::DashboardTab;
 use super::device::DeviceModel;
 use super::layout::{CustomKey, Section, TabLayout, own_rows, spans_columns};
-use super::order::{Step, back_into_card, move_part, to_other_column};
+use super::order::{ShownTab, Step, back_into_card, move_part, to_other_column};
 
 /// What the moves work on: the receiver's own layout, the user's changes to it, and the tab on
 /// screen.
@@ -15,7 +14,7 @@ use super::order::{Step, back_into_card, move_part, to_other_column};
 pub struct WideTab<'a> {
     pub layout: &'a [TabLayout],
     pub customisation: Option<&'a Customisation>,
-    pub shown: DashboardTab,
+    pub shown: ShownTab,
 }
 
 impl WideTab<'_> {
@@ -46,7 +45,7 @@ impl WideTab<'_> {
     /// column can take the part out of the card again at once.
     pub fn back_in_card(&self, key: &CustomKey) -> Option<Customisation> {
         let mut after = self.customisation.cloned().unwrap_or_default();
-        let changed = back_into_card(&mut after, self.shown, key);
+        let changed = back_into_card(&mut after, self.shown.tab, key);
         let shows = self.reading_order(Some(&after)) != self.reading_order(self.customisation)
             || !self.stands_as_card(&after, key);
         (changed && shows).then_some(after)
@@ -59,10 +58,16 @@ impl WideTab<'_> {
     }
 
     fn stands_as_card(&self, customisation: &Customisation, key: &CustomKey) -> bool {
-        shown_layout(self.layout.to_vec(), Some(customisation), false)
+        let strip = self.shown.strip;
+        let spread = shown_layout(self.layout.to_vec(), Some(customisation), false)
             .into_iter()
-            .filter(|tab| tab.tab == self.shown)
-            .flat_map(|tab| widen_tab(spread_tab(tab)).columns)
+            .filter(|tab| tab.tab == self.shown.tab)
+            .map(spread_tab)
+            .collect();
+        strip
+            .without_parts(spread)
+            .into_iter()
+            .flat_map(|tab| widen_tab(tab, strip.column_limits()).columns)
             .flatten()
             .any(|card| CustomKey::Section(card.id) == *key)
     }
@@ -73,12 +78,12 @@ impl WideTab<'_> {
         let mut order: Vec<CustomKey> = tabs.iter().map(|tab| CustomKey::Tab(tab.tab)).collect();
         let cards = tabs
             .iter()
-            .filter(|tab| tab.tab == self.shown)
+            .filter(|tab| tab.tab == self.shown.tab)
             .flat_map(|tab| tab.columns.iter().flatten());
         let (mut first, mut last): (Vec<&Section>, Vec<&Section>) =
             cards.partition(|card| spans_columns(card.id));
         let line_below =
-            customisation.is_some_and(|customisation| customisation.line_below(self.shown));
+            customisation.is_some_and(|customisation| customisation.line_below(self.shown.tab));
         if line_below {
             std::mem::swap(&mut first, &mut last);
         }

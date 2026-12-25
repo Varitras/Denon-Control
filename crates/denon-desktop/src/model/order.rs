@@ -4,13 +4,14 @@
 
 use std::collections::HashSet;
 
-use super::customisation::{Customisation, visible_layout};
+use super::customisation::{Customisation, parts_inside, visible_layout};
 use super::dashboard::DashboardTab;
 use super::device::DeviceModel;
 use super::layout::{
     CustomKey, LEFT_COLUMN, Section, SectionId, TabLayout, is_chip, own_rows, parent_card,
     spans_columns,
 };
+use super::player_header::HeaderStrip;
 
 /// The container key of the tab bar in `Customisation::order`.
 pub const TAB_BAR_KEY: &str = "tabs";
@@ -37,6 +38,25 @@ pub struct Placement {
     pub container: Container,
     pub column: usize,
     pub index: usize,
+}
+
+/// The tab on screen and the strip above it, whose parts no move works on.
+#[derive(Clone, Copy, Debug)]
+pub struct ShownTab {
+    pub tab: DashboardTab,
+    pub strip: HeaderStrip,
+}
+
+/// Only for the tests of the classic layout: a caller that forgot the strip would move parts past
+/// rows nobody sees.
+#[cfg(test)]
+impl From<DashboardTab> for ShownTab {
+    fn from(tab: DashboardTab) -> Self {
+        Self {
+            tab,
+            strip: HeaderStrip::Absent,
+        }
+    }
 }
 
 /// The container of `key` as drawn on the `shown` tab (a collected card is on Home and on its own
@@ -111,9 +131,17 @@ fn crosses(
 
 /// Whether a part dragged as `dragged` may be dropped into an empty column of the `shown` tab:
 /// a card, or a sub-section of a card there.
-pub fn accepts_column(layout: &[TabLayout], shown: DashboardTab, dragged: &CustomKey) -> bool {
-    match slot_of(layout, shown, dragged) {
-        Some((Container::Tab(_), column, _)) => card_can_leave(layout, shown, column, |_| true),
+pub fn accepts_column(
+    layout: &[TabLayout],
+    shown: impl Into<ShownTab>,
+    dragged: &CustomKey,
+) -> bool {
+    let shown = shown.into();
+    let screen = Screen::of(layout, None, shown, false);
+    match slot_of(layout, shown.tab, dragged) {
+        Some((Container::Tab(_), column, _)) => {
+            card_can_leave(layout, shown.tab, column, |card| screen.shows(card))
+        }
         Some((Container::Section(card), _, _)) => belongs_to(dragged, card),
         _ => false,
     }
@@ -124,17 +152,17 @@ pub fn can_move(
     customisation: Option<&Customisation>,
     model: &DeviceModel,
     layout: &[TabLayout],
-    shown: DashboardTab,
+    shown: impl Into<ShownTab>,
     key: &CustomKey,
     step: Step,
     skip_hidden: bool,
 ) -> bool {
-    if spans_on(layout, shown, key) {
-        return line_target(customisation, shown, step).is_some();
+    let shown = shown.into();
+    if spans_on(layout, shown.tab, key) {
+        return line_target(customisation, shown.tab, step).is_some();
     }
-    let visible = visible_keys(layout, customisation, shown);
-    let hidden = |part: &CustomKey| !visible.contains(&part.key());
-    moved_columns(model, layout, shown, key, step, skip_hidden, hidden).is_some()
+    let screen = Screen::of(layout, customisation, shown, skip_hidden);
+    moved_columns(model, layout, shown.tab, key, step, &screen).is_some()
 }
 
 /// Whether `key` is a part spanning both columns on the `shown` tab (the signal line), or a row
@@ -164,25 +192,24 @@ fn line_target(
 
 /// Moves `key` just past its nearest neighbour of the same kind (row, chip, sub-section, card, tab);
 /// with `skip_hidden` (outside Customise), neighbours without a place of their own on screen are
-/// passed over so the move shows. `layout` is the
-/// ordered layout with Home and nothing hidden. Stores the container's full order.
+/// passed over so the move shows, as the parts of the strip above the tabs always are. `layout` is
+/// the ordered layout with Home and nothing hidden. Stores the container's full order.
 pub fn move_part(
     customisation: &mut Customisation,
     model: &DeviceModel,
     layout: &[TabLayout],
-    shown: DashboardTab,
+    shown: impl Into<ShownTab>,
     key: &CustomKey,
     step: Step,
     skip_hidden: bool,
 ) -> bool {
-    if spans_on(layout, shown, key) {
-        return line_target(Some(customisation), shown, step)
-            .is_some_and(|below| customisation.set_line_below(shown, below));
+    let shown = shown.into();
+    if spans_on(layout, shown.tab, key) {
+        return line_target(Some(customisation), shown.tab, step)
+            .is_some_and(|below| customisation.set_line_below(shown.tab, below));
     }
-    let visible = visible_keys(layout, Some(customisation), shown);
-    let hidden = |part: &CustomKey| !visible.contains(&part.key());
-    let Some((container, columns)) =
-        moved_columns(model, layout, shown, key, step, skip_hidden, hidden)
+    let screen = Screen::of(layout, Some(customisation), shown, skip_hidden);
+    let Some((container, columns)) = moved_columns(model, layout, shown.tab, key, step, &screen)
     else {
         return false;
     };
@@ -195,14 +222,16 @@ pub fn move_part(
 pub fn can_change_column(
     customisation: Option<&Customisation>,
     layout: &[TabLayout],
-    shown: DashboardTab,
+    shown: impl Into<ShownTab>,
     key: &CustomKey,
     skip_hidden: bool,
 ) -> bool {
-    let visible = visible_keys(layout, customisation, shown);
-    let counts = |card: &CustomKey| !skip_hidden || visible.contains(&card.key());
-    match slot_of(layout, shown, key) {
-        Some((Container::Tab(_), column, _)) => card_can_leave(layout, shown, column, counts),
+    let shown = shown.into();
+    let screen = Screen::of(layout, customisation, shown, skip_hidden);
+    match slot_of(layout, shown.tab, key) {
+        Some((Container::Tab(_), column, _)) => {
+            card_can_leave(layout, shown.tab, column, |card| screen.shows(card))
+        }
         Some((Container::Section(parent), _, _)) => belongs_to(key, parent),
         _ => false,
     }
@@ -242,16 +271,17 @@ fn other_column(column: usize) -> usize {
 pub fn to_other_column(
     customisation: &mut Customisation,
     layout: &[TabLayout],
-    shown: DashboardTab,
+    shown: impl Into<ShownTab>,
     key: &CustomKey,
     skip_hidden: bool,
 ) -> bool {
+    let shown = shown.into();
     if !can_change_column(Some(customisation), layout, shown, key, skip_hidden) {
         return false;
     }
-    let tab = Container::Tab(shown);
-    let mut columns = members(layout, shown, tab);
-    let from = match slot_of(layout, shown, key) {
+    let tab = Container::Tab(shown.tab);
+    let mut columns = members(layout, shown.tab, tab);
+    let from = match slot_of(layout, shown.tab, key) {
         Some((Container::Tab(_), column, index)) => {
             columns[column].remove(index);
             Some(column)
@@ -341,26 +371,28 @@ fn place_across(
 pub fn place_part(
     customisation: &mut Customisation,
     layout: &[TabLayout],
-    shown: DashboardTab,
+    shown: impl Into<ShownTab>,
     key: &CustomKey,
     target: &Placement,
 ) -> bool {
-    let Some(container) = container_of(layout, shown, key) else {
+    let shown = shown.into();
+    let Some(container) = container_of(layout, shown.tab, key) else {
         return false;
     };
     if container != target.container {
-        return place_across(customisation, layout, shown, key, container, target);
+        return place_across(customisation, layout, shown.tab, key, container, target);
     }
-    let Some((_, from_column, from_index)) = slot_of(layout, shown, key) else {
+    let Some((_, from_column, from_index)) = slot_of(layout, shown.tab, key) else {
         return false;
     };
-    let before = members(layout, shown, container);
+    let screen = Screen::of(layout, Some(customisation), shown, false);
+    let before = members(layout, shown.tab, container);
     let mut columns = before.clone();
     columns[from_column].remove(from_index);
     let last = columns.len().saturating_sub(1);
     let to_column = target.column.min(last);
     // A tab starts in its left column; an empty right one gets a drop area in the edit mode.
-    let empties_left = from_column == LEFT_COLUMN && columns[LEFT_COLUMN].is_empty();
+    let empties_left = from_column == LEFT_COLUMN && screen.is_empty(&columns[LEFT_COLUMN]);
     if to_column != from_column && empties_left {
         return false;
     }
@@ -371,8 +403,16 @@ pub fn place_part(
         return false;
     };
     column.insert(index.min(column.len()), key.clone());
-    // A drop on its own place changes nothing and must not store the usual order.
-    if columns == before {
+    // A drop on its own place, also past parts of the strip alone, changes nothing on screen and
+    // must not store another order.
+    let on_screen = |columns: &[Vec<CustomKey>]| -> Vec<Vec<CustomKey>> {
+        let shown_in = |column: &Vec<CustomKey>| {
+            let parts = column.iter().filter(|part| screen.shows(part));
+            parts.cloned().collect()
+        };
+        columns.iter().map(shown_in).collect()
+    };
+    if on_screen(&columns) == on_screen(&before) {
         return false;
     }
     store(customisation, container, &columns)
@@ -404,10 +444,9 @@ fn moved_columns(
     shown: DashboardTab,
     key: &CustomKey,
     step: Step,
-    skip_hidden: bool,
-    hidden: impl Fn(&CustomKey) -> bool,
+    screen: &Screen,
 ) -> Option<(Container, Vec<Vec<CustomKey>>)> {
-    if skip_hidden && hidden(key) {
+    if !screen.shows(key) {
         return None;
     }
     let container = container_of(layout, shown, key)?;
@@ -417,22 +456,18 @@ fn moved_columns(
         Some((column, index))
     })?;
     let own_kind = kind(model, key);
-    let passes = |part: &CustomKey| kind(model, part) == own_kind && !(skip_hidden && hidden(part));
+    let passes = |part: &CustomKey| kind(model, part) == own_kind && screen.shows(part);
     let column = &columns[column_index];
     let neighbour = match step {
         Step::Earlier => (0..index).rev().find(|&other| passes(&column[other])),
         Step::Later => (index + 1..column.len()).find(|&other| passes(&column[other])),
     };
     let Some(neighbour) = neighbour else {
-        let shown_in_column = |part: &CustomKey| !(skip_hidden && hidden(part));
-        let remaining = columns[column_index]
-            .iter()
-            .filter(|part| *part != key && shown_in_column(part))
-            .count();
-        if remaining == 0 {
+        let stays = |part: &&CustomKey| *part != key && screen.shows(part);
+        if columns[column_index].iter().find(stays).is_none() {
             return None;
         }
-        return into_next_column(container, columns, column_index, index, step);
+        return into_next_column(container, columns, column_index, index, step, screen);
     };
     // Taken out and put beside the neighbour: parts of other kinds and hidden parts keep their
     // places, and the chips of a card end up together.
@@ -449,13 +484,15 @@ fn into_next_column(
     column_index: usize,
     index: usize,
     step: Step,
+    screen: &Screen,
 ) -> Option<(Container, Vec<Vec<CustomKey>>)> {
     let target = match step {
         Step::Earlier => column_index.checked_sub(1)?,
         Step::Later => column_index + 1,
     };
     // An empty column is not drawn outside the edit mode; "To the other column" fills it.
-    if columns.get(target).is_none_or(Vec::is_empty) {
+    let is_drawn = |column: &Vec<CustomKey>| !screen.is_empty(column);
+    if !columns.get(target).is_some_and(is_drawn) {
         return None;
     }
     let part = columns[column_index].remove(index);
@@ -582,13 +619,63 @@ fn with_stale(present: &[String], before: &[String], shown: &[Vec<String>]) -> V
     merged
 }
 
+/// Which parts a move on the shown tab can pass.
+struct Screen {
+    /// With a place of their own on screen; everything in the tabs where hidden parts count too.
+    shown: HashSet<String>,
+    /// In the tabs, hidden or not: the others stand in the strip above them.
+    in_tabs: HashSet<String>,
+}
+
+impl Screen {
+    fn of(
+        layout: &[TabLayout],
+        customisation: Option<&Customisation>,
+        shown: ShownTab,
+        skip_hidden: bool,
+    ) -> Self {
+        let in_tabs = keys_in_tabs(layout, shown);
+        let shown = if skip_hidden {
+            visible_keys(layout, customisation, shown)
+        } else {
+            in_tabs.clone()
+        };
+        Self { shown, in_tabs }
+    }
+
+    fn shows(&self, part: &CustomKey) -> bool {
+        self.shown.contains(&part.key())
+    }
+
+    /// Whether `column` holds nothing but parts of the strip.
+    fn is_empty(&self, column: &[CustomKey]) -> bool {
+        !column.iter().any(|part| self.in_tabs.contains(&part.key()))
+    }
+}
+
+/// Every key on the `shown` tab and every tab, hidden ones included, without the strip's parts.
+fn keys_in_tabs(layout: &[TabLayout], shown: ShownTab) -> HashSet<String> {
+    let mut keys = HashSet::new();
+    for tab in layout {
+        keys.insert(CustomKey::Tab(tab.tab).key());
+        if tab.tab != shown.tab {
+            continue;
+        }
+        for card in tab.columns.iter().flatten() {
+            keys.insert(section_key(card));
+            keys.extend(parts_inside(card).iter().map(CustomKey::key));
+        }
+    }
+    keys
+}
+
 /// The keys with a place of their own on the `shown` tab outside Customise, and every visible
 /// tab. Keys are global and copies show parts hidden at their origin, so only the shown tab
 /// tells what a move there passes over; Home shows whatever is hidden elsewhere.
 fn visible_keys(
     layout: &[TabLayout],
     customisation: Option<&Customisation>,
-    shown: DashboardTab,
+    shown: ShownTab,
 ) -> HashSet<String> {
     let (home, receiver_tabs): (Vec<TabLayout>, Vec<TabLayout>) = layout
         .iter()
@@ -596,9 +683,11 @@ fn visible_keys(
         .partition(|tab| tab.tab == DashboardTab::Home);
     let mut keys = HashSet::new();
     let visible = visible_layout(receiver_tabs, customisation);
-    for tab in home.into_iter().chain(visible) {
+    let tabs = home.into_iter().chain(visible).collect();
+    let tabs: Vec<TabLayout> = tabs;
+    for tab in tabs {
         keys.insert(CustomKey::Tab(tab.tab).key());
-        if tab.tab != shown {
+        if tab.tab != shown.tab {
             continue;
         }
         for card in tab.columns.iter().flatten() {
