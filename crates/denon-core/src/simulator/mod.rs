@@ -457,6 +457,11 @@ impl SimulatedReceiver {
         self.hdmi_tests().lose_start_answers();
     }
 
+    /// Starts of HDMI tests are carried out from now on, but answered with an error.
+    pub fn fail_hdmi_test_start_answers(&self) {
+        self.hdmi_tests().fail_start_answers();
+    }
+
     /// Starts and ends of HDMI tests are answered from now on, but the page stays as it is.
     pub fn ignore_hdmi_test_sets(&self) {
         self.hdmi_tests().ignore_sets();

@@ -52,6 +52,7 @@ pub(super) struct HdmiTests {
     /// Pages that stop answering while their test runs.
     silent: Mutex<Vec<String>>,
     loses_start_answers: AtomicBool,
+    fails_start_answers: AtomicBool,
     ignores_sets: AtomicBool,
     refuses_ends: AtomicBool,
     /// How long the cable test takes, if not `CABLE_TEST_TIME`.
@@ -161,6 +162,14 @@ impl HdmiTests {
 
     pub(super) fn lose_start_answers(&self) {
         self.loses_start_answers.store(true, Ordering::SeqCst);
+    }
+
+    pub(super) fn fails_start_answers(&self) -> bool {
+        self.fails_start_answers.load(Ordering::SeqCst)
+    }
+
+    pub(super) fn fail_start_answers(&self) {
+        self.fails_start_answers.store(true, Ordering::SeqCst);
     }
 
     pub(super) fn ignore_sets(&self) {

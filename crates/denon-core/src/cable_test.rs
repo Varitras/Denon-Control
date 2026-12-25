@@ -361,6 +361,24 @@ mod tests {
     }
 
     #[test]
+    fn another_source_without_a_limit_or_with_a_custom_format_before_does_not_count() {
+        let mut record = record();
+        let maximum = "hdmi_maximum_resolutions";
+        let unlimited = values(&[("2", "1"), ("4", "2")]);
+        record.settings.limits.insert("3".to_owned(), unlimited);
+        set(record.settings.lists.get_mut(maximum).unwrap(), "BD", "NO");
+        set(&mut record.settings.formats, "BD", "ENH");
+        let mut now = record.settings.clone();
+        set(&mut now.formats, "BD", "STD");
+        assert!(!record.concerns(KnownSource::BluRay, &now), "no limit");
+
+        set(&mut record.settings.formats, "BD", "CTM");
+        let mut now = record.settings.clone();
+        set(&mut now.hdcp, "BD", "1P4");
+        assert!(!record.concerns(KnownSource::BluRay, &now), "custom");
+    }
+
+    #[test]
     fn another_source_counts_only_with_the_marks_of_the_test() {
         let mut record = record();
         let limited = values(&[("2", "6"), ("4", "2")]);

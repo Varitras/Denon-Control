@@ -336,6 +336,17 @@ async fn a_start_without_an_answer_is_followed_and_undone() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_start_answered_with_an_error_is_undone_too() {
+    let lab = Lab::new().await;
+    lab.receiver.fail_hdmi_test_start_answers();
+    let run = lab.test().await;
+    is_no_result(&run, NoHdmiTestResult::NotRead);
+    assert_eq!(run.restore, CableTestRestore::Done);
+    assert_eq!(lab.receiver.hdmi_test_sets(), [START, END, LIMIT_BACK]);
+    lab.assert_all_as_before().await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_silent_or_unreadable_page_ends_the_test_and_puts_back() {
     let lab = Lab::new().await;
     let run = lab

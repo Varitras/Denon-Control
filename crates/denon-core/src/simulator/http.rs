@@ -555,6 +555,9 @@ fn hdmi_test_set(side: &HttpSide, query: &str) -> Option<Response> {
     let mut response = Response::ok(XML_CONTENT_TYPE, "");
     match taken {
         Taken::Refused => return Some(Response::empty(Status::ServiceUnavailable)),
+        Taken::Started if tests.fails_start_answers() => {
+            return Some(Response::empty(Status::ServiceUnavailable));
+        }
         Taken::Started if tests.loses_start_answers() => response.after = NO_ANSWER,
         Taken::Started | Taken::Ended => {}
     }
