@@ -10,12 +10,13 @@ use super::add_parts::{self, AddPlace};
 use super::customise::{Edit, HIDDEN_OPACITY};
 use super::icons;
 use super::items::draw_section;
-use super::widgets::{CARD_GAP, notice_line, tab};
+use super::widgets::{CARD_GAP, notice_line, notice_with_button, tab};
 use crate::model::action::Action;
 use crate::model::auto_columns::{WIDE_COLUMNS, spread_if, widen_tab};
 use crate::model::customisation::{Customisation, shown_layout, visible_layout};
 use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::DeviceModel;
+use crate::model::hdmi_diagnostics::left_notice;
 use crate::model::layout::{
     CustomKey, ItemId, Section, SectionId, TAB_COLUMNS, TabLayout, dashboard_layout,
     layout_with_unavailable, spans_columns,
@@ -69,6 +70,13 @@ pub fn show<'a>(
     }
     if model.dirac_filters_at_risk() {
         notice_line(ui, tr(view.language, Text::DiracFiltersAtRisk));
+    }
+    // The card that names the settings may be hidden or on another tab.
+    if let Some(notice) = left_notice(model) {
+        let open = tr(view.language, Text::HdmiGoToDiagnostics);
+        if notice_with_button(ui, tr(view.language, notice), open) {
+            actions.push(Action::OpenHdmiDiagnostics);
+        }
     }
     if let Some(notice) = model.notice_text() {
         notice_line(ui, tr(view.language, notice));

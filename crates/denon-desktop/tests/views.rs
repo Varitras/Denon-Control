@@ -25,6 +25,7 @@ use denon_core::{
     BrowseContainer, BrowseEntry, BrowseEntryKind, BrowseLocation, MusicSource, MusicSourceKind,
     QueueMode, SearchCriterion,
 };
+use denon_core::{CableRate, CableTestRecord, CableTestRestore, CableTestRun};
 use denon_core::{
     Colorimetry, ColourSpace, FrameRate, HdcpSetting, HdmiOffered, HdmiOutput, HdmiRead, HdmiState,
     HdmiTelevision, InOut, PixelDepth, Resolution, SignalFormat,
@@ -36,6 +37,7 @@ use denon_core::{
 };
 use denon_core::{EqualizerTarget, SpeakerCurves};
 use denon_core::{Error, OverviewArea, OverviewEntry, OverviewGroup, OverviewPage};
+use denon_core::{HdmiFault, HdmiFaultPart, HdmiTest, HdmiTestResult, HdmiTestRun};
 use denon_desktop::Dashboard;
 use denon_desktop::appearance::{Appearance, BaseColour, Rgb, StatusColour, ThemeChoice};
 use denon_desktop::cover_image::CoverImage;
@@ -45,7 +47,6 @@ use denon_desktop::model::dashboard::DashboardTab;
 use denon_desktop::model::device::{
     DeviceModel, DiracDetails, InputSetupDetails, Notice, SpeakerSetupDetails,
 };
-use denon_desktop::model::graphic_eq::GraphicEqRead;
 use denon_desktop::model::hdmi::{HdmiSettingKind, HdmiSignalRow};
 use denon_desktop::model::history::HistoryRow;
 use denon_desktop::model::inputs::InputValue;
@@ -54,7 +55,8 @@ use denon_desktop::model::library::{LibraryFailure, LibraryView};
 use denon_desktop::model::pending::{PENDING_TIMEOUT_SECONDS, RequestId};
 use denon_desktop::model::setup_overview::{OverviewRead, OverviewScope, OverviewSection};
 use denon_desktop::model::sources::{ReadState, SourcesFailure, SourcesRead, SourcesView};
-use denon_desktop::settings::{StartTab, load_state};
+use denon_desktop::model::window_reads::WindowRead;
+use denon_desktop::settings::{KeptCableTest, StartTab, load_state};
 use denon_desktop::text::{Language, Text, tr};
 use denon_desktop::ui::history::{self, HistoryAnswer};
 use denon_desktop::ui::icons;
@@ -65,8 +67,8 @@ use denon_desktop::ui::theme::{FAMILY_MEDIUM, Tokens};
 use denon_desktop::ui::widgets::UNKNOWN_VALUE;
 use eframe::egui::accesskit::Toggled;
 use eframe::egui::{
-    Color32, Context, FontFamily, FontId, Key, Modifiers, PointerButton, Pos2, RawInput, Rect,
-    Role, TextStyle, Theme, Vec2,
+    Color32, Context, FontFamily, FontId, Key, Modifiers, OutputCommand, PointerButton, Pos2,
+    RawInput, Rect, Role, TextStyle, Theme, Vec2,
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -241,13 +243,27 @@ fn follow_graphic_eq(fixture: &mut Fixture) {
         };
         fixture.graphic_eq_reads += 1;
         if fixture.graphic_eq_fails {
-            model.answer_graphic_eq_read(read, GraphicEqRead::Failed);
+            model.answer_graphic_eq_read(read, WindowRead::Failed);
             continue;
         }
         if fixture.answers_graphic_eq {
             let curves = SetupQuery::EqualizerCurvesOfEach;
             let answered = vec![QueryTarget::SetupValues(curves)];
-            model.answer_graphic_eq_read(read, GraphicEqRead::Read(answered));
+            model.answer_graphic_eq_read(read, WindowRead::Read(answered));
+        }
+    }
+}
+
+/// What the app's session does for the window of the HDMI diagnostics; no read is answered.
+fn follow_hdmi_diagnostics(fixture: &mut Fixture) {
+    let closed = fixture.dashboard.take_hdmi_diagnostics_close();
+    let opened = fixture.dashboard.take_hdmi_diagnostics_opened();
+    for model in &mut fixture.devices {
+        if closed.as_ref() == Some(&model.name) {
+            model.hdmi_diagnostics.reads.close();
+        }
+        if opened.as_ref() == Some(&model.name) {
+            model.hdmi_diagnostics.reads.open();
         }
     }
 }
@@ -334,6 +350,7 @@ fn harness_in(
                 fixture.speaker_setups_closed.push(device);
             }
             follow_graphic_eq(fixture);
+            follow_hdmi_diagnostics(fixture);
             for (device, kind) in fixture.dashboard.take_setup_value_read_ends() {
                 let model = fixture
                     .devices
@@ -11863,7 +11880,20 @@ fn history_ctrl_z_is_ignored_while_typing_or_asking() {
         model.state.main.muted = Some(true);
         model
     };
-    let cases: [Case; 11] = [
+    let with_hdmi_window = || {
+        let mut model = with_hdmi_diagnostics();
+        confirmed_change(&mut model, &main_mute(true), 0.0);
+        model.state.main.muted = Some(true);
+        model
+    };
+    let cases: [Case; 12] = [
+        ("HDMI diagnostics", with_hdmi_window, |harness| {
+            open_tab(harness, Text::TabSignal);
+            let open = english(Text::HdmiDiagnosticsOpen);
+            harness.get_by_label(open).scroll_to_me();
+            harness.run_steps(SCROLL_FRAMES);
+            click_button(harness, open);
+        }),
         ("typing", with_two_changes, |harness| {
             start_customising(harness);
             harness.get_by_label(english(Text::Search)).click();
@@ -16433,4 +16463,495 @@ fn with_the_main_zone_off_the_graphic_eq_is_greyed() {
     assert!(harness.query_by_label(reason).is_some());
     assert!(band(&harness, "1 kHz").accesskit_node().is_disabled());
     assert!(first_switch_disabled(&harness, english(Text::GraphicEq)));
+}
+
+/// A 1080p24 picture from the media player on a receiver with the HDMI diagnostics.
+fn with_hdmi_diagnostics() -> DeviceModel {
+    let mut state = playing_state();
+    state.main.source = Some(Source::from_token("MPLAY"));
+    state.signal.input_resolution = Some("1080p24".to_owned());
+    state.signal.output_resolution = Some("1080p24".to_owned());
+    let television = HdmiTelevision {
+        connected: Some(true),
+        hdr: vec!["HDR10".to_owned(), "HLG".to_owned()],
+        ..HdmiTelevision::default()
+    };
+    state.hdmi.televisions = BTreeMap::from([(HdmiOutput::One, television)]);
+    let info = SourceInfo {
+        name: Some("Media Player".to_owned()),
+        hdcp: Some(HdcpSetting::Auto),
+        signal_format: Some(SignalFormat::Enhanced),
+        ..SourceInfo::default()
+    };
+    state.sources.insert("MPLAY".to_owned(), info);
+    let mut model = device(LIVING_ROOM, 2, true, state);
+    let capabilities = model.capabilities.as_mut().expect("set by `device`");
+    capabilities.model = "AVC-X3800H".to_owned();
+    model
+}
+
+/// The window of the HDMI diagnostics, opened with the button of its card.
+fn hdmi_diagnostics_in(
+    model: DeviceModel,
+    language: Language,
+    size: Vec2,
+) -> Harness<'static, Fixture> {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let mut harness = harness_in(vec![model], language, size, folder.path());
+    harness.state_mut()._state_folder = Some(folder);
+    let signal = tr(language, Text::TabSignal);
+    harness.get_by_role_and_label(Role::Tab, signal).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let open = tr(language, Text::HdmiDiagnosticsOpen);
+    harness.get_by_label(open).scroll_to_me();
+    harness.run_steps(SCROLL_FRAMES);
+    click_button(&mut harness, open);
+    harness
+}
+
+fn shows_hdmi_diagnostics(harness: &Harness<'_, Fixture>) -> bool {
+    let report = english(Text::HdmiReport);
+    harness.query_by_label(report).is_some()
+}
+
+const HDMI_TESTS: [(Text, HdmiTest); 3] = [
+    (Text::HdmiVideoTest, HdmiTest::Video),
+    (Text::HdmiAudioTest, HdmiTest::Audio),
+    (Text::HdmiInputTest, HdmiTest::Input),
+];
+
+fn is_reading_hdmi_lists(harness: &Harness<'_, Fixture>) -> bool {
+    let model = &harness.state().devices[0];
+    model.hdmi_diagnostics.reads.state().is_some()
+}
+
+#[test]
+fn the_hdmi_card_opens_the_diagnostics_and_each_button_runs_its_test() {
+    let size = Vec2::new(1200.0, 900.0);
+    let mut harness = hdmi_diagnostics_in(with_hdmi_diagnostics(), Language::English, size);
+    assert!(is_reading_hdmi_lists(&harness));
+    for (name, test) in HDMI_TESTS {
+        harness.state_mut().actions.clear();
+        click_button(&mut harness, english(name));
+        let run = (LIVING_ROOM.to_owned(), Action::RunHdmiTest(test));
+        assert_eq!(harness.state().actions, [run], "{name:?}");
+    }
+    click_button(&mut harness, english(Text::Close));
+    assert!(!shows_hdmi_diagnostics(&harness));
+    assert!(!is_reading_hdmi_lists(&harness));
+}
+
+#[test]
+fn a_running_hdmi_test_locks_the_window() {
+    let size = Vec2::new(1200.0, 900.0);
+    let mut harness = hdmi_diagnostics_in(with_hdmi_diagnostics(), Language::English, size);
+    let diagnostics = &mut harness.state_mut().devices[0].hdmi_diagnostics;
+    diagnostics.start(HdmiTest::Video, KnownSource::MediaPlayer);
+    harness.run_steps(SETTLE_FRAMES);
+    let running = english(Text::HdmiTestRunning);
+    assert!(harness.query_by_label(running).is_some());
+    let tests = HDMI_TESTS.map(|(name, _)| name);
+    let locked = tests.into_iter().chain([Text::HdmiReport, Text::Close]);
+    for name in locked.clone() {
+        assert!(button_disabled(&harness, english(name)), "{name:?}");
+    }
+    harness.key_press(Key::Escape);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(shows_hdmi_diagnostics(&harness), "closed by Escape");
+
+    let diagnostics = &mut harness.state_mut().devices[0].hdmi_diagnostics;
+    diagnostics.finish(Err(Error::Shutdown));
+    harness.run_steps(SETTLE_FRAMES);
+    for name in locked {
+        assert!(!button_disabled(&harness, english(name)), "{name:?}");
+    }
+    harness.key_press(Key::Escape);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(!shows_hdmi_diagnostics(&harness));
+}
+
+#[test]
+fn the_hdmi_report_goes_to_the_clipboard() {
+    let size = Vec2::new(1200.0, 900.0);
+    let mut harness = hdmi_diagnostics_in(with_hdmi_diagnostics(), Language::English, size);
+    let report = english(Text::HdmiReport);
+    harness.get_by_role_and_label(Role::Button, report).click();
+    let mut copied = None;
+    for _ in 0..SETTLE_FRAMES {
+        harness.step();
+        for command in &harness.output().platform_output.commands {
+            if let OutputCommand::CopyText(text) = command {
+                copied = Some(text.clone());
+            }
+        }
+    }
+    let copied = copied.expect("a copied text");
+    assert!(copied.contains("Model: AVC-X3800H"), "{copied}");
+    assert!(!copied.contains(LIVING_ROOM), "{copied}");
+}
+
+/// The longest result and hint in the smallest windows: nothing leaves the window at its side and
+/// the buttons stay.
+#[test]
+fn the_hdmi_diagnostics_fit_small_windows_in_both_languages() {
+    for size in [
+        Vec2::new(640.0, 480.0),
+        Vec2::new(520.0, 480.0),
+        SMALLEST_WINDOW,
+    ] {
+        for language in Language::ALL {
+            let mut model = with_hdmi_diagnostics();
+            let diagnostics = &mut model.hdmi_diagnostics;
+            diagnostics.start(HdmiTest::Video, KnownSource::MediaPlayer);
+            diagnostics.finish(Ok(HdmiTestRun {
+                source: KnownSource::MediaPlayer,
+                result: HdmiTestResult::Failed(HdmiFault::Known(HdmiFaultPart::Player, 11)),
+                signals: None,
+                television_hdcp: BTreeMap::new(),
+                is_ended: false,
+            }));
+            let harness = hdmi_diagnostics_in(model, language, size);
+            let case = format!("{size:?} {language:?}");
+            let window = Rect::from_min_size(Pos2::ZERO, size);
+            for name in [Text::HdmiReport, Text::Close] {
+                let button = harness.get_by_role_and_label(Role::Button, tr(language, name));
+                assert!(window.contains_rect(button.rect()), "{case}: {name:?}");
+            }
+            let close = harness.get_by_role_and_label(Role::Button, tr(language, Text::Close));
+            let edge = close.rect().right();
+            let words = [
+                Text::HdmiPlayerSends,
+                Text::HdmiTelevisionTakes,
+                Text::HdmiVideoTest,
+                Text::HdmiInputTest,
+            ];
+            for name in words {
+                let rect = harness.get_by_label(tr(language, name)).rect();
+                assert!(rect.right() <= edge, "{case}: {name:?} {rect:?}");
+            }
+            let result = harness.query_all_by_role(Role::Label).filter(|label| {
+                let text = label.accesskit_node().value().unwrap_or_default();
+                text.contains("V1-11") || text.contains("4K/8K")
+            });
+            let mut seen = 0;
+            for label in result {
+                seen += 1;
+                assert!(label.rect().right() <= edge, "{case}: {:?}", label.rect());
+            }
+            assert!(seen > 0, "{case}: the result is there");
+        }
+    }
+}
+
+/// "up to 4K 120 Hz" ended in dots there, as every longer list of HDR formats did.
+#[test]
+fn what_the_tv_takes_is_never_cut_off_in_a_small_window() {
+    let mut model = with_hdmi_diagnostics();
+    let televisions = &mut model.state.hdmi.televisions;
+    let television = televisions.get_mut(&HdmiOutput::One).expect("a TV");
+    television.hdr.insert(1, "Dolby Vision".to_owned());
+    let size = Vec2::new(520.0, 480.0);
+    let harness = hdmi_diagnostics_in(model, Language::English, size);
+    let formats = rect_of(&harness, "HDR10, Dolby Vision, HLG");
+    let name = rect_of(&harness, "TV on HDMI 1");
+    assert!(
+        formats.height() > 1.5 * name.height(),
+        "one cut line: {formats:?}"
+    );
+    let tests = rect_of(&harness, english(Text::HdmiTests));
+    assert!(formats.bottom() < tests.top());
+}
+
+#[test]
+fn a_receiver_without_the_hdmi_tests_has_no_button_for_them() {
+    let mut model = with_hdmi_diagnostics();
+    model.capabilities.as_mut().expect("known").model = "AVR-X3600H".to_owned();
+    let harness = harness_on(Text::TabSignal, vec![model], Vec2::new(1200.0, 900.0));
+    assert!(harness.query_by_label(english(Text::HdmiCard)).is_some());
+    let open = english(Text::HdmiDiagnosticsOpen);
+    assert!(harness.query_by_label(open).is_none());
+}
+
+/// What a cable test left on the media player; the card and the window offer it.
+fn left_after_a_cable_test() -> KeptCableTest {
+    let text = "source = \"MPLAY\"
+[receiver]
+mac = \"0123456789abcdef\"
+[settings.limits]
+[settings.formats]
+MPLAY = \"ENH\"
+[settings.hdcp]
+[settings.lists.hdmi_maximum_resolutions]
+MPLAY = \"4K18G\"
+";
+    let record: CableTestRecord = toml::from_str(text).expect("a record");
+    KeptCableTest::new(&record).expect("an entry")
+}
+
+fn cable_result(passed_from: usize) -> CableTestRun {
+    let rates = CableRate::ALL.into_iter().enumerate();
+    let rates = rates.map(|(index, rate)| (rate, index >= passed_from));
+    CableTestRun {
+        result: Ok(rates.collect()),
+        is_ended: true,
+        restore: CableTestRestore::Done,
+    }
+}
+
+fn shows_guide(harness: &Harness<'_, Fixture>) -> bool {
+    let start = english(Text::HdmiCableStart);
+    harness.query_by_label(start).is_some()
+}
+
+#[test]
+fn the_cable_test_starts_from_its_guide_only() {
+    let size = Vec2::new(1200.0, 900.0);
+    let mut harness = hdmi_diagnostics_in(with_hdmi_diagnostics(), Language::English, size);
+    let open = english(Text::HdmiCableTestOpen);
+    click_button(&mut harness, open);
+    for step in [
+        Text::HdmiCableGuidePower,
+        Text::HdmiCableGuideUnplug,
+        Text::HdmiCableGuidePlug,
+        Text::HdmiCableGuideStart,
+        Text::HdmiCableGuideBack,
+    ] {
+        assert!(harness.query_by_label(english(step)).is_some(), "{step:?}");
+    }
+    harness.key_press(Key::Escape);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(!shows_guide(&harness));
+    assert!(shows_hdmi_diagnostics(&harness), "only the guide closed");
+    click_button(&mut harness, open);
+    click_button(&mut harness, english(Text::Cancel));
+    assert!(!shows_guide(&harness));
+    assert!(harness.state().actions.is_empty(), "nothing started yet");
+
+    click_button(&mut harness, open);
+    click_button(&mut harness, english(Text::HdmiCableStart));
+    assert!(!shows_guide(&harness));
+    let test = (LIVING_ROOM.to_owned(), Action::TestHdmiCable);
+    assert_eq!(harness.state().actions, [test]);
+}
+
+#[test]
+fn settings_left_are_offered_in_the_card_and_in_the_window() {
+    let mut model = with_hdmi_diagnostics();
+    let left = Some(left_after_a_cable_test());
+    model.hdmi_diagnostics.set_left_settings(left);
+    let size = Vec2::new(1200.0, 900.0);
+    let mut harness = harness_on(Text::TabSignal, vec![model], size);
+    let put_back = english(Text::HdmiPutBack);
+    let asked = [(LIVING_ROOM.to_owned(), Action::PutHdmiSettingsBack)];
+    let says = |harness: &Harness<'_, Fixture>| {
+        let notice = harness.query_by_label_contains("After a cable test");
+        notice.is_some()
+    };
+    assert!(says(&harness));
+    harness.get_by_label(put_back).scroll_to_me();
+    harness.run_steps(SCROLL_FRAMES);
+    click_button(&mut harness, put_back);
+    assert_eq!(harness.state().actions, asked);
+
+    let mut model = with_hdmi_diagnostics();
+    let left = Some(left_after_a_cable_test());
+    model.hdmi_diagnostics.set_left_settings(left);
+    let mut harness = hdmi_diagnostics_in(model, Language::English, size);
+    let keep = english(Text::HdmiKeep);
+    assert!(harness.query_by_label(keep).is_none(), "nothing failed yet");
+    // The card behind the window has the same button; the window's is drawn last.
+    let buttons: Vec<Rect> = harness
+        .query_all_by_role_and_label(Role::Button, put_back)
+        .map(|button| button.rect())
+        .collect();
+    assert_eq!(buttons.len(), 2);
+    assert!(button_disabled(&harness, english(Text::HdmiCableTestOpen)));
+    harness.state_mut().actions.clear();
+    let button = harness
+        .query_all_by_role_and_label(Role::Button, put_back)
+        .last();
+    button.expect("the window's").click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(harness.state().actions, asked);
+}
+
+/// With all of it at once, nothing leaves the window and the buttons stay in it.
+#[test]
+fn the_cable_test_fits_small_windows_in_both_languages() {
+    for size in [Vec2::new(520.0, 480.0), SMALLEST_WINDOW] {
+        for language in Language::ALL {
+            let case = format!("{size:?} {language:?}");
+            let window = Rect::from_min_size(Pos2::ZERO, size);
+            let word = |text: Text| tr(language, text);
+            let mut harness = hdmi_diagnostics_in(with_hdmi_diagnostics(), language, size);
+            harness
+                .get_by_label(word(Text::HdmiCableTestOpen))
+                .scroll_to_me();
+            harness.run_steps(SCROLL_FRAMES);
+            click_button(&mut harness, word(Text::HdmiCableTestOpen));
+            for name in [
+                Text::HdmiCableGuidePower,
+                Text::HdmiCableGuideBack,
+                Text::HdmiCableStart,
+            ] {
+                let rect = harness.get_by_label(word(name)).rect();
+                assert!(window.contains_rect(rect), "{case}: {name:?} {rect:?}");
+            }
+
+            let mut model = with_hdmi_diagnostics();
+            let diagnostics = &mut model.hdmi_diagnostics;
+            diagnostics.start_cable_test();
+            diagnostics.finish_cable_test(Ok(CableTestRun {
+                restore: CableTestRestore::Different,
+                ..cable_result(3)
+            }));
+            diagnostics.set_left_settings(Some(left_after_a_cable_test()));
+            let harness = hdmi_diagnostics_in(model, language, size);
+            let close = harness.get_by_role_and_label(Role::Button, word(Text::Close));
+            assert!(window.contains_rect(close.rect()), "{case}");
+            let edge = close.rect().right();
+            for text in [word(Text::HdmiCableTelevisionBack), "Gbit/s"] {
+                let labels = harness.query_all_by_label_contains(text);
+                let right = labels.map(|label| label.rect().right()).fold(0.0, f32::max);
+                assert!(right > 0.0 && right <= edge, "{case}: {text} {right}");
+            }
+            let put_back = harness
+                .query_all_by_role_and_label(Role::Button, word(Text::HdmiPutBack))
+                .last();
+            let put_back = put_back.expect("the window's button").rect();
+            assert!(window.contains_rect(put_back), "{case}: {put_back:?}");
+            let keep = harness
+                .query_all_by_role_and_label(Role::Button, word(Text::HdmiKeep))
+                .last();
+            let keep = keep.expect("the window's button").rect();
+            assert!(window.contains_rect(keep), "{case}: {keep:?}");
+        }
+    }
+}
+
+#[test]
+fn copying_the_report_is_confirmed_for_a_moment() {
+    let size = Vec2::new(1200.0, 900.0);
+    let mut harness = hdmi_diagnostics_in(with_hdmi_diagnostics(), Language::English, size);
+    let copied = english(Text::HdmiReportCopied);
+    assert!(harness.query_by_label(copied).is_none());
+    click_button(&mut harness, english(Text::HdmiReport));
+    assert!(harness.query_by_label(copied).is_some());
+    let now = |harness: &Harness<'_, Fixture>| harness.ctx.input(|input| input.time);
+    let later = now(&harness) + 3.0;
+    while now(&harness) < later {
+        harness.step();
+    }
+    assert!(harness.query_by_label(copied).is_none());
+}
+
+/// The rows that ask for a read of the TV and the signal are hidden; the window shows the values
+/// all the same.
+#[test]
+fn the_hdmi_window_has_its_values_read_without_the_rows_of_the_card() {
+    let hidden = "start_tab = \"last_used\"
+
+[customisations.AVC-X3800H]
+collected = []
+hidden = [HIDDEN]
+";
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let items = [
+        "item.hdmi_television",
+        "item.hdmi_signal.hdr",
+        "item.hdmi_signal.colour_space",
+        "item.hdmi_signal.pixel_depth",
+        "item.hdmi_signal.colorimetry",
+        "item.hdmi_signal.frl_rate",
+        "item.hdmi_setting.hdcp",
+        "item.hdmi_setting.signal_format",
+    ];
+    let items = items.map(|item| format!("\"{item}\"")).join(", ");
+    let state = hidden.replace("HIDDEN", &items);
+    std::fs::write(folder.path().join("denon-desktop.state.toml"), state).expect("write");
+    let size = Vec2::new(1200.0, 900.0);
+    let models = vec![with_hdmi_diagnostics()];
+    let mut harness = harness_in(models, Language::English, size, folder.path());
+    open_tab(&mut harness, Text::TabSignal);
+    harness.state_mut().dashboard.take_hdmi_card_drawn();
+    harness.run_steps(SETTLE_FRAMES);
+    let asked = harness.state_mut().dashboard.take_hdmi_card_drawn();
+    assert_eq!(asked, None, "the card is drawn without those rows");
+    click_button(&mut harness, english(Text::HdmiDiagnosticsOpen));
+    let asked = harness.state_mut().dashboard.take_hdmi_card_drawn();
+    assert_eq!(asked.as_deref(), Some(LIVING_ROOM));
+}
+
+/// After a restart nothing pointed at the settings left when the card was hidden or not looked at.
+#[test]
+fn settings_left_are_noted_for_the_device_on_every_tab() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let hidden = "start_tab = \"last_used\"
+
+[customisations.AVC-X3800H]
+collected = []
+hidden = [\"section.hdmi\"]
+";
+    std::fs::write(folder.path().join("denon-desktop.state.toml"), hidden).expect("write");
+    let mut model = with_hdmi_diagnostics();
+    let left = Some(left_after_a_cable_test());
+    model.hdmi_diagnostics.set_left_settings(left);
+    let size = Vec2::new(1200.0, 900.0);
+    let mut harness = harness_in(vec![model], Language::English, size, folder.path());
+    let notice = english(Text::HdmiLeftNotice);
+    for tab in [Text::TabSignal, Text::TabListen, Text::TabSound] {
+        open_tab(&mut harness, tab);
+        assert!(harness.query_by_label(notice).is_some(), "{tab:?}");
+    }
+    click_button(&mut harness, english(Text::HdmiGoToDiagnostics));
+    assert!(shows_hdmi_diagnostics(&harness));
+    let put_back = english(Text::HdmiPutBack);
+    assert!(harness.query_by_label(put_back).is_some());
+}
+
+#[test]
+fn giving_up_the_settings_left_asks_first() {
+    let mut model = with_hdmi_diagnostics();
+    let diagnostics = &mut model.hdmi_diagnostics;
+    diagnostics.set_left_settings(Some(left_after_a_cable_test()));
+    diagnostics.start_restore();
+    diagnostics.finish_restore(Ok(CableTestRestore::Different));
+    confirmed_change(&mut model, &main_mute(true), 0.0);
+    model.state.main.muted = Some(true);
+    let size = Vec2::new(1200.0, 900.0);
+    let mut harness = harness_on(Text::TabSignal, vec![model], size);
+    let keep = english(Text::HdmiKeep);
+    harness.get_by_label(keep).scroll_to_me();
+    harness.run_steps(SCROLL_FRAMES);
+    click_button(&mut harness, keep);
+    let asked = |action| [(LIVING_ROOM.to_owned(), action)];
+    assert_eq!(
+        harness.state().actions,
+        asked(Action::AskToKeepHdmiSettings)
+    );
+
+    let answers = [
+        (Text::Cancel, Action::DropKeepQuestion),
+        (Text::HdmiKeep, Action::KeepHdmiSettings),
+    ];
+    for (button, action) in answers {
+        let state = harness.state_mut();
+        state.actions.clear();
+        state.devices[0].hdmi_diagnostics.ask_to_keep(None);
+        harness.run_steps(SETTLE_FRAMES);
+        let question = harness.query_by_label_contains("Nothing is sent to the receiver.");
+        assert!(question.is_some());
+        press_ctrl_z(&mut harness);
+        let undos = &harness.state().undos;
+        assert!(undos.is_empty(), "the question keeps the keys");
+        let button = harness
+            .query_all_by_role_and_label(Role::Button, english(button))
+            .last();
+        button.expect("the question's button").click();
+        harness.step();
+        let model = &mut harness.state_mut().devices[0];
+        model.hdmi_diagnostics.end_keep_question();
+        harness.run_steps(SETTLE_FRAMES);
+        assert_eq!(harness.state().actions, asked(action));
+    }
 }

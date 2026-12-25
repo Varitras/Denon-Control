@@ -13,7 +13,7 @@ use denon_protocol::{
     Command, Connector, ConnectorKind, CrossoverGroup, CrossoverSetting, DeviceDetail,
     DeviceDetailKind, DeviceServices, DimmerLevel, DistanceUnit, DynamicCompression,
     DynamicVolumeLevel, EcoMode, EqualizerCurve, EqualizerSpeakers, EqualizerTarget, HdcpSetting,
-    HdmiAudioOutput, HdmiOutput, HdmiState, InputDefaults, Intensity, KnownAutoStandby,
+    HdmiAudioOutput, HdmiList, HdmiOutput, HdmiState, InputDefaults, Intensity, KnownAutoStandby,
     KnownChannel, KnownDimmerLevel, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
     KnownSoundMode, KnownSoundModeCategory, KnownSource, MenuKey, MultEqMode, QueryTarget,
     ReceiverState, SetupQuery, SetupValueKind, SoundDetail, SoundDetailKind, SoundMode,
@@ -2595,6 +2595,11 @@ const READ_ON_DEMAND: [SetupValueKind; 11] = [
     SetupValueKind::EqualizerCurvesOfEach,
 ];
 
+/// The HDMI lists are read for the window of the HDMI diagnostics.
+fn is_read_on_demand(kind: SetupValueKind) -> bool {
+    READ_ON_DEMAND.contains(&kind) || matches!(kind, SetupValueKind::HdmiList(_))
+}
+
 #[tokio::test(start_paused = true)]
 async fn setup_values_are_read_after_going_online() {
     let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
@@ -2602,7 +2607,7 @@ async fn setup_values_are_read_after_going_online() {
     let comes_along = |kind: &SetupValueKind| *kind == SetupValueKind::EqualizerCurves;
     let expected: Vec<SetupValueKind> = SetupValueKind::ALL
         .into_iter()
-        .filter(|kind| !READ_ON_DEMAND.contains(kind) || comes_along(kind))
+        .filter(|kind| !is_read_on_demand(*kind) || comes_along(kind))
         .collect();
     wait_for_snapshot(&handle, |snapshot| {
         snapshot.state.setup_values.len() >= expected.len()
@@ -2709,7 +2714,10 @@ async fn each_setup_query_is_sent_at_most_once_after_going_online() {
             continue;
         }
         let count = lines.iter().filter(|line| *line == query.query()).count();
-        let on_demand = READ_ON_DEMAND.iter().any(|kind| query.reads(*kind));
+        let kinds = SetupValueKind::ALL.into_iter();
+        let on_demand = kinds
+            .filter(|kind| query.reads(*kind))
+            .any(is_read_on_demand);
         assert_eq!(count, usize::from(!on_demand), "{query:?}");
     }
 }
@@ -2739,7 +2747,7 @@ async fn the_speaker_and_input_reads_ask_for_their_setup_values() {
     }
     let held = handle.snapshot().state.setup_values;
     assert_eq!(
-        held.len() + of_the_graphic_eq.len(),
+        held.len() + of_the_graphic_eq.len() + HdmiList::ALL.len(),
         SetupValueKind::ALL.len()
     );
 }

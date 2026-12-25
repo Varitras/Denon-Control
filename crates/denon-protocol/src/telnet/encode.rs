@@ -6,9 +6,12 @@ use crate::change::{KnownSoundModeCategory, KnownSource, SoundMode, Source, Stat
 use crate::command::{Command, MenuKey, QueryTarget};
 use crate::device_detail::SETTABLE_DEVICE_DETAILS;
 use crate::equalizer::{EQUALIZER_TENTHS, EqualizerCurve, equalizer_decibels, is_on_a_step};
+use crate::hdmi_diagnostics::offers_hdmi_diagnostics;
 use crate::hdmi_info::{HdmiOutput, HdmiSignalField, HdmiTelevisionField};
 use crate::level::LEVEL_ZERO;
-use crate::setup_value::{is_settable_setup_value, set_form, set_line, takes_tried_sets};
+use crate::setup_value::{
+    SetupQuery, is_settable_setup_value, set_form, set_line, takes_tried_sets,
+};
 use crate::sound_detail::SETTABLE_SOUND_DETAILS;
 use crate::sound_mode_menu::is_directly_settable;
 use crate::source_setup::ConnectorKind;
@@ -23,6 +26,7 @@ use crate::{Capabilities, ChannelLevel, ProtocolError, Volume};
 const CAPABILITIES_UNKNOWN: &str = "capabilities not yet known";
 const NO_DIRAC: &str = "Dirac Live is not available on this model";
 const NO_ZONE2: &str = "zone 2 is not available on this model";
+const NO_HDMI_DIAGNOSTICS: &str = "the HDMI diagnostics were never tried on this model";
 const FOLLOW_MAIN_ZONE: &str = "following the main zone is a zone 2 source";
 const SOURCE_NOT_IN_SHEET: &str = "source token is not in the protocol sheet";
 const NO_TV_IN_ZONE2: &str = "zone 2 does not offer the TV input";
@@ -89,14 +93,23 @@ const DISTANCE_MINIMUM_RAW: u16 = 0;
 enum Requirement {
     Dirac,
     Zone2,
+    HdmiDiagnostics,
 }
 
 impl Requirement {
+    fn of_query(query: SetupQuery) -> Option<Self> {
+        if query.needs_hdmi_diagnostics() {
+            return Some(Self::HdmiDiagnostics);
+        }
+        query.needs_zone2().then_some(Self::Zone2)
+    }
+
     fn check(self, capabilities: Option<&Capabilities>) -> Result<(), ProtocolError> {
-        let capabilities = capabilities.ok_or_else(|| unsupported(CAPABILITIES_UNKNOWN))?;
+        let known = capabilities.ok_or_else(|| unsupported(CAPABILITIES_UNKNOWN))?;
         let (available, reason) = match self {
-            Self::Dirac => (capabilities.has_dirac, NO_DIRAC),
-            Self::Zone2 => (capabilities.has_zone2(), NO_ZONE2),
+            Self::Dirac => (known.has_dirac, NO_DIRAC),
+            Self::Zone2 => (known.has_zone2(), NO_ZONE2),
+            Self::HdmiDiagnostics => (offers_hdmi_diagnostics(capabilities), NO_HDMI_DIAGNOSTICS),
         };
         if !available {
             return Err(unsupported(reason));
@@ -149,15 +162,11 @@ fn requirement(command: &Command) -> Option<Requirement> {
         | Command::Query(
             QueryTarget::Zone2 | QueryTarget::Zone2QuickSelect | QueryTarget::Zone2Setting(_),
         ) => Some(Requirement::Zone2),
-        Command::Query(QueryTarget::SetupValues(query)) => {
-            query.needs_zone2().then_some(Requirement::Zone2)
+        Command::Query(QueryTarget::SetupValues(query)) => Requirement::of_query(*query),
+        Command::Query(QueryTarget::SetupValue(kind)) => Requirement::of_query(kind.query()),
+        Command::SetSetupValue { kind, .. } => {
+            set_form(*kind).and_then(|(_, query)| Requirement::of_query(query))
         }
-        Command::Query(QueryTarget::SetupValue(kind)) => {
-            kind.query().needs_zone2().then_some(Requirement::Zone2)
-        }
-        Command::SetSetupValue { kind, .. } => set_form(*kind)
-            .is_some_and(|(_, query)| query.needs_zone2())
-            .then_some(Requirement::Zone2),
         Command::DiracSlot(_)
         | Command::Query(
             QueryTarget::DiracSlot

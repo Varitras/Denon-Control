@@ -589,6 +589,8 @@ impl ReceiverState {
             // What the digits mean depends on the model, which the state does not know.
             StateChange::MenuMask { .. }
             | StateChange::SpeakerSetupEnd(_)
+            | StateChange::SourceHdcpListEnd
+            | StateChange::SourceSignalFormatListEnd
             | StateChange::Ignored { .. } => None,
             StateChange::Unrecognised(line) => {
                 self.remember_unrecognised(line);

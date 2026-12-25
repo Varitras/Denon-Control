@@ -33,6 +33,7 @@ use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::{DeviceModel, Notice, SpeakerSetupDetails};
 use crate::model::graphic_eq::GraphicEqWindow;
 use crate::model::hdmi::{HdmiSettingKind, value_text};
+use crate::model::hdmi_diagnostics::{HdmiDiagnosticsWindow, keep_question};
 use crate::model::history::{DecidedValues, UndoPlan, UndoRead};
 use crate::model::inputs::InputWindow;
 use crate::model::layout::{TabLayout, catalogue, dashboard_layout};
@@ -118,6 +119,15 @@ pub struct Dashboard {
     graphic_eq_opened: Option<String>,
     /// The devices whose graphic EQ window closed; the app ends its reads.
     graphic_eq_closed: Vec<String>,
+    /// The device whose HDMI diagnostics are open, and what the window remembers.
+    showing_hdmi_diagnostics: Option<String>,
+    hdmi_diagnostics_window: HdmiDiagnosticsWindow,
+    /// The question whether to give up what a cable test left was open in the last frame.
+    asks_to_keep_hdmi: bool,
+    /// The device whose HDMI lists the open window needs; the app answers it.
+    hdmi_diagnostics_opened: Option<String>,
+    /// The device whose HDMI diagnostics closed; the app ends their reads.
+    hdmi_diagnostics_closed: Option<String>,
     /// The device whose Inputs window is open, and the window's draft.
     showing_inputs: Option<String>,
     input_window: InputWindow,
@@ -332,6 +342,11 @@ impl Dashboard {
             graphic_eq_window: GraphicEqWindow::default(),
             graphic_eq_opened: None,
             graphic_eq_closed: Vec::new(),
+            showing_hdmi_diagnostics: None,
+            hdmi_diagnostics_window: HdmiDiagnosticsWindow::default(),
+            asks_to_keep_hdmi: false,
+            hdmi_diagnostics_opened: None,
+            hdmi_diagnostics_closed: None,
             showing_inputs: None,
             input_window: InputWindow::default(),
             input_setup_read_requested: None,
@@ -438,6 +453,10 @@ impl Dashboard {
             self.showing_graphic_eq = Some(model.name.clone());
         }
         actions.retain(|action| *action != Action::OpenGraphicEq);
+        if actions.contains(&Action::OpenHdmiDiagnostics) {
+            self.showing_hdmi_diagnostics = Some(model.name.clone());
+        }
+        actions.retain(|action| *action != Action::OpenHdmiDiagnostics);
         if actions.contains(&Action::RefreshHdmi) {
             self.hdmi_card_drawn = Some(model.name.clone());
         }
@@ -473,6 +492,8 @@ impl Dashboard {
         self.dirac_details(ui.ctx(), devices);
         requests.extend(self.speaker_setup(ui.ctx(), devices));
         requests.extend(self.graphic_eq(ui.ctx(), devices));
+        requests.extend(self.hdmi_diagnostics(ui.ctx(), devices));
+        requests.extend(self.keep_hdmi_question(ui.ctx(), devices));
         requests.extend(self.inputs(ui.ctx(), devices));
         requests.extend(self.library(ui.ctx(), devices));
         requests.extend(self.library_confirmation(ui.ctx()));
@@ -1011,6 +1032,16 @@ impl Dashboard {
         std::mem::take(&mut self.graphic_eq_closed)
     }
 
+    /// The device whose HDMI diagnostics opened since the last call.
+    pub fn take_hdmi_diagnostics_opened(&mut self) -> Option<String> {
+        self.hdmi_diagnostics_opened.take()
+    }
+
+    /// The device whose HDMI diagnostics closed since the last call.
+    pub fn take_hdmi_diagnostics_close(&mut self) -> Option<String> {
+        self.hdmi_diagnostics_closed.take()
+    }
+
     /// The device whose source setup the Inputs window asked to read since the last call.
     pub fn take_input_setup_read_request(&mut self) -> Option<String> {
         self.input_setup_read_requested.take()
@@ -1159,6 +1190,46 @@ impl Dashboard {
             .collect()
     }
 
+    fn hdmi_diagnostics(&mut self, ctx: &Context, devices: &[DeviceModel]) -> Vec<Request> {
+        let Some(name) = &self.showing_hdmi_diagnostics else {
+            return Vec::new();
+        };
+        let Some(model) = devices.iter().find(|model| &model.name == name) else {
+            self.showing_hdmi_diagnostics = None;
+            self.hdmi_diagnostics_window = HdmiDiagnosticsWindow::default();
+            return Vec::new();
+        };
+        let window = &mut self.hdmi_diagnostics_window;
+        let response = ui::hdmi_diagnostics::show(ctx, self.view.language, model, window);
+        // The window shows the values of the TV and HDMI card, which may not be drawn itself.
+        self.hdmi_card_drawn = Some(model.name.clone());
+        if response.closed {
+            self.hdmi_diagnostics_closed = self.showing_hdmi_diagnostics.take();
+            self.hdmi_diagnostics_window = HdmiDiagnosticsWindow::default();
+        } else if model.hdmi_diagnostics.reads.state().is_none() {
+            // Just opened, or the model was replaced under the open window.
+            self.hdmi_diagnostics_opened = Some(model.name.clone());
+        }
+        let action = response.action;
+        let requests = action.map(|action| Request::click(&model.name, action));
+        requests.into_iter().collect()
+    }
+
+    /// Goes to the device it was asked for, whichever tab is shown by then.
+    fn keep_hdmi_question(&mut self, ctx: &Context, devices: &[DeviceModel]) -> Option<Request> {
+        let language = self.view.language;
+        let asked = devices
+            .iter()
+            .find_map(|model| Some((model, keep_question(model, language)?)));
+        self.asks_to_keep_hdmi = asked.is_some();
+        let (model, question) = asked?;
+        let action = match ui::hdmi_diagnostics::confirm_keep(ctx, language, question)? {
+            Answer::Confirmed => Action::KeepHdmiSettings,
+            Answer::Cancelled => Action::DropKeepQuestion,
+        };
+        Some(Request::click(&model.name, action))
+    }
+
     fn dirac_details(&mut self, ctx: &Context, devices: &[DeviceModel]) {
         let Some(name) = &self.showing_dirac else {
             return;
@@ -1247,6 +1318,8 @@ impl Dashboard {
             || self.app_dialog_open
             || self.showing_library.is_some()
             || self.showing_graphic_eq.is_some()
+            || self.showing_hdmi_diagnostics.is_some()
+            || self.asks_to_keep_hdmi
             || self.inputs_question_open()
     }
 

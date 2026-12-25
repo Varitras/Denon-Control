@@ -1,7 +1,7 @@
 //! Everything besides Telnet: reads of device info on 8080, Web Control `/ajax`, AppCommand,
 //! Dirac Live and HEOS now playing, the HEOS library and queue, and the writes beside Telnet: the
 //! Web Control sound mode selection and the factory reset of the inputs (both `set_config`), and
-//! the HEOS commands for playback, the queue and the library.
+//! the HEOS commands for playback, the queue and the library. The HDMI tests are in `hdmi_test`.
 
 mod heos_browse;
 mod heos_library;
@@ -89,7 +89,9 @@ pub(crate) struct Auxiliary {
     configured_web_control: Option<String>,
     web_control: OnceCell<String>,
     /// Serialises the auxiliary reads and writes of this receiver.
-    turn: Mutex<()>,
+    pub(crate) turn: Mutex<()>,
+    /// Held while an HDMI test runs; each of its requests still takes a turn of its own.
+    pub(crate) hdmi_test: Mutex<()>,
     queue_load: watch::Receiver<QueueLoad>,
     capabilities: watch::Receiver<Option<Capabilities>>,
     /// The actor's HEOS session has delivered media and keeps the snapshot current.
@@ -112,6 +114,7 @@ impl Auxiliary {
             configured_web_control: device.web_control_url.clone(),
             web_control: OnceCell::new(),
             turn: Mutex::new(()),
+            hdmi_test: Mutex::new(()),
             queue_load,
             capabilities,
             following_media: AtomicBool::new(false),
@@ -237,7 +240,7 @@ impl Auxiliary {
     }
 
     /// Detected once per receiver: HTTP on 11080 or HTTPS on 10443, or the configured URL.
-    async fn web_control_base(&self) -> Result<&String, Error> {
+    pub(crate) async fn web_control_base(&self) -> Result<&String, Error> {
         let http = self.http()?;
         self.web_control
             .get_or_try_init(|| detect_web_control(http, self.configured_web_control.as_deref()))
@@ -422,12 +425,12 @@ impl Auxiliary {
     /// delayed, not lost), so no auxiliary read starts while Telnet commands are ready to go. A
     /// source request held behind a quick select recall may wait for seconds and holds nothing
     /// up here.
-    async fn take_turn(&self) -> Result<MutexGuard<'_, ()>, Error> {
+    pub(crate) async fn take_turn(&self) -> Result<MutexGuard<'_, ()>, Error> {
         self.take_turn_when(|load| load != QueueLoad::Sending).await
     }
 
     /// For a write that belongs to the source the Telnet commands before it choose.
-    async fn take_turn_after_all(&self) -> Result<MutexGuard<'_, ()>, Error> {
+    pub(crate) async fn take_turn_after_all(&self) -> Result<MutexGuard<'_, ()>, Error> {
         self.take_turn_when(|load| load == QueueLoad::Empty).await
     }
 
@@ -447,7 +450,7 @@ impl Auxiliary {
         }
     }
 
-    fn http(&self) -> Result<&DeviceHttp, Error> {
+    pub(crate) fn http(&self) -> Result<&DeviceHttp, Error> {
         self.http.as_ref().map_err(Clone::clone)
     }
 

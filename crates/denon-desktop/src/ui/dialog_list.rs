@@ -40,7 +40,12 @@ pub(super) fn list<R>(
     contents: impl FnOnce(&mut Ui) -> R,
 ) -> R {
     let height = room(ui, modal_id, LIST_MINIMUM_HEIGHT, maximum);
-    let drawn = ScrollArea::vertical().max_height(height).show(ui, contents);
+    // Without it a dialog just opened grows to its list by a few lines a frame, and a click lands
+    // beside its button meanwhile.
+    let drawn = ScrollArea::vertical()
+        .max_height(height)
+        .min_scrolled_height(height)
+        .show(ui, contents);
     drew(ui, modal_id, drawn.inner_rect.height());
     drawn.inner
 }

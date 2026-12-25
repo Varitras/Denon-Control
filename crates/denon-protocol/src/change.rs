@@ -393,6 +393,10 @@ pub enum StateChange {
     SetupValue(SetupLine),
     /// The answer to the query is complete; its list counts only now.
     SetupListEnd(SetupQuery),
+    /// `SSHDC END`: the HDCP settings of every source are told.
+    SourceHdcpListEnd,
+    /// `SS48K END`: the 4K/8K formats of every source are told.
+    SourceSignalFormatListEnd,
     /// Which entries of a receiver menu apply; read by `MenuMask::availability`.
     MenuMask {
         mask: MenuMask,

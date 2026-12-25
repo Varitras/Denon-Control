@@ -10,10 +10,12 @@ use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 
 use denon_protocol::{
-    INPUTS_AREA, KnownSoundModeCategory, WEB_SOUND_MODE_AREA, WEB_SOUND_MODE_LIST_TYPE,
-    web_category_number,
+    HDMI_TESTS_AREA, INPUTS_AREA, KnownSoundModeCategory, WEB_SOUND_MODE_AREA,
+    WEB_SOUND_MODE_LIST_TYPE, web_category_number,
 };
 
+use super::cable_test::{CABLE_TYPE, CableTest, LIMITS_TYPE};
+use super::hdmi_tests::{HdmiTests, IDLE, Taken, telnet_line};
 use super::sound_mode_menu::WebSoundModeSet;
 use super::telnet::TelnetSide;
 use super::{Fixtures, fixture, lock};
@@ -118,6 +120,9 @@ const HTTP_READ_DEADLINE: Duration = Duration::from_secs(2);
 /// configured host's, not because the name in it matches.
 const CERTIFICATE_NAME: &str = "receiver.invalid";
 
+/// Longer than any client waits for an answer.
+const NO_ANSWER: Duration = Duration::from_secs(60);
+
 /// Web Control page key: area and `type` parameter.
 type AjaxPage = (String, String);
 
@@ -148,11 +153,18 @@ pub(super) struct HttpSide {
     /// Queries of `/ajax/inputs/set_config` requests, in order; answered without acting, as
     /// the receiver's reset is not measured.
     input_set_requests: Mutex<Vec<String>>,
+    /// `None` for a model without these pages.
+    pub(super) hdmi_tests: Option<HdmiTests>,
+    /// The cable test beside them, which also changes the limits of the inputs.
+    pub(super) cable_test: CableTest,
 }
 
 impl HttpSide {
     pub(super) fn new(fixtures: Fixtures, telnet: Arc<TelnetSide>) -> Self {
+        let hdmi_tests = fixtures.has_hdmi_tests.then(HdmiTests::default);
         Self {
+            hdmi_tests,
+            cable_test: CableTest::default(),
             fixtures,
             telnet,
             web_sound_mode_sets: AtomicUsize::new(0),
@@ -208,6 +220,12 @@ impl HttpSide {
         let (path, query) = request.target.split_once('?')?;
         let page = ajax_page(path, query)?;
         *lock(&self.ajax_arrivals).entry(page.clone()).or_default() += 1;
+        let (area, kind) = &page;
+        let tests = self.hdmi_tests.as_ref();
+        let is_silent = area == HDMI_TESTS_AREA && tests.is_some_and(|tests| tests.is_silent(kind));
+        if is_silent {
+            return Some(NO_ANSWER);
+        }
         lock(&self.delayed_ajax).get(&page).copied()
     }
 
@@ -274,6 +292,8 @@ struct Response {
     status: Status,
     content_type: &'static str,
     body: String,
+    /// Sent only after this long, with the request already carried out.
+    after: Duration,
 }
 
 impl Response {
@@ -282,6 +302,7 @@ impl Response {
             status: Status::Ok,
             content_type,
             body: body.to_owned(),
+            after: Duration::ZERO,
         }
     }
 
@@ -290,6 +311,7 @@ impl Response {
             status,
             content_type: TEXT_CONTENT_TYPE,
             body: String::new(),
+            after: Duration::ZERO,
         }
     }
 
@@ -343,7 +365,7 @@ where
         tokio::time::sleep(delay).await;
     }
     // Taken only now: a stalled request must still run into its read deadline.
-    let _hold = ClockHold::start();
+    let mut hold = Some(ClockHold::start());
     let available = side.available.load(Ordering::SeqCst);
     let response = match request {
         None => Response::empty(Status::BadRequest),
@@ -353,6 +375,10 @@ where
         }
         Some(request) => route(&side, &request),
     };
+    if !response.after.is_zero() {
+        hold.take();
+        tokio::time::sleep(response.after).await;
+    }
     // The client may already be gone; there is nobody left to tell.
     let _ = stream.write_all(&response.encode()).await;
     let _ = stream.shutdown().await;
@@ -477,21 +503,94 @@ fn route(side: &HttpSide, request: &Request) -> Response {
             lock(&side.input_set_requests).push(query.to_owned());
             Response::ok(XML_CONTENT_TYPE, "")
         }
+        (GET, path) if is_hdmi_test_set(path) => {
+            hdmi_test_set(side, query).unwrap_or_else(not_found)
+        }
         (GET, path) => ajax_response(side, path, query).unwrap_or_else(not_found),
         _ => not_found(),
     }
 }
 
+/// The area a `set_config` request is for.
+fn set_area(path: &str) -> Option<&str> {
+    path.strip_prefix(AJAX_PREFIX)?
+        .strip_suffix(AJAX_SET_SUFFIX)
+}
+
 fn is_input_set(path: &str) -> bool {
-    path.strip_prefix(AJAX_PREFIX)
-        .and_then(|rest| rest.strip_suffix(AJAX_SET_SUFFIX))
-        == Some(INPUTS_AREA)
+    set_area(path) == Some(INPUTS_AREA)
 }
 
 fn is_web_sound_mode_set(path: &str) -> bool {
-    path.strip_prefix(AJAX_PREFIX)
-        .and_then(|rest| rest.strip_suffix(AJAX_SET_SUFFIX))
-        == Some(WEB_SOUND_MODE_AREA)
+    set_area(path) == Some(WEB_SOUND_MODE_AREA)
+}
+
+fn is_hdmi_test_set(path: &str) -> bool {
+    set_area(path) == Some(HDMI_TESTS_AREA)
+}
+
+fn hdmi_test_set(side: &HttpSide, query: &str) -> Option<Response> {
+    let tests = side.hdmi_tests.as_ref()?;
+    let value = |name: &str| {
+        let mut parameters = query.split('&');
+        parameters.find_map(|parameter| parameter.strip_prefix(name))
+    };
+    let page = value(AJAX_TYPE_PARAMETER)?;
+    let data = percent_decode(value(DATA_PARAMETER)?);
+    if page == LIMITS_TYPE {
+        tests.note(page, &data);
+        return Some(limit_set(side, &data));
+    }
+    let taken = tests.set(page, &data);
+    let lifts_a_limit =
+        page == CABLE_TYPE && matches!(taken, Taken::Started) && !tests.ignores_sets();
+    if lifts_a_limit {
+        let playing = side.telnet.main_source();
+        side.cable_test.lift(&playing);
+        tell_maximum(side, &playing);
+    }
+    if let Some(line) = telnet_line(page, &taken) {
+        side.telnet.inject_line(&line);
+    }
+    let mut response = Response::ok(XML_CONTENT_TYPE, "");
+    match taken {
+        Taken::Refused => return Some(Response::empty(Status::ServiceUnavailable)),
+        Taken::Started if tests.fails_start_answers() => {
+            return Some(Response::empty(Status::ServiceUnavailable));
+        }
+        Taken::Started if tests.loses_start_answers() => response.after = NO_ANSWER,
+        Taken::Started | Taken::Ended => {}
+    }
+    Some(response)
+}
+
+/// Measured: the format of the source becomes custom, told with the whole list, then the limit.
+fn limit_set(side: &HttpSide, data: &str) -> Response {
+    let Some(source) = side.cable_test.set(data) else {
+        return Response::empty(Status::ServiceUnavailable);
+    };
+    let delay = side.cable_test.format_delay();
+    let telnet = Arc::clone(&side.telnet);
+    let maximum = side.cable_test.maximum_word(&source);
+    tokio::spawn(async move {
+        tokio::time::sleep(delay).await;
+        telnet.make_format_custom(&source);
+        if let Some(word) = maximum {
+            telnet.tell_value(&format!("SYHDDMAX{source}"), word);
+        }
+    });
+    let mut response = Response::ok(XML_CONTENT_TYPE, "");
+    if side.cable_test.loses_answers() {
+        response.after = NO_ANSWER;
+    }
+    response
+}
+
+fn tell_maximum(side: &HttpSide, source: &str) {
+    if let Some(word) = side.cable_test.maximum_word(source) {
+        let name = format!("SYHDDMAX{source}");
+        side.telnet.tell_value(&name, word);
+    }
 }
 
 /// `data=` holds `<SoundMode>n</SoundMode>` or `<Genre>n</Genre>`, percent-encoded by the app.
@@ -572,6 +671,23 @@ fn ajax_response(side: &HttpSide, path: &str, query: &str) -> Option<Response> {
     let is_sound_mode_page =
         area == WEB_SOUND_MODE_AREA && config_type == WEB_SOUND_MODE_LIST_TYPE.to_string();
     if is_sound_mode_page && let Some(page) = side.telnet.web_sound_mode_page() {
+        return Some(Response::ok(XML_CONTENT_TYPE, &page));
+    }
+    let tests = side.hdmi_tests.as_ref();
+    let test_page = tests.filter(|_| area == HDMI_TESTS_AREA);
+    if let Some(tests) = test_page
+        && config_type == CABLE_TYPE
+    {
+        let status = tests.status(CABLE_TYPE).unwrap_or(IDLE);
+        let playing = side.telnet.main_source();
+        let page = side.cable_test.cable_page(status, &playing);
+        return Some(Response::ok(XML_CONTENT_TYPE, &page));
+    }
+    if test_page.is_some() && config_type == LIMITS_TYPE {
+        let page = side.cable_test.limits_page();
+        return Some(Response::ok(XML_CONTENT_TYPE, &page));
+    }
+    if let Some(page) = test_page.and_then(|tests| tests.page(config_type)) {
         return Some(Response::ok(XML_CONTENT_TYPE, &page));
     }
     let fixture = side

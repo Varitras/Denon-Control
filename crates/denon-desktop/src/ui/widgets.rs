@@ -906,11 +906,22 @@ pub fn dialog_notice(ui: &mut Ui, language: Language, notice: Option<Text>) {
 }
 
 pub fn notice_line(ui: &mut Ui, text: &str) {
-    let tokens = Tokens::get(ui.ctx());
+    ui.horizontal_wrapped(|ui| notice_words(ui, text));
+}
+
+/// A notice with the button that leads on; returns whether it was clicked.
+pub fn notice_with_button(ui: &mut Ui, text: &str, button: &str) -> bool {
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(NOTICE_MARKER).color(tokens.warning));
-        ui.label(RichText::new(text).color(tokens.warning));
-    });
+        notice_words(ui, text);
+        ui.button(button).clicked()
+    })
+    .inner
+}
+
+fn notice_words(ui: &mut Ui, text: &str) {
+    let tokens = Tokens::get(ui.ctx());
+    ui.label(RichText::new(NOTICE_MARKER).color(tokens.warning));
+    ui.label(RichText::new(text).color(tokens.warning));
 }
 
 #[cfg(test)]

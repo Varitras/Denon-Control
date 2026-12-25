@@ -203,6 +203,7 @@ pub fn for_text(text: Text) -> Option<char> {
         Text::InputMode | Text::RemoteSourceSelect => SOURCE,
         Text::HdmiAudio
         | Text::HdmiAudioOutput
+        | Text::HdmiCheckConnection
         | Text::HdmiControl
         | Text::HdmiPassThrough
         | Text::HdmiPassThroughSource

@@ -338,6 +338,12 @@ impl DenonApp {
                 if let Some(device) = dashboard.take_graphic_eq_opened() {
                     session.open_graphic_eq(&device);
                 }
+                if let Some(device) = dashboard.take_hdmi_diagnostics_close() {
+                    session.close_hdmi_diagnostics(&device);
+                }
+                if let Some(device) = dashboard.take_hdmi_diagnostics_opened() {
+                    session.open_hdmi_diagnostics(&device);
+                }
                 for (device, kind) in dashboard.take_setup_value_read_ends() {
                     session.forget_setup_value_read(&device, kind);
                 }
@@ -697,7 +703,7 @@ fn content_from_file(folder: &Path, services: &Services) -> Content {
 /// The dashboard when every configured device could start a connection, otherwise the message
 /// window naming those that could not.
 fn running_or_failed(configuration: Configuration, bridge: Bridge, folder: &Path) -> Content {
-    let session = Session::new(bridge, configuration);
+    let session = Session::new(bridge, configuration, folder.to_path_buf());
     let unstarted = session.unstarted();
     if unstarted.is_empty() {
         return Content::Running(session);

@@ -1,6 +1,7 @@
 use denon_protocol::ProtocolError;
 use thiserror::Error;
 
+use crate::hdmi_test::HdmiTestRefusal;
 use crate::volume_guard::QuietRefusal;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -40,6 +41,9 @@ pub enum Error {
     /// when its turn came; nothing was sent.
     #[error("refused by the quiet volume limit: {0:?}")]
     QuietLimit(QuietRefusal),
+    /// Nothing was sent.
+    #[error("HDMI test refused: {0:?}")]
+    HdmiTestRefused(HdmiTestRefusal),
     #[error("unreadable value: {raw:?}")]
     Unreadable { raw: String },
     #[error("malformed payload: {0}")]

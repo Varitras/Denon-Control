@@ -1,10 +1,10 @@
 use std::collections::BTreeSet;
 
 use denon_protocol::{
-    Capabilities, ChangeFamily, Changed, Command, KnownSource, QueryTarget, ReceiverState,
-    SETTABLE_SETUP_VALUES, SetupEntry, SetupLine, SetupQuery, SetupValue, SetupValueKind,
-    SoundMode, Source, SpeakerSetupLine, StateChange, encode, is_settable_setup_value, parse_line,
-    settable_setup_tokens, setup_volume, unread_value_query,
+    Capabilities, ChangeFamily, Changed, Command, HdmiList, KnownSource, QueryTarget,
+    ReceiverState, SETTABLE_SETUP_VALUES, SetupEntry, SetupLine, SetupQuery, SetupValue,
+    SetupValueKind, SoundMode, Source, SpeakerSetupLine, StateChange, encode,
+    is_settable_setup_value, parse_line, settable_setup_tokens, setup_volume, unread_value_query,
 };
 
 fn parsed(line: &str) -> StateChange {
@@ -144,6 +144,12 @@ fn parses_every_list_entry() {
         ("SSSCOCEN S+P", Kind::SpeakerOutputs, "CEN", "S+P"),
         ("SSDSSFRD 0180", Kind::DolbySpeakerDistance, "FRD", "0180"),
         ("SSVDOBD VD2", Kind::AnalogVideoInputs, "BD", "VD2"),
+        (
+            "SYHDDEDIBD DEF",
+            Kind::HdmiList(HdmiList::Edid),
+            "BD",
+            "DEF",
+        ),
     ] {
         assert_eq!(parsed(line), entry(kind, name, value), "{line}");
     }
@@ -162,6 +168,7 @@ fn an_end_line_is_no_entry() {
         ("SSDSS END", SetupQuery::DolbySpeakerDistance),
         ("SSVDO END", SetupQuery::AnalogVideoInputs),
         ("OPVSELAST AVL", SetupQuery::VideoSelectInputs),
+        ("SYIPTRES END", SetupQuery::HdmiList(HdmiList::InputTests)),
     ] {
         assert_eq!(parsed(line), StateChange::SetupListEnd(query), "{line}");
         assert!(query.has_end_marker(), "{query:?}");
@@ -169,7 +176,7 @@ fn an_end_line_is_no_entry() {
     let with_end = SetupQuery::ALL
         .into_iter()
         .filter(|query| query.has_end_marker());
-    assert_eq!(with_end.count(), 10);
+    assert_eq!(with_end.count(), 10 + HdmiList::ALL.len());
 }
 
 #[test]
@@ -294,15 +301,18 @@ fn capabilities(zones: u8) -> Capabilities {
 #[test]
 fn a_one_zone_model_is_not_asked_for_zone_2() {
     let one_zone = capabilities(1);
-    let refused: Vec<SetupQuery> = SetupQuery::ALL
-        .into_iter()
+    let for_every_model = || {
+        let queries = SetupQuery::ALL.into_iter();
+        queries.filter(|query| !matches!(query, SetupQuery::HdmiList(_)))
+    };
+    let refused: Vec<SetupQuery> = for_every_model()
         .filter(|target| encode(&query(*target), Some(&one_zone)).is_err())
         .collect();
     assert_eq!(
         refused,
         [SetupQuery::AllZoneStereo, SetupQuery::Zone2Volume]
     );
-    for target in SetupQuery::ALL {
+    for target in for_every_model() {
         let line = encode(&query(target), Some(&capabilities(2)));
         assert_eq!(line.as_deref(), Ok(target.query()));
     }

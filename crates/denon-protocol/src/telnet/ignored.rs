@@ -3,6 +3,7 @@ const PRESET_SWITCH_SETUP: &str =
     "speaker setup value sent after a speaker preset switch; meaning undocumented, not modelled";
 
 const AUTO_LIP_SYNC_DETAIL: &str = "sent with the Auto Lip Sync setting; meaning unknown";
+const HDMI_TEST_COURSE: &str = "course of an HDMI test, which the app reads from the web page";
 const HDMI_SETUP_DETAIL: &str = "sent with the HDMI setup by the X3600H; meaning unknown";
 const AMPLIFIER_DETAIL: &str = "sent with the amplifier assignment by the X3600H; meaning unknown";
 
@@ -101,8 +102,6 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
     ("SSSOD END", "end marker of the source usage list"),
     ("SSIPM END", "end marker of the source input mode list"),
     ("SSSLV END", "end marker of the source level list"),
-    ("SSHDC END", "end marker of the source HDCP list"),
-    ("SS48K END", "end marker of the source 4K/8K format list"),
     (
         "SSINFAISSTS ",
         "audio input status digits sent with the HDMI information page; meaning unknown",
@@ -119,9 +118,13 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
         "SYHDMIDIAG",
         "HDMI diagnosis list of the information page; not shown",
     ),
+    ("SYHDDVDT ", HDMI_TEST_COURSE),
+    ("SYHDDADT ", HDMI_TEST_COURSE),
+    ("SYHDDCBT", HDMI_TEST_COURSE),
+    ("SYIPT", HDMI_TEST_COURSE),
     (
-        "SYHDDEDI",
-        "per-source list sent with the HDMI information page; meaning unknown",
+        "SYDT",
+        "what the TVs take, sent after the search for devices of an HDMI input test",
     ),
     (
         "SSINFINA ",
@@ -158,6 +161,8 @@ mod tests {
         "x3800h_speaker_preset_switch.txt",
         "x3800h_dirac_slots_per_source.txt",
         "x3800h_hdmi_page_burst.txt",
+        "x3800h_hdmi_diagnostics.txt",
+        "x3800h_hdmi_tests.txt",
         "x3800h_speaker_setup.txt",
         "x3800h_setup_values.txt",
         "x3600h_setup_values.txt",

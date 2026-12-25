@@ -397,14 +397,8 @@ impl ChangeFamily {
             | (Self::SourceUsage, StateChange::SourceUsage { .. })
             | (Self::SourceInputMode, StateChange::SourceInputMode { .. })
             | (Self::SourceLevel, StateChange::SourceLevel { .. })
-            | (
-                Self::SourceHdcp,
-                StateChange::SourceHdcp { .. } | StateChange::SourceHdcpLimit { .. },
-            )
-            | (
-                Self::SourceSignalFormat,
-                StateChange::SourceSignalFormat { .. } | StateChange::SourceFormatExtra { .. },
-            )
+            | (Self::SourceHdcp, StateChange::SourceHdcpListEnd)
+            | (Self::SourceSignalFormat, StateChange::SourceSignalFormatListEnd)
             | (Self::Firmware, StateChange::Firmware { .. })
             | (Self::DynamicEq, StateChange::DynamicEq(_))
             | (Self::DynamicVolume, StateChange::DynamicVolume(_))

@@ -1,5 +1,6 @@
 mod appcommand;
 mod audyssey;
+mod cable_test_page;
 mod capabilities;
 mod change;
 mod command;
@@ -8,8 +9,10 @@ mod device_services;
 mod dirac;
 mod equalizer;
 mod error;
+mod hdmi_diagnostics;
 mod hdmi_info;
 mod hdmi_page;
+mod hdmi_test_page;
 mod heos;
 mod heos_browse;
 mod heos_library;
@@ -41,6 +44,11 @@ pub use appcommand::{
     app_command_request, parse_app_command_response,
 };
 pub use audyssey::parse_audyssey_setup;
+pub use cable_test_page::{
+    CableRate, CableTestPage, HdmiLimits, MAXIMUM_RESOLUTION_ITEM, TESTED_SOCKETS,
+    UNLIMITED_RESOLUTION, hdmi_limit_list, hdmi_limit_query, hdmi_limits_query, parse_cable_test,
+    parse_hdmi_limits,
+};
 pub use capabilities::{Capabilities, parse_device_info};
 pub use device_detail::{
     BluetoothOutput, DeviceDetail, DeviceDetailKind, FrontSpeakers, HdmiAudioOutput, HdmiMonitor,
@@ -53,12 +61,18 @@ pub use equalizer::{
     EqualizerSpeakers, EqualizerTarget, EqualizerTargets, SpeakerCurves, equalizer_decibels,
     equalizer_targets,
 };
+pub use hdmi_diagnostics::{HdmiList, LastInputTest, offers_hdmi_diagnostics};
 pub use hdmi_info::{
     Colorimetry, ColourSpace, FrameRate, HdmiOutput, HdmiSignal, HdmiSignalField, HdmiState,
     HdmiTelevision, HdmiTelevisionField, InOut, PixelDepth, RATELESS_FAMILIES, Resolution,
     ResolutionEntry, SignalSide, split_resolution,
 };
 pub use hdmi_page::parse_hdmi_resolutions;
+pub use hdmi_test_page::{
+    FoundDevices, HDMI_TESTS_AREA, HdmiFault, HdmiFaultPart, HdmiTestCourse, HdmiTestPage,
+    TestedSignal, TestedSignals, course_before_start, parse_found_devices, parse_hdmi_test_status,
+    parse_tested_signals,
+};
 pub use heos::{
     ENABLE_CHANGE_EVENTS, GET_MUSIC_SOURCES_COMMAND, GET_NOW_PLAYING_COMMAND, GET_PLAYERS_COMMAND,
     HEOS_SCHEME, HeosMessage, HeosPlayer, HeosResult, NOW_PLAYING_CHANGED_EVENT, NowPlaying,
@@ -91,6 +105,7 @@ pub use heos_queue::{
 pub use input_setup::{
     HIDE_SOURCES_TYPE, INPUT_ASSIGN_TYPE, INPUTS_AREA, InputDefaults, InputField, InputPageSource,
     InputSetupPage, SOURCE_RENAME_TYPE, input_defaults_request, parse_input_setup,
+    web_source_index,
 };
 pub use menu_mask::{MenuMask, imax_was_compared, tells_menu_masks};
 pub use receiver_names::{

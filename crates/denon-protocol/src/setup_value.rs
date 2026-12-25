@@ -8,6 +8,7 @@ use std::ops::RangeInclusive;
 use crate::Capabilities;
 use crate::change::{SoundMode, Source, StateChange};
 use crate::equalizer::EqualizerSpeakers;
+use crate::hdmi_diagnostics::HdmiList;
 use crate::telnet::switch;
 
 /// One setting; a list holds one value per speaker group, source or zone.
@@ -73,10 +74,12 @@ pub enum SetupValueKind {
     DolbySpeakerDistance,
     /// List by source.
     AnalogVideoInputs,
+    /// List by source, read for the HDMI diagnostics only.
+    HdmiList(HdmiList),
 }
 
 impl SetupValueKind {
-    pub const ALL: [Self; 45] = [
+    pub const ALL: [Self; 55] = [
         Self::AllZoneStereo,
         Self::Zone2VolumeLevel,
         Self::Zone2VolumeLimit,
@@ -122,6 +125,16 @@ impl SetupValueKind {
         Self::AmplifierAssignment,
         Self::DolbySpeakerDistance,
         Self::AnalogVideoInputs,
+        Self::HdmiList(HdmiList::MaximumResolution),
+        Self::HdmiList(HdmiList::Edid),
+        Self::HdmiList(HdmiList::Hdcp),
+        Self::HdmiList(HdmiList::Hdr),
+        Self::HdmiList(HdmiList::DeepColour),
+        Self::HdmiList(HdmiList::DolbyVision),
+        Self::HdmiList(HdmiList::DtsX),
+        Self::HdmiList(HdmiList::DolbyAtmos),
+        Self::HdmiList(HdmiList::TwoChannelPcm),
+        Self::HdmiList(HdmiList::InputTests),
     ];
 
     /// Whether a number of this setting is a volume (`setup_volume`). The mute levels are not
@@ -204,6 +217,7 @@ impl SetupValueKind {
             Self::AmplifierAssignment => "amplifier_assignment",
             Self::DolbySpeakerDistance => "dolby_speaker_distance",
             Self::AnalogVideoInputs => "analog_video_inputs",
+            Self::HdmiList(list) => list.slug(),
         }
     }
 }
@@ -243,10 +257,11 @@ pub enum SetupQuery {
     AmplifierAssignment,
     DolbySpeakerDistance,
     AnalogVideoInputs,
+    HdmiList(HdmiList),
 }
 
 impl SetupQuery {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 38] = [
         Self::AllZoneStereo,
         Self::Zone2Volume,
         Self::MainVolume,
@@ -275,6 +290,16 @@ impl SetupQuery {
         Self::AmplifierAssignment,
         Self::DolbySpeakerDistance,
         Self::AnalogVideoInputs,
+        Self::HdmiList(HdmiList::MaximumResolution),
+        Self::HdmiList(HdmiList::Edid),
+        Self::HdmiList(HdmiList::Hdcp),
+        Self::HdmiList(HdmiList::Hdr),
+        Self::HdmiList(HdmiList::DeepColour),
+        Self::HdmiList(HdmiList::DolbyVision),
+        Self::HdmiList(HdmiList::DtsX),
+        Self::HdmiList(HdmiList::DolbyAtmos),
+        Self::HdmiList(HdmiList::TwoChannelPcm),
+        Self::HdmiList(HdmiList::InputTests),
     ];
 
     pub fn query(self) -> &'static str {
@@ -307,6 +332,7 @@ impl SetupQuery {
             Self::AmplifierAssignment => "SSPAA ?",
             Self::DolbySpeakerDistance => "SSDSS ?",
             Self::AnalogVideoInputs => "SSVDO ?",
+            Self::HdmiList(list) => list.query(),
         }
     }
 
@@ -333,6 +359,10 @@ impl SetupQuery {
         SETUP_RULES
             .iter()
             .any(|(_, (query, form))| *query == self && form.is_end())
+    }
+
+    pub(crate) fn needs_hdmi_diagnostics(self) -> bool {
+        matches!(self, Self::HdmiList(_))
     }
 
     pub(crate) fn needs_zone2(self) -> bool {
@@ -375,6 +405,15 @@ impl SetupForm {
 }
 
 pub(crate) type SetupRule = (SetupQuery, SetupForm);
+
+const fn hdmi_entry(list: HdmiList) -> SetupRule {
+    let entry = SetupForm::Entry(SetupValueKind::HdmiList(list));
+    (SetupQuery::HdmiList(list), entry)
+}
+
+const fn hdmi_end(list: HdmiList) -> SetupRule {
+    (SetupQuery::HdmiList(list), SetupForm::End)
+}
 
 /// Line prefix → the query it answers and the form of the rest. The longest prefix wins, so an
 /// `END` line never becomes a list entry.
@@ -440,6 +479,26 @@ pub(crate) const SETUP_RULES: &[(&str, SetupRule)] = {
         ("SSDSS END", (Query::DolbySpeakerDistance, End)),
         ("SSVDO", (Query::AnalogVideoInputs, Entry(Kind::AnalogVideoInputs))),
         ("SSVDO END", (Query::AnalogVideoInputs, End)),
+        ("SYHDDMAX", hdmi_entry(HdmiList::MaximumResolution)),
+        ("SYHDDMAX END", hdmi_end(HdmiList::MaximumResolution)),
+        ("SYHDDEDI", hdmi_entry(HdmiList::Edid)),
+        ("SYHDDEDI END", hdmi_end(HdmiList::Edid)),
+        ("SYHDDHCP", hdmi_entry(HdmiList::Hdcp)),
+        ("SYHDDHCP END", hdmi_end(HdmiList::Hdcp)),
+        ("SYHDDHDR", hdmi_entry(HdmiList::Hdr)),
+        ("SYHDDHDR END", hdmi_end(HdmiList::Hdr)),
+        ("SYHDDDCR", hdmi_entry(HdmiList::DeepColour)),
+        ("SYHDDDCR END", hdmi_end(HdmiList::DeepColour)),
+        ("SYHDDDVN", hdmi_entry(HdmiList::DolbyVision)),
+        ("SYHDDDVN END", hdmi_end(HdmiList::DolbyVision)),
+        ("SYHDDDTS", hdmi_entry(HdmiList::DtsX)),
+        ("SYHDDDTS END", hdmi_end(HdmiList::DtsX)),
+        ("SYHDDDAT", hdmi_entry(HdmiList::DolbyAtmos)),
+        ("SYHDDDAT END", hdmi_end(HdmiList::DolbyAtmos)),
+        ("SYHDDPCM", hdmi_entry(HdmiList::TwoChannelPcm)),
+        ("SYHDDPCM END", hdmi_end(HdmiList::TwoChannelPcm)),
+        ("SYIPTRES", hdmi_entry(HdmiList::InputTests)),
+        ("SYIPTRES END", hdmi_end(HdmiList::InputTests)),
     ]
 };
 
@@ -500,7 +559,8 @@ const SETTABLE_LEVEL_DIGITS: usize = 2;
 /// for either.
 const MODEL_WITH_OTHER_SPELLINGS: &str = "AVR-X3600H";
 
-/// The only model whose Video Select and graphic EQ curves were set (2026-12-24).
+/// The only model whose Video Select and graphic EQ curves were set (2026-12-24) and whose HDMI
+/// diagnostics were run (2026-12-25).
 const MODEL_WITH_TRIED_SETS: &str = "AVC-X3800H";
 pub(crate) const VIDEO_SELECT_OFF: &str = "OFF";
 pub(crate) const VIDEO_SELECT_ON: &str = "ON";

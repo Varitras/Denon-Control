@@ -1,0 +1,2 @@
+<?xml version="1.0" encoding="utf-8"?>
+<SourceTest><Status index="5">3</Status><MaxResolution>No Limit</MaxResolution><DeepColor>No Limit</DeepColor><HDCP>No Limit</HDCP><Result><Input><Resolution>4K60</Resolution><ColorSpace>YCbCr 4:2:0</ColorSpace><PixelDepth>12bit</PixelDepth><HDCPVersion>---</HDCPVersion></Input><Output><Resolution>4K60</Resolution><ColorSpace>YCbCr 4:2:0</ColorSpace><PixelDepth>12bit</PixelDepth><HDCPVersion>2.3</HDCPVersion></Output></Result></SourceTest>

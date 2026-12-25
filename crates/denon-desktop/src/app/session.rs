@@ -2,11 +2,12 @@
 //! models and turns the user's actions into commands. It knows nothing about egui.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use denon_core::{
-    Command, Configuration, Error, InputDefaults, KnownSoundModeCategory, LibrarySection,
-    PlaybackCommand, SetupValueKind,
+    CableTestRecord, CableTestRestore, Command, Configuration, Error, InputDefaults,
+    KnownSoundModeCategory, LibrarySection, PlaybackCommand, SetupValueKind,
 };
 
 use crate::bridge::{Bridge, BridgeMessage, Delivery, RunningRead, SubmitError};
@@ -14,12 +15,13 @@ use crate::model::action::{Outcome, Request, UndoRequest};
 use crate::model::device::{
     DeviceModel, DiracDetails, InputSetupDetails, Notice, ReceiverHistory, SpeakerSetupDetails,
 };
-use crate::model::graphic_eq::GraphicEqRead;
 use crate::model::inputs::reset_history_text;
 use crate::model::library::{LibraryChange, LibraryFailure, LibraryView};
 use crate::model::pending::RequestId;
 use crate::model::setup_overview::{OverviewRead, OverviewScope};
 use crate::model::sources::{self, SourcesFailure, SourcesRead};
+use crate::model::window_reads::WindowRead;
+use crate::settings::{KeptCableTest, forget_cable_test, keep_cable_test, load_cable_tests};
 
 pub struct Session {
     bridge: Bridge,
@@ -29,6 +31,10 @@ pub struct Session {
     models: Vec<DeviceModel>,
     /// The overview page on its way, by device name.
     overview_reads: BTreeMap<String, RunningRead>,
+    /// Where the records of the cable tests are kept.
+    folder: PathBuf,
+    /// The settings cable tests left to put back, of whichever receiver, as in the file.
+    left_settings: Vec<KeptCableTest>,
 }
 
 /// A device's name before and after a rename.
@@ -39,7 +45,8 @@ pub struct Rename {
 
 impl Session {
     /// One model per configured device the bridge knows, in the file's order.
-    pub fn new(bridge: Bridge, configuration: Configuration) -> Self {
+    /// What cable tests left to put back is read from `folder`.
+    pub fn new(bridge: Bridge, configuration: Configuration, folder: PathBuf) -> Self {
         let models = configuration
             .devices
             .iter()
@@ -48,12 +55,117 @@ impl Session {
                 Some(DeviceModel::from_snapshot(device.name.clone(), snapshot))
             })
             .collect();
-        Self {
+        let mut session = Self {
             bridge,
             configuration,
             models,
             overview_reads: BTreeMap::new(),
+            folder,
+            left_settings: Vec::new(),
+        };
+        session.read_left_settings();
+        session
+    }
+
+    /// Keeps what is known when the file cannot be read now.
+    fn read_left_settings(&mut self) {
+        match load_cable_tests(&self.folder) {
+            Ok(left) => self.left_settings = left,
+            Err(error) => {
+                tracing::warn!(%error, "cannot read what a cable test may have left");
+            }
         }
+    }
+
+    /// Shows each receiver what a cable test left on it. One that has not told who it is yet
+    /// keeps what was shown.
+    fn offer_left_settings(&mut self) {
+        for model in &mut self.models {
+            let Some(identity) = &model.state.identity else {
+                continue;
+            };
+            let mut left = self.left_settings.iter();
+            let left = left.find(|left| left.belongs_to(identity));
+            if model.hdmi_diagnostics.left_settings() != left {
+                model.hdmi_diagnostics.set_left_settings(left.cloned());
+            }
+        }
+    }
+
+    /// Starts the cable test once `record` is safe on the disk.
+    fn start_prepared_cable_test(
+        &mut self,
+        device: &str,
+        result: Result<Box<CableTestRecord>, Error>,
+    ) {
+        let Some(model) = model_named(&mut self.models, device) else {
+            return;
+        };
+        // Another receiver answered meanwhile.
+        if !model.hdmi_diagnostics.runs_cable_test() {
+            return;
+        }
+        let record = match result {
+            Ok(record) => record,
+            Err(error) => {
+                tracing::warn!(%device, %error, "cable test not prepared");
+                return model.hdmi_diagnostics.finish_cable_test(Err(error));
+            }
+        };
+        let kept = match keep_cable_test(&self.folder, &record) {
+            Ok(kept) => kept,
+            Err(error) => {
+                tracing::warn!(%device, %error, "HDMI settings not kept, so no cable test");
+                return self.cable_test_not_kept(device);
+            }
+        };
+        self.left_settings.push(kept);
+        if let Err(error) = self.bridge.run_cable_test(device, record.clone()) {
+            tracing::warn!(%device, ?error, "cable test not handed to the bridge");
+            let result = Err(Error::Shutdown);
+            model.hdmi_diagnostics.finish_cable_test(result);
+            self.settle(device, &record, CableTestRestore::NothingSent);
+        }
+    }
+
+    /// An earlier test may have left something the window did not know of; that then says why.
+    fn cable_test_not_kept(&mut self, device: &str) {
+        self.read_left_settings();
+        self.offer_left_settings();
+        let Some(model) = model_named(&mut self.models, device) else {
+            return;
+        };
+        if model.hdmi_diagnostics.left_settings().is_some() {
+            return model.hdmi_diagnostics.abandon_cable_test();
+        }
+        model.hdmi_diagnostics.cable_test_not_kept();
+    }
+
+    /// Drops `record` once its settings were read as right, or were never touched.
+    fn settle(&mut self, device: &str, record: &CableTestRecord, restore: CableTestRestore) {
+        let is_settled = matches!(
+            restore,
+            CableTestRestore::Done | CableTestRestore::NothingSent
+        );
+        let mut left = self.left_settings.iter();
+        let kept = left.find(|left| left.record.as_ref() == Some(record));
+        if let Some(kept) = kept.filter(|_| is_settled).cloned() {
+            self.forget(device, &kept);
+        }
+    }
+
+    /// Takes `kept` out of the file and only then out of what is shown.
+    fn forget(&mut self, device: &str, kept: &KeptCableTest) {
+        if let Err(error) = forget_cable_test(&self.folder, kept) {
+            tracing::warn!(%device, %error, "record of a cable test not removed");
+            if let Some(model) = model_named(&mut self.models, device) {
+                model.hdmi_diagnostics.could_not_forget();
+            }
+            return;
+        }
+        self.left_settings.retain(|left| left != kept);
+        // Another window may have kept a newer one.
+        self.read_left_settings();
     }
 
     /// The configured devices the bridge has no connection for.
@@ -105,7 +217,9 @@ impl Session {
         for message in self.bridge.drain() {
             self.apply(message);
         }
+        self.offer_left_settings();
         self.read_due_curves();
+        self.read_due_hdmi_lists();
         self.request_covers();
     }
 
@@ -285,10 +399,10 @@ impl Session {
                     return;
                 };
                 let answer = match result {
-                    Ok(answered) => GraphicEqRead::Read(answered),
+                    Ok(answered) => WindowRead::Read(answered),
                     Err(error) => {
                         tracing::warn!(%device, %error, "graphic EQ unavailable");
-                        GraphicEqRead::Failed
+                        WindowRead::Failed
                     }
                 };
                 // As for a setup value.
@@ -296,6 +410,80 @@ impl Session {
                     model.resync(snapshot);
                 }
                 model.answer_graphic_eq_read(read, answer);
+            }
+            BridgeMessage::HdmiDiagnostics {
+                device,
+                read,
+                result,
+            } => {
+                let snapshot = self.bridge.snapshot(&device);
+                let Some(model) = model_named(&mut self.models, &device) else {
+                    return;
+                };
+                let answer = match result {
+                    Ok(answered) => WindowRead::Read(answered),
+                    Err(error) => {
+                        tracing::warn!(%device, %error, "HDMI lists unavailable");
+                        WindowRead::Failed
+                    }
+                };
+                // As for a setup value.
+                if let Some(snapshot) = snapshot {
+                    model.resync(snapshot);
+                }
+                model.hdmi_diagnostics.reads.answer(read, answer);
+            }
+            BridgeMessage::HdmiTest { device, result } => {
+                let Some(model) = model_named(&mut self.models, &device) else {
+                    return;
+                };
+                if let Err(error) = &result {
+                    tracing::warn!(%device, %error, "HDMI test not run");
+                }
+                model.hdmi_diagnostics.finish(result);
+            }
+            BridgeMessage::CableTestPrepared { device, result } => {
+                self.start_prepared_cable_test(&device, result);
+            }
+            BridgeMessage::CableTest {
+                device,
+                record,
+                result,
+            } => {
+                if let Err(error) = &result {
+                    tracing::warn!(%device, %error, "cable test not run");
+                }
+                let restore = result.as_ref().ok().map(|run| run.restore);
+                if let Some(model) = model_named(&mut self.models, &device) {
+                    model.hdmi_diagnostics.finish_cable_test(result);
+                }
+                if let Some(restore) = restore {
+                    self.settle(&device, &record, restore);
+                }
+            }
+            BridgeMessage::CableTestRestored {
+                device,
+                record,
+                result,
+            } => {
+                if let Err(error) = &result {
+                    tracing::warn!(%device, %error, "HDMI settings not put back");
+                }
+                let restore = result.as_ref().ok().copied();
+                if let Some(model) = model_named(&mut self.models, &device) {
+                    model.hdmi_diagnostics.finish_restore(result);
+                }
+                if let Some(restore) = restore {
+                    self.settle(&device, &record, restore);
+                }
+            }
+            BridgeMessage::HdmiSettingsCompared { device, result } => {
+                if let Err(error) = &result {
+                    tracing::warn!(%device, %error, "HDMI settings not compared");
+                }
+                if let Some(model) = model_named(&mut self.models, &device) {
+                    model.hdmi_diagnostics.finish_comparison(result);
+                }
             }
             BridgeMessage::Overview {
                 device,
@@ -367,7 +555,37 @@ impl Session {
             };
             if let Err(error) = self.bridge.read_graphic_eq(&model.name, read) {
                 tracing::warn!(device = %model.name, ?error, "graphic EQ read not handed to the bridge");
-                model.answer_graphic_eq_read(read, GraphicEqRead::Failed);
+                model.answer_graphic_eq_read(read, WindowRead::Failed);
+            }
+        }
+    }
+
+    /// The window of the HDMI diagnostics opened: its lists are read now, after each test and after
+    /// a reconnect.
+    pub fn open_hdmi_diagnostics(&mut self, device: &str) {
+        if let Some(model) = model_named(&mut self.models, device) {
+            model.hdmi_diagnostics.reads.open();
+        }
+        self.read_left_settings();
+        self.offer_left_settings();
+        self.read_due_hdmi_lists();
+    }
+
+    pub fn close_hdmi_diagnostics(&mut self, device: &str) {
+        if let Some(model) = model_named(&mut self.models, device) {
+            model.hdmi_diagnostics.reads.close();
+        }
+    }
+
+    fn read_due_hdmi_lists(&mut self) {
+        for model in &mut self.models {
+            let Some(read) = model.take_hdmi_diagnostics_read() else {
+                continue;
+            };
+            if let Err(error) = self.bridge.read_hdmi_diagnostics(&model.name, read) {
+                tracing::warn!(device = %model.name, ?error, "HDMI list read not handed to the bridge");
+                let reads = &mut model.hdmi_diagnostics.reads;
+                reads.answer(read, WindowRead::Failed);
             }
         }
     }
@@ -598,6 +816,12 @@ impl Session {
                 continue;
             };
             let outcome = model.submit(&request.action, request.origin, now, clock, loud);
+            // Stays in the application.
+            if let Outcome::KeepHdmiSettings(left) = outcome {
+                self.forget(&request.device, &left);
+                self.offer_left_settings();
+                continue;
+            }
             hand_outcome(&self.bridge, model, outcome, loud);
         }
     }
@@ -694,6 +918,33 @@ fn hand_outcome(bridge: &Bridge, model: &mut DeviceModel, outcome: Outcome, loud
             let handed = bridge.set_equalizer_curves(&model.name, request, curves);
             hand_over(model, request, handed);
         }
+        Outcome::RunHdmiTest(test) => {
+            if let Err(error) = bridge.run_hdmi_test(&model.name, test) {
+                tracing::warn!(device = %model.name, ?error, "HDMI test not handed to the bridge");
+                model.hdmi_diagnostics.finish(Err(Error::Shutdown));
+            }
+        }
+        Outcome::PrepareCableTest => {
+            if let Err(error) = bridge.prepare_cable_test(&model.name) {
+                tracing::warn!(device = %model.name, ?error, "cable test not handed to the bridge");
+                let result = Err(Error::Shutdown);
+                model.hdmi_diagnostics.finish_cable_test(result);
+            }
+        }
+        Outcome::PutHdmiSettingsBack(left) => {
+            if let Err(error) = bridge.restore_after_cable_test(&model.name, left) {
+                tracing::warn!(device = %model.name, ?error, "HDMI settings not handed to the bridge");
+                let result = Err(Error::Shutdown);
+                model.hdmi_diagnostics.finish_restore(result);
+            }
+        }
+        Outcome::CompareHdmiSettings(left) => {
+            if let Err(error) = bridge.compare_hdmi_settings(&model.name, left) {
+                tracing::warn!(device = %model.name, ?error, "comparison not handed to the bridge");
+                let result = Err(Error::Shutdown);
+                model.hdmi_diagnostics.finish_comparison(result);
+            }
+        }
         Outcome::Playback { command, request } => {
             control_playback(bridge, model, request, command);
         }
@@ -712,7 +963,12 @@ fn hand_outcome(bridge: &Bridge, model: &mut DeviceModel, outcome: Outcome, loud
             let handed = bridge.extend_queue(&model.name, request);
             hand_over(model, request, handed);
         }
-        Outcome::Deferred | Outcome::Dropped | Outcome::AlreadyHeld | Outcome::Refused => {}
+        // `dispatch` keeps the settings itself; no undo asks for it.
+        Outcome::KeepHdmiSettings(_)
+        | Outcome::Deferred
+        | Outcome::Dropped
+        | Outcome::AlreadyHeld
+        | Outcome::Refused => {}
     }
 }
 
@@ -781,10 +1037,11 @@ mod tests {
     use std::time::Instant;
 
     use denon_core::{
-        Availability, Capabilities, Configuration, ConnectionState, DeviceConfiguration,
-        EqualizerSpeakers, EqualizerTarget, KnownChannel, KnownSource, LibraryPage, LibrarySection,
-        MacAddress, OverviewArea, QuietRefusal, ReceiverState, SetupValue, SimulatedReceiver,
-        SimulatorProfile, Snapshot, SoundDetailKind, Source, SpeakerCurves, Volume, Zone,
+        Availability, CableTestFailure, CableTestRun, Capabilities, Configuration, ConnectionState,
+        DeviceConfiguration, EqualizerSpeakers, EqualizerTarget, HdmiTest, KnownChannel,
+        KnownSource, LibraryPage, LibrarySection, MacAddress, NoHdmiTestResult, OverviewArea,
+        QuietRefusal, ReceiverState, SetupValue, SimulatedReceiver, SimulatorProfile, Snapshot,
+        SoundDetailKind, Source, SpeakerCurves, Volume, Zone,
     };
     use tokio::sync::mpsc;
 
@@ -793,13 +1050,15 @@ mod tests {
     use crate::model::action::{Action, ControlId, Refusal};
     use crate::model::cover::CoverState;
     use crate::model::graphic_eq::{GraphicEqView, GraphicEqWindow};
+    use crate::model::hdmi_diagnostics::{DiagnosticsView, Tone, keep_question, view};
     use crate::model::history::{EntryKind, UndoPlan, UndoRead};
     use crate::model::library::{LibraryFailure, LibraryView};
     use crate::model::overview_cards::testing::lines;
     use crate::model::pending::PENDING_TIMEOUT_SECONDS;
     use crate::model::setup_overview::{OverviewSection, SectionState, SetupOverview};
     use crate::model::sources::{ReadState, SourcesRead, SourcesView};
-    use crate::text::{Language, Text};
+    use crate::settings::STATE_FILE;
+    use crate::text::{Language, Text, tr};
 
     const DEVICE: &str = "Living room";
     const WAIT_DEADLINE: Duration = Duration::from_secs(30);
@@ -811,6 +1070,7 @@ mod tests {
     const CLOCK: &str = "12:00:00";
 
     struct Fixture {
+        folder: tempfile::TempDir,
         simulator: SimulatedReceiver,
         session: Session,
         wakes: mpsc::UnboundedReceiver<()>,
@@ -827,6 +1087,11 @@ mod tests {
         }
 
         fn connecting_to(simulator: SimulatedReceiver) -> Self {
+            let folder = tempfile::tempdir().expect("temporary folder");
+            Self::started_in(folder, simulator)
+        }
+
+        fn started_in(folder: tempfile::TempDir, simulator: SimulatedReceiver) -> Self {
             let configuration = Configuration {
                 devices: vec![DeviceConfiguration {
                     name: DEVICE.to_owned(),
@@ -840,8 +1105,9 @@ mod tests {
             let bridge = Bridge::start_with_ports(configuration.clone(), ports, move || {
                 let _ = wake_sender.send(());
             });
-            let session = Session::new(bridge, configuration);
+            let session = Session::new(bridge, configuration, folder.path().to_path_buf());
             Self {
+                folder,
                 simulator,
                 session,
                 wakes,
@@ -1712,6 +1978,8 @@ Connection: close
             configuration: Configuration { devices: vec![] },
             models: vec![DeviceModel::from_snapshot("Ghost", snapshot)],
             overview_reads: BTreeMap::new(),
+            folder: PathBuf::new(),
+            left_settings: Vec::new(),
         };
         let action = Action::ZonePower {
             zone: Zone::Main,
@@ -2069,5 +2337,395 @@ Connection: close
         let model = &fixture.session.models()[0];
         assert_eq!(model.history().entries().count(), 0);
         assert_eq!(model.notice(), None);
+    }
+
+    /// The whole way: the lists of the open window, a test at the receiver and the lists after it.
+    #[tokio::test]
+    async fn an_hdmi_test_runs_at_the_receiver_and_its_result_is_shown() {
+        const LIST_QUERY: &str = "SYIPTRES ?";
+        let reads_of_the_lists = |simulator: &SimulatedReceiver| {
+            let lines = simulator.sent_lines();
+            lines.iter().filter(|(_, line)| line == LIST_QUERY).count()
+        };
+        let shown = |session: &Session| view(&session.models()[0], Language::English);
+        let lists_are_read = |session: &Session| {
+            let reads = &session.models()[0].hdmi_diagnostics.reads;
+            matches!(reads.state(), Some(WindowRead::Read(_)))
+        };
+        let mut fixture = Fixture::online().await;
+        fixture.simulator.set_resolution("4K60", "4K60");
+        fixture.simulator.inject_line("SIMPLAY");
+        assert_eq!(reads_of_the_lists(&fixture.simulator), 0);
+        fixture
+            .receive_until(|session| shown(session).tests_usable)
+            .await;
+        fixture.session.open_hdmi_diagnostics(DEVICE);
+        fixture.receive_until(lists_are_read).await;
+        let inputs = shown(&fixture.session).inputs;
+        assert!(inputs.iter().all(|input| input.limits.text == "none"));
+        assert_eq!(reads_of_the_lists(&fixture.simulator), 1);
+
+        let run = Request::click(DEVICE, Action::RunHdmiTest(HdmiTest::Video));
+        let session = &mut fixture.session;
+        session.dispatch(vec![run], FIRST_SEND, CLOCK, false);
+        assert!(shown(&fixture.session).is_locked);
+        fixture
+            .receive_until(|session| !shown(session).is_locked)
+            .await;
+        let result = shown(&fixture.session).tests[0].result.clone();
+        assert_eq!(result.tone, Tone::Good, "{result:?}");
+        let expected = ["5 <value>0</value>", "5 <value>1</value>"];
+        assert_eq!(fixture.simulator.hdmi_test_sets(), expected);
+        fixture.receive_until(lists_are_read).await;
+        assert_eq!(reads_of_the_lists(&fixture.simulator), 2);
+        fixture.session.close_hdmi_diagnostics(DEVICE);
+        assert_eq!(
+            fixture.session.models()[0].hdmi_diagnostics.reads.state(),
+            None
+        );
+    }
+
+    const CABLE_START: &str = "7 <value>0</value>";
+    /// The test itself, on the real clock.
+    const CABLE_TEST_TIME: Duration = Duration::from_millis(2500);
+
+    /// A test handed to the bridge is under way well before.
+    const LONG_ENOUGH_TO_START: Duration = Duration::from_secs(3);
+
+    impl Fixture {
+        /// Online, with the media player playing and its HDMI settings read.
+        async fn before_a_cable_test() -> (Self, Vec<String>) {
+            let mut fixture = Self::online().await;
+            fixture.simulator.set_cable_test_time(CABLE_TEST_TIME);
+            fixture.simulator.inject_line("SIMPLAY");
+            fixture
+                .receive_until(|session| shown(session).cable.is_usable)
+                .await;
+            let settings = fixture.simulator.hdmi_settings();
+            (fixture, settings)
+        }
+
+        /// After a cable test whose limit the receiver does not take back.
+        async fn with_settings_left() -> Self {
+            let (mut fixture, _) = Self::before_a_cable_test().await;
+            fixture.simulator.refuse_hdmi_limits(usize::MAX);
+            fixture.cable_test_started().await;
+            fixture
+                .receive_until(|session| !shown(session).is_locked)
+                .await;
+            assert!(shown(&fixture.session).left.is_some());
+            assert_eq!(fixture.kept(), 1);
+            fixture
+        }
+
+        async fn receive_for(&mut self, time: Duration) {
+            let end = Instant::now() + time;
+            while Instant::now() < end {
+                self.session.receive();
+                let _ = tokio::time::timeout(WAIT_SLICE, self.wakes.recv()).await;
+            }
+        }
+
+        fn ask(&mut self, action: Action) {
+            let request = Request::click(DEVICE, action);
+            self.session
+                .dispatch(vec![request], FIRST_SEND, CLOCK, false);
+        }
+
+        async fn cable_test_started(&mut self) {
+            self.ask(Action::TestHdmiCable);
+            let deadline = Instant::now() + WAIT_DEADLINE;
+            while !self
+                .simulator
+                .hdmi_test_sets()
+                .contains(&CABLE_START.to_owned())
+            {
+                assert!(Instant::now() < deadline, "never started");
+                self.session.receive();
+                let _ = tokio::time::timeout(WAIT_SLICE, self.wakes.recv()).await;
+            }
+        }
+
+        fn kept(&self) -> usize {
+            load_cable_tests(self.folder.path())
+                .expect("readable")
+                .len()
+        }
+
+        /// The app closes, and starts again with the same files on the same receiver.
+        async fn started_again(self) -> Self {
+            let Self {
+                folder,
+                simulator,
+                session,
+                ..
+            } = self;
+            tokio::task::spawn_blocking(|| session.shutdown())
+                .await
+                .expect("shut down");
+            let mut again = Self::started_in(folder, simulator);
+            again
+                .receive_until(|session| session.models()[0].can_control())
+                .await;
+            again
+        }
+    }
+
+    fn shown(session: &Session) -> DiagnosticsView {
+        view(&session.models()[0], Language::English)
+    }
+
+    /// The old values are on the disk before the receiver hears of the test, and leave it with
+    /// the values read as right.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_cable_test_is_kept_on_disk_until_its_settings_are_back() {
+        let (mut fixture, settings) = Fixture::before_a_cable_test().await;
+        assert_eq!(fixture.kept(), 0);
+        fixture.cable_test_started().await;
+        assert_eq!(fixture.kept(), 1);
+        assert!(shown(&fixture.session).is_locked);
+        assert!(shown(&fixture.session).left.is_none(), "not while it runs");
+        fixture
+            .receive_until(|session| !shown(session).is_locked)
+            .await;
+        let after = shown(&fixture.session);
+        assert_eq!(after.cable.result.tone, Tone::Good, "{:?}", after.cable);
+        assert!(after.left.is_none() && after.cable.is_usable);
+        assert_eq!(fixture.kept(), 0);
+        assert_eq!(fixture.simulator.hdmi_settings(), settings);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_app_closed_during_a_cable_test_offers_the_old_settings_next_time() {
+        let (mut fixture, settings) = Fixture::before_a_cable_test().await;
+        fixture.cable_test_started().await;
+        let mut fixture = fixture.started_again().await;
+        fixture
+            .receive_until(|session| shown(session).left.is_some())
+            .await;
+        let left = shown(&fixture.session).left.expect("offered");
+        assert_eq!((left.put_back, left.keep), (Some(true), None));
+        assert!(left.text.contains("4K/8K format Enhanced"), "{}", left.text);
+        assert_ne!(fixture.simulator.hdmi_settings(), settings, "only offered");
+        assert_eq!(fixture.kept(), 1);
+
+        fixture.ask(Action::PutHdmiSettingsBack);
+        fixture
+            .receive_until(|session| shown(session).left.is_none())
+            .await;
+        assert_eq!(fixture.kept(), 0);
+        assert_eq!(fixture.simulator.hdmi_settings(), settings);
+        assert!(shown(&fixture.session).cable.is_usable);
+        let fixture = fixture.started_again().await;
+        assert!(shown(&fixture.session).left.is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_cable_test_whose_settings_cannot_be_kept_is_not_started() {
+        let (mut fixture, _) = Fixture::before_a_cable_test().await;
+        let in_its_place = fixture.folder.path().join(STATE_FILE);
+        std::fs::create_dir(in_its_place).expect("a folder");
+        fixture.ask(Action::TestHdmiCable);
+        fixture
+            .receive_until(|session| !shown(session).is_locked)
+            .await;
+        let result = shown(&fixture.session).cable.result;
+        let expected = tr(Language::English, Text::HdmiCableNotKept);
+        assert_eq!(result.text, expected);
+        fixture.receive_for(LONG_ENOUGH_TO_START).await;
+        assert!(fixture.simulator.hdmi_test_sets().is_empty());
+        assert!(!shown(&fixture.session).is_locked);
+    }
+
+    /// The question, its answer and what is left on the disk; nothing goes to the receiver.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn settings_left_can_be_kept_as_they_are() {
+        let mut fixture = Fixture::with_settings_left().await;
+        let before = fixture.simulator.hdmi_settings();
+        let sets = fixture.simulator.hdmi_test_sets();
+        fixture.ask(Action::AskToKeepHdmiSettings);
+        let question = |session: &Session| keep_question(&session.models()[0], Language::English);
+        fixture
+            .receive_until(|session| question(session).is_some())
+            .await;
+        let asked = question(&fixture.session).expect("a question");
+        let expected = "Media Player: Max. resolution 4K\u{a0}(18\u{a0}Gbit/s) → no limit";
+        assert!(asked.contains(expected), "{asked}");
+        assert_eq!(fixture.kept(), 1, "only asked");
+
+        fixture.ask(Action::KeepHdmiSettings);
+        assert_eq!(fixture.kept(), 0);
+        assert!(shown(&fixture.session).left.is_none());
+        assert!(shown(&fixture.session).cable.is_usable);
+        fixture.receive_for(LONG_ENOUGH_TO_START).await;
+        assert_eq!(fixture.simulator.hdmi_settings(), before);
+        assert_eq!(fixture.simulator.hdmi_test_sets(), sets);
+        let model = &fixture.session.models()[0];
+        assert_eq!(model.history().entries().count(), 0);
+    }
+
+    /// Out of the file first: what it still holds would come back at the next start.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_entry_the_file_cannot_lose_stays_offered() {
+        let mut fixture = Fixture::with_settings_left().await;
+        let process = std::process::id();
+        let temporary = format!("{STATE_FILE}.{process}.tmp");
+        let in_its_way = fixture.folder.path().join(temporary);
+        std::fs::create_dir(&in_its_way).expect("a folder");
+        fixture.simulator.refuse_hdmi_limits(0);
+        fixture.ask(Action::PutHdmiSettingsBack);
+        fixture
+            .receive_until(|session| !shown(session).is_locked)
+            .await;
+        let says_so = |session: &Session| {
+            let left = shown(session).left.expect("still offered");
+            assert!(left.text.contains("could not be deleted"), "{}", left.text);
+        };
+        says_so(&fixture.session);
+        fixture.ask(Action::AskToKeepHdmiSettings);
+        fixture
+            .receive_until(|session| !shown(session).is_locked)
+            .await;
+        fixture.ask(Action::KeepHdmiSettings);
+        says_so(&fixture.session);
+        assert_eq!(fixture.kept(), 1);
+
+        // Neither when the file cannot even be read now.
+        let path = fixture.folder.path().join(STATE_FILE);
+        let content = std::fs::read(&path).expect("a file");
+        std::fs::write(&path, "[cable_tests").expect("write");
+        fixture.ask(Action::AskToKeepHdmiSettings);
+        fixture
+            .receive_until(|session| !shown(session).is_locked)
+            .await;
+        fixture.ask(Action::KeepHdmiSettings);
+        says_so(&fixture.session);
+        std::fs::write(&path, content).expect("write");
+
+        std::fs::remove_dir(&in_its_way).expect("out of the way");
+        fixture.ask(Action::PutHdmiSettingsBack);
+        fixture
+            .receive_until(|session| shown(session).left.is_none())
+            .await;
+        assert_eq!(fixture.kept(), 0);
+    }
+
+    /// Another window may have changed it, and one that cannot be read says nothing.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn opening_the_window_reads_again_what_is_left() {
+        let mut fixture = Fixture::with_settings_left().await;
+        let path = fixture.folder.path().join(STATE_FILE);
+        let content = std::fs::read(&path).expect("a file");
+        let mut opened_with = |content: &[u8]| {
+            std::fs::write(&path, content).expect("write");
+            fixture.session.open_hdmi_diagnostics(DEVICE);
+            shown(&fixture.session).left.is_some()
+        };
+        assert!(opened_with(b"[cable_tests"), "damaged, not empty");
+        assert!(!opened_with(b"language = \"English\"\n"));
+        assert!(opened_with(&content));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_entry_that_cannot_be_read_is_said_and_can_be_given_up() {
+        let mut fixture = Fixture::with_settings_left().await;
+        let path = fixture.folder.path().join(STATE_FILE);
+        let content = std::fs::read_to_string(&path).expect("a file");
+        std::fs::write(&path, content.replace("source =", "origin =")).expect("write");
+        // Before the window has read it again, the test runs into it.
+        fixture.session.left_settings.clear();
+        fixture.session.offer_left_settings();
+        fixture.ask(Action::TestHdmiCable);
+        fixture
+            .receive_until(|session| !shown(session).is_locked)
+            .await;
+        let after = shown(&fixture.session);
+        let not_kept = tr(Language::English, Text::HdmiCableNotKept);
+        assert_ne!(after.cable.result.text, not_kept);
+        let left = after.left.expect("said");
+        assert!(left.text.contains("cannot be read"), "{}", left.text);
+        assert_eq!((left.put_back, left.keep), (None, Some(true)));
+
+        fixture.ask(Action::AskToKeepHdmiSettings);
+        fixture.ask(Action::KeepHdmiSettings);
+        assert_eq!(fixture.kept(), 0);
+        assert!(shown(&fixture.session).left.is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_test_that_sent_nothing_leaves_no_claim() {
+        let mut fixture = Fixture::with_settings_left().await;
+        let record = fixture.session.left_settings[0].record.clone();
+        fixture.session.apply(BridgeMessage::CableTest {
+            device: DEVICE.to_owned(),
+            record: Box::new(record.expect("readable")),
+            result: Ok(CableTestRun {
+                result: Err(CableTestFailure::NoResult(NoHdmiTestResult::Disconnected)),
+                is_ended: true,
+                restore: CableTestRestore::NothingSent,
+            }),
+        });
+        fixture.session.receive();
+        assert_eq!(fixture.kept(), 0);
+        assert!(shown(&fixture.session).left.is_none());
+    }
+
+    /// Another receiver answered while the settings were read, which ended the request.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn settings_read_for_a_cable_test_nobody_waits_for_start_nothing() {
+        let (mut fixture, _) = Fixture::before_a_cable_test().await;
+        let record = "source = \"MPLAY\"
+[receiver]
+mac = \"0123456789abcdef\"
+[settings]
+limits = {}
+formats = {}
+hdcp = {}
+lists = {}
+";
+        let record = toml::from_str(record).expect("a record");
+        let late = Ok(Box::new(record));
+        fixture.session.start_prepared_cable_test(DEVICE, late);
+        assert_eq!(fixture.kept(), 0);
+        assert!(!shown(&fixture.session).is_locked);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn settings_that_do_not_come_back_stay_offered() {
+        let (mut fixture, settings) = Fixture::before_a_cable_test().await;
+        fixture.simulator.refuse_hdmi_limits(usize::MAX);
+        fixture.cable_test_started().await;
+        fixture
+            .receive_until(|session| !shown(session).is_locked)
+            .await;
+        let after = shown(&fixture.session);
+        assert_eq!(after.cable.result.tone, Tone::Good, "told all the same");
+        let left = after.left.expect("said");
+        assert!(left.text.contains("did not work"), "{}", left.text);
+        assert_eq!(fixture.kept(), 1);
+        assert!(!after.cable.is_usable);
+
+        fixture.simulator.refuse_hdmi_limits(0);
+        fixture.ask(Action::PutHdmiSettingsBack);
+        fixture
+            .receive_until(|session| shown(session).left.is_none())
+            .await;
+        assert_eq!(fixture.kept(), 0);
+        assert_eq!(fixture.simulator.hdmi_settings(), settings);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_settings_of_another_receiver_are_not_offered() {
+        let (mut fixture, _) = Fixture::before_a_cable_test().await;
+        fixture.cable_test_started().await;
+        let info = fixture.simulator.device_info();
+        let info = info.replace("MAC_REDACTED", "OTHER");
+        fixture.simulator.replace_device_info(info);
+        let mut fixture = fixture.started_again().await;
+        let is_known = |session: &Session| session.models()[0].state.identity.is_some();
+        fixture.receive_until(is_known).await;
+        fixture.session.receive();
+        assert!(shown(&fixture.session).left.is_none());
+        assert_eq!(fixture.kept(), 1, "kept for the receiver it belongs to");
     }
 }

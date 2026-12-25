@@ -197,6 +197,8 @@ impl fmt::Display for HdcpSetting {
 pub enum SignalFormat {
     Standard,
     Enhanced,
+    /// Told once a limit of the source was changed on its own (2026-12-25); not a choice.
+    Custom,
     Other(String),
 }
 
@@ -205,6 +207,7 @@ impl SignalFormat {
         match token {
             "STD" => Self::Standard,
             "ENH" => Self::Enhanced,
+            "CTM" => Self::Custom,
             other => Self::Other(other.to_owned()),
         }
     }
@@ -213,12 +216,13 @@ impl SignalFormat {
         match self {
             Self::Standard => "STD",
             Self::Enhanced => "ENH",
+            Self::Custom => "CTM",
             Self::Other(token) => token,
         }
     }
 
     pub fn is_settable(&self) -> bool {
-        !matches!(self, Self::Other(_))
+        matches!(self, Self::Standard | Self::Enhanced)
     }
 }
 

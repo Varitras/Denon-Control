@@ -160,7 +160,11 @@ pub(crate) fn confirm_deadline(command: &Command) -> Duration {
         command,
         Command::Query(QueryTarget::SetupValue(kind)) if kind.query().has_end_marker()
     );
-    if is_speaker_setup_list || is_setup_value_list {
+    let is_source_list = matches!(
+        command,
+        Command::Query(QueryTarget::SourceHdcp | QueryTarget::SourceSignalFormats)
+    );
+    if is_speaker_setup_list || is_setup_value_list || is_source_list {
         return SPEAKER_SETUP_LIST_CONFIRM_DEADLINE;
     }
     let is_speaker_preset = matches!(

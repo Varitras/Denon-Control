@@ -573,6 +573,101 @@ texts! {
     RemoteClickToUse => ("Zum Benutzen hier klicken", "Click here to use the keyboard"),
     RemoteNotConnected => ("Receiver nicht verbunden", "Receiver not connected"),
     RemoteReceiverOff => ("Receiver ist aus", "Receiver is off"),
+    HdmiDiagnostics => ("HDMI-Diagnose", "HDMI diagnostics"),
+    HdmiCheckConnection => ("Verbindung prüfen", "Check the connection"),
+    HdmiDiagnosticsOpen => ("HDMI-Diagnose…", "HDMI diagnostics…"),
+    HdmiPlayerSends => ("Zuspieler sendet", "Player sends"),
+    HdmiReceiverOutputs => ("Receiver gibt aus", "Receiver outputs"),
+    HdmiTelevisionTakes => ("TV kann", "TV supports"),
+    HdmiNoPicture => ("kein Bild", "no picture"),
+    HdmiHints => ("Hinweise", "Hints"),
+    HdmiTests => ("Tests", "Tests"),
+    HdmiInputs => ("Eingänge", "Inputs"),
+    HdmiReport => ("Bericht kopieren", "Copy report"),
+    HdmiVideoTest => ("Bildtest", "Picture test"),
+    HdmiAudioTest => ("Tontest", "Sound test"),
+    HdmiInputTest => ("Eingang testen", "Test input"),
+    HdmiCableTest => ("Kabel testen", "Test cable"),
+    HdmiCableTestOpen => ("Kabel testen…", "Test cable…"),
+    HdmiCableExplained => ("Prüft ein Kabel zwischen HDMI 6 und MONITOR 1, auch ohne Bild", "Checks a cable between HDMI 6 and MONITOR 1, even without a picture"),
+    HdmiCableRunning => ("Test läuft… Bitte den Receiver eingeschaltet lassen", "Test running… Please leave the receiver switched on"),
+    HdmiCablePutBackFirst => ("Geht erst wieder, wenn der Hinweis oben erledigt ist", "Works again once the note above is settled"),
+    HdmiCableNothingPassed => ("Keine Stufe bestanden. Steckt das Kabel richtig?", "No level passed. Is the cable plugged in properly?"),
+    HdmiCableNotPassed => ("Nicht bestanden", "Failed"),
+    HdmiCableNotKept => ("Nicht gestartet: Die alten HDMI-Einstellungen ließen sich nicht auf der Festplatte sichern", "Not started: the old HDMI settings could not be saved to disk"),
+    HdmiCableTelevisionBack => ("Jetzt das TV-Kabel wieder in MONITOR 1 stecken.", "Now plug the TV cable back into MONITOR 1."),
+    HdmiCableGuidePower => ("Der Receiver bleibt eingeschaltet und am Strom. Der TV hat kein Bild, bis sein Kabel wieder steckt.", "The receiver stays switched on and plugged in to the mains. The TV has no picture until its cable is back."),
+    HdmiCableGuideUnplug => ("Am Receiver das TV-Kabel aus MONITOR 1 ziehen.", "At the receiver, unplug the TV cable from MONITOR 1."),
+    HdmiCableGuidePlug => ("Das Kabel, das geprüft werden soll, von HDMI 6 (Eingang) zu MONITOR 1 stecken.", "Plug the cable to be tested from HDMI 6 (input) to MONITOR 1."),
+    HdmiCableGuideStart => ("„Test starten“ drücken. Nach etwa einer halben Minute steht das Ergebnis hier in der App.", "Press “Start test”. The result appears here in the app after about half a minute."),
+    HdmiCableGuideBack => ("Danach das TV-Kabel wieder in MONITOR 1 stecken.", "Then plug the TV cable back into MONITOR 1."),
+    HdmiCableStart => ("Test starten", "Start test"),
+    HdmiPutBack => ("Zurückstellen", "Put back"),
+    HdmiPuttingBack => ("Wird zurückgestellt…", "Putting it back…"),
+    HdmiRestoreFailed => ("Das Zurückstellen hat nicht geklappt. Bitte noch einmal versuchen.", "Putting it back did not work. Please try again."),
+    HdmiSettingLeft => ("Nach einem Kabeltest ist noch eine Einstellung zurückzustellen.", "After a cable test, a setting still has to be put back."),
+    HdmiLeftUnreadable => ("Nach einem Kabeltest lassen sich die gespeicherten alten HDMI-Einstellungen nicht lesen, die App kann sie nicht zurückstellen.", "After a cable test, the saved old HDMI settings cannot be read, so the app cannot put them back."),
+    HdmiLeftNotice => ("Kabeltest: Eine HDMI-Einstellung ist noch zurückzustellen.", "Cable test: an HDMI setting still has to be put back."),
+    HdmiUnreadableNotice => ("Kabeltest: Die gespeicherten alten HDMI-Einstellungen lassen sich nicht lesen.", "Cable test: the saved old HDMI settings cannot be read."),
+    HdmiGoToDiagnostics => ("Zur HDMI-Diagnose", "Go to HDMI diagnostics"),
+    HdmiKeep => ("So lassen", "Keep as they are"),
+    HdmiComparing => ("Die jetzigen Werte werden gelesen…", "Reading the present values…"),
+    HdmiCouldNotForget => ("Der gespeicherte Eintrag ließ sich nicht löschen. Bitte noch einmal versuchen.", "The saved entry could not be deleted. Please try again."),
+    HdmiKeepQuestion => ("Die HDMI-Einstellungen so lassen, wie sie jetzt sind?", "Keep the HDMI settings as they are now?"),
+    HdmiKeepNotRead => ("Was jetzt anders ist, ließ sich nicht lesen.", "What differs now could not be read."),
+    HdmiKeepNoDifference => ("Was der Test geändert hatte, ist wieder wie vorher.", "What the test had changed is as before again."),
+    HdmiKeepConsequence => ("An den Receiver wird nichts gesendet. Die alten Werte werden vergessen, und der nächste Test nimmt die jetzigen als die alten.", "Nothing is sent to the receiver. The old values are forgotten, and the next test takes the present ones as the old ones."),
+    HdmiHdcpLimit => ("HDCP-Einschränkung", "HDCP limit"),
+    HdmiRestoreNotRead => ("Der Receiver hat beim Zurückstellen nicht geantwortet. Bitte noch einmal versuchen.", "The receiver did not answer while putting it back. Please try again."),
+    HdmiReportCopied => ("Kopiert", "Copied"),
+    HdmiTestNeverRun => ("Noch nicht geprüft", "Not tested yet"),
+    HdmiTestRunning => ("Test läuft…", "Test running…"),
+    HdmiTestPassed => ("Bestanden", "Passed"),
+    HdmiTestNoDevice => ("Der Receiver findet an diesem Eingang kein Gerät", "The receiver finds no device at this input"),
+    HdmiTestTimedOut => ("Kein Ergebnis: Der Test wurde nicht fertig", "No result: the test did not finish"),
+    HdmiTestNotRead => ("Kein Ergebnis: Der Receiver hat nicht wie erwartet geantwortet", "No result: the receiver did not answer as expected"),
+    HdmiTestSourceChanged => ("Kein Ergebnis: Quelle gewechselt oder Hauptzone ausgeschaltet", "No result: the source changed or the main zone went off"),
+    HdmiTestDisconnected => ("Kein Ergebnis: Verbindung zum Receiver verloren", "No result: the connection to the receiver was lost"),
+    HdmiTestEndedElsewhere => ("Kein Ergebnis: Ein anderes Gerät hat den Test beendet", "No result: another device ended the test"),
+    HdmiTestNotStarted => ("Der Test ließ sich nicht starten", "The test could not be started"),
+    HdmiTestNotEnded => ("Der Receiver hat das Ende des Tests nicht bestätigt", "The receiver did not confirm the end of the test"),
+    HdmiTestNeedsPicture => ("Tests gehen erst, wenn ein HDMI-Bild ankommt", "Tests need an HDMI picture coming in"),
+    HdmiTestNoSource => ("Für diese Quelle gibt es keine HDMI-Tests", "There are no HDMI tests for this source"),
+    HdmiTestOtherModel => ("Für dieses Modell werden die HDMI-Tests nicht angeboten", "The HDMI tests are not offered for this model"),
+    HdmiTestAlreadyRunning => ("Am Receiver läuft schon ein Test", "A test is already running on the receiver"),
+    HdmiTestOtherSockets => ("Dieser Receiver prüft Kabel an anderen Buchsen als HDMI 6 und MONITOR 1. Das kann die App nicht.", "This receiver tests cables at other sockets than HDMI 6 and MONITOR 1. The app cannot do that."),
+    HdmiTestSettingsNotRead => ("Nicht gestartet: Die HDMI-Einstellungen ließen sich nicht alle lesen und wären nicht sicher zurückzustellen", "Not started: not every HDMI setting could be read, so they could not be put back safely"),
+    HdmiMaximumResolution => ("Max. Auflösung", "Max. resolution"),
+    HdmiMaximumUnlimited => ("unbegrenzt", "no limit"),
+    HdmiLimit => ("Einschränkung", "Limits"),
+    HdmiNoLimit => ("keine", "none"),
+    HdmiLastInputTest => ("Eingangstest", "Input test"),
+    HdmiInputNotTested => ("kein bestandener Test", "no passed test"),
+    HdmiInputFailed => ("nicht bestanden", "failed"),
+    HdmiCustomFormat => ("Das 4K/8K-Format ist eine eigene Einstellung", "The 4K/8K format is a custom setting"),
+    HdmiOnlyTwoChannels => ("Nur PCM 2.0", "PCM 2.0 only"),
+    HdmiFaultNoCable => ("Am Eingang wird kein Kabel oder kein Gerät erkannt", "No cable or no device is found at the input"),
+    HdmiFaultNoSignal => ("Vom Zuspieler kommt kein HDMI-Signal an", "No HDMI signal arrives from the player"),
+    HdmiFaultNoPictureData => ("Im Signal des Zuspielers ist kein Bild zu erkennen", "No picture can be found in the player's signal"),
+    HdmiFaultNoPictureDetails => ("Der Zuspieler sagt nicht, welches Bild er sendet", "The player does not say which picture it sends"),
+    HdmiFaultTiming => ("Das Bild des Zuspielers hat einen falschen Takt", "The player's picture has the wrong timing"),
+    HdmiFaultPlayerProtection => ("Der Kopierschutz (HDCP) zwischen Zuspieler und Receiver klappt nicht", "Copy protection (HDCP) between player and receiver fails"),
+    HdmiFaultProtectionTooOld => ("Das Bild braucht HDCP 2.2 oder neuer, der TV hat nur HDCP 1.4", "The picture needs HDCP 2.2 or newer, the TV has only HDCP 1.4"),
+    HdmiFaultResolution => ("Der TV nimmt die Auflösung des Zuspielers nicht an", "The TV does not take the player's resolution"),
+    HdmiFaultPlayerMuted => ("Der Zuspieler hält Bild und Ton dauernd stumm", "The player keeps picture and sound muted"),
+    HdmiFaultPoorSignal => ("Das Signal des Zuspielers ist schlecht. Hilft ein anderes Kabel?", "The player's signal is poor. Does another cable help?"),
+    HdmiFaultPlayerFastLink => ("Die schnelle Verbindung (HDMI 2.1) zum Zuspieler klappt nicht, nur die ältere", "The fast link (HDMI 2.1) to the player fails, only the older one works"),
+    HdmiFaultTelevisionSilent => ("Keine Antwort. Ist er an und verbunden?", "No response. Is it on and connected?"),
+    HdmiFaultTelevision4k60 => ("Die Ausgabe in 4K60 ist falsch eingestellt", "The 4K60 output is not set up correctly"),
+    HdmiFaultTelevisionDetection => ("Die Erkennung ist dauerhaft gestört", "It is never detected correctly"),
+    HdmiFaultTelevisionReception => ("Er empfängt dauerhaft kein Signal", "It never receives the signal"),
+    HdmiFaultTelevisionDetails => ("Er sagt nicht, was er kann", "It does not say what it supports"),
+    HdmiFaultTelevisionProtection => ("Der Kopierschutz (HDCP) mit dem Receiver klappt nicht", "Copy protection (HDCP) with the receiver fails"),
+    HdmiFaultTelevisionFastLink => ("Die schnelle Verbindung (HDMI 2.1) klappt nicht, nur die ältere", "The fast link (HDMI 2.1) fails, only the older one works"),
+    HdmiFaultNoSound => ("Vom Zuspieler kommt kein Ton an", "No sound arrives from the player"),
+    HdmiFaultSoundDetails => ("Die Angaben zum Ton am Eingang sind falsch", "The details about the sound at the input are wrong"),
+    HdmiFaultSoundMismatch => ("Der Ton passt nicht zu den Angaben, die mitkommen", "The sound does not match the details sent with it"),
+    HdmiFaultReceiverMuted => ("Der Receiver bleibt trotz Ton am Eingang stumm. Bitte den Kundendienst fragen.", "The receiver stays muted although sound arrives. Please ask customer service."),
     NoTelevision => ("Kein Fernseher angeschlossen", "No TV connected"),
     TelevisionHdr => ("HDR", "HDR"),
     TelevisionFeatures => ("Merkmale", "Features"),
@@ -589,6 +684,7 @@ texts! {
     HdcpAuto => ("Auto", "Auto"),
     SignalFormatStandard => ("Standard", "Standard"),
     SignalFormatEnhanced => ("Erweitert", "Enhanced"),
+    SignalFormatCustom => ("eigene Einstellung", "custom"),
     ChangeHdmiSetting => ("Ändern", "Change"),
     HistoryReasonNotKept => ("Der vorherige Stand wird nicht gemerkt", "The previous state is not kept"),
     HistoryReasonPlayback => ("Wiedergabe lässt sich nicht zurücknehmen", "Playback cannot be taken back"),
@@ -875,6 +971,145 @@ pub fn television_on_output(language: Language, output: u8) -> String {
     match language {
         Language::German => format!("Fernseher an HDMI {output} unterstützt"),
         Language::English => format!("TV on HDMI {output} supports"),
+    }
+}
+
+/// The TV on one output, by its name in the HDMI diagnostics.
+pub fn television_name(language: Language, output: u8) -> String {
+    match language {
+        Language::German => format!("TV an HDMI {output}"),
+        Language::English => format!("TV on HDMI {output}"),
+    }
+}
+
+/// The best the TV takes; without `hertz` its rate is not told.
+pub fn up_to_resolution(language: Language, family: &str, hertz: Option<u16>) -> String {
+    let rate = hertz.map_or_else(String::new, |hertz| format!(" {hertz} Hz"));
+    match language {
+        Language::German => format!("bis {family}{rate}"),
+        Language::English => format!("up to {family}{rate}"),
+    }
+}
+
+pub fn colour_bits(language: Language, bits: &str) -> String {
+    match language {
+        Language::German => format!("{bits} Bit"),
+        Language::English => format!("{bits} bits"),
+    }
+}
+
+/// The hint for a player that should send a picture and does not.
+pub fn no_picture_from(language: Language, source: &str) -> String {
+    match language {
+        Language::German => {
+            format!("Von {source} kommt kein Bild. Ist das Gerät an und verbunden?")
+        }
+        Language::English => {
+            format!("No picture comes from {source}. Is the device on and connected?")
+        }
+    }
+}
+
+/// The hint for a source without HDMI settings, such as the radio.
+pub fn no_hdmi_source(language: Language, source: &str) -> String {
+    match language {
+        Language::German => format!("{source} sendet kein HDMI-Bild an den Receiver."),
+        Language::English => format!("{source} sends no HDMI picture to the receiver."),
+    }
+}
+
+pub fn television_lacks(language: Language, television: &str, format: &str) -> String {
+    match language {
+        Language::German => format!("{television} unterstützt kein {format}."),
+        Language::English => format!("{television} does not support {format}."),
+    }
+}
+
+/// The hint for an input whose limits hold it back, named as in the table.
+pub fn limited_input(language: Language, source: &str, limits: &str) -> String {
+    match language {
+        Language::German => format!("{source} ist eingeschränkt ({limits})"),
+        Language::English => format!("{source} is limited ({limits})"),
+    }
+}
+
+/// What the HDMI tests do, before one is started.
+pub fn hdmi_tests_note(language: Language, source: &str) -> String {
+    match language {
+        Language::German => format!(
+            "Geprüft wird {source}. Bild und Ton können kurz aussetzen. Bild- und Tontest dauern etwa 3 Sekunden, der Eingangstest etwa 15."
+        ),
+        Language::English => format!(
+            "The tests check {source}. Picture and sound can drop out for a moment. The picture and sound tests take about 3 seconds, the input test about 15."
+        ),
+    }
+}
+
+/// Why the cable test is not offered for `source`.
+pub fn format_not_restorable(language: Language, source: &str) -> String {
+    match language {
+        Language::German => format!(
+            "Mit {source} geht der Kabeltest nicht: Er ändert das 4K/8K-Format, und das jetzige Format dieser Quelle kann die App nicht wieder einstellen. Bitte für den Test eine andere HDMI-Quelle wählen."
+        ),
+        Language::English => format!(
+            "The cable test does not work with {source}: it changes the 4K/8K format, and the app cannot set the present format of this source again. Please select another HDMI source for the test."
+        ),
+    }
+}
+
+/// The best a cable passed with, `4K (18 Gbit/s)`.
+pub fn carries_up_to(language: Language, rate: &str) -> String {
+    match language {
+        Language::German => format!("Schafft bis {rate}"),
+        Language::English => format!("Carries up to {rate}"),
+    }
+}
+
+/// The values `source` had before a cable test.
+pub fn old_settings(language: Language, source: &str, format: &str, maximum: &str) -> String {
+    match language {
+        Language::German => {
+            format!("Vorher bei {source}: 4K/8K-Format {format}, max. Auflösung {maximum}.")
+        }
+        Language::English => {
+            format!("{source} before: 4K/8K format {format}, max. resolution {maximum}.")
+        }
+    }
+}
+
+/// What else can be tried by hand; not known to work in every case.
+pub fn choose_format_again(language: Language, source: &str, format: &str) -> String {
+    match language {
+        Language::German => format!(
+            "Es kann auch helfen, {source} als Quelle zu wählen und in der Karte „TV und HDMI“ erst ein anderes 4K/8K-Format und dann wieder „{format}“ einzustellen."
+        ),
+        Language::English => format!(
+            "It can also help to select {source} as the source and, in the “TV and HDMI” card, to choose another 4K/8K format first and then “{format}” again."
+        ),
+    }
+}
+
+/// Marks the result of a test on a source that is not selected any more.
+pub fn no_longer_selected(language: Language, source: &str) -> String {
+    match language {
+        Language::German => format!("{source} (nicht mehr gewählt)"),
+        Language::English => format!("{source} (no longer selected)"),
+    }
+}
+
+/// A failed test whose status has no known meaning.
+pub fn failed_with_code(language: Language, code: &str) -> String {
+    match language {
+        Language::German => format!("Nicht bestanden (Code {code})"),
+        Language::English => format!("Failed (code {code})"),
+    }
+}
+
+/// The signal an input test measured on its way in and out.
+pub fn signal_in_and_out(language: Language, input: &str, output: &str) -> String {
+    match language {
+        Language::German => format!("Eingang {input}; Ausgang {output}"),
+        Language::English => format!("Input {input}; output {output}"),
     }
 }
 

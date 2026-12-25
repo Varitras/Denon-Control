@@ -3,15 +3,16 @@
 use std::ops::RangeInclusive;
 
 use denon_core::{
-    BrowseEntry, Channel, ChannelLevel, Command, CrossoverGroup, DeviceDetail, DeviceDetailKind,
-    EqualizerTarget, Error, HdcpSetting, InputField, KnownAutoStandby, KnownChannel,
-    KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource, LEVEL_LIMIT_DECIBELS,
-    LFE_DECIBELS, LibraryItem, MAXIMUM_DISTANCE_RAW, MenuKey, PlaybackCommand, ProtocolError,
-    QueueCommand, QueueMode, QuietRefusal, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS,
-    SETTABLE_ZONE2_SETTINGS, SetupValueKind, SignalFormat, SoundDetail, SoundDetailKind, SoundMode,
-    Source, SourceName, SpeakerCurves, TACTILE_LEVEL_DECIBELS, Volume, ZONE2_BASS_TREBLE_DECIBELS,
-    ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2Channel, Zone2Setting, Zone2SettingKind, check_step,
-    check_volume, is_settable_setup_value, offered_crossover_hertz, starts_all_zone_stereo,
+    BrowseEntry, CableTestRecord, Channel, ChannelLevel, Command, CrossoverGroup, DeviceDetail,
+    DeviceDetailKind, EqualizerTarget, Error, HdcpSetting, HdmiTest, InputField, KnownAutoStandby,
+    KnownChannel, KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource,
+    LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, LibraryItem, MAXIMUM_DISTANCE_RAW, MenuKey,
+    PlaybackCommand, ProtocolError, QueueCommand, QueueMode, QuietRefusal, SETTABLE_DEVICE_DETAILS,
+    SETTABLE_SOUND_DETAILS, SETTABLE_ZONE2_SETTINGS, SetupValueKind, SignalFormat, SoundDetail,
+    SoundDetailKind, SoundMode, Source, SourceName, SpeakerCurves, TACTILE_LEVEL_DECIBELS, Volume,
+    ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2Channel, Zone2Setting,
+    Zone2SettingKind, check_step, check_volume, is_settable_setup_value, offered_crossover_hertz,
+    starts_all_zone_stereo,
 };
 
 use super::device::DeviceModel;
@@ -22,6 +23,7 @@ use super::library::LibraryChange;
 use super::pending::RequestId;
 use super::setup_values::{refusal_now, switches_hdmi_control_on};
 use super::sound_details;
+use crate::settings::KeptCableTest;
 use crate::text::Text;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -157,6 +159,19 @@ pub enum Action {
     /// The TV and HDMI card was drawn; the dashboard takes it and the app asks the core for a
     /// read when one is due. It never reaches a device as a command.
     RefreshHdmi,
+    /// Opens the window of the HDMI diagnostics; handled as `OpenLibrary`.
+    OpenHdmiDiagnostics,
+    /// Runs one of the receiver's own HDMI tests on the source playing.
+    RunHdmiTest(HdmiTest),
+    /// Runs the receiver's cable test once the guide was followed.
+    TestHdmiCable,
+    /// Puts the HDMI settings back that a cable test left changed.
+    PutHdmiSettingsBack,
+    /// Reads what differs and asks whether to give those settings up.
+    AskToKeepHdmiSettings,
+    /// The answers to that question.
+    KeepHdmiSettings,
+    DropKeepQuestion,
     /// A setup menu value was drawn; handled as `RefreshHdmi`.
     RefreshSetupValue(SetupValueKind),
     /// Opens or closes the receiver's on-screen setup menu.
@@ -221,6 +236,8 @@ pub enum ControlId {
     HdmiSetting(HdmiSettingKind),
     /// Never registered: `RefreshHdmi` does not reach `DeviceModel::submit`.
     HdmiRead,
+    /// Never registered: the model keeps the running test itself, for longer than any request.
+    HdmiTest,
     OnScreenMenu,
     /// One per key: a key held down waits for its own press only, not for another key's.
     MenuKey(MenuKey),
@@ -308,6 +325,13 @@ impl Action {
             Self::SetHdcp { .. } => ControlId::HdmiSetting(HdmiSettingKind::Hdcp),
             Self::SetSignalFormat { .. } => ControlId::HdmiSetting(HdmiSettingKind::SignalFormat),
             Self::RefreshHdmi => ControlId::HdmiRead,
+            Self::OpenHdmiDiagnostics
+            | Self::RunHdmiTest(_)
+            | Self::TestHdmiCable
+            | Self::PutHdmiSettingsBack
+            | Self::AskToKeepHdmiSettings
+            | Self::KeepHdmiSettings
+            | Self::DropKeepQuestion => ControlId::HdmiTest,
             Self::OnScreenMenu { .. } => ControlId::OnScreenMenu,
             Self::MenuKey(key) => ControlId::MenuKey(*key),
         }
@@ -443,7 +467,18 @@ pub enum Outcome {
         seen_revision: u64,
     },
     /// The next queue page; the id comes back with the revision that shows it.
-    ExtendQueue { request: RequestId },
+    ExtendQueue {
+        request: RequestId,
+    },
+    /// One of the receiver's own HDMI tests; its result comes back without an id, as only one runs
+    /// at a time.
+    RunHdmiTest(HdmiTest),
+    /// Reads the HDMI settings to keep before a cable test, which then starts.
+    PrepareCableTest,
+    PutHdmiSettingsBack(Box<CableTestRecord>),
+    CompareHdmiSettings(Box<CableTestRecord>),
+    /// Forgets what a cable test left; nothing goes to the receiver.
+    KeepHdmiSettings(Box<KeptCableTest>),
     /// A volume that came too soon after the previous one, or a curve while one is on its way;
     /// `DeviceModel::tick` or `next_curve` hands it out later.
     Deferred,
@@ -468,7 +503,15 @@ impl Outcome {
             | Self::Library { request, .. }
             | Self::Queue { request, .. }
             | Self::ExtendQueue { request } => Some(*request),
-            Self::Deferred | Self::Dropped | Self::AlreadyHeld | Self::Refused => None,
+            Self::RunHdmiTest(_)
+            | Self::PrepareCableTest
+            | Self::PutHdmiSettingsBack(_)
+            | Self::CompareHdmiSettings(_)
+            | Self::KeepHdmiSettings(_)
+            | Self::Deferred
+            | Self::Dropped
+            | Self::AlreadyHeld
+            | Self::Refused => None,
         }
     }
 }
@@ -599,7 +642,8 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
             source: Source::from_token(token),
         },
         Action::SoundMode(mode) => Command::SelectSoundMode(SoundMode::Known(*mode)),
-        // `DeviceModel::submit` hands a menu entry or curves to the core, never as one command.
+        // `DeviceModel::submit` hands a menu entry, curves or a test to the core, never as one
+        // command.
         Action::SoundModeEntry { .. }
         | Action::SetEqualizerCurves(_)
         | Action::Playback(_)
@@ -610,6 +654,13 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
         | Action::OpenLibrary
         | Action::OpenGraphicEq
         | Action::RefreshHdmi
+        | Action::OpenHdmiDiagnostics
+        | Action::RunHdmiTest(_)
+        | Action::TestHdmiCable
+        | Action::PutHdmiSettingsBack
+        | Action::AskToKeepHdmiSettings
+        | Action::KeepHdmiSettings
+        | Action::DropKeepQuestion
         | Action::RefreshSetupValue(_)
         | Action::Queue(_)
         | Action::ExtendQueue => return Err(Refusal::Unsupported),

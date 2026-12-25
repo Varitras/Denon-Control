@@ -1,6 +1,8 @@
 //! A receiver on localhost for tests. Telnet, HTTP and HEOS reproduce the behaviour measured
 //! on the real devices, fed from the sanitised fixtures of `denon-protocol`.
 
+mod cable_test;
+mod hdmi_tests;
 mod heos;
 mod heos_browse;
 mod heos_library;
@@ -77,6 +79,7 @@ struct Fixtures {
     status_lite: &'static str,
     ajax: &'static [AjaxFixture],
     dirac_slots: Option<&'static str>,
+    has_hdmi_tests: bool,
     /// Address placeholder of this model's entry in the sanitised HEOS player list.
     heos_player_address: &'static str,
 }
@@ -91,7 +94,10 @@ impl SimulatorProfile {
                 device_details: Some(fixture!("telnet/x3800h_device_details.txt")),
                 zone2_settings: Some(fixture!("telnet/x3800h_zone2_settings.txt")),
                 speaker_setup: Some(fixture!("telnet/x3800h_speaker_setup.txt")),
-                setup_values: fixture!("telnet/x3800h_setup_values.txt"),
+                setup_values: concat!(
+                    fixture!("telnet/x3800h_setup_values.txt"),
+                    fixture!("telnet/x3800h_hdmi_diagnostics.txt")
+                ),
                 device_info: fixture!("http/deviceinfo_x3800h.xml"),
                 status_lite: fixture!("http/statuslite_x3800h.xml"),
                 ajax: &[
@@ -177,6 +183,7 @@ impl SimulatorProfile {
                     },
                 ],
                 dirac_slots: Some(fixture!("http/dirac_slots.json")),
+                has_hdmi_tests: true,
                 heos_player_address: "HOST_1",
             },
             Self::X3600h => Fixtures {
@@ -207,6 +214,7 @@ impl SimulatorProfile {
                     },
                 ],
                 dirac_slots: None,
+                has_hdmi_tests: false,
                 heos_player_address: "HOST_2",
             },
         }
@@ -418,6 +426,93 @@ impl SimulatedReceiver {
         self.http.input_set_requests()
     }
 
+    fn hdmi_tests(&self) -> &hdmi_tests::HdmiTests {
+        let tests = self.http.hdmi_tests.as_ref();
+        tests.expect("only the X3800H profile has the HDMI tests")
+    }
+
+    /// The sets of the HDMI test pages received, as `type data`, in order.
+    pub fn hdmi_test_sets(&self) -> Vec<String> {
+        self.hdmi_tests().sets()
+    }
+
+    /// Tests of the page `type=page` end with `status` from now on instead of passing.
+    pub fn set_hdmi_test_outcome(&self, page: &str, status: u16) {
+        self.hdmi_tests().set_outcome(page, status);
+    }
+
+    /// The page tells `status` until it is started or ended, `None` that nothing runs: a test or a
+    /// result of another client, or its acknowledgement.
+    pub fn show_hdmi_test_status(&self, page: &str, status: Option<u16>) {
+        self.hdmi_tests().show(page, status);
+    }
+
+    /// The page leaves every request unanswered while its test runs or shows a result.
+    pub fn silence_hdmi_test(&self, page: &str) {
+        self.hdmi_tests().silence(page);
+    }
+
+    /// Starts of HDMI tests are carried out from now on, but their answer never arrives.
+    pub fn lose_hdmi_test_start_answers(&self) {
+        self.hdmi_tests().lose_start_answers();
+    }
+
+    /// Starts of HDMI tests are carried out from now on, but answered with an error.
+    pub fn fail_hdmi_test_start_answers(&self) {
+        self.hdmi_tests().fail_start_answers();
+    }
+
+    /// Starts and ends of HDMI tests are answered from now on, but the page stays as it is.
+    pub fn ignore_hdmi_test_sets(&self) {
+        self.hdmi_tests().ignore_sets();
+    }
+
+    /// Ends of HDMI tests are answered with an error from now on.
+    pub fn refuse_hdmi_test_ends(&self) {
+        self.hdmi_tests().refuse_ends();
+    }
+
+    /// Every limit, 4K/8K format and HDCP setting of the HDMI inputs, as Telnet lines and as the
+    /// codes of the web page.
+    pub fn hdmi_settings(&self) -> Vec<String> {
+        let mut settings = self.telnet.hdmi_settings();
+        settings.extend(self.http.cable_test.codes());
+        settings
+    }
+
+    /// Changes the 4K/8K format and the maximum resolution of the source `token` without telling
+    /// it, as in the receiver's own menu.
+    pub fn set_hdmi_format(&self, token: &str, format: &str, maximum: &str) {
+        self.change_in_setup_menu(&format!("SS48K{token}"), format);
+        self.change_in_setup_menu(&format!("SYHDDMAX{token}"), maximum);
+        self.http.cable_test.set_maximum(token, maximum);
+    }
+
+    /// The 4K/8K format changes, and is told, only `delay` after a limit of its source is set.
+    pub fn delay_custom_format(&self, delay: Duration) {
+        self.http.cable_test.delay_formats(delay);
+    }
+
+    /// The next `count` sets of a limit are answered with an error and not carried out.
+    pub fn refuse_hdmi_limits(&self, count: usize) {
+        self.http.cable_test.refuse_sets(count);
+    }
+
+    /// Sets of a limit are carried out from now on, but their answer never arrives.
+    pub fn lose_hdmi_limit_answers(&self) {
+        self.http.cable_test.lose_answers();
+    }
+
+    /// How long a cable test takes from now on, for tests on the real clock.
+    pub fn set_cable_test_time(&self, time: Duration) {
+        self.hdmi_tests().set_cable_test_time(time);
+    }
+
+    /// Cable tests find no rate that passes from now on.
+    pub fn fail_cable_rates(&self) {
+        self.http.cable_test.fail_every_rate();
+    }
+
     /// Web Control sound mode sets (entry or category) the simulator applied.
     pub fn web_sound_mode_sets(&self) -> usize {
         self.http.web_sound_mode_sets()
@@ -426,6 +521,11 @@ impl SimulatedReceiver {
     /// Sends `line` to every Telnet client and applies it, like a change made with the remote.
     pub fn inject_line(&self, line: &str) {
         self.telnet.inject_line(line);
+    }
+
+    /// Applies `line` like `inject_line`, but tells no client yet.
+    pub fn change_unseen(&self, line: &str) {
+        self.telnet.change_unseen(line);
     }
 
     /// Changes what the query of a setup value answers without sending it: the receiver does not
@@ -472,6 +572,11 @@ impl SimulatedReceiver {
     /// These exact command lines are carried out from now on without any echo.
     pub fn set_silently_taken(&self, lines: &[&str]) {
         self.telnet.set_silently_taken(lines);
+    }
+
+    /// Answers `query` from now on with the first line at once and the others `tail_after` later.
+    pub fn set_slow_list(&self, query: &str, tail_after: Duration) {
+        self.telnet.set_slow_list(query, tail_after);
     }
 
     /// While `false`, the HDMI field queries go unanswered and everything else is answered, like

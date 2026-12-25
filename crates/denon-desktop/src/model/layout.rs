@@ -17,6 +17,7 @@ use super::device_details::{
 };
 use super::graphic_eq;
 use super::hdmi::{HdmiSettingKind, HdmiSignalRow, setting_rows, signal_rows};
+use super::hdmi_diagnostics;
 use super::setup_values::{
     self, HDMI_CONTROL_KINDS, ON_SCREEN_KINDS, VOLUME_KINDS, ZONE2_KINDS,
     label as setup_value_label,
@@ -172,6 +173,8 @@ pub enum ItemId {
     HdmiTelevision,
     HdmiSignal(HdmiSignalRow),
     HdmiSetting(HdmiSettingKind),
+    /// Opens the window of the HDMI diagnostics.
+    HdmiDiagnostics,
     /// A setting of the receiver's own setup menu.
     SetupValue(SetupValueKind),
 }
@@ -771,12 +774,16 @@ fn hdmi_section(model: &DeviceModel, scope: LayoutScope) -> Section {
     let settings = setting_rows(model)
         .into_iter()
         .map(|row| ItemId::HdmiSetting(row.kind));
-    let now: Vec<ItemId> = blocks.chain(settings).collect();
+    // In every scope: a model without the diagnostics can never show them.
+    let diagnostics = hdmi_diagnostics::is_offered(model).then_some(ItemId::HdmiDiagnostics);
+    let now: Vec<ItemId> = blocks.chain(settings).chain(diagnostics.clone()).collect();
     let items = match scope {
         LayoutScope::Now => now,
         // Every part in the card's own order: appended, a greyed-out signal row would stand
         // after the settings.
-        LayoutScope::Possible | LayoutScope::NowAndPossible => every_hdmi_item().collect(),
+        LayoutScope::Possible | LayoutScope::NowAndPossible => {
+            every_hdmi_item().chain(diagnostics).collect()
+        }
     };
     Section::new(SectionId::Hdmi, items)
 }
@@ -966,6 +973,7 @@ fn item_name(item: &ItemId) -> PartName {
         ItemId::HdmiTelevision => Text::Television,
         ItemId::HdmiSignal(row) => row.label(),
         ItemId::HdmiSetting(kind) => kind.label(),
+        ItemId::HdmiDiagnostics => Text::HdmiDiagnostics,
         ItemId::SetupValue(kind) => setup_value_label(*kind),
     };
     PartName::Text(text)
@@ -1067,6 +1075,7 @@ fn every_item() -> Vec<ItemId> {
     items.extend(Zone2Row::ALL.map(ItemId::Zone2Setting));
     items.extend(ServiceKind::ALL.map(ItemId::Service));
     items.extend(every_hdmi_item());
+    items.push(ItemId::HdmiDiagnostics);
     items.extend(dashboard_setup_values().map(ItemId::SetupValue));
     items
 }
@@ -1089,8 +1098,8 @@ mod tests {
 
     use denon_core::{
         Availability, Capabilities, Channel, ChannelCell, ChannelLevel, ChannelPresence,
-        ConnectionState, DeviceDetail, DiracSlotState, NO_SAMPLE_RATE, ReceiverState, SetupValue,
-        Snapshot, SoundDetail, SpeakerSelection,
+        ConnectionState, DeviceDetail, DiracSlotState, HdmiList, NO_SAMPLE_RATE, ReceiverState,
+        SetupValue, Snapshot, SoundDetail, SpeakerSelection,
     };
 
     use super::*;
@@ -1915,6 +1924,8 @@ mod tests {
                 SetupValueKind::EqualizerCurveOfAll,
                 SetupValueKind::EqualizerCurvesOfEach,
             ]);
+            // In the window of the HDMI diagnostics.
+            placed.extend(HdmiList::ALL.map(HdmiList::kind));
             placed.sort();
             assert_eq!(placed, SetupValueKind::ALL, "{scope:?}");
         }
