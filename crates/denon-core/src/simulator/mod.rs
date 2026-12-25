@@ -1,6 +1,7 @@
 //! A receiver on localhost for tests. Telnet, HTTP and HEOS reproduce the behaviour measured
 //! on the real devices, fed from the sanitised fixtures of `denon-protocol`.
 
+mod hdmi_tests;
 mod heos;
 mod heos_browse;
 mod heos_library;
@@ -77,6 +78,7 @@ struct Fixtures {
     status_lite: &'static str,
     ajax: &'static [AjaxFixture],
     dirac_slots: Option<&'static str>,
+    has_hdmi_tests: bool,
     /// Address placeholder of this model's entry in the sanitised HEOS player list.
     heos_player_address: &'static str,
 }
@@ -180,6 +182,7 @@ impl SimulatorProfile {
                     },
                 ],
                 dirac_slots: Some(fixture!("http/dirac_slots.json")),
+                has_hdmi_tests: true,
                 heos_player_address: "HOST_1",
             },
             Self::X3600h => Fixtures {
@@ -210,6 +213,7 @@ impl SimulatorProfile {
                     },
                 ],
                 dirac_slots: None,
+                has_hdmi_tests: false,
                 heos_player_address: "HOST_2",
             },
         }
@@ -419,6 +423,47 @@ impl SimulatedReceiver {
     /// The queries of the Web Control Inputs sets received (`type=…&data=…`), in order.
     pub fn input_set_requests(&self) -> Vec<String> {
         self.http.input_set_requests()
+    }
+
+    fn hdmi_tests(&self) -> &hdmi_tests::HdmiTests {
+        let tests = self.http.hdmi_tests.as_ref();
+        tests.expect("only the X3800H profile has the HDMI tests")
+    }
+
+    /// The sets of the HDMI test pages received, as `type data`, in order.
+    pub fn hdmi_test_sets(&self) -> Vec<String> {
+        self.hdmi_tests().sets()
+    }
+
+    /// Tests of the page `type=page` end with `status` from now on instead of passing.
+    pub fn set_hdmi_test_outcome(&self, page: &str, status: u16) {
+        self.hdmi_tests().set_outcome(page, status);
+    }
+
+    /// The page tells `status` until it is started or ended, `None` that nothing runs: a test or a
+    /// result of another client, or its acknowledgement.
+    pub fn show_hdmi_test_status(&self, page: &str, status: Option<u16>) {
+        self.hdmi_tests().show(page, status);
+    }
+
+    /// The page leaves every request unanswered while its test runs or shows a result.
+    pub fn silence_hdmi_test(&self, page: &str) {
+        self.hdmi_tests().silence(page);
+    }
+
+    /// Starts of HDMI tests are carried out from now on, but their answer never arrives.
+    pub fn lose_hdmi_test_start_answers(&self) {
+        self.hdmi_tests().lose_start_answers();
+    }
+
+    /// Starts and ends of HDMI tests are answered from now on, but the page stays as it is.
+    pub fn ignore_hdmi_test_sets(&self) {
+        self.hdmi_tests().ignore_sets();
+    }
+
+    /// Ends of HDMI tests are answered with an error from now on.
+    pub fn refuse_hdmi_test_ends(&self) {
+        self.hdmi_tests().refuse_ends();
     }
 
     /// Web Control sound mode sets (entry or category) the simulator applied.
