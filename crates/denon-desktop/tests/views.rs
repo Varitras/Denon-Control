@@ -17023,6 +17023,10 @@ fn tab_names(harness: &Harness<'_, Fixture>) -> Vec<String> {
         .collect()
 }
 
+fn accent(harness: &Harness<'_, Fixture>) -> Color32 {
+    Tokens::get(&harness.ctx).accent
+}
+
 #[test]
 fn the_classic_layout_has_no_player_header() {
     let harness = harness(vec![player()], WIDE);
@@ -17388,6 +17392,104 @@ fn a_volume_drag_goes_on_while_a_notice_and_a_title_change() {
             "the notice took a line"
         );
     }
+}
+
+/// Both read on the strip as they are.
+const RED_COVER: Rgb = Rgb([228, 114, 88]);
+const GREEN_COVER: Rgb = Rgb([90, 200, 110]);
+
+fn receive_cover(model: &mut DeviceModel, url: &str, accent: Option<Rgb>) {
+    let picture = CoverImage {
+        size: [2, 2],
+        rgba: vec![u8::MAX; 16],
+        accent,
+    };
+    model.covers.receive(url, Ok(picture));
+}
+
+/// `model` with its cover loaded.
+fn with_cover(mut model: DeviceModel, accent: Rgb) -> DeviceModel {
+    receive_cover(&mut model, COVER_URL, Some(accent));
+    model
+}
+
+fn colour(rgb: Rgb) -> Color32 {
+    let [red, green, blue] = rgb.0;
+    Color32::from_rgb(red, green, blue)
+}
+
+/// At each new title the window turned blue until the next cover was there.
+#[test]
+fn the_accent_follows_the_cover_without_a_flash() {
+    let mut harness = header_harness(vec![with_cover(player(), RED_COVER)], FIRST_WINDOW);
+    assert_eq!(accent(&harness), colour(RED_COVER));
+    let next = "http://covers.test/next.jpg";
+    let model = &mut harness.state_mut().devices[0];
+    let media = model.state.media.as_mut().expect("media");
+    media.image_url = Some(next.to_owned());
+    assert!(model.covers.wants(next));
+    for _ in 0..SETTLE_FRAMES {
+        harness.step();
+        assert_eq!(accent(&harness), colour(RED_COVER), "while it loads");
+    }
+    receive_cover(&mut harness.state_mut().devices[0], next, Some(GREEN_COVER));
+    harness.step();
+    assert_eq!(accent(&harness), colour(GREEN_COVER));
+    harness.state_mut().devices[0].state.main.source = Some(Source::from_token("BD"));
+    harness.step();
+    let settings = Tokens::of_settings(&harness.state().dashboard.view.appearance, true);
+    assert_eq!(accent(&harness), settings.accent, "no cover");
+}
+
+#[test]
+fn a_receiver_switched_to_shows_its_own_accent_at_once() {
+    let mut studio = with_cover(player(), GREEN_COVER);
+    studio.name = STUDIO.to_owned();
+    let devices = vec![with_cover(player(), RED_COVER), studio];
+    let mut harness = header_harness(devices, FIRST_WINDOW);
+    assert_eq!(accent(&harness), colour(RED_COVER));
+    harness.get_by_label(STUDIO).click();
+    harness.step();
+    while harness.state().dashboard.selected == 0 {
+        assert_eq!(accent(&harness), colour(RED_COVER));
+        harness.step();
+    }
+    assert_eq!(accent(&harness), colour(GREEN_COVER), "in the same frame");
+}
+
+#[test]
+fn the_covers_colour_is_switched_off_in_the_settings() {
+    let cover = || vec![with_cover(player(), RED_COVER)];
+    let mut harness = header_harness(cover(), FIRST_WINDOW);
+    open_colours_menu(&mut harness);
+    let switch = english(Text::AccentFromCover);
+    let blue = Tokens::dark().accent;
+    for (expected, on) in [(blue, false), (colour(RED_COVER), true)] {
+        harness.get_by_role_and_label(Role::Switch, switch).click();
+        harness.run_steps(SETTLE_FRAMES);
+        assert_eq!(accent(&harness), expected, "{on}");
+        assert_eq!(stored_appearance(&harness).accent_from_cover, Some(on));
+    }
+    let own = header_harness_in(
+        cover(),
+        FIRST_WINDOW,
+        Language::English,
+        "accent = \"#40a0f0\"\n",
+    );
+    assert_eq!(accent(&own), Color32::from_rgb(0x40, 0xa0, 0xf0));
+}
+
+#[test]
+fn the_classic_layout_ignores_the_cover_and_its_switch() {
+    let mut harness = harness(vec![with_cover(player(), RED_COVER)], WIDE);
+    harness
+        .state_mut()
+        .dashboard
+        .view
+        .appearance
+        .accent_from_cover = Some(true);
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(Tokens::get(&harness.ctx), Tokens::dark());
 }
 
 /// Everything on Home stood in the strip: an empty tab, and with every other tab hidden an empty

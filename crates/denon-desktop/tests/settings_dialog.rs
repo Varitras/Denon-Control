@@ -8,7 +8,7 @@ use denon_desktop::model::dashboard::DashboardTab;
 use denon_desktop::settings::StartTab;
 use denon_desktop::text::{Language, Text, tr};
 use denon_desktop::ui::header::HeaderRequest;
-use denon_desktop::ui::theme::Tokens;
+use denon_desktop::ui::theme::{self, Tokens};
 use denon_desktop::ui::{ViewState, settings, testing};
 use eframe::egui::accesskit::Toggled;
 use eframe::egui::{Color32, Rect, Role, Shape, Vec2};
@@ -337,6 +337,113 @@ fn the_third_column_is_locked_with_its_reason_in_the_header_layout() {
         assert_eq!(on == Some(Toggled::True), looks.third_column);
         assert_eq!(harness.query_by_label(note).is_some(), locked);
     }
+}
+
+/// The switch shows what applies, also where the user never touched it.
+#[test]
+fn the_switch_for_the_covers_colour_shows_what_applies() {
+    let own = |looks: &mut Appearance| looks.accent = Some(ACCENT);
+    for (looks, on) in [
+        (with_header(|_| {}), true),
+        (with_header(own), false),
+        (
+            with_header(|looks| looks.accent_from_cover = Some(false)),
+            false,
+        ),
+        (changed(|_| {}), true),
+        (changed(own), false),
+    ] {
+        let is_classic = looks.layout == DashboardLayout::Classic;
+        // The picker stands beside the list, or above it in the smallest window.
+        for size in [README_WINDOW, SMALLEST_WINDOW_ZOOMED] {
+            let mut harness = dialog_in(size, view(Language::English, looks));
+            click(&mut harness, Role::Tab, Text::Colours);
+            let wanted = if on { Toggled::True } else { Toggled::False };
+            let state = switch_state(&harness, Text::AccentFromCover);
+            assert_eq!(state, (Some(wanted), is_classic), "{looks:?}");
+            let reason = harness.query_by_label(english(Text::AccentFromCoverNeedsHeader));
+            assert_eq!(reason.is_some(), is_classic, "{looks:?}");
+            let switch =
+                harness.get_by_role_and_label(Role::Switch, english(Text::AccentFromCover));
+            switch.scroll_to_me();
+            harness.run_steps(SETTLE_FRAMES);
+            click(&mut harness, Role::Switch, Text::AccentFromCover);
+            let mut expected = looks;
+            if !is_classic {
+                expected.accent_from_cover = Some(!on);
+            }
+            assert_eq!(harness.state().view.appearance, expected, "{size}");
+        }
+    }
+}
+
+/// The picked colour jumped back to the cover's: the pick looked ignored.
+#[test]
+fn a_picked_accent_replaces_the_covers_colour() {
+    let on = with_header(|looks| looks.accent_from_cover = Some(true));
+    let mut harness = dialog(on);
+    click(&mut harness, Role::Tab, Text::Colours);
+    let wheel = wheel(&harness);
+    let beside_the_centre = wheel.center() + Vec2::new(40.0, 10.0);
+    harness.hover_at(beside_the_centre);
+    harness.run_steps(2);
+    harness.drag_at(beside_the_centre);
+    harness.run_steps(2);
+    harness.drop_at(beside_the_centre);
+    harness.run_steps(SETTLE_FRAMES);
+    let picked = harness.state().view.appearance;
+    assert!(picked.accent.is_some());
+    assert_eq!(picked.accent_from_cover, None);
+    let off = (Some(Toggled::False), false);
+    assert_eq!(switch_state(&harness, Text::AccentFromCover), off);
+    click(&mut harness, Role::Button, Text::ResetColour);
+    let on = (Some(Toggled::True), false);
+    assert_eq!(switch_state(&harness, Text::AccentFromCover), on);
+}
+
+/// The accent of the settings stands on the swatch and in the code, not the cover's: the picker
+/// would change with every title.
+#[test]
+fn the_picker_shows_the_accent_of_the_settings() {
+    const COVER: Rgb = Rgb([255, 60, 60]);
+    let own = with_header(|looks| {
+        looks.accent = Some(ACCENT);
+        looks.accent_from_cover = Some(true);
+    });
+    for (looks, code) in [(own, "#040506"), (with_header(|_| {}), "#378ef0")] {
+        let mut harness = dialog(looks);
+        click(&mut harness, Role::Tab, Text::Colours);
+        theme::apply_with_cover(&harness.ctx, true, &looks, Some(COVER));
+        harness.run_steps(SETTLE_FRAMES);
+        assert_ne!(Tokens::get(&harness.ctx).accent, Tokens::dark().accent);
+        let wheel = harness.get_by_role_and_label(Role::ColorWell, english(Text::AccentWheel));
+        assert_eq!(wheel.accesskit_node().value().as_deref(), Some(code));
+    }
+}
+
+/// The colours tab showed the classic layout's greys as the built-in ones.
+#[test]
+fn the_swatches_show_the_greys_of_the_layout() {
+    let looks = with_header(|_| {});
+    let mut harness = dialog(looks);
+    click(&mut harness, Role::Tab, Text::Colours);
+    let name = format!(
+        "{} ({})",
+        english(Text::ColourCanvas),
+        english(Text::ThemeDark)
+    );
+    let swatch = harness.get_by_role_and_label(Role::ColorWell, &name).rect();
+    let fills: Vec<Color32> = harness
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            Shape::Rect(shape) if shape.rect == swatch => Some(shape.fill),
+            _ => None,
+        })
+        .collect();
+    let canvas = Tokens::built_in(DashboardLayout::PlayerHeader, true).canvas;
+    assert_eq!(fills, [canvas]);
 }
 
 /// Reached with Tab, a colour did not show that it has the keyboard.
