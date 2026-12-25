@@ -312,7 +312,7 @@ fn progress_bar(ui: &mut Ui, progress: &Progress) {
     };
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), BAR_HEIGHT), Sense::hover());
     let rounding = CornerRadius::same((BAR_HEIGHT / 2.0) as u8);
-    ui.painter().rect_filled(rect, rounding, tokens.field);
+    ui.painter().rect_filled(rect, rounding, tokens.rail());
     let played = Rect::from_min_size(
         rect.min,
         vec2(rect.width() * played_share(progress), rect.height()),

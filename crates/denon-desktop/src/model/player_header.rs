@@ -2,12 +2,15 @@
 //! in for, and what it writes. The parts have their one owner here: drawing, moving and adding
 //! parts ask [`HeaderStrip`], so none of them works on a row that is not on screen.
 
+use std::collections::BTreeMap;
+
 use denon_core::{NowPlaying, Zone, is_heos_source};
 
 use super::auto_columns::ColumnLimits;
+use super::cover::CoverColour;
 use super::device::{DeviceModel, menu_sound_mode_text, sound_mode_text};
 use super::layout::{ItemId, Section, TabLayout};
-use crate::appearance::Appearance;
+use crate::appearance::{Appearance, Rgb};
 use crate::text::{Language, Text, tr};
 
 /// Below this width the volume stands under the title.
@@ -179,6 +182,42 @@ pub fn playing_media(model: &DeviceModel) -> Option<&NowPlaying> {
     model.state.media.as_ref().filter(|_| on_heos)
 }
 
+fn cover_colour(model: &DeviceModel) -> CoverColour {
+    let url = playing_media(model).and_then(|media| media.image_url.as_deref());
+    url.map_or(CoverColour::Known(None), |url| model.covers.colour(url))
+}
+
+/// The accent each receiver's covers gave last. While the next cover loads the last one stays:
+/// the window would turn blue for a moment at every title.
+#[derive(Debug, Default)]
+pub struct CoverAccents {
+    by_receiver: BTreeMap<String, Option<Rgb>>,
+}
+
+impl CoverAccents {
+    /// Takes over what the covers of `devices` tell now; a receiver that is gone is forgotten.
+    pub fn follow(&mut self, devices: &[DeviceModel]) {
+        self.by_receiver
+            .retain(|name, _| devices.iter().any(|model| model.name == *name));
+        for model in devices {
+            let accent = match cover_colour(model) {
+                CoverColour::Known(accent) => accent,
+                CoverColour::Awaited => None,
+            };
+            match self.by_receiver.get_mut(&model.name) {
+                Some(known) => *known = accent,
+                None => {
+                    self.by_receiver.insert(model.name.clone(), accent);
+                }
+            }
+        }
+    }
+
+    pub fn of(&self, model: &DeviceModel) -> Option<Rgb> {
+        self.by_receiver.get(&model.name).copied().flatten()
+    }
+}
+
 /// The words of the strip; an empty line has nothing to say.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HeaderWords {
@@ -271,6 +310,7 @@ mod tests {
 
     use super::*;
     use crate::appearance::DashboardLayout;
+    use crate::cover_image::CoverImage;
     use crate::model::auto_columns::spread_if;
     use crate::model::customisation::{Customisation, shown_layout};
     use crate::model::dashboard::DashboardTab;
@@ -514,6 +554,93 @@ mod tests {
         }];
         let kept = strip(HeaderForm::Wide, true).without_parts(empty.clone());
         assert_eq!(kept, empty, "empty by itself");
+    }
+
+    const RED: Rgb = Rgb([200, 0, 0]);
+    const GREEN: Rgb = Rgb([0, 200, 0]);
+
+    fn plays(model: &mut DeviceModel, url: &str) {
+        model.state.media = Some(NowPlaying {
+            image_url: Some(url.to_owned()),
+            ..media()
+        });
+        model.covers.wants(url);
+    }
+
+    fn arrives(model: &mut DeviceModel, url: &str, accent: Option<Rgb>) {
+        let picture = CoverImage {
+            size: [1, 1],
+            rgba: vec![0; 4],
+            accent,
+        };
+        model.covers.receive(url, Ok(picture));
+    }
+
+    /// The window turned blue at every change of the title, until the next cover was there.
+    #[test]
+    fn the_last_accent_stays_while_the_next_cover_loads() {
+        let mut accents = CoverAccents::default();
+        let mut devices = [model("NET", None)];
+        let mut now = |devices: &[DeviceModel]| {
+            accents.follow(devices);
+            accents.of(&devices[0])
+        };
+        plays(&mut devices[0], "http://a/1.jpg");
+        assert_eq!(now(&devices), None, "nothing known yet");
+        arrives(&mut devices[0], "http://a/1.jpg", Some(RED));
+        assert_eq!(now(&devices), Some(RED));
+        plays(&mut devices[0], "http://a/2.jpg");
+        assert_eq!(now(&devices), Some(RED), "loading");
+        arrives(&mut devices[0], "http://a/2.jpg", Some(GREEN));
+        assert_eq!(now(&devices), Some(GREEN));
+        plays(&mut devices[0], "http://a/3.jpg");
+        devices[0]
+            .covers
+            .receive("http://a/3.jpg", Err("gone".to_owned()));
+        assert_eq!(now(&devices), None, "failed");
+    }
+
+    #[test]
+    fn the_accent_goes_with_the_title_and_the_source() {
+        let mut accents = CoverAccents::default();
+        let mut devices = [model("NET", None)];
+        let red = |devices: &mut [DeviceModel], accents: &mut CoverAccents| {
+            devices[0].state.main.source = Some(Source::from_token("NET"));
+            plays(&mut devices[0], "http://a/1.jpg");
+            arrives(&mut devices[0], "http://a/1.jpg", Some(RED));
+            accents.follow(devices);
+            assert_eq!(accents.of(&devices[0]), Some(RED));
+        };
+        red(&mut devices, &mut accents);
+        devices[0].state.media = None;
+        accents.follow(&devices);
+        assert_eq!(accents.of(&devices[0]), None, "no title");
+        red(&mut devices, &mut accents);
+        devices[0].state.main.source = Some(Source::from_token("BD"));
+        accents.follow(&devices);
+        assert_eq!(accents.of(&devices[0]), None, "another source");
+        red(&mut devices, &mut accents);
+        arrives(&mut devices[0], "http://a/1.jpg", None);
+        accents.follow(&devices);
+        assert_eq!(accents.of(&devices[0]), None, "black and white");
+    }
+
+    #[test]
+    fn each_receiver_has_its_own_accent() {
+        let mut accents = CoverAccents::default();
+        let mut devices = vec![model("NET", None), model("NET", None)];
+        devices[1].name = "Studio".to_owned();
+        for (device, colour) in devices.iter_mut().zip([RED, GREEN]) {
+            plays(device, "http://a/1.jpg");
+            arrives(device, "http://a/1.jpg", Some(colour));
+        }
+        accents.follow(&devices);
+        assert_eq!(accents.of(&devices[0]), Some(RED));
+        assert_eq!(accents.of(&devices[1]), Some(GREEN));
+        let gone = devices.remove(1);
+        accents.follow(&devices);
+        assert_eq!(accents.of(&gone), None);
+        assert_eq!(accents.of(&devices[0]), Some(RED));
     }
 
     #[test]

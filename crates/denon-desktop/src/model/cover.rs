@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use tracing::warn;
 
+use crate::appearance::Rgb;
 use crate::cover_image::CoverImage;
 
 /// How many covers are kept; the oldest goes first.
@@ -15,6 +16,19 @@ pub enum CoverState {
     Loading,
     Ready(Arc<CoverImage>),
     Failed,
+}
+
+/// What is known about the colour of a cover.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoverColour {
+    /// The picture is on its way.
+    Awaited,
+    /// `None` where there is no picture, or none with a colour that stands out.
+    Known(Option<Rgb>),
+}
+
+fn is_web_address(url: &str) -> bool {
+    url.starts_with("http://") || url.starts_with("https://")
 }
 
 /// Oldest entry first.
@@ -28,7 +42,7 @@ impl CoverCache {
     /// failed is not asked for again while it stays the current one; asking for a different
     /// URL forgets the failures, so a URL that comes back is tried again.
     pub fn wants(&mut self, url: &str) -> bool {
-        if !(url.starts_with("http://") || url.starts_with("https://")) {
+        if !is_web_address(url) {
             return false;
         }
         if self.state(url).is_some() {
@@ -66,6 +80,16 @@ impl CoverCache {
             .map(|(_, state)| state)
     }
 
+    pub fn colour(&self, url: &str) -> CoverColour {
+        match self.state(url) {
+            Some(CoverState::Ready(image)) => CoverColour::Known(image.accent),
+            Some(CoverState::Failed) => CoverColour::Known(None),
+            Some(CoverState::Loading) => CoverColour::Known(None),
+            None if is_web_address(url) => CoverColour::Awaited,
+            None => CoverColour::Known(None),
+        }
+    }
+
     fn drop_oldest(&mut self) {
         let excess = self.entries.len().saturating_sub(COVER_CACHE_SIZE);
         self.entries.drain(..excess);
@@ -94,6 +118,25 @@ mod tests {
         assert!(!cache.wants("file:///x"));
         assert!(cache.wants("https://a/b.jpg"));
         assert!(!cache.wants("https://a/b.jpg"));
+    }
+
+    #[test]
+    fn a_cover_tells_its_colour_once_it_is_there() {
+        const URL: &str = "http://a/1.jpg";
+        let colour = Some(Rgb([1, 2, 3]));
+        let mut cache = CoverCache::default();
+        assert_eq!(cache.colour(URL), CoverColour::Awaited, "not asked for yet");
+        assert_eq!(cache.colour("/x.jpg"), CoverColour::Known(None));
+        assert!(cache.wants(URL));
+        assert_eq!(cache.colour(URL), CoverColour::Awaited);
+        let picture = CoverImage {
+            accent: colour,
+            ..cover()
+        };
+        cache.receive(URL, Ok(picture));
+        assert_eq!(cache.colour(URL), CoverColour::Known(colour));
+        cache.receive(URL, Err("gone".into()));
+        assert_eq!(cache.colour(URL), CoverColour::Known(None));
     }
 
     #[test]

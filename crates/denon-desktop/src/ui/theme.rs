@@ -3,7 +3,9 @@
 
 use std::sync::Arc;
 
-use crate::appearance::{Appearance, BaseColour, ColourChoices, LabelStyle, Rgb, StatusColour};
+use crate::appearance::{
+    Appearance, BaseColour, ColourChoices, DashboardLayout, LabelStyle, Rgb, StatusColour,
+};
 
 use eframe::egui::{
     Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Id, Margin,
@@ -63,6 +65,9 @@ const MINIMUM_GRAPHIC_CONTRAST: f32 = 3.0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tokens {
     pub dark: bool,
+    layout: DashboardLayout,
+    /// Cards stand on the canvas without a frame of their own.
+    pub flat_cards: bool,
     pub canvas: Color32,
     pub card: Color32,
     pub card_border: Color32,
@@ -87,6 +92,8 @@ impl Tokens {
     pub fn dark() -> Self {
         Self {
             dark: true,
+            layout: DashboardLayout::Classic,
+            flat_cards: false,
             canvas: Color32::from_gray(40),
             card: Color32::from_gray(50),
             card_border: Color32::from_gray(30),
@@ -111,6 +118,8 @@ impl Tokens {
     pub fn light() -> Self {
         Self {
             dark: false,
+            layout: DashboardLayout::Classic,
+            flat_cards: false,
             canvas: Color32::from_gray(238),
             card: Color32::from_gray(252),
             card_border: Color32::from_gray(214),
@@ -128,6 +137,50 @@ impl Tokens {
             success: Color32::from_rgb(34, 150, 80),
             warning: Color32::from_rgb(196, 124, 10),
             danger: Color32::from_rgb(208, 52, 62),
+        }
+    }
+
+    /// The colours of a theme and a layout before the user changes any.
+    pub fn built_in(layout: DashboardLayout, dark: bool) -> Self {
+        match layout {
+            DashboardLayout::Classic => Self::for_mode(dark),
+            DashboardLayout::PlayerHeader => Self {
+                layout,
+                flat_cards: true,
+                ..Self::for_mode(dark)
+            },
+        }
+    }
+
+    /// The colours the settings ask for, whatever a cover adds.
+    pub fn of_settings(appearance: &Appearance, dark: bool) -> Self {
+        let tokens = Self::built_in(appearance.layout, dark).with_colours(&appearance.colours);
+        match appearance.accent {
+            Some(accent) => tokens.with_accent(colour_of(accent)),
+            None => tokens,
+        }
+    }
+
+    /// The colour of a cover as the accent, in the shade nearest to it that reads as text on the
+    /// canvas and on a card. Unchanged where no shade does, between a light and a dark one.
+    pub fn with_cover_accent(self, cover: Rgb) -> Self {
+        self.with_accent(colour_of(cover))
+    }
+
+    /// The rail of a slider or progress bar where nothing fills it. The header layout's fields
+    /// have the shade of its strip, where a rail in it could not be seen.
+    pub fn rail(&self) -> Color32 {
+        match self.layout {
+            DashboardLayout::Classic => self.field,
+            DashboardLayout::PlayerHeader => self.field,
+        }
+    }
+
+    /// What fills the volume's rail while the zone is muted.
+    pub fn muted_fill(&self) -> Color32 {
+        match self.layout {
+            DashboardLayout::Classic => self.field_border,
+            DashboardLayout::PlayerHeader => self.text_faint,
         }
     }
 
@@ -149,11 +202,9 @@ impl Tokens {
     /// The accent where it is drawn as a line or text on a card (focus ring, pending marker,
     /// drop line); the text colour when the accent would not stand out there.
     pub fn accent_foreground(&self) -> Color32 {
-        let on_card = contrast(
-            relative_luminance(self.accent),
-            relative_luminance(self.card),
-        );
-        if on_card >= MINIMUM_GRAPHIC_CONTRAST {
+        let stands_out =
+            |behind: Color32| contrast_between(self.accent, behind) >= MINIMUM_GRAPHIC_CONTRAST;
+        if stands_out(self.card) {
             self.accent
         } else {
             self.text
@@ -218,6 +269,7 @@ impl Tokens {
     fn set_base(&mut self, colour: BaseColour, chosen: Color32) {
         let slot = match colour {
             BaseColour::Canvas => &mut self.canvas,
+            // A card or border colour of the user's own shows only on cards with a frame.
             BaseColour::Card => &mut self.card,
             // The lines between parts of a card share the card's border colour, so one choice
             // recolours both.
@@ -275,6 +327,10 @@ fn readable_on(fill: Color32) -> Color32 {
     } else {
         Color32::BLACK
     }
+}
+
+fn contrast_between(first: Color32, second: Color32) -> f32 {
+    contrast(relative_luminance(first), relative_luminance(second))
 }
 
 fn contrast(first: f32, second: f32) -> f32 {
@@ -449,10 +505,13 @@ fn style(tokens: &Tokens) -> Style {
 /// egui picks one from the OS appearance, so an OS light/dark switch would otherwise swap in
 /// egui's default style.
 pub fn apply(ctx: &Context, dark: bool, appearance: &Appearance) {
-    let mut tokens = Tokens::for_mode(dark).with_colours(&appearance.colours);
-    if let Some(accent) = appearance.accent {
-        tokens = tokens.with_accent(colour_of(accent));
-    }
+    apply_with_cover(ctx, dark, appearance, None);
+}
+
+/// [`apply`] with the accent in the colour of `cover`, if there is one.
+pub fn apply_with_cover(ctx: &Context, dark: bool, appearance: &Appearance, cover: Option<Rgb>) {
+    let settings = Tokens::of_settings(appearance, dark);
+    let tokens = cover.map_or(settings, |cover| settings.with_cover_accent(cover));
     ctx.set_zoom_factor(appearance.zoom_factor());
     let style = Arc::new(style(&tokens));
     ctx.set_theme(ThemePreference::System);
@@ -479,6 +538,7 @@ mod tests {
     use eframe::egui::{RawInput, ThemePreference};
 
     use super::*;
+    use crate::colour::{Hsv, hsv_of, rgb_of};
     use crate::text::{Language, Text, tr};
 
     /// Whether the font `bytes` alone draws `symbol`.
@@ -672,6 +732,158 @@ mod tests {
             .set(BaseColour::CardBorder, Some(Rgb([5, 5, 5])));
         let (_, tokens) = tokens_for(&appearance, true);
         assert_eq!(tokens.separator, Color32::from_rgb(5, 5, 5));
+    }
+
+    fn header(change: impl FnOnce(&mut Appearance)) -> Appearance {
+        let mut appearance = Appearance {
+            layout: DashboardLayout::PlayerHeader,
+            ..Appearance::default()
+        };
+        change(&mut appearance);
+        appearance
+    }
+
+    fn with_cover(appearance: &Appearance, dark: bool, cover: Rgb) -> Tokens {
+        let ctx = Context::default();
+        apply_with_cover(&ctx, dark, appearance, Some(cover));
+        Tokens::get(&ctx)
+    }
+
+    const HUE_STEP: usize = 15;
+
+    fn covers() -> Vec<Rgb> {
+        let shades = [(1.0, 1.0), (0.5, 1.0), (1.0, 0.3), (0.3, 0.5)];
+        let hues = (0..360).step_by(HUE_STEP).map(|hue| hue as f32);
+        hues.flat_map(|hue| {
+            shades.map(|(saturation, value)| {
+                rgb_of(Hsv {
+                    hue,
+                    saturation,
+                    value,
+                })
+            })
+        })
+        .chain([Rgb([0, 0, 0]), Rgb([255, 255, 255])])
+        .collect()
+    }
+
+    /// The accent stands on the strip and on the canvas, also where the user chose those.
+    #[test]
+    fn every_covers_accent_reads_on_the_strip_and_the_canvas() {
+        let own_colours = header(|looks| {
+            looks.colours.dark.canvas = Some(Rgb([70, 20, 20]));
+            looks.colours.dark.card = Some(Rgb([20, 20, 80]));
+            looks.colours.light.canvas = Some(Rgb([255, 240, 200]));
+            looks.colours.light.card = Some(Rgb([210, 230, 210]));
+        });
+        for appearance in [header(|_| {}), own_colours] {
+            for dark in [true, false] {
+                for cover in covers() {
+                    let tokens = with_cover(&appearance, dark, cover);
+                    for behind in [tokens.canvas, tokens.card] {
+                        let ratio = contrast_between(tokens.accent, behind);
+                        assert!(ratio >= 4.5, "{cover:?} dark {dark}: {ratio:.2}");
+                    }
+                    let on_accent = contrast_between(tokens.accent_text, tokens.accent);
+                    assert!(on_accent >= 4.5, "{cover:?} dark {dark}: {on_accent:.2}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_covers_accent_keeps_its_hue_and_changes_no_more_than_needed() {
+        let readable = Rgb([228, 114, 88]);
+        assert_eq!(
+            with_cover(&header(|_| {}), true, readable).accent,
+            colour_of(readable)
+        );
+        let blue = Rgb([10, 20, 120]);
+        let accent = with_cover(&header(|_| {}), true, blue).accent;
+        let hue = hsv_of(Rgb([accent.r(), accent.g(), accent.b()])).hue;
+        assert!((hue - hsv_of(blue).hue).abs() < 2.0, "{accent:?}");
+    }
+
+    /// No shade reads on a black canvas and on a white card.
+    #[test]
+    fn a_cover_no_shade_of_which_is_readable_leaves_the_accent_alone() {
+        let appearance = header(|looks| {
+            looks.accent = Some(Rgb([9, 9, 9]));
+            looks.colours.dark.canvas = Some(Rgb([40, 40, 40]));
+            looks.colours.dark.card = Some(Rgb([255, 255, 255]));
+        });
+        let tokens = with_cover(&appearance, true, Rgb([200, 0, 0]));
+        assert_eq!(tokens.accent, Color32::from_rgb(9, 9, 9));
+    }
+
+    #[test]
+    fn the_header_layout_has_its_own_greys_and_the_same_status_colours() {
+        for dark in [true, false] {
+            let classic = Tokens::built_in(DashboardLayout::Classic, dark);
+            assert_eq!(classic, Tokens::for_mode(dark));
+            let (_, tokens) = tokens_for(&header(|_| {}), dark);
+            assert_ne!(tokens.canvas, classic.canvas);
+            assert_eq!(tokens.accent, classic.accent);
+            assert_eq!(
+                StatusColour::ALL.map(|colour| tokens.status(colour)),
+                StatusColour::ALL.map(|colour| classic.status(colour))
+            );
+        }
+    }
+
+    #[test]
+    fn a_chosen_colour_wins_over_the_header_layouts_grey() {
+        let chosen = header(|looks| looks.colours.dark.canvas = Some(Rgb([1, 2, 3])));
+        let (_, tokens) = tokens_for(&chosen, true);
+        assert_eq!(tokens.canvas, Color32::from_rgb(1, 2, 3));
+        assert!(tokens.flat_cards);
+    }
+
+    /// On a card without a frame a chosen card or border colour could not be seen.
+    #[test]
+    fn a_chosen_card_colour_brings_the_cards_frame_back() {
+        let own = Some(Rgb([1, 2, 3]));
+        let flat = |change: fn(&mut Appearance, Option<Rgb>)| {
+            let appearance = header(|looks| change(looks, own));
+            [true, false].map(|dark| Tokens::of_settings(&appearance, dark).flat_cards)
+        };
+        assert_eq!(flat(|_, _| {}), [true, true]);
+        assert_eq!(
+            flat(|looks, own| looks.colours.dark.card = own),
+            [false, true]
+        );
+        assert_eq!(
+            flat(|looks, own| looks.colours.light.card_border = own),
+            [true, false]
+        );
+        assert!(!Tokens::dark().flat_cards);
+    }
+
+    /// The rail was white on the white strip.
+    #[test]
+    fn a_rail_stands_out_from_the_strip_the_canvas_and_its_fill() {
+        const VISIBLE: f32 = 1.5;
+        for dark in [true, false] {
+            let tokens = Tokens::built_in(DashboardLayout::PlayerHeader, dark);
+            for other in [tokens.card, tokens.canvas, tokens.muted_fill()] {
+                let ratio = contrast_between(tokens.rail(), other);
+                assert!(ratio >= VISIBLE, "dark {dark}: {ratio:.2}");
+            }
+            let classic = Tokens::for_mode(dark);
+            assert_eq!(classic.rail(), classic.field);
+            assert_eq!(classic.muted_fill(), classic.field_border);
+        }
+    }
+
+    /// Lines in the accent also stand on the canvas where the cards have no fill.
+    #[test]
+    fn an_accent_lost_on_the_canvas_is_no_foreground_on_flat_cards() {
+        let appearance = header(|looks| {
+            looks.accent = Some(Rgb([120, 120, 120]));
+            looks.colours.dark.canvas = Some(Rgb([110, 110, 110]));
+        });
+        let tokens = Tokens::of_settings(&appearance, true);
+        assert_eq!(tokens.accent_foreground(), tokens.text);
     }
 
     #[test]

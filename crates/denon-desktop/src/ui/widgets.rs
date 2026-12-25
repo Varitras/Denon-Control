@@ -94,9 +94,14 @@ pub fn card<R>(
     add_contents: impl FnOnce(&mut Ui) -> R,
 ) -> InnerResponse<R> {
     let tokens = Tokens::get(ui.ctx());
+    let (fill, border) = if tokens.flat_cards {
+        (egui::Color32::TRANSPARENT, Stroke::NONE)
+    } else {
+        (tokens.card, Stroke::new(1.0, tokens.card_border))
+    };
     Frame::new()
-        .fill(tokens.card)
-        .stroke(Stroke::new(1.0, tokens.card_border))
+        .fill(fill)
+        .stroke(border)
         .corner_radius(RADIUS_WINDOW)
         .inner_margin(Margin::same(CARD_MARGIN))
         .show(ui, |ui| {
@@ -864,7 +869,7 @@ fn painted_icon_sized(ui: &mut Ui, icon: char, colour: egui::Color32, height: f3
 /// A slider whose rail shows the whole range, not only the part up to the handle: egui paints
 /// the rail in the resting widget fill, which is the card's.
 pub fn slider(ui: &mut Ui, slider: egui::Slider<'_>) -> Response {
-    let rail = Tokens::get(ui.ctx()).field;
+    let rail = Tokens::get(ui.ctx()).rail();
     ui.scope(|ui| {
         ui.visuals_mut().widgets.inactive.bg_fill = rail;
         ui.add(slider)

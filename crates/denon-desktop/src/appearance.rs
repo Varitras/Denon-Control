@@ -343,10 +343,16 @@ impl Appearance {
         self.layout == DashboardLayout::PlayerHeader
     }
 
-    /// Whether the cover's colour stands in for the accent, with a layout that shows the cover on
-    /// every tab. Until the user decides it, an accent of their own wins.
+    /// The user's choice whether the cover sets the accent, in effect with the player header only:
+    /// see [`Appearance::shows_cover_accent`]. Until the user decides it, an accent of their own wins.
     pub fn takes_accent_from_cover(&self) -> bool {
         self.accent_from_cover.unwrap_or(self.accent.is_none())
+    }
+
+    /// Whether the cover sets the accent on screen: only a layout with the cover on every tab
+    /// explains the colour.
+    pub fn shows_cover_accent(&self) -> bool {
+        self.takes_accent_from_cover()
     }
 
     /// Sets the accent, `None` for the built-in one, and leaves the cover's colour undecided
@@ -431,6 +437,21 @@ mod tests {
         looks.accent = None;
         looks.accent_from_cover = Some(false);
         assert!(!looks.takes_accent_from_cover());
+    }
+
+    #[test]
+    fn the_classic_layout_never_shows_the_covers_colour() {
+        for decided in [None, Some(true)] {
+            let mut looks = Appearance {
+                accent_from_cover: decided,
+                ..Appearance::default()
+            };
+            assert!(!looks.shows_cover_accent(), "{decided:?}");
+            looks.layout = DashboardLayout::PlayerHeader;
+            assert!(looks.shows_cover_accent(), "{decided:?}");
+            looks.accent_from_cover = Some(false);
+            assert!(!looks.shows_cover_accent());
+        }
     }
 
     /// With the cover's colour on, a picked accent would have changed nothing on screen.

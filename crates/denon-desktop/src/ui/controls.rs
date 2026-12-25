@@ -281,7 +281,7 @@ pub(crate) fn volume_rows(
     let response = ui
         .scope(|ui| {
             if muted {
-                ui.visuals_mut().selection.bg_fill = tokens.field_border;
+                ui.visuals_mut().selection.bg_fill = tokens.muted_fill();
             }
             ui.spacing_mut().slider_width = ui.available_width();
             ui.add_enabled_ui(current.is_some(), |ui| slider(ui, volume_slider))
