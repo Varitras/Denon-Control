@@ -3,13 +3,25 @@
 
 use std::collections::BTreeMap;
 
-use denon_core::{Error, HdmiOutput, HdmiTest, HdmiTestRefusal, HdmiTestRun, KnownSource};
+use denon_core::{
+    Error, HDMI_SETTING_SOURCES, HdmiFault, HdmiFaultPart, HdmiList, HdmiOutput, HdmiTelevision,
+    HdmiTest, HdmiTestRefusal, HdmiTestResult, HdmiTestRun, KnownSource, LastInputTest,
+    NO_RESOLUTION, NoHdmiTestResult, QueryTarget, SignalFormat, Source, TestedSignal,
+    check_hdmi_test, offers_hdmi_diagnostics,
+};
 
 use super::device::DeviceModel;
-use super::window_reads::WindowReads;
-use crate::text::{Language, Text};
+use super::hdmi::{
+    HdmiSettingKind, HdmiSignalRow, TelevisionBlock, raster, signal_value_text, television_block,
+    value_text,
+};
+use super::window_reads::{WindowRead, WindowReads};
+use crate::text::{
+    Language, Text, colour_bits, failed_with_code, hdmi_tests_note, no_hdmi_source,
+    no_longer_selected, no_picture_from, signal_in_and_out, television_lacks, television_name, tr,
+    up_to_resolution,
+};
 
-#[cfg(test)]
 /// The inputs of the table, with the names the receiver gives them by default. The lists hold one
 /// more entry, `AUD`, which is no input.
 const INPUTS: [(KnownSource, &str); 8] = [
@@ -22,6 +34,15 @@ const INPUTS: [(KnownSource, &str); 8] = [
     (KnownSource::Tv, "TV Audio"),
     (KnownSource::Cd, "CD"),
 ];
+/// The formats whose absence is worth a hint, as the receiver names them.
+const HINTED_FORMATS: [&str; 2] = ["HDR10", "Dolby Vision"];
+const HDCP: &str = "HDCP";
+/// The word of the resolution list for no limit.
+const UNLIMITED: &str = "NO";
+/// Ends the colour depth in the receiver's words (`12bit`).
+const DEPTH_UNIT: &str = "bit";
+const UNKNOWN: &str = "–";
+const LIST_SEPARATOR: &str = ", ";
 
 /// What came of asking for a test; one that was not started may have no known reason.
 type Attempt = Result<HdmiTestRun, Option<HdmiTestRefusal>>;
@@ -95,6 +116,27 @@ impl HdmiDiagnostics {
         self.records.clear();
         self.television_hdcp.clear();
     }
+
+    /// The result to show for `test`: the one for the source playing, else the newest.
+    fn record(&self, test: HdmiTest, playing: Option<KnownSource>) -> Option<&TestRecord> {
+        let of_test = || {
+            self.records
+                .iter()
+                .rev()
+                .filter(|record| record.test == test)
+        };
+        of_test()
+            .find(|record| Some(record.source) == playing)
+            .or_else(|| of_test().next())
+    }
+
+    fn input_result(&self, source: KnownSource) -> Option<&HdmiTestRun> {
+        let record = self
+            .records
+            .iter()
+            .find(|record| (record.test, record.source) == (HdmiTest::Input, source))?;
+        record.attempt.as_ref().ok()
+    }
 }
 
 /// How a text is meant, for its colour.
@@ -120,6 +162,10 @@ impl Toned {
             text: text.into(),
             tone,
         }
+    }
+
+    fn unknown() -> Self {
+        Self::new(Tone::Quiet, UNKNOWN)
     }
 }
 
@@ -164,8 +210,15 @@ pub struct DiagnosticsView {
     pub is_locked: bool,
 }
 
-pub fn is_offered(_model: &DeviceModel) -> bool {
-    false
+/// Whether sources have the user's names or, in a text for others, the receiver's own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Naming {
+    User,
+    Factory,
+}
+
+pub fn is_offered(model: &DeviceModel) -> bool {
+    offers_hdmi_diagnostics(model.capabilities.as_ref())
 }
 
 pub fn test_name(test: HdmiTest) -> Text {
@@ -176,35 +229,649 @@ pub fn test_name(test: HdmiTest) -> Text {
     }
 }
 
-pub fn view(model: &DeviceModel, _language: Language) -> DiagnosticsView {
-    let nothing = || Toned::new(Tone::Plain, "");
-    let step = |heading| Step {
-        heading,
-        name: String::new(),
-        values: [nothing(), nothing(), nothing()],
-    };
-    DiagnosticsView {
-        source: None,
-        steps: [
-            Text::HdmiPlayerSends,
-            Text::HdmiReceiverOutputs,
-            Text::HdmiTelevisionTakes,
+pub fn view(model: &DeviceModel, language: Language) -> DiagnosticsView {
+    Diagnosis {
+        model,
+        language,
+        naming: Naming::User,
+    }
+    .view()
+}
+
+/// The window as plain text. It names neither the device nor its addresses, and the sources by
+/// their default names, so it can be posted.
+pub fn report(model: &DeviceModel, language: Language) -> String {
+    let word = |text: Text| tr(language, text);
+    let view = Diagnosis {
+        model,
+        language,
+        naming: Naming::Factory,
+    }
+    .view();
+    let mut lines = vec![word(Text::HdmiDiagnostics).to_owned()];
+    lines.push(format!("{}: {}", word(Text::Model), receiver_name(model)));
+    let firmware = model.state.identity.iter().flat_map(|it| &it.firmware);
+    let firmware: Vec<String> = firmware
+        .map(|(part, version)| format!("{part} {version}"))
+        .collect();
+    if !firmware.is_empty() {
+        let versions = firmware.join(LIST_SEPARATOR);
+        lines.push(format!("{}: {versions}", word(Text::Firmware)));
+    }
+    for step in &view.steps {
+        let values = step.values.iter().map(|value| value.text.as_str());
+        let parts: Vec<&str> = [step.name.as_str()].into_iter().chain(values).collect();
+        lines.push(format!(
+            "{}: {}",
+            word(step.heading),
+            parts.join(LIST_SEPARATOR)
+        ));
+    }
+    if !view.hints.is_empty() {
+        lines.extend([String::new(), word(Text::HdmiHints).to_owned()]);
+        lines.extend(view.hints.iter().map(|hint| format!("- {}", hint.text)));
+    }
+    lines.extend([String::new(), word(Text::HdmiTests).to_owned()]);
+    for row in &view.tests {
+        let name = word(test_name(row.test));
+        lines.push(format!("{name}: {}", row.result.text));
+    }
+    lines.extend([String::new(), word(Text::HdmiInputs).to_owned()]);
+    for row in &view.inputs {
+        let cells = [
+            (Text::SignalFormatLabel, &row.format),
+            (Text::HdcpLabel, &row.hdcp),
+            (Text::HdmiMaximumResolution, &row.maximum),
+            (Text::HdmiLimit, &row.limits),
+            (Text::HdmiLastInputTest, &row.last_test),
+        ];
+        let cells = cells.map(|(name, cell)| format!("{} {}", word(name), cell.text));
+        lines.push(format!("{}: {}", row.name, cells.join(LIST_SEPARATOR)));
+    }
+    lines.join("\n")
+}
+
+fn receiver_name(model: &DeviceModel) -> &str {
+    let identity = model.state.identity.as_ref();
+    let capabilities = model.capabilities.as_ref();
+    identity
+        .map(|identity| identity.model.as_str())
+        .or_else(|| capabilities.map(|capabilities| capabilities.model.as_str()))
+        .unwrap_or(UNKNOWN)
+}
+
+/// A value of one of the lists.
+enum Listed<'a> {
+    Told(&'a str),
+    /// The first read is still on its way.
+    Awaited,
+    /// The receiver left the list out of the last read.
+    NotRead,
+}
+
+struct Diagnosis<'a> {
+    model: &'a DeviceModel,
+    language: Language,
+    naming: Naming,
+}
+
+impl Diagnosis<'_> {
+    fn view(&self) -> DiagnosticsView {
+        let model = self.model;
+        let diagnostics = &model.hdmi_diagnostics;
+        let is_locked = diagnostics.is_running();
+        let capabilities = model.capabilities.as_ref();
+        let checked = check_hdmi_test(model.connection, &model.state, capabilities);
+        let tests_note = match checked {
+            Ok(source) => {
+                let note = hdmi_tests_note(self.language, &self.source_name(source));
+                Toned::new(Tone::Quiet, note)
+            }
+            Err(refusal) => Toned::new(Tone::Warning, self.refusal_text(refusal)),
+        };
+        DiagnosticsView {
+            source: model.state.main.source.as_ref().map(Source::to_string),
+            steps: [self.player(), self.receiver(), self.television()],
+            hints: self.hints(),
+            tests_note,
+            tests_usable: checked.is_ok() && !is_locked,
+            tests: [HdmiTest::Video, HdmiTest::Audio, HdmiTest::Input]
+                .map(|test| self.test_row(test)),
+            inputs: INPUTS.map(|(source, _)| self.input_row(source)).into(),
+            is_locked,
+        }
+    }
+
+    fn word(&self, text: Text) -> &'static str {
+        tr(self.language, text)
+    }
+
+    fn source_name(&self, source: KnownSource) -> String {
+        let default = INPUTS.iter().find(|(known, _)| *known == source);
+        match (self.naming, default) {
+            (Naming::Factory, Some((_, name))) => (*name).to_owned(),
+            (Naming::Factory, None) => source.token().to_owned(),
+            (Naming::User, _) => self.model.source_name(source.token()),
+        }
+    }
+
+    fn playing(&self) -> Option<KnownSource> {
+        match self.model.state.main.source {
+            Some(Source::Known(source)) => Some(source),
+            _ => None,
+        }
+    }
+
+    /// `None` while the receiver has not told whether a picture comes in.
+    fn has_picture(&self) -> Option<bool> {
+        let resolution = self.model.state.signal.input_resolution.as_deref()?;
+        Some(resolution != NO_RESOLUTION)
+    }
+
+    fn player(&self) -> Step {
+        let name = match &self.model.state.main.source {
+            Some(Source::Known(source)) => self.source_name(*source),
+            Some(source) => source.to_string(),
+            None => UNKNOWN.to_owned(),
+        };
+        let resolution = &self.model.state.signal.input_resolution;
+        let mut values = self.signal_values(resolution.as_deref(), |(input, _)| input);
+        if self.has_picture() == Some(false) {
+            values[0] = Toned::new(Tone::Warning, self.word(Text::HdmiNoPicture));
+        }
+        Step {
+            heading: Text::HdmiPlayerSends,
+            name,
+            values,
+        }
+    }
+
+    fn receiver(&self) -> Step {
+        let resolution = &self.model.state.signal.output_resolution;
+        Step {
+            heading: Text::HdmiReceiverOutputs,
+            name: receiver_name(self.model).to_owned(),
+            values: self.signal_values(resolution.as_deref(), |(_, output)| output),
+        }
+    }
+
+    /// Resolution, HDR and colour depth of one side of the signal.
+    fn signal_values(
+        &self,
+        resolution: Option<&str>,
+        side: impl Fn((Option<String>, Option<String>)) -> Option<String>,
+    ) -> [Toned; 3] {
+        let signal = &self.model.state.hdmi.signal;
+        let value = |row| side(signal_value_text(self.language, row, signal));
+        [
+            resolution
+                .filter(|resolution| *resolution != NO_RESOLUTION)
+                .map(str::to_owned),
+            value(HdmiSignalRow::Hdr),
+            value(HdmiSignalRow::PixelDepth),
         ]
-        .map(step),
-        hints: Vec::new(),
-        tests_note: nothing(),
-        tests_usable: false,
-        tests: [HdmiTest::Video, HdmiTest::Audio, HdmiTest::Input].map(|test| TestRow {
-            test,
-            result: nothing(),
-        }),
-        inputs: Vec::new(),
-        is_locked: model.hdmi_diagnostics.is_running(),
+        .map(told_or_unknown)
+    }
+
+    fn television(&self) -> Step {
+        let heading = Text::HdmiTelevisionTakes;
+        let without_a_tv = |name: Text| Step {
+            heading,
+            name: self.word(name).to_owned(),
+            values: [Toned::unknown(), Toned::unknown(), Toned::unknown()],
+        };
+        let (output, television) = match television_block(&self.model.state.hdmi) {
+            TelevisionBlock::Unread => return without_a_tv(Text::Television),
+            TelevisionBlock::NoneConnected => return without_a_tv(Text::NoTelevision),
+            TelevisionBlock::Shown(televisions) => televisions[0],
+        };
+        let hdcp = self.model.hdmi_diagnostics.television_hdcp.get(&output);
+        let formats = (!television.hdr.is_empty()).then(|| television.hdr.join(LIST_SEPARATOR));
+        Step {
+            heading,
+            name: television_name(self.language, output.number()),
+            values: [
+                self.best_resolution(television),
+                formats,
+                hdcp.map(|version| format!("{HDCP} {version}")),
+            ]
+            .map(told_or_unknown),
+        }
+    }
+
+    fn best_resolution(&self, television: &HdmiTelevision) -> Option<String> {
+        let (rates, families) = raster(television);
+        let best = families.first()?;
+        let marked = rates.iter().zip(&best.marks);
+        let taken = marked.filter(|(_, mark)| mark.is_some());
+        let rate = taken.map(|(hertz, _)| *hertz).max();
+        Some(up_to_resolution(self.language, &best.family, rate))
+    }
+
+    fn hints(&self) -> Vec<Toned> {
+        let mut hints = Vec::new();
+        hints.extend(self.missing_picture());
+        for (source, _) in INPUTS {
+            let limits = self.told_limits(source);
+            if !limits.is_empty() {
+                let limits = limits.join(LIST_SEPARATOR);
+                let label = self.word(Text::HdmiLimit);
+                let text = format!("{}: {label} {limits}", self.source_name(source));
+                hints.push(Toned::new(Tone::Warning, text));
+            }
+        }
+        if let TelevisionBlock::Shown(televisions) = television_block(&self.model.state.hdmi) {
+            for (output, television) in televisions {
+                hints.extend(self.missing_formats(output, television));
+            }
+        }
+        for (source, _) in INPUTS {
+            if self.format(source) == Some(&SignalFormat::Custom) {
+                let text = self.word(Text::HdmiCustomFormat);
+                let text = format!("{}: {text}", self.source_name(source));
+                hints.push(Toned::new(Tone::Plain, text));
+            }
+        }
+        hints
+    }
+
+    fn missing_picture(&self) -> Option<Toned> {
+        let is_on = self.model.state.main.power == Some(true);
+        if !is_on || self.has_picture() != Some(false) {
+            return None;
+        }
+        let source = self.playing()?;
+        let name = self.source_name(source);
+        if HDMI_SETTING_SOURCES.contains(&source) {
+            let text = no_picture_from(self.language, &name);
+            return Some(Toned::new(Tone::Warning, text));
+        }
+        let text = no_hdmi_source(self.language, &name);
+        Some(Toned::new(Tone::Plain, text))
+    }
+
+    /// Nothing for a TV that did not tell its HDR formats.
+    fn missing_formats(&self, output: HdmiOutput, television: &HdmiTelevision) -> Vec<Toned> {
+        if television.hdr.is_empty() {
+            return Vec::new();
+        }
+        let name = television_name(self.language, output.number());
+        let is_missing = |format: &&str| !television.hdr.iter().any(|told| told == format);
+        HINTED_FORMATS
+            .into_iter()
+            .filter(is_missing)
+            .map(|format| {
+                let text = television_lacks(self.language, &name, format);
+                Toned::new(Tone::Plain, text)
+            })
+            .collect()
+    }
+
+    fn refusal_text(&self, refusal: HdmiTestRefusal) -> &'static str {
+        let offline = self.model.unavailable_reason();
+        self.word(match refusal {
+            HdmiTestRefusal::Offline => offline.unwrap_or(Text::HdmiTestDisconnected),
+            HdmiTestRefusal::OtherModel => Text::HdmiTestOtherModel,
+            HdmiTestRefusal::MainZoneOff => Text::ReasonMainZoneOff,
+            HdmiTestRefusal::NoHdmiSource => Text::HdmiTestNoSource,
+            HdmiTestRefusal::NoPicture => Text::HdmiTestNeedsPicture,
+            HdmiTestRefusal::AlreadyRunning => Text::HdmiTestAlreadyRunning,
+        })
+    }
+
+    fn test_row(&self, test: HdmiTest) -> TestRow {
+        let diagnostics = &self.model.hdmi_diagnostics;
+        let is_running = diagnostics
+            .running
+            .is_some_and(|(running, _)| running == test);
+        let playing = self.playing();
+        let result = if is_running {
+            Toned::new(Tone::Plain, self.word(Text::HdmiTestRunning))
+        } else if let Some(record) = diagnostics.record(test, playing) {
+            self.record_text(record, playing)
+        } else {
+            Toned::new(Tone::Quiet, self.word(Text::HdmiTestNeverRun))
+        };
+        TestRow { test, result }
+    }
+
+    /// Always with its source; quiet once that is not playing any more.
+    fn record_text(&self, record: &TestRecord, playing: Option<KnownSource>) -> Toned {
+        let result = self.attempt_text(&record.attempt);
+        let name = self.source_name(record.source);
+        if Some(record.source) == playing {
+            return Toned::new(result.tone, format!("{name}: {}", result.text));
+        }
+        let name = no_longer_selected(self.language, &name);
+        Toned::new(Tone::Quiet, format!("{name}: {}", result.text))
+    }
+
+    fn attempt_text(&self, attempt: &Attempt) -> Toned {
+        let run = match attempt {
+            Ok(run) => run,
+            Err(refusal) => {
+                let reason = refusal.map(|refusal| self.refusal_text(refusal));
+                let text = reason.unwrap_or(self.word(Text::HdmiTestNotStarted));
+                return Toned::new(Tone::Warning, text);
+            }
+        };
+        let mut result = match run.result {
+            HdmiTestResult::Passed => {
+                let passed = self.word(Text::HdmiTestPassed);
+                let signals = run.signals.as_ref().map(|signals| {
+                    let input = self.signal_text(&signals.input);
+                    let output = self.signal_text(&signals.output);
+                    signal_in_and_out(self.language, &input, &output)
+                });
+                let text = match signals {
+                    Some(signals) => format!("{passed}. {signals}"),
+                    None => passed.to_owned(),
+                };
+                Toned::new(Tone::Good, text)
+            }
+            HdmiTestResult::Failed(fault) => Toned::new(Tone::Bad, self.fault_text(fault)),
+            HdmiTestResult::NoDevice => {
+                Toned::new(Tone::Warning, self.word(Text::HdmiTestNoDevice))
+            }
+            HdmiTestResult::None(reason) => {
+                Toned::new(Tone::Warning, self.word(no_result_text(reason)))
+            }
+        };
+        if !run.is_ended {
+            let not_ended = self.word(Text::HdmiTestNotEnded);
+            result.text = format!("{}. {not_ended}", result.text);
+            if result.tone == Tone::Good {
+                result.tone = Tone::Warning;
+            }
+        }
+        result
+    }
+
+    fn fault_text(&self, fault: HdmiFault) -> String {
+        let code = fault.to_string();
+        let HdmiFault::Known(part, number) = fault else {
+            return failed_with_code(self.language, &code);
+        };
+        let Some(text) = fault_words(part, number) else {
+            return failed_with_code(self.language, &code);
+        };
+        let text = self.word(text);
+        match part {
+            HdmiFaultPart::Television(output) => {
+                let television = television_name(self.language, output.number());
+                format!("{television}: {text} ({code})")
+            }
+            HdmiFaultPart::Player | HdmiFaultPart::Sound => format!("{text} ({code})"),
+        }
+    }
+
+    /// Every value told, `4K60, YCbCr 4:2:0, 12 Bit, HDCP 2.3`.
+    fn signal_text(&self, signal: &TestedSignal) -> String {
+        let depth = signal.depth.as_deref();
+        let hdcp = signal.hdcp.as_deref();
+        let values = [
+            signal.resolution.clone(),
+            signal.colour_space.clone(),
+            depth.map(|depth| self.depth_text(depth)),
+            hdcp.map(|version| format!("{HDCP} {version}")),
+        ];
+        joined_or_unknown(values)
+    }
+
+    fn depth_text(&self, told: &str) -> String {
+        match told.strip_suffix(DEPTH_UNIT) {
+            Some(bits) => colour_bits(self.language, bits.trim()),
+            None => told.to_owned(),
+        }
+    }
+
+    fn input_row(&self, source: KnownSource) -> InputRow {
+        let info = self.model.state.sources.get(source.token());
+        let hdcp = info.and_then(|info| info.hdcp.as_ref());
+        InputRow {
+            name: self.source_name(source),
+            is_playing: self.playing() == Some(source),
+            format: self.setting(
+                QueryTarget::SourceSignalFormats,
+                HdmiSettingKind::SignalFormat,
+                self.format(source).map(SignalFormat::token),
+            ),
+            hdcp: self.setting(
+                QueryTarget::SourceHdcp,
+                HdmiSettingKind::Hdcp,
+                hdcp.map(|setting| setting.token()),
+            ),
+            maximum: self.maximum(source),
+            limits: self.limits(source),
+            last_test: self.last_test(source),
+        }
+    }
+
+    fn format(&self, source: KnownSource) -> Option<&SignalFormat> {
+        let info = self.model.state.sources.get(source.token())?;
+        info.signal_format.as_ref()
+    }
+
+    fn listed<'a>(&self, query: QueryTarget, value: Option<&'a str>) -> Listed<'a> {
+        let is_left_out = match self.model.hdmi_diagnostics.reads.state() {
+            Some(WindowRead::Read(answered)) => !answered.contains(&query),
+            Some(WindowRead::Failed) => true,
+            Some(WindowRead::Reading) | None => false,
+        };
+        match value {
+            _ if is_left_out => Listed::NotRead,
+            Some(value) => Listed::Told(value),
+            None => match self.model.hdmi_diagnostics.reads.state() {
+                Some(WindowRead::Read(_)) => Listed::NotRead,
+                _ => Listed::Awaited,
+            },
+        }
+    }
+
+    fn list_value(&self, list: HdmiList, source: KnownSource) -> Listed<'_> {
+        let value = self.model.state.hdmi_list_value(list, source);
+        self.listed(QueryTarget::SetupValues(list.setup_query()), value)
+    }
+
+    fn cell(&self, value: Listed<'_>, text: impl Fn(&str) -> String) -> Toned {
+        match value {
+            Listed::Told(value) => Toned::new(Tone::Plain, text(value)),
+            Listed::Awaited => Toned::unknown(),
+            Listed::NotRead => self.not_read(),
+        }
+    }
+
+    fn not_read(&self) -> Toned {
+        Toned::new(Tone::Quiet, self.word(Text::SetupNotRead))
+    }
+
+    fn setting(&self, query: QueryTarget, kind: HdmiSettingKind, token: Option<&str>) -> Toned {
+        self.cell(self.listed(query, token), |token| {
+            value_text(self.language, kind, token)
+        })
+    }
+
+    fn maximum(&self, source: KnownSource) -> Toned {
+        let value = self.list_value(HdmiList::MaximumResolution, source);
+        self.cell(value, |value| {
+            if value == UNLIMITED {
+                return self.word(Text::HdmiMaximumUnlimited).to_owned();
+            }
+            maximum_text(value)
+        })
+    }
+
+    /// The limits the receiver told for `source` that hold it back.
+    fn told_limits(&self, source: KnownSource) -> Vec<String> {
+        let limit = |list: HdmiList| match self.list_value(list, source) {
+            Listed::Told(value) if list.is_limit(value) => {
+                Some(format!("{}: {value}", self.limit_name(list)))
+            }
+            _ => None,
+        };
+        HdmiList::LIMITS.into_iter().filter_map(limit).collect()
+    }
+
+    /// The words of the receiver behind the name of the limit: none of them was seen yet.
+    fn limits(&self, source: KnownSource) -> Toned {
+        let mut limits = self.told_limits(source);
+        let is_limited = !limits.is_empty();
+        let values = HdmiList::LIMITS.map(|list| self.list_value(list, source));
+        if values.iter().any(|value| matches!(value, Listed::NotRead)) {
+            limits.push(self.word(Text::SetupNotRead).to_owned());
+        }
+        if !limits.is_empty() {
+            let tone = if is_limited {
+                Tone::Warning
+            } else {
+                Tone::Quiet
+            };
+            return Toned::new(tone, limits.join(LIST_SEPARATOR));
+        }
+        if values.iter().any(|value| matches!(value, Listed::Awaited)) {
+            return Toned::unknown();
+        }
+        Toned::new(Tone::Quiet, self.word(Text::HdmiNoLimit))
+    }
+
+    fn limit_name(&self, list: HdmiList) -> &'static str {
+        match list {
+            HdmiList::Edid => "EDID",
+            HdmiList::Hdcp => HDCP,
+            HdmiList::Hdr => "HDR",
+            HdmiList::DeepColour => self.word(Text::ColourDepth),
+            HdmiList::DolbyVision => "Dolby Vision",
+            HdmiList::DtsX => "DTS:X",
+            HdmiList::DolbyAtmos => "Dolby Atmos",
+            HdmiList::TwoChannelPcm => self.word(Text::HdmiOnlyTwoChannels),
+            HdmiList::MaximumResolution => self.word(Text::HdmiMaximumResolution),
+            HdmiList::InputTests => self.word(Text::HdmiLastInputTest),
+        }
+    }
+
+    /// A test of this session, else what the receiver kept. That tells `failed` also for an input
+    /// never tested, so only a failure seen by this app is called one.
+    fn last_test(&self, source: KnownSource) -> Toned {
+        if let Some(run) = self.model.hdmi_diagnostics.input_result(source) {
+            match run.result {
+                HdmiTestResult::Passed => {
+                    let input = run.signals.as_ref().map(|signals| &signals.input);
+                    let text = input.map_or_else(
+                        || self.word(Text::HdmiTestPassed).to_owned(),
+                        |input| {
+                            let depth = input.depth.as_deref();
+                            let depth = depth.map(|depth| self.depth_text(depth));
+                            joined_or_unknown([input.resolution.clone(), depth])
+                        },
+                    );
+                    return Toned::new(Tone::Good, text);
+                }
+                HdmiTestResult::Failed(_) => {
+                    return Toned::new(Tone::Bad, self.word(Text::HdmiInputFailed));
+                }
+                HdmiTestResult::NoDevice | HdmiTestResult::None(_) => {}
+            }
+        }
+        let query = QueryTarget::SetupValues(HdmiList::InputTests.setup_query());
+        let kept = self.model.state.last_input_test(source);
+        match (self.listed(query, kept.as_ref().map(|_| "")), kept) {
+            (Listed::NotRead, _) => self.not_read(),
+            (_, Some(LastInputTest::Passed(signal))) => {
+                Toned::new(Tone::Plain, self.kept_signal_text(&signal))
+            }
+            (_, Some(LastInputTest::NotPassed)) => {
+                Toned::new(Tone::Quiet, self.word(Text::HdmiInputNotTested))
+            }
+            (_, Some(LastInputTest::Other(word))) => Toned::new(Tone::Plain, word),
+            (_, None) => Toned::unknown(),
+        }
+    }
+
+    /// `4K60 YCbCr 4:2:0 12bit` without the colour space, for which the table has no room.
+    fn kept_signal_text(&self, signal: &str) -> String {
+        let words: Vec<&str> = signal.split_whitespace().collect();
+        match words.as_slice() {
+            [resolution, .., depth] if depth.ends_with(DEPTH_UNIT) => {
+                let depth = self.depth_text(depth);
+                [resolution.to_string(), depth].join(LIST_SEPARATOR)
+            }
+            _ => signal.to_owned(),
+        }
     }
 }
 
-pub fn report(_model: &DeviceModel, _language: Language) -> String {
-    String::new()
+/// `4K18G` is 4K at 18 Gbit/s; another form is shown as told.
+fn maximum_text(token: &str) -> String {
+    let parts = token
+        .strip_suffix('G')
+        .and_then(|rest| rest.split_once('K'));
+    let is_number = |text: &str| text.parse::<u8>().is_ok();
+    match parts {
+        Some((lines, rate)) if is_number(lines) && is_number(rate) => {
+            format!("{lines}K\u{a0}({rate}\u{a0}Gbit/s)")
+        }
+        _ => token.to_owned(),
+    }
+}
+
+fn told_or_unknown(value: Option<String>) -> Toned {
+    value.map_or_else(Toned::unknown, |value| Toned::new(Tone::Plain, value))
+}
+
+fn joined_or_unknown(values: impl IntoIterator<Item = Option<String>>) -> String {
+    let told: Vec<String> = values.into_iter().flatten().collect();
+    if told.is_empty() {
+        return UNKNOWN.to_owned();
+    }
+    told.join(LIST_SEPARATOR)
+}
+
+fn no_result_text(reason: NoHdmiTestResult) -> Text {
+    match reason {
+        NoHdmiTestResult::TimedOut => Text::HdmiTestTimedOut,
+        NoHdmiTestResult::NotRead => Text::HdmiTestNotRead,
+        NoHdmiTestResult::SourceChanged => Text::HdmiTestSourceChanged,
+        NoHdmiTestResult::Disconnected => Text::HdmiTestDisconnected,
+        NoHdmiTestResult::EndedElsewhere => Text::HdmiTestEndedElsewhere,
+    }
+}
+
+/// The fault `number` of `part`, counted from 1, in the order of the receiver's own page.
+fn fault_words(part: HdmiFaultPart, number: u16) -> Option<Text> {
+    const PLAYER: [Text; 11] = [
+        Text::HdmiFaultNoCable,
+        Text::HdmiFaultNoSignal,
+        Text::HdmiFaultNoPictureData,
+        Text::HdmiFaultNoPictureDetails,
+        Text::HdmiFaultTiming,
+        Text::HdmiFaultPlayerProtection,
+        Text::HdmiFaultProtectionTooOld,
+        Text::HdmiFaultResolution,
+        Text::HdmiFaultPlayerMuted,
+        Text::HdmiFaultPoorSignal,
+        Text::HdmiFaultPlayerFastLink,
+    ];
+    const TELEVISION: [Text; 7] = [
+        Text::HdmiFaultTelevisionSilent,
+        Text::HdmiFaultTelevision4k60,
+        Text::HdmiFaultTelevisionDetection,
+        Text::HdmiFaultTelevisionReception,
+        Text::HdmiFaultTelevisionDetails,
+        Text::HdmiFaultTelevisionProtection,
+        Text::HdmiFaultTelevisionFastLink,
+    ];
+    const SOUND: [Text; 4] = [
+        Text::HdmiFaultNoSound,
+        Text::HdmiFaultSoundDetails,
+        Text::HdmiFaultSoundMismatch,
+        Text::HdmiFaultReceiverMuted,
+    ];
+    let words: &[Text] = match part {
+        HdmiFaultPart::Player => &PLAYER,
+        HdmiFaultPart::Television(_) => &TELEVISION,
+        HdmiFaultPart::Sound => &SOUND,
+    };
+    words.get(usize::from(number).checked_sub(1)?).copied()
 }
 
 #[cfg(test)]
@@ -212,18 +879,15 @@ mod tests {
     use std::collections::BTreeMap;
 
     use denon_core::{
-        Capabilities, ConnectionState, Event, FrameRate, HdcpSetting, HdmiFault, HdmiFaultPart,
-        HdmiList, HdmiTelevision, HdmiTestResult, Identity, InOut, NO_RESOLUTION, NoHdmiTestResult,
-        PixelDepth, QueryTarget, ReceiverState, Resolution, SetupEntry, SetupQuery, SetupValue,
-        SignalFormat, Snapshot, Source, SourceInfo, TestedSignal, TestedSignals,
+        Capabilities, ConnectionState, Event, FrameRate, HdcpSetting, Identity, InOut, PixelDepth,
+        ReceiverState, Resolution, SetupEntry, SetupQuery, SetupValue, Snapshot, SourceInfo,
+        TestedSignals,
     };
 
     use super::*;
     use crate::model::action::{Action, Origin, Outcome};
     use crate::model::history_values::records;
     use crate::model::layout::{ItemId, LayoutScope, SectionId, dashboard_layout_in};
-    use crate::model::window_reads::WindowRead;
-    use crate::text::tr;
 
     const DEVICE: &str = "Living room";
     const USER_NAME: &str = "Uncle's box";
