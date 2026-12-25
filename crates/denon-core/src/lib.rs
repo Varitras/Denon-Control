@@ -9,6 +9,7 @@ mod devices;
 mod discovery;
 mod error;
 pub mod files;
+mod hdmi_test;
 mod heos_link;
 mod http;
 mod mac;
@@ -50,32 +51,32 @@ pub use denon_protocol::{
     DynamicVolumeLevel, EFFECT_LEVEL_DECIBELS, EQUALIZER_BAND_HERTZ, EQUALIZER_STEP_TENTHS,
     EQUALIZER_TENTHS, EcoMode, EqualizerBands, EqualizerCurve, EqualizerSpeakers, EqualizerTarget,
     EqualizerTargets, FeetRatio, FrameRate, FrontSpeakers, HDMI_SETTING_SOURCES, HdcpSetting,
-    HdmiAudioOutput, HdmiList, HdmiMonitor, HdmiOutput, HdmiSignal, HdmiSignalField, HdmiState,
-    HdmiTelevision, HdmiTelevisionField, HeosPlayback, HeosPlayer, HistoryKind,
-    IMAX_HIGH_PASS_HERTZ, IMAX_LOW_PASS_HERTZ, Identity, ImaxAudio, ImaxMode, ImaxSubwooferOutput,
-    InOut, InputDefaults, InputField, InputMode, InputPageSource, InputSetupPage, Intensity,
-    KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownDynamicVolumeLevel, KnownEcoMode,
-    KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory, KnownSource, LEVEL_LIMIT_DECIBELS,
-    LFE_DECIBELS, LastInputTest, LibraryIds, LibraryItem, LibraryItemKind, LibraryPage,
-    LibrarySection, MAXIMUM_DISTANCE_RAW, MAXIMUM_SET_DECIBELS, MINIMUM_VOLUME_DECIBELS, MediaKind,
-    MenuKey, MenuMode, MultEqMode, MusicSource, MusicSourceKind, NO_RESOLUTION, NO_SAMPLE_RATE,
-    NowPlaying, OverviewArea, OverviewEntry, OverviewGroup, OverviewPage, PixelDepth, PlayMode,
-    PlayState, PlaybackCommand, Progress, ProtocolError, QUICK_SELECT_SLOTS, QueryTarget,
-    QueueCommand, QueueEntry, QueueMode, QuickSelectName, RATELESS_FAMILIES, ReceiverNames,
-    ReceiverState, Repeat, Resolution, ResolutionEntry, SETTABLE_DEVICE_DETAILS,
-    SETTABLE_SETUP_VALUES, SETTABLE_SOUND_DETAILS, SETTABLE_ZONE2_SETTINGS, SLEEP_MINUTES,
-    SOURCE_LEVEL_DECIBELS, SOURCE_NAME_LIMIT, SUBWOOFER_INDICES, SUBWOOFER_OUTPUT_LFE,
-    SearchCriterion, SetupEntry, SetupQuery, SetupValue, SetupValueKind, SignalFormat, SignalSide,
-    SignalState, SleepTimer, SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory,
-    SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SourceInputMode, SourceName,
-    SourceNameProblem, SpeakerCurves, SpeakerLayout, SpeakerMap, SpeakerPreset, SpeakerSelection,
-    SpeakerSetup, SpeakerSetupKind, SpeakerSetupLine, TACTILE_LEVEL_DECIBELS, TactileTransducer,
-    UNRECOGNISED_LINE_CAPACITY, VideoProcessing, Volume, VolumeDisplay, XmlElement,
-    ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2AutoStandby, Zone2Channel,
-    Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind, Zone2Settings, ZoneState,
-    equalizer_decibels, equalizer_targets, is_all_zone_stereo_mode, is_directly_settable,
-    is_settable_setup_value, menu_sound_mode, offered_crossover_hertz, offers_hdmi_diagnostics,
-    settable_setup_tokens, setup_volume, starts_all_zone_stereo,
+    HdmiAudioOutput, HdmiFault, HdmiFaultPart, HdmiList, HdmiMonitor, HdmiOutput, HdmiSignal,
+    HdmiSignalField, HdmiState, HdmiTelevision, HdmiTelevisionField, HeosPlayback, HeosPlayer,
+    HistoryKind, IMAX_HIGH_PASS_HERTZ, IMAX_LOW_PASS_HERTZ, Identity, ImaxAudio, ImaxMode,
+    ImaxSubwooferOutput, InOut, InputDefaults, InputField, InputMode, InputPageSource,
+    InputSetupPage, Intensity, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
+    KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory,
+    KnownSource, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, LastInputTest, LibraryIds, LibraryItem,
+    LibraryItemKind, LibraryPage, LibrarySection, MAXIMUM_DISTANCE_RAW, MAXIMUM_SET_DECIBELS,
+    MINIMUM_VOLUME_DECIBELS, MediaKind, MenuKey, MenuMode, MultEqMode, MusicSource,
+    MusicSourceKind, NO_RESOLUTION, NO_SAMPLE_RATE, NowPlaying, OverviewArea, OverviewEntry,
+    OverviewGroup, OverviewPage, PixelDepth, PlayMode, PlayState, PlaybackCommand, Progress,
+    ProtocolError, QUICK_SELECT_SLOTS, QueryTarget, QueueCommand, QueueEntry, QueueMode,
+    QuickSelectName, RATELESS_FAMILIES, ReceiverNames, ReceiverState, Repeat, Resolution,
+    ResolutionEntry, SETTABLE_DEVICE_DETAILS, SETTABLE_SETUP_VALUES, SETTABLE_SOUND_DETAILS,
+    SETTABLE_ZONE2_SETTINGS, SLEEP_MINUTES, SOURCE_LEVEL_DECIBELS, SOURCE_NAME_LIMIT,
+    SUBWOOFER_INDICES, SUBWOOFER_OUTPUT_LFE, SearchCriterion, SetupEntry, SetupQuery, SetupValue,
+    SetupValueKind, SignalFormat, SignalSide, SignalState, SleepTimer, SoundDetail,
+    SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source,
+    SourceInfo, SourceInputMode, SourceName, SourceNameProblem, SpeakerCurves, SpeakerLayout,
+    SpeakerMap, SpeakerPreset, SpeakerSelection, SpeakerSetup, SpeakerSetupKind, SpeakerSetupLine,
+    TACTILE_LEVEL_DECIBELS, TactileTransducer, UNRECOGNISED_LINE_CAPACITY, VideoProcessing, Volume,
+    VolumeDisplay, XmlElement, ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone,
+    Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind,
+    Zone2Settings, ZoneState, equalizer_decibels, equalizer_targets, is_all_zone_stereo_mode,
+    is_directly_settable, is_settable_setup_value, menu_sound_mode, offered_crossover_hertz,
+    offers_hdmi_diagnostics, settable_setup_tokens, setup_volume, starts_all_zone_stereo,
 };
 #[cfg(feature = "test-support")]
 pub use devices::discover_via_heos_with_port;
@@ -84,6 +85,9 @@ pub use discovery::{FoundReceiver, confirm_receiver, discover_receivers};
 #[cfg(feature = "test-support")]
 pub use discovery::{confirm_receiver_with, discover_receivers_with};
 pub use error::Error;
+pub use hdmi_test::{
+    HdmiTest, HdmiTestRefusal, HdmiTestResult, HdmiTestRun, NoHdmiTestResult, check_hdmi_test,
+};
 pub use heos_link::HEOS_REPLY_DEADLINE;
 pub use mac::MacAddress;
 #[cfg(feature = "test-support")]

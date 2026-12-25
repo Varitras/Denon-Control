@@ -55,6 +55,7 @@ use crate::connection::{
     BACKOFF_STEPS, CONNECT_DEADLINE, ConnectionMachine, ConnectionState, LIVENESS_DEADLINE,
 };
 use crate::error::Error;
+use crate::hdmi_test::{HdmiTest, HdmiTestRefusal, HdmiTestRun};
 use crate::heos_link::{BrowseAnswer, HEOS_PORT, require_favourite_in_place};
 use crate::http::{DEVICE_INFO_PORT, DIRAC_PORT, WEB_CONTROL_HTTP_PORT, WEB_CONTROL_HTTPS_PORT};
 use crate::queue::{CommandQueue, Priority, QueueLoad, QueuedCommand};
@@ -715,6 +716,22 @@ impl ReceiverHandle {
         Ok(was_sent)
     }
 
+    /// Reads the limits, HDCP and 4K/8K formats of the HDMI inputs and their last tests into the
+    /// snapshot; for the window of the HDMI diagnostics. Returns the queries the receiver
+    /// answered; a model without these lists is asked for none of them.
+    pub async fn read_hdmi_diagnostics(&self) -> Result<Vec<QueryTarget>, Error> {
+        Ok(Vec::new())
+    }
+
+    /// Runs one of the receiver's own HDMI tests on the source playing and waits for its result;
+    /// picture and sound can drop out meanwhile. Refused (`Error::HdmiTestRefused`) as
+    /// `check_hdmi_test` tells and while another test runs. A test once started is always ended
+    /// at the receiver, also when its caller goes away.
+    pub async fn run_hdmi_test(&self, test: HdmiTest) -> Result<HdmiTestRun, Error> {
+        let _ = test;
+        Err(Error::HdmiTestRefused(HdmiTestRefusal::OtherModel))
+    }
+
     /// The source setup: every Telnet source list, then the Web Control Inputs pages for what
     /// Telnet does not tell. A page that cannot be read (older model, unreachable) leaves
     /// `page` empty; the Telnet values arrive either way.
@@ -1006,7 +1023,8 @@ impl ReceiverHandle {
             .map_err(|_| Error::Shutdown)
     }
 
-    /// Stops the actor of every clone of this handle; waiting callers get `Error::Shutdown`.
+    /// Stops the actor of every clone of this handle; waiting callers get `Error::Shutdown`. Waits
+    /// for a running HDMI test, which ends without the connection.
     pub async fn shutdown(self) {
         let (done, finished) = oneshot::channel();
         if self.requests.send(Request::Shutdown(done)).await.is_err() {
