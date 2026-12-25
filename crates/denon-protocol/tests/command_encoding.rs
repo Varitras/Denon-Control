@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use denon_protocol::HdmiList;
 use denon_protocol::{
     CROSSOVER_HERTZ, Capabilities, ChannelLevel, CoalescingKey, Command, ConfirmationRule,
     Connector, ConnectorKind, CrossoverGroup, DeviceDetail, DeviceDetailKind, EqualizerCurve,
@@ -845,6 +846,46 @@ fn queries_use_measured_syntax() {
         (
             QueryTarget::SetupValues(SetupQuery::AnalogVideoInputs),
             "SSVDO ?",
+        ),
+        (
+            QueryTarget::SetupValues(SetupQuery::HdmiList(HdmiList::MaximumResolution)),
+            "SYHDDMAX ?",
+        ),
+        (
+            QueryTarget::SetupValues(SetupQuery::HdmiList(HdmiList::Edid)),
+            "SYHDDEDI ?",
+        ),
+        (
+            QueryTarget::SetupValues(SetupQuery::HdmiList(HdmiList::Hdcp)),
+            "SYHDDHCP ?",
+        ),
+        (
+            QueryTarget::SetupValues(SetupQuery::HdmiList(HdmiList::Hdr)),
+            "SYHDDHDR ?",
+        ),
+        (
+            QueryTarget::SetupValues(SetupQuery::HdmiList(HdmiList::DeepColour)),
+            "SYHDDDCR ?",
+        ),
+        (
+            QueryTarget::SetupValues(SetupQuery::HdmiList(HdmiList::DolbyVision)),
+            "SYHDDDVN ?",
+        ),
+        (
+            QueryTarget::SetupValues(SetupQuery::HdmiList(HdmiList::DtsX)),
+            "SYHDDDTS ?",
+        ),
+        (
+            QueryTarget::SetupValues(SetupQuery::HdmiList(HdmiList::DolbyAtmos)),
+            "SYHDDDAT ?",
+        ),
+        (
+            QueryTarget::SetupValues(SetupQuery::HdmiList(HdmiList::TwoChannelPcm)),
+            "SYHDDPCM ?",
+        ),
+        (
+            QueryTarget::SetupValues(SetupQuery::HdmiList(HdmiList::InputTests)),
+            "SYIPTRES ?",
         ),
         (QueryTarget::SourceHdcp, "SSHDC ?"),
         (QueryTarget::SourceSignalFormats, "SS48K ?"),
@@ -1869,6 +1910,7 @@ fn every_query_is_confirmed_by_a_line_it_asks_for() {
     let setup_answers = [
         include_str!("fixtures/telnet/x3800h.txt"),
         include_str!("fixtures/telnet/x3800h_setup_values.txt"),
+        include_str!("fixtures/telnet/x3800h_hdmi_diagnostics.txt"),
     ];
     for target in all_query_targets() {
         let query = Command::Query(target);

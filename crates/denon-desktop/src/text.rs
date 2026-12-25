@@ -573,6 +573,7 @@ texts! {
     RemoteClickToUse => ("Zum Benutzen hier klicken", "Click here to use the keyboard"),
     RemoteNotConnected => ("Receiver nicht verbunden", "Receiver not connected"),
     RemoteReceiverOff => ("Receiver ist aus", "Receiver is off"),
+    HdmiDiagnostics => ("HDMI-Diagnose", "HDMI diagnostics"),
     NoTelevision => ("Kein Fernseher angeschlossen", "No TV connected"),
     TelevisionHdr => ("HDR", "HDR"),
     TelevisionFeatures => ("Merkmale", "Features"),

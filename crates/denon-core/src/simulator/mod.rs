@@ -91,7 +91,10 @@ impl SimulatorProfile {
                 device_details: Some(fixture!("telnet/x3800h_device_details.txt")),
                 zone2_settings: Some(fixture!("telnet/x3800h_zone2_settings.txt")),
                 speaker_setup: Some(fixture!("telnet/x3800h_speaker_setup.txt")),
-                setup_values: fixture!("telnet/x3800h_setup_values.txt"),
+                setup_values: concat!(
+                    fixture!("telnet/x3800h_setup_values.txt"),
+                    fixture!("telnet/x3800h_hdmi_diagnostics.txt")
+                ),
                 device_info: fixture!("http/deviceinfo_x3800h.xml"),
                 status_lite: fixture!("http/statuslite_x3800h.xml"),
                 ajax: &[

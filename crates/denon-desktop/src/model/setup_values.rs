@@ -114,6 +114,7 @@ pub fn label(kind: SetupValueKind) -> Text {
         SetupValueKind::AmplifierAssignment => Text::AmplifierAssignment,
         SetupValueKind::DolbySpeakerDistance => Text::DolbySpeakerDistance,
         SetupValueKind::AnalogVideoInputs => Text::InputsAnalogVideo,
+        SetupValueKind::HdmiList(_) => Text::HdmiDiagnostics,
     }
 }
 

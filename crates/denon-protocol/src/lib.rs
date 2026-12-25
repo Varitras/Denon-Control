@@ -8,6 +8,7 @@ mod device_services;
 mod dirac;
 mod equalizer;
 mod error;
+mod hdmi_diagnostics;
 mod hdmi_info;
 mod hdmi_page;
 mod heos;
@@ -53,6 +54,7 @@ pub use equalizer::{
     EqualizerSpeakers, EqualizerTarget, EqualizerTargets, SpeakerCurves, equalizer_decibels,
     equalizer_targets,
 };
+pub use hdmi_diagnostics::{HdmiList, LastInputTest, offers_hdmi_diagnostics};
 pub use hdmi_info::{
     Colorimetry, ColourSpace, FrameRate, HdmiOutput, HdmiSignal, HdmiSignalField, HdmiState,
     HdmiTelevision, HdmiTelevisionField, InOut, PixelDepth, RATELESS_FAMILIES, Resolution,

@@ -1089,8 +1089,8 @@ mod tests {
 
     use denon_core::{
         Availability, Capabilities, Channel, ChannelCell, ChannelLevel, ChannelPresence,
-        ConnectionState, DeviceDetail, DiracSlotState, NO_SAMPLE_RATE, ReceiverState, SetupValue,
-        Snapshot, SoundDetail, SpeakerSelection,
+        ConnectionState, DeviceDetail, DiracSlotState, HdmiList, NO_SAMPLE_RATE, ReceiverState,
+        SetupValue, Snapshot, SoundDetail, SpeakerSelection,
     };
 
     use super::*;
@@ -1915,6 +1915,8 @@ mod tests {
                 SetupValueKind::EqualizerCurveOfAll,
                 SetupValueKind::EqualizerCurvesOfEach,
             ]);
+            // In the window of the HDMI diagnostics.
+            placed.extend(HdmiList::ALL.map(HdmiList::kind));
             placed.sort();
             assert_eq!(placed, SetupValueKind::ALL, "{scope:?}");
         }
