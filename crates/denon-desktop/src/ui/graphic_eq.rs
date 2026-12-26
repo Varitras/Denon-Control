@@ -6,9 +6,9 @@ use denon_core::{
     SoundDetail, equalizer_decibels,
 };
 use eframe::egui::{
-    Align, Align2, ComboBox, Context, Event, EventFilter, FontId, Id, Key, Layout, Modifiers,
-    MouseWheelUnit, Pos2, Rect, Response, RichText, Role, Sense, Stroke, Ui, Vec2, WidgetInfo,
-    accesskit, pos2, remap_clamp, vec2,
+    Align, Align2, ComboBox, Context, Event, EventFilter, FontId, Id, Key, Label, Layout,
+    Modifiers, MouseWheelUnit, Pos2, Rect, Response, RichText, Role, Sense, Stroke, Ui, Vec2,
+    WidgetInfo, accesskit, pos2, remap_clamp, vec2,
 };
 
 use super::dialog_list;
@@ -58,8 +58,9 @@ pub fn sound_row(ui: &mut Ui, model: &DeviceModel, language: Language, actions: 
         if ui.button(tr(language, Text::EqualizerAdjust)).clicked() {
             actions.push(Action::OpenGraphicEq);
         }
-        let value = value.as_deref().unwrap_or(UNKNOWN_VALUE);
-        ui.label(RichText::new(value).monospace());
+        let value = RichText::new(value.as_deref().unwrap_or(UNKNOWN_VALUE)).monospace();
+        // In a narrow card the name and the button leave less than the value needs.
+        ui.add(Label::new(value).truncate());
     });
 }
 
