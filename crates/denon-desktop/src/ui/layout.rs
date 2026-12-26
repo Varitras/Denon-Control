@@ -157,7 +157,7 @@ pub fn show<'a>(
     let picked = if panel_width.is_some() {
         above_the_cards(ui)
     } else {
-        centred(ui, centred_columns, above_the_cards)
+        centred(ui, centred_columns, ui.available_width(), above_the_cards)
     };
     edit.on_home = shown == DashboardTab::Home;
     ui.add_space(CARD_GAP);
@@ -226,12 +226,13 @@ fn tab_body(
     frame: &TabFrame,
     actions: &mut Vec<Action>,
 ) {
+    let window_width = ui.available_width();
     ScrollArea::vertical()
         .id_salt(("body", model.name.as_str()))
         .auto_shrink([false, false])
         .show(ui, |ui| {
             // The scroll area keeps the whole width, so its bar stays at the window's edge.
-            centred(ui, frame.columns, |ui| {
+            centred(ui, frame.columns, window_width, |ui| {
                 ui.push_id((model.name.as_str(), tab_layout.tab), |ui| {
                     tab_content(
                         ui,
@@ -491,12 +492,17 @@ fn columns_side_by_side(
 }
 
 /// The tab row and cards as wide as `columns` cards side by side, in the middle of a wider window,
-/// so a wide window has its room left and right instead of all at the right.
-fn centred<R>(ui: &mut Ui, columns: usize, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
+/// so a wide window has its room left and right instead of all at the right. The middle is that of
+/// `window_width`, which a scroll bar beside the cards does not move.
+fn centred<R>(
+    ui: &mut Ui,
+    columns: usize,
+    window_width: f32,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> R {
     let gap = ui.spacing().item_spacing.x;
-    let full = ui.available_width();
-    let width = columns_width(ui, columns).min(full);
-    let margin = (full - width) / 2.0;
+    let margin = ((window_width - columns_width(ui, columns)) / 2.0).max(0.0);
+    let width = columns_width(ui, columns).min(ui.available_width() - margin);
     ui.horizontal_top(|ui| {
         // The gap `horizontal_top` puts after the space counts towards the margin.
         ui.add_space((margin - gap).max(0.0));
