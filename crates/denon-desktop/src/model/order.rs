@@ -464,9 +464,7 @@ fn moved_columns(
     };
     let Some(neighbour) = neighbour else {
         let stays = |part: &&CustomKey| *part != key && screen.shows(part);
-        if columns[column_index].iter().find(stays).is_none() {
-            return None;
-        }
+        columns[column_index].iter().find(stays)?;
         return into_next_column(container, columns, column_index, index, step, screen);
     };
     // Taken out and put beside the neighbour: parts of other kinds and hidden parts keep their

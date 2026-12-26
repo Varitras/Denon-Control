@@ -543,8 +543,11 @@ mod tests {
     /// Home with nothing but the volume stood as a tab without a card.
     #[test]
     fn a_tab_the_strip_empties_is_left_out() {
-        let mut only_volume = Customisation::default();
-        only_volume.collected = Some([CustomKey::Item(ItemId::Volume(Zone::Main)).key()].into());
+        let volume = CustomKey::Item(ItemId::Volume(Zone::Main));
+        let only_volume = Customisation {
+            collected: Some([volume.key()].into()),
+            ..Customisation::default()
+        };
         let model = model("BD", None);
         let tabs = shown_layout(dashboard_layout(&model), Some(&only_volume), false);
         assert_eq!(tabs[0].tab, DashboardTab::Home);

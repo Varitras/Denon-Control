@@ -40,7 +40,7 @@ const MINIMUM_SHARE: f32 = 0.001;
 fn standing_out(rgba: &[u8]) -> Option<Rgb> {
     let mut sums = [[0.0_f32; 3]; HUE_PARTS];
     let mut weights = [0.0_f32; HUE_PARTS];
-    for pixel in rgba.chunks_exact(BYTES_PER_PIXEL) {
+    for pixel in rgba.as_chunks::<BYTES_PER_PIXEL>().0 {
         let colour = [pixel[0], pixel[1], pixel[2]];
         let Hsv {
             hue,
