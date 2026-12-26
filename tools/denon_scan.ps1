@@ -22,6 +22,11 @@ in an answer that does not mark it as a name: the scan replaces the copies
 it recognizes, but can miss some, above all names shorter than four
 characters. Look through the file before you share it.
 
+The file starts with a list of Denon Control's functions and whether the
+receiver told their values. "no answer" can also mean that a function does
+not apply right now or that the receiver is in standby. Whether a function
+can be changed is not tried.
+
 Close Denon Control and other control apps first: some receivers accept
 only one Telnet connection. The scan stops when someone switches the
 receiver or a zone on or off, or changes the main zone's source, volume
@@ -84,7 +89,8 @@ $TelnetQueries = @(
     'SSINFSIGFRL ?', 'NSFRN ?', 'Z2NAME ?', 'Z3NAME ?', 'Z3MU?', 'Z3CV?', 'Z3SLP?', 'Z3PSBAS ?', 'Z3PSTRE ?',
     'OPINFINS ?', 'OPINFASP ?', 'SYSDA ?', 'SSINFAISOFF ?', 'PVST ?', 'PVENH ?', 'SS4SF ?', 'SSSWM ?', 'SSCNV ?',
     'PSIMAXSWM ?', 'PCPAA ?', 'PCSPC ?', 'PCSCO ?', 'PCPAAHSP ?', 'PCPAALAY ?', 'PCSWO ?', 'PCBEL ?', 'PCLFL ?',
-    'PCLDS ?', 'PCFRS ?'
+    'PCLDS ?', 'PCFRS ?', 'SSAEQALL ?', 'SSAEQEAC ?', 'SYHDDMAX ?', 'SYHDDHCP ?', 'SYHDDHDR ?', 'SYHDDDCR ?',
+    'SYHDDDVN ?', 'SYHDDDTS ?', 'SYHDDDAT ?', 'SYHDDPCM ?', 'SYIPTRES ?'
 )
 # Levels, crossovers and distances of both speaker presets, without a Dirac
 # filter and with each of the three. An unused filter place answers too, with
@@ -93,6 +99,72 @@ foreach ($family in 'PCLEV', 'PCCFR', 'PCSDE') {
     foreach ($preset in 'SP1', 'SP2') {
         foreach ($filter in '', 'SL1', 'SL2', 'SL3') { $TelnetQueries += "$family$preset$filter ?" }
     }
+}
+# What Denon Control can read, and the queries that tell it; where models spell
+# one differently, either answer counts.
+$AppFunctions = [ordered]@{
+    'Zone 2'                      = @('Z2?')
+    'Sleep timer'                 = @('SLP?')
+    'Quick select'                = @('MSQUICK ?')
+    'Sound mode menu'             = @('OPSMLALL ?')
+    'Dirac Live'                  = @('PSDIRAC ?')
+    'Dirac filter per source'     = @('PCDIRAC ?')
+    'Dirac filters of all presets' = @('PCDLS ?')
+    'Audyssey MultEQ'             = @('PSMULTEQ: ?')
+    'Audyssey Dynamic EQ'         = @('PSDYNEQ ?')
+    'Audyssey Dynamic Volume'     = @('PSDYNVOL ?')
+    'Audyssey LFC'                = @('PSLFC ?')
+    'Tone control'                = @('PSTONE CTRL ?')
+    'Subwoofer levels'            = @('PSSWL ?')
+    'LFE level'                   = @('PSLFE ?')
+    'Dialogue Enhancer'           = @('PSDEH ?')
+    'Audio delay'                 = @('PSDELAY ?')
+    'Bass Sync'                   = @('PSBSC ?')
+    'Restorer'                    = @('PSRSTR ?')
+    'Graphic EQ'                  = @('PSGEQ ?')
+    'Graphic EQ curves'           = @('SSAEQEAC ?', 'SSAEQLRS ?')
+    'Headphone EQ'                = @('PSHEQ ?')
+    'Dynamic compression'         = @('PSDRC ?')
+    'Loudness management'         = @('PSLOM ?')
+    'Cinema EQ'                   = @('PSCINEMA EQ. ?')
+    'Speaker Virtualizer'         = @('PSSPV ?')
+    'Center Spread'               = @('PSCES ?')
+    'Neural:X'                    = @('PSNEURAL ?')
+    'Dialog Control'              = @('PSDIC ?')
+    'IMAX settings'               = @('PSIMAX ?')
+    'Auro-Matic settings'         = @('PSAUROPR ?')
+    'Auto Lip Sync'               = @('OPALS ?', 'SSALS ?')
+    'Speaker presets'             = @('SPPR ?')
+    'Speaker levels'              = @('SSLEV ?')
+    'Speaker distances'           = @('SSSDE ?')
+    'Crossovers'                  = @('SSCFR ?')
+    'Tactile transducer'          = @('SSTTR ?')
+    'Source names'                = @('SSFUN ?')
+    'Input connectors'            = @('SSHDM ?')
+    'Analogue video connectors'   = @('SSVDO ?')
+    'Video Select'                = @('SV?')
+    'Upscaler'                    = @('VSSCH ?')
+    'HDMI output'                 = @('VSMONI ?')
+    'HDMI signal'                 = @('SSINFSIGCOS ?')
+    'What the TV supports'        = @('SSINFMO1RES ?', 'SSINFMO1HDR ?')
+    'HDCP per input'              = @('SSHDC ?')
+    '4K/8K format per input'      = @('SS48K ?', 'SS4SF ?')
+    'HDMI limits per input'       = @('SYHDDMAX ?')
+    'HDMI control'                = @('SSHOS ?')
+    'On-screen display'           = @('SSOSD ?')
+    'On-screen setup menu'        = @('MNMEN?')
+    'Menu language'               = @('SSLAN ?')
+    'Volume settings'             = @('SSVCTZMA ?')
+    'Volume settings of zone 2'   = @('SSVCTZ2S ?')
+    'Tone of zone 2'              = @('Z2PSBAS ?')
+    'All Zone Stereo'             = @('MNZST?')
+    'Bluetooth transmitter'       = @('BTTX ?')
+    'Bluetooth headphones'        = @('OPTXM ?')
+    'Trigger output'              = @('TR?')
+    'Trigger output assignment'   = @('SSTO1 ?')
+    'Display brightness'          = @('DIM ?')
+    'Auto standby'                = @('STBY?')
+    'ECO mode'                    = @('ECO?')
 }
 # Quick select contents, memory, reset, reboot and the locks: some of these
 # act on an older model even as a query, so none of them is ever sent.
@@ -109,7 +181,9 @@ $AppCommands0300 = [ordered]@{
     GetBassSync          = @('basssync')
     GetEQSetting         = @('eqenable')
     GetAudyssey          = @('audysseylfc', 'containamount')
-    GetSurroundParameter = @('dtsneux', 'dialogcontrol', 'imax', 'imaxaud', 'imaxhpf', 'imaxlpf', 'imaxswo', 'effectlev')
+    GetSurroundParameter = @('dyncomp', 'loudness', 'cinemaeq', 'dtsneux', 'dialogcontrol', 'imax', 'imaxaud', 'imaxhpf', 'imaxlpf',
+        'imaxswo', 'effectlev', 'delaytime', 'auro3dpre', 'auro3dstr')
+    GetOptionBTTX        = @('output', 'connect')
     GetAirPlay           = @('airplay')
     GetSpotify           = @('spotify')
 }
@@ -121,6 +195,12 @@ $HttpPages = @(
 )
 $UpnpPath = '/upnp/desc/aios_device/aios_device.xml'
 $DiracPath = '/api/list-slots'
+# Whether headphones are connected or only looked for; Telnet does not tell them apart.
+$BluetoothPath = '/ACT/control'
+$BluetoothAction = '"urn:schemas-denon-com:service:ACT:1#GetBluetoothStatus"'
+$BluetoothBody = '<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:GetBluetoothStatus xmlns:u="urn:schemas-denon-com:service:ACT:1"/></s:Body></s:Envelope>'
+# The rest of that answer names the headphones and their addresses.
+$BluetoothStates = @('connectedStatus', 'connectionType', 'hasPairedDevices')
 # The path the app detects Web Control with; both generations answer it.
 $WebControlProbe = '/ajax/globals/get_config?type=4'
 
@@ -296,13 +376,14 @@ function Get-UrlHost([string]$Target) {
 }
 
 # No body means GET; a [string] parameter would turn $null into "" and POST.
-function Invoke-Http($Client, [string]$Url, $Body = $null) {
+function Invoke-Http($Client, [string]$Url, $Body = $null, [string]$SoapAction = '') {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     try {
         if ($null -eq $Body) {
             $response = $Client.GetAsync($Url).GetAwaiter().GetResult()
         } else {
             $content = New-Object System.Net.Http.StringContent $Body, ([Text.Encoding]::UTF8), 'text/xml'
+            if ($SoapAction) { $content.Headers.Add('SOAPACTION', $SoapAction) }
             $response = $Client.PostAsync($Url, $content).GetAwaiter().GetResult()
         }
         # Bytes as UTF-8: a body without a charset is no Latin-1 text.
@@ -320,6 +401,38 @@ function Get-AppCommandBody([string]$Command) {
 function Get-AppCommand0300Body([string]$Command, [string[]]$Parameters) {
     $list = ($Parameters | ForEach-Object { "<param name=`"$_`"/>`n" }) -join ''
     return "<?xml version=`"1.0`" encoding=`"utf-8`"?>`n<tx>`n<cmd id=`"3`">`n<name>$Command</name>`n<list>`n$list</list>`n</cmd>`n</tx>`n"
+}
+
+# The state fields of an answer whose status is a document of its own, escaped
+# inside it; '' for any other answer.
+function Get-BluetoothState([string]$Answer) {
+    $status = [Net.WebUtility]::HtmlDecode($Answer)
+    $told = foreach ($name in $BluetoothStates) {
+        $match = [regex]::Match($status, "<$name>(\w+)</$name>")
+        if ($match.Success) { "$name=$($match.Groups[1].Value)" }
+    }
+    return @($told) -join ' '
+}
+
+# -- which functions the receiver has ----------------------------------------------
+
+# Whether a reply tells the value asked for: other lines can arrive at the same
+# time, and the end line of an empty list tells nothing.
+function Test-Answered([string]$Query, [string[]]$Lines) {
+    $name = $Query.TrimEnd('?').TrimEnd()
+    return @($Lines | Where-Object { $_ -and $_.StartsWith($name, [StringComparison]::Ordinal) -and $_ -notmatch '\bEND$' }).Count -gt 0
+}
+
+function Get-AppFunctions($Entries) {
+    $replies = @{}
+    foreach ($entry in $Entries) { if ($entry.part -eq 'telnet') { $replies[$entry.request] = @($entry['lines']) } }
+    $found = [ordered]@{}
+    foreach ($function in $AppFunctions.Keys) {
+        $asked = @($AppFunctions[$function] | Where-Object { $replies.ContainsKey($_) })
+        $answered = @($asked | Where-Object { Test-Answered $_ $replies[$_] })
+        $found[$function] = if ($answered.Count) { 'yes' } elseif ($asked.Count) { 'no answer' } else { 'not asked' }
+    }
+    return $found
 }
 
 # -- the older Web Control's own menus ---------------------------------------------
@@ -717,6 +830,7 @@ function New-Report {
         stopped     = $null
         standby     = $false
         web_control = $null
+        functions   = $null
         entries     = New-Object System.Collections.Generic.List[object]
     }
 }
@@ -796,6 +910,9 @@ function Read-HttpPart($Report, [string]$UrlHost) {
         [void](Add-Entry $Report 'AppCommand0300' $command (Invoke-Http $client "$base/goform/AppCommand0300.xml" $body))
     }
     [void](Add-Entry $Report 'upnp' $UpnpPath (Invoke-Http $client "http://${UrlHost}:$UpnpPort$UpnpPath" $null))
+    $bluetooth = Invoke-Http $client "http://${UrlHost}:$UpnpPort$BluetoothPath" $BluetoothBody $BluetoothAction
+    if ($bluetooth.status -is [int]) { $bluetooth.answer = Get-BluetoothState $bluetooth.answer }
+    [void](Add-Entry $Report 'bluetooth' 'GetBluetoothStatus' $bluetooth)
     [void](Add-Entry $Report 'dirac' $DiracPath (Invoke-Http $client "http://${UrlHost}:$DiracPort$DiracPath" $null))
 }
 
@@ -968,6 +1085,7 @@ function Invoke-Scan([string]$Target, [string]$Path) {
         # a file that is not this scan's own stays untouched.
         if ($telnet -and -not $output.Refused) {
             $report.finished = (Get-Date).ToString('s')
+            $report.functions = Get-AppFunctions $report.entries
             Save-Report $report $output $Target
         }
     }
@@ -986,6 +1104,10 @@ if ($MyInvocation.InvocationName -ne '.') {
     $report = Invoke-Scan $HostName $OutFile
     if (-not $report.finished) { exit 2 }
     Write-Host "$($report.entries.Count) answers written to $OutFile."
+    $silent = @($report.functions.Keys | Where-Object { $report.functions[$_] -eq 'no answer' })
+    $present = @($report.functions.Values | Where-Object { $_ -eq 'yes' })
+    Write-Host "$($present.Count) of $($report.functions.Count) functions of Denon Control are there."
+    if ($silent.Count) { Write-Host "No answer to: $($silent -join ', ')." }
     Write-Host 'Addresses, serial numbers and the names the scan recognizes are replaced; look through the file before you share it.'
     if ($report.stopped) { exit 2 }
 }

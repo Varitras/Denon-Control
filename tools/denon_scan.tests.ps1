@@ -59,6 +59,8 @@ if ($isRepository) {
     $sourceText = @(Get-ChildItem -LiteralPath $protocolSource -Recurse -Filter '*.rs' | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
     $appQueries = @([regex]::Matches($sourceText, '"([A-Z][A-Z0-9/ .:]*\?)"') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
     Assert-True ($appQueries.Count -gt 100) "the app's queries are found: $($appQueries.Count)"
+    # The sources also name what must never be sent.
+    $appQueries = @($appQueries | Where-Object { -not (Test-Throws { Assert-ReadOnlyQuery $_ }) })
     $missing = @($appQueries | Where-Object { $TelnetQueries -notcontains $_ -and $StateQueries -notcontains $_ })
     Assert-True ($missing.Count -eq 0) "the scan asks all the app asks: $($missing -join ', ')"
     $availability = [IO.File]::ReadAllText((Join-Path $protocolSource 'sound_detail_availability.rs'))
