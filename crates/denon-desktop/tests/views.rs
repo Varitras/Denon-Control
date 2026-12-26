@@ -18038,6 +18038,41 @@ fn connect_headphones(model: &mut DeviceModel, wired: bool, bluetooth: bool) {
     details.insert(connected.kind(), connected);
 }
 
+/// The receiver ignores a disconnection meanwhile (X3800H, 2026-12-26).
+#[test]
+fn searched_headphones_are_not_shown_as_connected() {
+    let mut state = playing_state();
+    for detail in [
+        DeviceDetail::BluetoothTransmitter(true),
+        DeviceDetail::BluetoothHeadphones(true),
+    ] {
+        state.device.details.insert(detail.kind(), detail);
+    }
+    let mut harness = harness_for_on(Text::TabDevice, state);
+    let label = english(Text::BluetoothHeadphones);
+    let symbol = english(Text::BluetoothHeadphonesConnected);
+    for is_searched in [false, true] {
+        harness.state_mut().devices[0]
+            .state
+            .device
+            .headphones_searched = is_searched;
+        harness.run_steps(SETTLE_FRAMES);
+        let choice = harness.get_by_role_and_label(Role::ComboBox, label);
+        assert_eq!(choice.accesskit_node().is_disabled(), is_searched);
+        let value = if is_searched {
+            Text::HeadphonesSearched
+        } else {
+            Text::HeadphonesConnected
+        };
+        assert_eq!(choice.value().as_deref(), Some(english(value)));
+        let hint = english(Text::ReasonHeadphonesSearched);
+        assert_eq!(shows_on_hover(&mut harness, label, hint), is_searched);
+        open_tab(&mut harness, Text::TabListen);
+        assert_eq!(harness.query_by_label(symbol).is_some(), !is_searched);
+        open_tab(&mut harness, Text::TabDevice);
+    }
+}
+
 /// Beside the main zone's volume in every form of the window, in a low one also in its row below. The
 /// slider keeps its place, or a held pointer would ask for another volume when headphones are
 /// plugged in.

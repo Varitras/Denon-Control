@@ -19,6 +19,7 @@ pub(crate) const WEB_CONTROL_HTTP_PORT: u16 = 11080;
 /// Web Control of older models (X3600H), always with a self-signed certificate.
 pub(crate) const WEB_CONTROL_HTTPS_PORT: u16 = 10443;
 pub(crate) const DIRAC_PORT: u16 = 8090;
+pub(crate) const UPNP_PORT: u16 = 60006;
 /// Port 8080 can hang for about a minute (measured after the tuner page); this deadline keeps
 /// room for the Telnet queries of synchronisation inside `CONNECT_DEADLINE`.
 pub(crate) const HTTP_DEADLINE: Duration = Duration::from_secs(3);

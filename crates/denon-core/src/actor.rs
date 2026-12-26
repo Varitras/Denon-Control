@@ -59,7 +59,9 @@ use crate::connection::{
 use crate::error::Error;
 use crate::hdmi_test::{HdmiTest, HdmiTestRun};
 use crate::heos_link::{BrowseAnswer, HEOS_PORT, require_favourite_in_place};
-use crate::http::{DEVICE_INFO_PORT, DIRAC_PORT, WEB_CONTROL_HTTP_PORT, WEB_CONTROL_HTTPS_PORT};
+use crate::http::{
+    DEVICE_INFO_PORT, DIRAC_PORT, UPNP_PORT, WEB_CONTROL_HTTP_PORT, WEB_CONTROL_HTTPS_PORT,
+};
 use crate::queue::{CommandQueue, Priority, QueueLoad, QueuedCommand};
 use crate::telnet_io::{TELNET_PORT, TelnetLink, TelnetReader, TelnetWriter};
 use crate::volume_guard::{QuietRefusal, check_step, check_volume, zone_volume};
@@ -260,6 +262,8 @@ pub struct DevicePorts {
     pub web_control_https: u16,
     pub dirac: u16,
     pub heos: u16,
+    /// The streaming module's UPnP services.
+    pub upnp: u16,
 }
 
 impl Default for DevicePorts {
@@ -271,6 +275,7 @@ impl Default for DevicePorts {
             web_control_https: WEB_CONTROL_HTTPS_PORT,
             dirac: DIRAC_PORT,
             heos: HEOS_PORT,
+            upnp: UPNP_PORT,
         }
     }
 }

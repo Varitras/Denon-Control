@@ -115,6 +115,8 @@ pub struct DeviceSettings {
     pub dimmer: Option<DimmerLevel>,
     pub auto_standby: Option<AutoStandby>,
     pub details: BTreeMap<DeviceDetailKind, DeviceDetail>,
+    /// The receiver still looks for the Bluetooth headphones it already tells as connected.
+    pub headphones_searched: bool,
     /// From AppCommand0300, read once per connection.
     pub services: DeviceServices,
     /// From AppCommand, read once per connection.
