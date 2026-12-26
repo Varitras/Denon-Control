@@ -826,6 +826,10 @@ texts! {
     WideScreenDisplay => ("21:9-Modus", "21:9 mode"),
     TriggerOutput => ("Trigger-Ausgang 1", "Trigger out 1"),
     TriggerAssignments => ("Trigger 1 schaltet bei", "Trigger 1 switches with"),
+    ArcHint => (
+        "Ohne ARC kommt der Ton des Fernsehers nicht über HDMI zum Receiver.",
+        "Without ARC the TV's sound does not reach the receiver over HDMI."
+    ),
     TriggerHint => (
         "Schaltet Geräte am Trigger-Ausgang, etwa eine Endstufe.",
         "Switches devices on the trigger output, such as a power amplifier."

@@ -2780,6 +2780,27 @@ async fn setup_values_are_read_after_going_online() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn pass_through_arc_and_the_trigger_output_are_set_and_put_back() {
+    use SetupValueKind as Kind;
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    for (kind, other) in [
+        (Kind::HdmiPassThrough, ["ON", "OFF"]),
+        (Kind::HdmiPassThroughSource, ["HD2", "LAS"]),
+        (Kind::HdmiArc, ["OFF", "ON"]),
+        (Kind::TriggerOutput, ["OFF", "ON"]),
+    ] {
+        for value in other {
+            let set = Command::SetSetupValue {
+                kind,
+                value: value.to_owned(),
+            };
+            handle.send(set).await.expect(value);
+            assert_eq!(setup_value(&handle.snapshot(), kind), Some(value));
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_trigger_entry_is_set_and_leaves_the_others_alone() {
     let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
     let kind = SetupValueKind::TriggerAssignments;

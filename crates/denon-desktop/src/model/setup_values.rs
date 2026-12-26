@@ -189,6 +189,12 @@ pub fn refusal_now(state: &ReceiverState, kind: SetupValueKind, value: &str) -> 
             is_set_to(state, SetupValueKind::VideoSelectOffer, ON),
             Text::ReasonVideoSelectNotOffered,
         ),
+        // Set while pass-through was on; with either off the receiver's own page greys it.
+        SetupValueKind::HdmiPassThroughSource => (
+            is_set_to(state, SetupValueKind::HdmiPassThrough, ON)
+                || is_set_to(state, SetupValueKind::HdmiControl, ON),
+            Text::NoEffectHdmiControlAndPassThroughOff,
+        ),
         SetupValueKind::EqualizerSpeakers => return graphic_eq::refusal_now(state),
         SetupValueKind::VolumeLimit => {
             let told = state.setup_values.get(&kind).and_then(SetupValue::single);
@@ -316,6 +322,17 @@ fn switch(value: &str) -> Option<bool> {
     match value {
         ON => Some(true),
         OFF => Some(false),
+        _ => None,
+    }
+}
+
+/// What a change of `kind` can cost, shown on hover.
+pub fn warning(kind: SetupValueKind) -> Option<Text> {
+    match kind {
+        SetupValueKind::HdmiArc => Some(Text::ArcHint),
+        SetupValueKind::TriggerOutput | SetupValueKind::TriggerAssignments => {
+            Some(Text::TriggerHint)
+        }
         _ => None,
     }
 }
@@ -665,6 +682,26 @@ mod tests {
             };
             let command = to_command(&set, &model, false);
             assert_eq!(command.is_ok(), is_offered, "{name} {told}");
+        }
+    }
+
+    /// Its own page greys the source while neither switch is on.
+    #[test]
+    fn the_pass_through_source_is_offered_only_while_something_uses_it() {
+        use SetupValueKind as Kind;
+        let kind = Kind::HdmiPassThroughSource;
+        for (control, pass_through, is_offered) in [
+            ("OFF", "OFF", false),
+            ("OFF", "ON", true),
+            ("ON", "OFF", true),
+        ] {
+            let mut model = receiver("AVC-X3800H", kind, single("LAS"));
+            model.state.setup_values.extend([
+                (Kind::HdmiControl, single(control)),
+                (Kind::HdmiPassThrough, single(pass_through)),
+            ]);
+            let choices = setup_choices(&model, kind);
+            assert_eq!(!choices.is_empty(), is_offered, "{control} {pass_through}");
         }
     }
 

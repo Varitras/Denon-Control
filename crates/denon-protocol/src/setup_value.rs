@@ -558,6 +558,20 @@ pub const SETTABLE_SETUP_VALUES: &[(SetupValueKind, &[&str])] = {
     ]
 };
 
+/// More of them, taken by the AVC-X3800H (2026-12-26) and never tried on another model: whether ARC
+/// is off or an amplifier hangs on the trigger decides if there is sound. Of the connectors only
+/// `HD2` was set.
+#[rustfmt::skip]
+pub const SETTABLE_ON_THE_X3800H: &[(SetupValueKind, &[&str])] = {
+    use SetupValueKind as Kind;
+    &[
+        (Kind::HdmiArc, &["ON", "OFF"]),
+        (Kind::HdmiPassThrough, &["ON", "OFF"]),
+        (Kind::HdmiPassThroughSource, &["LAS", "HD1", "HD2", "HD3", "HD4", "HD5", "HD6"]),
+        (Kind::TriggerOutput, &["ON", "OFF"]),
+    ]
+};
+
 /// A fixed level louder than those offered is never sent.
 const SETTABLE_LEVELS: RangeInclusive<u8> = 10..=60;
 const SETTABLE_LEVEL_DIGITS: usize = 2;
@@ -589,8 +603,14 @@ pub fn settable_setup_tokens(
     if has_other_spelling && !spelling_is_settable {
         return &[];
     }
+    let on_this_model = if takes_tried_sets(capabilities) {
+        SETTABLE_ON_THE_X3800H
+    } else {
+        &[]
+    };
     SETTABLE_SETUP_VALUES
         .iter()
+        .chain(on_this_model)
         .find(|(settable, _)| *settable == kind)
         .map_or(&[], |(_, tokens)| tokens)
 }

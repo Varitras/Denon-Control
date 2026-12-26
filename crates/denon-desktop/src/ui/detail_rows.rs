@@ -8,7 +8,9 @@ use super::widgets::{RowLabel, UNKNOWN_VALUE, check_box, choice_row, combo_row_w
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
 use crate::model::device_details::DetailRow;
-use crate::model::setup_values::{label, setup_choices, token_name, trigger_rows, value_text};
+use crate::model::setup_values::{
+    label, setup_choices, token_name, trigger_rows, value_text, warning,
+};
 use crate::text::{Language, Text, tr};
 
 /// Draws `rows` and adds what the user picked to `actions`.
@@ -55,7 +57,11 @@ pub fn setup_value(
     let value = value.as_deref().unwrap_or(UNKNOWN_VALUE);
     let pending = model.pending().is_pending(ControlId::SetupValue(kind));
     let text = |token: &String| token_name(model, language, kind, token);
-    actions.extend(choice_row(ui, label, value, &choices, text, pending));
+    let drawn = ui.scope(|ui| choice_row(ui, label, value, &choices, text, pending));
+    actions.extend(drawn.inner);
+    if let Some(warning) = warning(kind) {
+        drawn.response.on_hover_text(tr(language, warning));
+    }
 }
 
 /// Draws what switches the trigger output as a list of check boxes that stays open.
@@ -86,6 +92,7 @@ pub fn trigger(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &m
         })
     });
     actions.extend(drawn.inner);
-    let hint = tr(language, Text::TriggerHint);
-    drawn.response.on_hover_text(hint);
+    if let Some(warning) = warning(kind) {
+        drawn.response.on_hover_text(tr(language, warning));
+    }
 }

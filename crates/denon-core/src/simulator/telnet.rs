@@ -6,10 +6,10 @@ use std::time::Duration;
 use denon_protocol::{
     ALL_ZONE_STEREO_MODE, Availability, ChannelLevel, CrossoverGroup, DeviceDetail,
     DeviceDetailKind, EqualizerCurve, EqualizerSpeakers, EqualizerTarget, HdmiTelevisionField,
-    KnownChannel, MenuMask, QueryTarget, SETTABLE_DEVICE_DETAILS, SETTABLE_SETUP_VALUES,
-    SETTABLE_SOUND_DETAILS, SETTABLE_ZONE2_SETTINGS, SOURCE_NAME_LIMIT, SetupLine, SetupValueKind,
-    SoundDetailKind, SoundMode, Source, SpeakerSetupLine, StateChange, Volume, Zone, Zone2Setting,
-    parse_line,
+    KnownChannel, MenuMask, QueryTarget, SETTABLE_DEVICE_DETAILS, SETTABLE_ON_THE_X3800H,
+    SETTABLE_SETUP_VALUES, SETTABLE_SOUND_DETAILS, SETTABLE_ZONE2_SETTINGS, SOURCE_NAME_LIMIT,
+    SetupLine, SetupValueKind, SoundDetailKind, SoundMode, Source, SpeakerSetupLine, StateChange,
+    Volume, Zone, Zone2Setting, parse_line,
 };
 use tokio::net::TcpStream;
 use tokio::time::Instant;
@@ -1134,8 +1134,14 @@ impl TelnetState {
         }
         let (name, _) = line.rsplit_once(' ')?;
         let prefix = format!("{name} ");
+        let on_this_model = if self.curves_follow_equalizer_speakers {
+            SETTABLE_ON_THE_X3800H
+        } else {
+            &[]
+        };
         let (_, offered) = SETTABLE_SETUP_VALUES
             .iter()
+            .chain(on_this_model)
             .find(|(settable, _)| *settable == setup.kind)?;
         let is_limit = setup.kind == SetupValueKind::VolumeLimit;
         let is_refused = is_limit && !offered.contains(&setup.value.as_str());
