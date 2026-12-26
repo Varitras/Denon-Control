@@ -91,12 +91,20 @@ $functionEntries = @(
     # Silent when asked, told while a page was read.
     [ordered]@{ part = 'telnet'; request = 'SS4SF ?'; lines = @() },
     [ordered]@{ part = 'video'; request = '3'; status = 200; answer = '<x/>'; lines = @('SS4SFMRC OFF', 'PSBSC 00') },
-    [ordered]@{ part = 'state'; request = 'before Z2?'; lines = @('Z2OFF') }
+    [ordered]@{ part = 'state'; request = 'before Z2?'; lines = @('Z2OFF') },
+    # The transmitter's power says nothing about headphones, a second output nothing about the first.
+    [ordered]@{ part = 'telnet'; request = 'OPTXM ?'; lines = @('OPTXM ACT', 'OPTXM END') },
+    [ordered]@{ part = 'telnet'; request = 'TR?'; lines = @('TR2 OFF') },
+    # The highest resolution is no limit.
+    [ordered]@{ part = 'telnet'; request = 'SYHDDMAX ?'; lines = @('SYHDDMAXBD 4K18G') },
+    [ordered]@{ part = 'telnet'; request = 'SYHDDHDR ?'; lines = @() }
 )
 $functions = Get-AppFunctions $functionEntries
 foreach ($expected in @(@('Dirac Live', 'yes'), @('Speaker presets', 'no answer'), @('Headphone EQ', 'no answer'),
         @('Trigger output assignment', 'no answer'), @('Auto Lip Sync', 'yes'), @('Bass Sync', 'not asked'),
-        @('Graphic EQ curves', 'no answer'), @('4K/8K format per input', 'yes'), @('Zone 2', 'yes'))) {
+        @('Graphic EQ curves', 'no answer'), @('4K format of all inputs', 'yes'), @('4K/8K format per input', 'not asked'), @('Zone 2', 'yes'),
+        @('Bluetooth headphones', 'no answer'), @('Trigger output', 'no answer'),
+        @('HDMI limits per input', 'no answer'), @('Highest resolution per input', 'yes'))) {
     Assert-True ($functions[$expected[0]] -eq $expected[1]) "$($expected[0]) is '$($expected[1])': $($functions[$expected[0]])"
 }
 
@@ -136,6 +144,31 @@ $bareName = @(
 )
 $summary = Get-Summary $bareName ''
 Assert-True (@($summary.unknown.telnet).Count -eq 0) "no part of a name or number is listed as new: $($summary.unknown.telnet -join ', ')"
+
+# -- lines nobody asked for ---------------------------------------------------------------
+
+# They come under any query and while a page is read, each with something personal.
+$personal = [ordered]@{
+    'R1Synthetic Lounge' = 'R1 [redacted]'; 'R2Synthetic Den' = 'R2 [redacted]'; 'R3Bob' = 'R3 [redacted]'
+    'SSQS1QSN Demo Movie' = 'SSQS1QSN [redacted]'; 'SSQS4QSN Bob' = 'SSQS4QSN [redacted]'
+    'VIALLPRODUCTID:0001000001' = 'VIALLPRODUCTID [redacted]'; 'VIALLRSTR:0000001' = 'VIALLRSTR [redacted]'
+    'VIALLS/N.QQ1234' = 'VIALLS/N [redacted]'; 'NSET1PDN 198.51.100.7' = 'NSET1PDN [redacted]'
+    # Defaults and settings tell nothing about anyone.
+    'R1MAIN ZONE' = 'R1MAIN ZONE'; 'R2ZONE2' = 'R2ZONE2'; 'SSQS1QSN Quick Select 1' = 'SSQS1QSN Quick Select 1'
+    'SSQS1VOL ON' = 'SSQS1VOL ON'; 'SSQS1 END' = 'SSQS1 END'; 'NSET1DHC OFF' = 'NSET1DHC OFF'; 'VIALLDSP:39.30' = 'VIALLDSP:39.30'
+}
+$personalReport = New-Report
+[void](Add-Entry $personalReport 'telnet' 'ZM?' ([ordered]@{ lines = @($personal.Keys) }))
+[void](Add-Entry $personalReport 'video' '3' ([ordered]@{ status = 200; answer = '<Text>Synthetic Lounge</Text><Zone>ZONE2</Zone>'; lines = @('R1Synthetic Lounge') }))
+$protectedPersonal = Protect-Report $personalReport ''
+$kept = @($protectedPersonal.entries[0].lines)
+$position = 0
+foreach ($line in $personal.Keys) {
+    Assert-True ($kept[$position] -eq $personal[$line]) "'$line' becomes '$($personal[$line])': $($kept[$position])"
+    $position++
+}
+Assert-True ($protectedPersonal.entries[1].lines[0] -eq 'R1 [redacted]') 'a name is hidden in the lines of a page, too'
+Assert-True ($protectedPersonal.entries[1].answer -eq "<Text>$Redacted</Text><Zone>ZONE2</Zone>") "a copy of the name goes, a default one stays: $($protectedPersonal.entries[1].answer)"
 
 # -- Bluetooth headphones ----------------------------------------------------------------
 
