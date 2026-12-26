@@ -17865,6 +17865,7 @@ fn with_notice_and_change(mut model: DeviceModel) -> DeviceModel {
     };
     model.submit(&mute, Origin::Click, 0.0, CLOCK, false);
     model.note_undo(Notice::Unconfirmed);
+    connect_headphones(&mut model, true, true);
     model
 }
 
@@ -17913,7 +17914,7 @@ fn check_strip_fits(harness: &Harness<'_, Fixture>, size: Vec2, language: Langua
         Pos2::new(size.x, tabs.top()),
     );
     let mut places: Vec<(String, Rect)> = Vec::new();
-    for role in [Role::Button, Role::Slider, Role::Label] {
+    for role in [Role::Button, Role::Slider, Role::Label, Role::Image] {
         for node in harness.query_all_by_role(role) {
             let place = node.rect();
             // Also what only reaches into the strip, or out of it.
@@ -17970,6 +17971,53 @@ fn painted_rects(harness: &Harness<'_, Fixture>) -> Vec<eframe::egui::epaint::Re
         walk(&clipped.shape, &mut rects);
     }
     rects
+}
+
+fn connect_headphones(model: &mut DeviceModel, wired: bool, bluetooth: bool) {
+    model.state.audio.headphones_plugged = Some(wired);
+    let connected = DeviceDetail::BluetoothHeadphones(bluetooth);
+    let details = &mut model.state.device.details;
+    details.insert(connected.kind(), connected);
+}
+
+/// Beside the main zone's volume in every form of the window. The slider keeps its place, or a held
+/// pointer would ask for another volume when headphones are plugged in.
+#[test]
+fn connected_headphones_show_beside_the_volume() {
+    let names = [
+        Text::HeadphonesPluggedIn,
+        Text::BluetoothHeadphonesConnected,
+    ]
+    .map(english);
+    let in_header = |size| header_harness(vec![player()], size);
+    let classic = harness(vec![player()], WIDE);
+    let harnesses = [
+        (in_header(FIRST_WINDOW), strip_name(Text::Volume)),
+        (in_header(Vec2::new(620.0, 480.0)), strip_name(Text::Volume)),
+        (in_header(Vec2::new(900.0, 400.0)), strip_name(Text::Volume)),
+        (classic, english(Text::Volume).to_owned()),
+    ];
+    for (index, (mut harness, slider)) in harnesses.into_iter().enumerate() {
+        let place = |harness: &Harness<'_, Fixture>| {
+            let slider = harness.get_all_by_role_and_label(Role::Slider, &slider);
+            slider.map(|slider| slider.rect()).next()
+        };
+        let before = place(&harness);
+        assert!(before.is_some(), "{index}");
+        for shown in [[true, false], [false, true], [true, true], [false, false]] {
+            connect_headphones(&mut harness.state_mut().devices[0], shown[0], shown[1]);
+            harness.run_steps(SETTLE_FRAMES);
+            let seen = names.map(|name| harness.query_by_role_and_label(Role::Image, name));
+            assert_eq!(seen.map(|node| node.is_some()), shown, "{index}");
+            assert_eq!(place(&harness), before, "{index} {shown:?}");
+        }
+        connect_headphones(&mut harness.state_mut().devices[0], true, true);
+        harness.state_mut().devices[0].state.main.power = Some(false);
+        harness.run_steps(SETTLE_FRAMES);
+        for name in names {
+            assert!(harness.query_by_label(name).is_none(), "{index} {name}");
+        }
+    }
 }
 
 /// The rail was white on the white strip.

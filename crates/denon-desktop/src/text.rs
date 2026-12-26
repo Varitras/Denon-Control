@@ -380,6 +380,8 @@ texts! {
     Arc => ("ARC", "ARC"),
     Earc => ("eARC", "eARC"),
     NoInput => ("Kein Eingang", "No input"),
+    HeadphonesPluggedIn => ("Kopfhörer eingesteckt", "Headphones plugged in"),
+    BluetoothHeadphonesConnected => ("Bluetooth-Kopfhörer verbunden", "Bluetooth headphones connected"),
     HeadphonesConnected => ("Verbunden", "Connected"),
     HeadphonesDisconnected => ("Getrennt", "Disconnected"),
     WithSpeakers => ("Bluetooth + Lautsprecher", "Bluetooth + speakers"),

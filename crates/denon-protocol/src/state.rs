@@ -158,6 +158,8 @@ pub struct AudioState {
     /// From the menu masks over Telnet or from AppCommand0300; a kind neither tells is missing
     /// here and unknown.
     pub sound_detail_availability: BTreeMap<SoundDetailKind, Availability>,
+    /// Whether headphones are plugged into the receiver's jack; only the X3800H is known to tell.
+    pub headphones_plugged: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
