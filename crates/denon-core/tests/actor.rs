@@ -2242,6 +2242,94 @@ async fn the_active_speakers_alone_tell_plugged_and_unplugged_headphones() {
     }
 }
 
+/// In the audio menu's digits; the last ones were never recorded: headphones in a mode without EQ.
+#[tokio::test(start_paused = true)]
+async fn plugged_headphones_are_told_whether_their_eq_applies_or_not() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| availability_was_read(&snapshot.state)).await;
+    let plugged = || handle.snapshot().state.audio.headphones_plugged;
+    assert_eq!(plugged(), Some(false));
+    for (digits, wanted) in [
+        ("0111202012100000", true),
+        ("0212202011200000", false),
+        ("0111202011100000", true),
+    ] {
+        receiver.inject_line(&format!("SSAUDSTS {digits}"));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(plugged(), Some(wanted), "{digits}");
+    }
+}
+
+/// Its digits look like those of plugged headphones without Bass Sync, and were never recorded with
+/// any.
+#[tokio::test(start_paused = true)]
+async fn the_x3600h_tells_nothing_about_plugged_headphones() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3600h).await;
+    receiver.inject_line("SSAUDSTS 1101222021000000");
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let audio = handle.snapshot().state.audio;
+    assert_eq!(audio.headphones_plugged, None);
+}
+
+/// The receiver answers `OPTXM CON` and keeps telling it although the headphones are switched off;
+/// only its UPnP service says that it still looks for them (X3800H, 2026-12-26).
+#[tokio::test(start_paused = true)]
+async fn headphones_that_are_off_are_told_as_searched() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    receiver.set_bluetooth_status(Some("CONNECTING"));
+    let device = || handle.snapshot().state.device;
+    let connect = |connected| {
+        let detail = DeviceDetail::BluetoothHeadphones(connected);
+        handle.send(Command::SetDeviceDetail(detail))
+    };
+    let transmitter = Command::SetDeviceDetail(DeviceDetail::BluetoothTransmitter(true));
+    handle.send(transmitter).await.expect("taken");
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert_eq!(receiver.bluetooth_status_reads(), 0);
+
+    connect(true).await.expect("echoed");
+    wait_for_snapshot(&handle, |told| told.state.device.headphones_searched).await;
+    // Switched on, they connect; the receiver repeats the line it told before.
+    receiver.set_bluetooth_status(Some("CONNECTED"));
+    receiver.inject_line("OPTXM CON");
+    wait_for_snapshot(&handle, |told| !told.state.device.headphones_searched).await;
+    let kind = DeviceDetailKind::BluetoothHeadphones;
+    let connected = Some(DeviceDetail::BluetoothHeadphones(true));
+    assert_eq!(device().details.get(&kind).copied(), connected);
+
+    receiver.set_bluetooth_status(Some("CONNECTING"));
+    receiver.inject_line("OPTXM CON");
+    wait_for_snapshot(&handle, |told| told.state.device.headphones_searched).await;
+    receiver.inject_line("OPTXM DIS");
+    wait_for_snapshot(&handle, |told| !told.state.device.headphones_searched).await;
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert!(!device().headphones_searched);
+}
+
+/// The line can come just before the service knows.
+#[tokio::test(start_paused = true)]
+async fn headphones_found_right_after_the_line_do_not_stay_searched() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    receiver.set_bluetooth_status(Some("CONNECTING"));
+    receiver.inject_line("OPTXM CON");
+    wait_for_snapshot(&handle, |told| told.state.device.headphones_searched).await;
+    receiver.set_bluetooth_status(Some("CONNECTED"));
+    wait_for_snapshot(&handle, |told| !told.state.device.headphones_searched).await;
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!(receiver.bluetooth_status_reads(), 2);
+}
+
+/// Without that service the receiver's line is all there is.
+#[tokio::test(start_paused = true)]
+async fn headphones_count_as_connected_where_the_service_does_not_answer() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    receiver.set_bluetooth_status(None);
+    receiver.inject_line("OPTXM CON");
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert!(receiver.bluetooth_status_reads() > 0);
+    assert!(!handle.snapshot().state.device.headphones_searched);
+}
+
 /// The web has no word on the headphone EQ.
 #[tokio::test(start_paused = true)]
 async fn a_web_read_keeps_what_telnet_told_about_the_headphone_eq() {

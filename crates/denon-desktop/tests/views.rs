@@ -8,18 +8,19 @@ use std::time::Duration;
 use denon_core::MenuKey;
 use denon_core::QuickSelectName;
 use denon_core::{
-    AutoStandby, Availability, Capabilities, Channel, ChannelCell, ChannelLevel, ChannelPresence,
-    ConnectionState, CrossoverGroup, CrossoverSetting, DeviceDetail, DeviceDetailKind, DimmerLevel,
-    DiracChannel, DiracSlot, DiracSlotState, DistanceUnit, DynamicCompression, DynamicVolumeLevel,
-    EcoMode, FeetRatio, HdmiAudioOutput, HeosPlayback, HistoryKind, Identity, Intensity,
-    KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownDynamicVolumeLevel, KnownEcoMode,
-    KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory, KnownSource, LibraryIds, LibraryItem,
-    LibraryItemKind, LibraryPage, LibrarySection, MAXIMUM_SET_DECIBELS, MediaKind, MultEqMode,
-    NowPlaying, PlayMode, PlayState, PlaybackCommand, Progress, QueueCommand, QueueEntry,
-    ReceiverState, Repeat, SetupEntry, SetupQuery, SetupValue, SetupValueKind, Snapshot,
-    SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry,
-    Source, SourceInfo, SpeakerLayout, SpeakerMap, SpeakerPreset, VideoProcessing, Volume,
-    VolumeDisplay, Zone, Zone2Channels, Zone2HdmiAudio, Zone2Setting,
+    AutoStandby, Availability, BluetoothOutput, Capabilities, Channel, ChannelCell, ChannelLevel,
+    ChannelPresence, ConnectionState, CrossoverGroup, CrossoverSetting, DeviceDetail,
+    DeviceDetailKind, DimmerLevel, DiracChannel, DiracSlot, DiracSlotState, DistanceUnit,
+    DynamicCompression, DynamicVolumeLevel, EcoMode, FeetRatio, HdmiAudioOutput, HeosPlayback,
+    HistoryKind, Identity, Intensity, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
+    KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory,
+    KnownSource, LibraryIds, LibraryItem, LibraryItemKind, LibraryPage, LibrarySection,
+    MAXIMUM_SET_DECIBELS, MediaKind, MultEqMode, NowPlaying, PlayMode, PlayState, PlaybackCommand,
+    Progress, QueueCommand, QueueEntry, ReceiverState, Repeat, SetupEntry, SetupQuery, SetupValue,
+    SetupValueKind, Snapshot, SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory,
+    SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SpeakerLayout, SpeakerMap,
+    SpeakerPreset, VideoProcessing, Volume, VolumeDisplay, Zone, Zone2Channels, Zone2HdmiAudio,
+    Zone2Setting,
 };
 use denon_core::{
     BrowseContainer, BrowseEntry, BrowseEntryKind, BrowseLocation, MusicSource, MusicSourceKind,
@@ -1921,6 +1922,88 @@ fn channel_levels_are_greyed_with_a_hint_while_dirac_is_on() {
         assert_eq!(shows_on_hover(&mut harness, "FL", hint), is_greyed);
         click_in_row(&mut harness, "FL", "+");
         assert_eq!(harness.state().actions.is_empty(), is_greyed);
+    }
+}
+
+/// A longer text made one drop-down wider than those above and below it.
+#[test]
+fn the_choices_of_every_setting_fit_a_drop_down() {
+    use denon_desktop::model::{device_details, setup_values, sound_details, zone2_settings};
+    let mut state = playing_state();
+    for detail in [
+        DeviceDetail::HdmiMonitor(denon_core::HdmiMonitor::Auto),
+        DeviceDetail::HdmiAudioOutput(HdmiAudioOutput::Amplifier),
+        DeviceDetail::Upscaler(true),
+        DeviceDetail::BluetoothTransmitter(true),
+        DeviceDetail::BluetoothOutput(BluetoothOutput::WithSpeakers),
+        DeviceDetail::BluetoothHeadphones(true),
+        DeviceDetail::SpeakerPreset(SpeakerPreset::One),
+    ] {
+        state.device.details.insert(detail.kind(), detail);
+    }
+    state.audio.sound_details = with_every_row(true).state.audio.sound_details;
+    let model = device(LIVING_ROOM, 2, true, state);
+    let state = &model.state;
+    for language in [Language::German, Language::English] {
+        let mut rows = device_details::signal_detail_rows(&state.device);
+        rows.extend(device_details::device_detail_rows(&state.device));
+        rows.extend(zone2_settings::zone2_setting_rows(&state.zone2_settings));
+        let choices = rows.into_iter().flat_map(|row| row.choices);
+        let mut texts: Vec<String> = choices
+            .map(|choice| tr(language, choice.text).to_owned())
+            .collect();
+        assert!(texts.len() > 10, "{texts:?}");
+        let sound = sound_details::sound_detail_rows(&state.audio).into_iter();
+        let sound = sound.flat_map(|row| row.choices);
+        texts.extend(sound.map(|choice| sound_details::sound_detail_text(language, choice.text)));
+        let setup = denon_core::SETTABLE_SETUP_VALUES.iter();
+        texts.extend(setup.flat_map(|(kind, tokens)| {
+            let name = |token: &&str| setup_values::token_text(language, *kind, token);
+            tokens.iter().map(name).collect::<Vec<_>>()
+        }));
+        let harness = harness(vec![device(LIVING_ROOM, 2, true, playing_state())], WIDE);
+        let style = harness.ctx.global_style();
+        let around = 2.0 * style.spacing.button_padding.x
+            + style.spacing.icon_width
+            + style.spacing.icon_spacing;
+        let font = eframe::egui::TextStyle::Button.resolve(&style);
+        let width = |text: &str| {
+            let line = |fonts: &mut eframe::egui::epaint::text::FontsView<'_>| {
+                fonts.layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE)
+            };
+            harness.ctx.fonts_mut(line).size().x + around
+        };
+        let too_wide: Vec<(String, f32)> = texts
+            .into_iter()
+            .map(|text| (text.clone(), width(&text)))
+            .filter(|(_, width)| *width > denon_desktop::ui::widgets::COMBO_WIDTH)
+            .collect();
+        assert!(too_wide.is_empty(), "{language:?}: {too_wide:?}");
+    }
+}
+
+/// The receiver marks both as not adjustable while the transmitter is off (AppCommand0300, X3800H,
+/// 2026-12-26).
+#[test]
+fn the_bluetooth_settings_are_greyed_with_a_hint_while_the_transmitter_is_off() {
+    let hint = english(Text::ReasonBluetoothTransmitterOff);
+    let labels = [Text::BluetoothOutput, Text::BluetoothHeadphones].map(english);
+    for (label, is_on) in labels
+        .into_iter()
+        .flat_map(|label| [(label, false), (label, true)])
+    {
+        let mut state = playing_state();
+        for detail in [
+            DeviceDetail::BluetoothTransmitter(is_on),
+            DeviceDetail::BluetoothOutput(BluetoothOutput::WithSpeakers),
+            DeviceDetail::BluetoothHeadphones(false),
+        ] {
+            state.device.details.insert(detail.kind(), detail);
+        }
+        let mut harness = harness_for_on(Text::TabDevice, state);
+        let choice = harness.get_by_role_and_label(Role::ComboBox, label);
+        assert_eq!(choice.accesskit_node().is_disabled(), !is_on);
+        assert_eq!(shows_on_hover(&mut harness, label, hint), !is_on);
     }
 }
 
@@ -17840,6 +17923,7 @@ fn with_notice_and_change(mut model: DeviceModel) -> DeviceModel {
     };
     model.submit(&mute, Origin::Click, 0.0, CLOCK, false);
     model.note_undo(Notice::Unconfirmed);
+    connect_headphones(&mut model, true, true);
     model
 }
 
@@ -17888,7 +17972,7 @@ fn check_strip_fits(harness: &Harness<'_, Fixture>, size: Vec2, language: Langua
         Pos2::new(size.x, tabs.top()),
     );
     let mut places: Vec<(String, Rect)> = Vec::new();
-    for role in [Role::Button, Role::Slider, Role::Label] {
+    for role in [Role::Button, Role::Slider, Role::Label, Role::Image] {
         for node in harness.query_all_by_role(role) {
             let place = node.rect();
             // Also what only reaches into the strip, or out of it.
@@ -17945,6 +18029,93 @@ fn painted_rects(harness: &Harness<'_, Fixture>) -> Vec<eframe::egui::epaint::Re
         walk(&clipped.shape, &mut rects);
     }
     rects
+}
+
+fn connect_headphones(model: &mut DeviceModel, wired: bool, bluetooth: bool) {
+    model.state.audio.headphones_plugged = Some(wired);
+    let connected = DeviceDetail::BluetoothHeadphones(bluetooth);
+    let details = &mut model.state.device.details;
+    details.insert(connected.kind(), connected);
+}
+
+/// The receiver ignores a disconnection meanwhile (X3800H, 2026-12-26).
+#[test]
+fn searched_headphones_are_not_shown_as_connected() {
+    let mut state = playing_state();
+    for detail in [
+        DeviceDetail::BluetoothTransmitter(true),
+        DeviceDetail::BluetoothHeadphones(true),
+    ] {
+        state.device.details.insert(detail.kind(), detail);
+    }
+    let mut harness = harness_for_on(Text::TabDevice, state);
+    let label = english(Text::BluetoothHeadphones);
+    let symbol = english(Text::BluetoothHeadphonesConnected);
+    for is_searched in [false, true] {
+        harness.state_mut().devices[0]
+            .state
+            .device
+            .headphones_searched = is_searched;
+        harness.run_steps(SETTLE_FRAMES);
+        let choice = harness.get_by_role_and_label(Role::ComboBox, label);
+        assert_eq!(choice.accesskit_node().is_disabled(), is_searched);
+        let value = if is_searched {
+            Text::HeadphonesSearched
+        } else {
+            Text::HeadphonesConnected
+        };
+        assert_eq!(choice.value().as_deref(), Some(english(value)));
+        let hint = english(Text::ReasonHeadphonesSearched);
+        assert_eq!(shows_on_hover(&mut harness, label, hint), is_searched);
+        open_tab(&mut harness, Text::TabListen);
+        assert_eq!(harness.query_by_label(symbol).is_some(), !is_searched);
+        open_tab(&mut harness, Text::TabDevice);
+    }
+}
+
+/// Beside the main zone's volume in every form of the window, in a low one also in its row below. The
+/// slider keeps its place, or a held pointer would ask for another volume when headphones are
+/// plugged in.
+#[test]
+fn connected_headphones_show_beside_the_volume() {
+    let names = [
+        Text::HeadphonesPluggedIn,
+        Text::BluetoothHeadphonesConnected,
+    ]
+    .map(english);
+    let in_header = |size| header_harness(vec![player()], size);
+    let classic = harness(vec![player()], WIDE);
+    let harnesses = [
+        (in_header(FIRST_WINDOW), strip_name(Text::Volume)),
+        (in_header(Vec2::new(620.0, 480.0)), strip_name(Text::Volume)),
+        (in_header(Vec2::new(900.0, 400.0)), strip_name(Text::Volume)),
+        (classic, english(Text::Volume).to_owned()),
+    ];
+    for (index, (mut harness, slider)) in harnesses.into_iter().enumerate() {
+        let place = |harness: &Harness<'_, Fixture>| {
+            let slider = harness.get_all_by_role_and_label(Role::Slider, &slider);
+            slider.map(|slider| slider.rect()).next()
+        };
+        let before = place(&harness);
+        assert!(before.is_some(), "{index}");
+        for shown in [[true, false], [false, true], [true, true], [false, false]] {
+            connect_headphones(&mut harness.state_mut().devices[0], shown[0], shown[1]);
+            harness.run_steps(SETTLE_FRAMES);
+            let seen = names.map(|name| {
+                let mut symbols = harness.query_all_by_role_and_label(Role::Image, name);
+                symbols.next().is_some()
+            });
+            assert_eq!(seen, shown, "{index}");
+            assert_eq!(place(&harness), before, "{index} {shown:?}");
+        }
+        connect_headphones(&mut harness.state_mut().devices[0], true, true);
+        harness.state_mut().devices[0].state.main.power = Some(false);
+        harness.run_steps(SETTLE_FRAMES);
+        for name in names {
+            let mut symbols = harness.query_all_by_label(name);
+            assert!(symbols.next().is_none(), "{index} {name}");
+        }
+    }
 }
 
 /// The rail was white on the white strip.

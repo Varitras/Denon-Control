@@ -113,6 +113,22 @@ fn rejects_values_outside_the_sheet() {
     }
 }
 
+/// `OPTXM ?` tells the transmitter's state in up to three lines (X3800H, 2026-12-26).
+#[test]
+fn the_transmitter_state_tells_whether_headphones_are_connected() {
+    let connected = detail("OPTXM CON").expect("understood");
+    assert_eq!(connected.kind().slug(), "bluetooth_headphones");
+    for line in ["OPTXM DIS", "OPTXM AVL", "OPTXM NSA"] {
+        let told = detail(line).unwrap_or_else(|| panic!("{line} is understood"));
+        assert_eq!(told.kind(), connected.kind(), "{line}");
+        assert_ne!(told, connected, "{line}");
+    }
+    for line in ["OPTXM ACT", "OPTXM END"] {
+        let parsed = parse_line(line.as_bytes());
+        assert!(matches!(parsed, StateChange::Ignored { .. }), "{line}");
+    }
+}
+
 #[test]
 fn every_kind_with_a_query_is_answered_by_its_kind() {
     let answers = [
@@ -126,6 +142,11 @@ fn every_kind_with_a_query_is_answered_by_its_kind() {
         (DeviceDetailKind::Upscaler, "VSSCH ?", "VSSCHOFF"),
         (DeviceDetailKind::InputMode, "SD?", "SDEARC"),
         (DeviceDetailKind::BluetoothTransmitter, "BTTX ?", "BTTX OFF"),
+        (
+            DeviceDetailKind::BluetoothHeadphones,
+            "OPTXM ?",
+            "OPTXM AVL",
+        ),
         (DeviceDetailKind::SpeakerPreset, "SPPR ?", "SPPR 1"),
         (DeviceDetailKind::SpeakerSelection, "PSSP: ?", "PSSP:HF"),
         (DeviceDetailKind::FrontSpeakers, "PSFRONT?", "PSFRONT SPA"),

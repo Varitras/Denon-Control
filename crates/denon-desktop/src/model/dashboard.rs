@@ -1,6 +1,8 @@
 //! What the dashboard shows: only the controls that apply now.
 
-use denon_core::{AudioState, NO_RESOLUTION, NO_SAMPLE_RATE, SignalState, Zone};
+use denon_core::{
+    AudioState, DeviceDetail, DeviceDetailKind, NO_RESOLUTION, NO_SAMPLE_RATE, SignalState, Zone,
+};
 use serde::{Deserialize, Serialize};
 
 use super::device::DeviceModel;
@@ -92,6 +94,32 @@ pub fn signal_chips(signal: &SignalState) -> Vec<(SignalValue, Option<&str>)> {
     .into_iter()
     .map(|(label, value)| (label, value.as_deref()))
     .filter(|(_, value)| !value.is_some_and(means_no_signal))
+    .collect()
+}
+
+/// Which headphones play the main zone's sound; none while it is off.
+pub fn connected_headphones(model: &DeviceModel) -> Vec<Text> {
+    if model.zone_is_on(Zone::Main) == Some(false) {
+        return Vec::new();
+    }
+    let state = &model.state;
+    let bluetooth = state
+        .device
+        .details
+        .get(&DeviceDetailKind::BluetoothHeadphones);
+    [
+        (
+            state.audio.headphones_plugged == Some(true),
+            Text::HeadphonesPluggedIn,
+        ),
+        (
+            bluetooth == Some(&DeviceDetail::BluetoothHeadphones(true))
+                && !state.device.headphones_searched,
+            Text::BluetoothHeadphonesConnected,
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(is_connected, name)| is_connected.then_some(name))
     .collect()
 }
 

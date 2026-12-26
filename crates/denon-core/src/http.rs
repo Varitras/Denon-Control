@@ -19,6 +19,7 @@ pub(crate) const WEB_CONTROL_HTTP_PORT: u16 = 11080;
 /// Web Control of older models (X3600H), always with a self-signed certificate.
 pub(crate) const WEB_CONTROL_HTTPS_PORT: u16 = 10443;
 pub(crate) const DIRAC_PORT: u16 = 8090;
+pub(crate) const UPNP_PORT: u16 = 60006;
 /// Port 8080 can hang for about a minute (measured after the tuner page); this deadline keeps
 /// room for the Telnet queries of synchronisation inside `CONNECT_DEADLINE`.
 pub(crate) const HTTP_DEADLINE: Duration = Duration::from_secs(3);
@@ -35,6 +36,7 @@ const HTTPS_SCHEME: &str = "https";
 /// Answers on both generations and is cheap: the zone power flags.
 const WEB_CONTROL_PROBE_PATH: &str = "/ajax/globals/get_config?type=4";
 const XML_CONTENT_TYPE: &str = "text/xml";
+const SOAP_ACTION_HEADER: &str = "SOAPACTION";
 
 pub(crate) struct DeviceHttp {
     client: reqwest::Client,
@@ -89,6 +91,24 @@ impl DeviceHttp {
     /// `get` for a page the receiver is known to take longer for.
     pub(crate) async fn get_within(&self, url: &str, deadline: Duration) -> Result<String, Error> {
         let response = self.client.get(url).timeout(deadline).send().await;
+        answer_text(url, response).await
+    }
+
+    /// One action of a UPnP service.
+    pub(crate) async fn post_soap(
+        &self,
+        url: &str,
+        action: &str,
+        body: String,
+    ) -> Result<String, Error> {
+        let response = self
+            .client
+            .post(url)
+            .header(reqwest::header::CONTENT_TYPE, XML_CONTENT_TYPE)
+            .header(SOAP_ACTION_HEADER, action)
+            .body(body)
+            .send()
+            .await;
         answer_text(url, response).await
     }
 

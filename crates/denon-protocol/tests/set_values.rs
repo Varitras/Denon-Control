@@ -194,6 +194,33 @@ fn bluetooth_transmitter_is_confirmed_only_by_its_own_line() {
     assert!(!rule.is_confirmed_by(&parse_line(b"OPTXM ACT")));
 }
 
+/// Each was answered while headphones were connected (X3800H, 2026-12-26).
+#[test]
+fn the_bluetooth_output_and_connection_can_be_set() {
+    for line in ["BTTX BT", "BTTX SP", "OPTXM CON", "OPTXM DIS"] {
+        let StateChange::DeviceDetail(detail) = parse_line(line.as_bytes()) else {
+            panic!("{line} is no device detail");
+        };
+        assert_eq!(encoded(Command::SetDeviceDetail(detail)), line);
+    }
+}
+
+/// The answer can start with a block that still tells the old state (X3800H, 2026-12-26).
+#[test]
+fn a_reconnection_is_confirmed_only_by_the_connected_line() {
+    let StateChange::DeviceDetail(connected) = parse_line(b"OPTXM CON") else {
+        panic!("no device detail");
+    };
+    let rule = Command::SetDeviceDetail(connected).confirmation();
+    for line in ["BTTX ON", "BTTX SP", "OPTXM ACT", "OPTXM DIS", "OPTXM END"] {
+        assert!(
+            !rule.is_confirmed_by(&parse_line(line.as_bytes())),
+            "{line}"
+        );
+    }
+    assert!(rule.is_confirmed_by(&parse_line(b"OPTXM CON")));
+}
+
 #[test]
 fn zone2_settings_need_zone2() {
     let command = Command::SetZone2Setting(Zone2Setting::HighPass(true));

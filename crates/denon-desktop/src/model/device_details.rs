@@ -21,6 +21,8 @@ pub struct DetailRow {
     /// `None` for a value the receiver takes no set for, or one it has not reported.
     pub control: Option<ControlId>,
     pub choices: Vec<Choice>,
+    /// What a settable value that cannot be set now waits for; its choices are then greyed.
+    pub needs: Option<Text>,
 }
 
 impl DetailRow {
@@ -32,6 +34,7 @@ impl DetailRow {
             value,
             control: None,
             choices: Vec::new(),
+            needs: None,
         }
     }
 }
@@ -43,9 +46,10 @@ pub(crate) const SIGNAL_KINDS: [DeviceDetailKind; 5] = [
     DeviceDetailKind::Upscaler,
     DeviceDetailKind::InputMode,
 ];
-pub(crate) const DEVICE_KINDS: [DeviceDetailKind; 5] = [
+pub(crate) const DEVICE_KINDS: [DeviceDetailKind; 6] = [
     DeviceDetailKind::BluetoothTransmitter,
     DeviceDetailKind::BluetoothOutput,
+    DeviceDetailKind::BluetoothHeadphones,
     DeviceDetailKind::SpeakerPreset,
     DeviceDetailKind::SpeakerSelection,
     DeviceDetailKind::FrontSpeakers,
@@ -95,16 +99,41 @@ fn reported_rows(device: &DeviceSettings, kinds: &[DeviceDetailKind]) -> Vec<Det
             Some(DetailRow {
                 item: ItemId::DeviceDetail(*kind),
                 label: label(*kind),
-                value: Some(value(detail)),
+                value: Some(shown_value(device, detail)),
                 control: is_settable.then_some(ControlId::DeviceDetail(*kind)),
                 choices: if is_settable {
                     device_choices(*detail)
                 } else {
                     Vec::new()
                 },
+                needs: refusal_now(device, *kind),
             })
         })
         .collect()
+}
+
+fn shown_value(device: &DeviceSettings, detail: &DeviceDetail) -> Text {
+    let is_headphones = detail.kind() == DeviceDetailKind::BluetoothHeadphones;
+    if is_headphones && device.headphones_searched {
+        return Text::HeadphonesSearched;
+    }
+    value(detail)
+}
+
+/// Why the receiver would not take a change of `kind` now. An unknown state gives no reason.
+pub fn refusal_now(device: &DeviceSettings, kind: DeviceDetailKind) -> Option<Text> {
+    let needs_transmitter = matches!(
+        kind,
+        DeviceDetailKind::BluetoothOutput | DeviceDetailKind::BluetoothHeadphones
+    );
+    let transmitter = device.details.get(&DeviceDetailKind::BluetoothTransmitter);
+    let is_off = transmitter == Some(&DeviceDetail::BluetoothTransmitter(false));
+    if needs_transmitter && is_off {
+        return Some(Text::ReasonBluetoothTransmitterOff);
+    }
+    // It ignores a disconnection until it found them.
+    let is_searched = kind == DeviceDetailKind::BluetoothHeadphones && device.headphones_searched;
+    is_searched.then_some(Text::ReasonHeadphonesSearched)
 }
 
 fn device_choices(detail: DeviceDetail) -> Vec<Choice> {
@@ -117,13 +146,18 @@ fn device_choices(detail: DeviceDetail) -> Vec<Choice> {
         DeviceDetail::BluetoothTransmitter(_) => SWITCH_STATES
             .map(DeviceDetail::BluetoothTransmitter)
             .to_vec(),
+        DeviceDetail::BluetoothOutput(_) => BluetoothOutput::ALL
+            .map(DeviceDetail::BluetoothOutput)
+            .to_vec(),
+        DeviceDetail::BluetoothHeadphones(_) => SWITCH_STATES
+            .map(DeviceDetail::BluetoothHeadphones)
+            .to_vec(),
         DeviceDetail::SpeakerPreset(_) => {
             SpeakerPreset::ALL.map(DeviceDetail::SpeakerPreset).to_vec()
         }
         // Shown only: the receiver takes no set for them, or they were not probed.
         DeviceDetail::VideoProcessing(_)
         | DeviceDetail::InputMode(_)
-        | DeviceDetail::BluetoothOutput(_)
         | DeviceDetail::SpeakerSelection(_)
         | DeviceDetail::FrontSpeakers(_) => Vec::new(),
     };
@@ -144,6 +178,7 @@ pub fn label(kind: DeviceDetailKind) -> Text {
         DeviceDetailKind::InputMode => Text::InputMode,
         DeviceDetailKind::BluetoothTransmitter => Text::BluetoothTransmitter,
         DeviceDetailKind::BluetoothOutput => Text::BluetoothOutput,
+        DeviceDetailKind::BluetoothHeadphones => Text::BluetoothHeadphones,
         DeviceDetailKind::SpeakerPreset => Text::SpeakerPreset,
         DeviceDetailKind::SpeakerSelection => Text::SpeakerSelection,
         DeviceDetailKind::FrontSpeakers => Text::FrontSpeakers,
@@ -181,6 +216,8 @@ pub(crate) fn value(detail: &DeviceDetail) -> Text {
             InputMode::EnhancedArc => Text::Earc,
             InputMode::None => Text::NoInput,
         },
+        DeviceDetail::BluetoothHeadphones(true) => Text::HeadphonesConnected,
+        DeviceDetail::BluetoothHeadphones(false) => Text::HeadphonesDisconnected,
         DeviceDetail::BluetoothOutput(output) => match output {
             BluetoothOutput::WithSpeakers => Text::WithSpeakers,
             BluetoothOutput::BluetoothOnly => Text::BluetoothOnly,
@@ -237,7 +274,7 @@ pub(super) mod tests {
     use crate::model::setting_control::Choice;
 
     /// A value of every kind, in the order of `DeviceDetailKind::ALL`.
-    pub fn one_of_each() -> [DeviceDetail; 10] {
+    pub fn one_of_each() -> [DeviceDetail; 11] {
         [
             DeviceDetail::HdmiMonitor(HdmiMonitor::Auto),
             DeviceDetail::HdmiAudioOutput(HdmiAudioOutput::Amplifier),
@@ -246,6 +283,7 @@ pub(super) mod tests {
             DeviceDetail::InputMode(InputMode::Auto),
             DeviceDetail::BluetoothTransmitter(false),
             DeviceDetail::BluetoothOutput(BluetoothOutput::WithSpeakers),
+            DeviceDetail::BluetoothHeadphones(false),
             DeviceDetail::SpeakerPreset(SpeakerPreset::One),
             DeviceDetail::SpeakerSelection(SpeakerSelection::Floor),
             DeviceDetail::FrontSpeakers(FrontSpeakers::A),
@@ -365,7 +403,7 @@ pub(super) mod tests {
     #[test]
     fn device_rows_include_services_and_skip_missing_details() {
         let mut settings =
-            settings_with(&[DeviceDetail::BluetoothOutput(BluetoothOutput::WithSpeakers)]);
+            settings_with(&[DeviceDetail::SpeakerSelection(SpeakerSelection::Floor)]);
         settings.services = DeviceServices {
             airplay: Some(false),
             spotify: None,
@@ -376,11 +414,12 @@ pub(super) mod tests {
             device_detail_rows(&settings),
             [
                 DetailRow {
-                    item: ItemId::DeviceDetail(DeviceDetailKind::BluetoothOutput),
-                    label: Text::BluetoothOutput,
-                    value: Some(Text::WithSpeakers),
+                    item: ItemId::DeviceDetail(DeviceDetailKind::SpeakerSelection),
+                    label: Text::SpeakerSelection,
+                    value: Some(Text::Floor),
                     control: None,
                     choices: Vec::new(),
+                    needs: None,
                 },
                 DetailRow {
                     item: ItemId::Service(ServiceKind::AirPlay),
@@ -388,6 +427,7 @@ pub(super) mod tests {
                     value: Some(Text::Off),
                     control: None,
                     choices: Vec::new(),
+                    needs: None,
                 },
                 DetailRow {
                     item: ItemId::Service(ServiceKind::SpotifyConnect),
@@ -395,6 +435,7 @@ pub(super) mod tests {
                     value: None,
                     control: None,
                     choices: Vec::new(),
+                    needs: None,
                 },
                 DetailRow {
                     item: ItemId::Service(ServiceKind::SetupLock),
@@ -402,6 +443,7 @@ pub(super) mod tests {
                     value: Some(Text::On),
                     control: None,
                     choices: Vec::new(),
+                    needs: None,
                 },
                 DetailRow {
                     item: ItemId::Service(ServiceKind::MenuLock),
@@ -409,6 +451,7 @@ pub(super) mod tests {
                     value: Some(Text::Off),
                     control: None,
                     choices: Vec::new(),
+                    needs: None,
                 },
             ]
         );

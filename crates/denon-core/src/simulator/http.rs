@@ -101,6 +101,12 @@ const GET: &str = "GET";
 const POST: &str = "POST";
 const APP_COMMAND_0300_PATH: &str = "/goform/AppCommand0300.xml";
 
+const BLUETOOTH_STATUS_PATH: &str = "/ACT/control";
+/// Recorded 2026-12-26 on the X3800H while it looked for headphones that were switched off.
+const CONNECTING_HEADPHONES: &str = include_str!(
+    "../../../denon-protocol/tests/fixtures/http/upnp_bluetooth_status_connecting.xml"
+);
+
 const XML_CONTENT_TYPE: &str = "text/xml; charset=utf-8";
 const JSON_CONTENT_TYPE: &str = "application/json";
 const TEXT_CONTENT_TYPE: &str = "text/plain";
@@ -145,6 +151,8 @@ pub(super) struct HttpSide {
     replaced_app_commands: Mutex<HashMap<String, String>>,
     app_command_0300_delay: Mutex<Duration>,
     app_command_reads: Mutex<HashMap<String, usize>>,
+    bluetooth_status: Mutex<Option<&'static str>>,
+    bluetooth_status_reads: AtomicUsize,
     /// `Deviceinfo.xml` a test replaced, served instead of the fixture.
     replaced_device_info: Mutex<Option<String>>,
     replaced_dirac_slots: Mutex<Option<String>>,
@@ -177,11 +185,21 @@ impl HttpSide {
             replaced_app_commands: Mutex::new(HashMap::new()),
             app_command_0300_delay: Mutex::new(Duration::ZERO),
             app_command_reads: Mutex::new(HashMap::new()),
+            bluetooth_status: Mutex::new(Some("CONNECTED")),
+            bluetooth_status_reads: AtomicUsize::new(0),
             replaced_device_info: Mutex::new(None),
             replaced_dirac_slots: Mutex::new(None),
             refused_targets: Mutex::new(Vec::new()),
             input_set_requests: Mutex::new(Vec::new()),
         }
+    }
+
+    pub(super) fn set_bluetooth_status(&self, status: Option<&'static str>) {
+        *lock(&self.bluetooth_status) = status;
+    }
+
+    pub(super) fn bluetooth_status_reads(&self) -> usize {
+        self.bluetooth_status_reads.load(Ordering::SeqCst)
     }
 
     pub(super) fn input_set_requests(&self) -> Vec<String> {
@@ -490,6 +508,14 @@ fn route(side: &HttpSide, request: &Request) -> Response {
         (GET, STATUS_LITE_PATH) => Response::ok(XML_CONTENT_TYPE, fixtures.status_lite),
         (POST, APP_COMMAND_PATH | APP_COMMAND_0300_PATH) => {
             Response::ok(XML_CONTENT_TYPE, &app_command_response(side, &request.body))
+        }
+        (POST, BLUETOOTH_STATUS_PATH) if request.body.contains("GetBluetoothStatus") => {
+            side.bluetooth_status_reads.fetch_add(1, Ordering::SeqCst);
+            let status = *lock(&side.bluetooth_status);
+            status.map_or_else(not_found, |status| {
+                let answer = CONNECTING_HEADPHONES.replace("CONNECTING", status);
+                Response::ok(XML_CONTENT_TYPE, &answer)
+            })
         }
         (GET, DIRAC_SLOTS_PATH) => {
             let replaced = lock(&side.replaced_dirac_slots).clone();

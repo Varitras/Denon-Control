@@ -31,7 +31,11 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
         "OPSML",
         "sound mode menu of the current category; the whole menu comes as OPSMLALL",
     ),
-    ("OPTXM ", "undocumented list"),
+    (
+        "OPTXM ACT",
+        "Bluetooth transmitter on; the BTTX lines carry the state",
+    ),
+    ("OPTXM END", "end marker of the Bluetooth transmitter state"),
     (
         "OPZST",
         "zones taking part in All Zone Stereo; MNZST and the zone 2 lines carry the state",
@@ -167,6 +171,7 @@ mod tests {
         "x3800h_setup_values.txt",
         "x3600h_setup_values.txt",
         "x3800h_all_zone_stereo.txt",
+        "x3800h_bluetooth_headphones.txt",
     ];
 
     fn fixture_lines() -> Vec<String> {

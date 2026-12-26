@@ -133,6 +133,7 @@ enum Part {
     Player,
     Library,
     Words,
+    Headphones,
     Reading,
     Buttons,
     Slider,
@@ -171,7 +172,8 @@ fn wide(
 ) {
     let cover = Rect::from_min_size(rect.min, vec2(rect.height(), rect.height()));
     // Words in place of the symbols need more room than the volume otherwise has.
-    let volume_width = VOLUME_WIDTH.max(READING_WIDTH + volume_buttons_width(ui, view));
+    let beside_buttons = READING_WIDTH + controls::headphone_symbols_room(ui);
+    let volume_width = VOLUME_WIDTH.max(beside_buttons + volume_buttons_width(ui, view));
     let volume_left = rect.right() - WIDE_MARGIN - volume_width;
     let volume = Rect::from_min_max(
         pos2(volume_left, rect.top() + VOLUME_TOP),
@@ -240,10 +242,21 @@ fn low(
         pos2(row.right() - switches - gap, row.bottom()),
     );
     let reading_left = slider.left() - gap - pending_slot_width(ui) - reading_width;
-    let words = Rect::from_min_max(
-        pos2(left + gap, row.top()),
-        pos2(reading_left - gap, row.bottom()),
+    // The symbols take their room from the title, for the same reason.
+    let to_the_left = Layout::right_to_left(Align::Center);
+    let before_reading = row.with_max_x(reading_left - gap);
+    let words_right = part(
+        ui,
+        id,
+        Part::Headphones,
+        before_reading,
+        to_the_left,
+        |ui| {
+            controls::headphone_symbols(ui, model, view.language);
+            ui.available_rect_before_wrap().right()
+        },
     );
+    let words = Rect::from_min_max(pos2(left + gap, row.top()), pos2(words_right, row.bottom()));
     part(ui, id, Part::Words, words, in_a_row(), |ui| {
         let words = HeaderWords::of(model, view.language);
         title(ui, words.title.as_deref(), LOW_TITLE_SIZE);
@@ -471,6 +484,7 @@ fn volume_block(
         if !unit.is_empty() {
             ui.label(RichText::new(unit).color(reading.colour));
         }
+        controls::headphone_symbols(ui, model, view.language);
         pending_slot(ui, waits(model));
     });
     let slider = rect.with_min_y(row.bottom() + VOLUME_ROW_GAP);

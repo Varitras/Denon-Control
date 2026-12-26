@@ -182,6 +182,7 @@ fn choice_row<V: Copy + PartialEq>(
         value: Some(text(current)),
         control: is_settable.then_some(ControlId::Zone2Setting(kind)),
         choices,
+        needs: None,
     })
 }
 

@@ -115,6 +115,8 @@ pub struct DeviceSettings {
     pub dimmer: Option<DimmerLevel>,
     pub auto_standby: Option<AutoStandby>,
     pub details: BTreeMap<DeviceDetailKind, DeviceDetail>,
+    /// The receiver still looks for the Bluetooth headphones it already tells as connected.
+    pub headphones_searched: bool,
     /// From AppCommand0300, read once per connection.
     pub services: DeviceServices,
     /// From AppCommand, read once per connection.
@@ -158,6 +160,8 @@ pub struct AudioState {
     /// From the menu masks over Telnet or from AppCommand0300; a kind neither tells is missing
     /// here and unknown.
     pub sound_detail_availability: BTreeMap<SoundDetailKind, Availability>,
+    /// Whether headphones are plugged into the receiver's jack; only the X3800H is known to tell.
+    pub headphones_plugged: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -568,6 +572,9 @@ impl ReceiverState {
                 if unchanged {
                     return None;
                 }
+                if detail == DeviceDetail::BluetoothHeadphones(false) {
+                    self.device.headphones_searched = false;
+                }
                 self.device.details.insert(detail.kind(), detail);
                 Some(Changed::DeviceDetail(detail))
             }
@@ -624,6 +631,12 @@ impl ReceiverState {
             .then_some(Changed::AudysseyCalibrated(calibrated))
     }
 
+    /// Read from the menu masks, see `headphones_plugged`.
+    pub fn set_headphones_plugged(&mut self, plugged: bool) -> Option<Changed> {
+        update(&mut self.audio.headphones_plugged, plugged)
+            .then_some(Changed::HeadphonesPlugged(plugged))
+    }
+
     pub fn set_sound_detail_availability(
         &mut self,
         availability: BTreeMap<SoundDetailKind, Availability>,
@@ -644,6 +657,18 @@ impl ReceiverState {
         let mut availability = self.audio.sound_detail_availability.clone();
         availability.extend(told);
         self.set_sound_detail_availability(availability)
+    }
+
+    /// An answer that arrives after the headphones were told as disconnected says nothing any more.
+    pub fn set_headphones_searched(&mut self, searched: bool) -> Option<Changed> {
+        let told = self
+            .device
+            .details
+            .get(&DeviceDetailKind::BluetoothHeadphones);
+        let searched = searched && told == Some(&DeviceDetail::BluetoothHeadphones(true));
+        let has_changed = self.device.headphones_searched != searched;
+        self.device.headphones_searched = searched;
+        has_changed.then_some(Changed::HeadphonesSearched(searched))
     }
 
     pub fn set_device_services(&mut self, services: DeviceServices) -> Option<Changed> {

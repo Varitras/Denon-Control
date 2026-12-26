@@ -5,15 +5,21 @@
 
 use crate::telnet::{find_token, switch, switch_token};
 
-/// The kinds the X3800H echoed a set for in the write probe of 2026-10-25. Video processing,
-/// speaker selection and front speakers got no echo; the input mode was not probed.
-pub const SETTABLE_DEVICE_DETAILS: [DeviceDetailKind; 5] = [
+/// The kinds the X3800H echoed a set for in the write probe of 2026-10-25, and the Bluetooth output
+/// and headphones in the one of 2026-12-26, with headphones connected. Video processing, speaker
+/// selection and front speakers got no echo; the input mode was not probed.
+pub const SETTABLE_DEVICE_DETAILS: [DeviceDetailKind; 7] = [
     DeviceDetailKind::Upscaler,
     DeviceDetailKind::HdmiMonitor,
     DeviceDetailKind::HdmiAudioOutput,
     DeviceDetailKind::BluetoothTransmitter,
+    DeviceDetailKind::BluetoothOutput,
+    DeviceDetailKind::BluetoothHeadphones,
     DeviceDetailKind::SpeakerPreset,
 ];
+
+const HEADPHONES_CONNECTED: &str = "CON";
+const HEADPHONES_DISCONNECTED: &str = "DIS";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DeviceDetailKind {
@@ -24,13 +30,14 @@ pub enum DeviceDetailKind {
     InputMode,
     BluetoothTransmitter,
     BluetoothOutput,
+    BluetoothHeadphones,
     SpeakerPreset,
     SpeakerSelection,
     FrontSpeakers,
 }
 
 impl DeviceDetailKind {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::HdmiMonitor,
         Self::HdmiAudioOutput,
         Self::VideoProcessing,
@@ -38,6 +45,7 @@ impl DeviceDetailKind {
         Self::InputMode,
         Self::BluetoothTransmitter,
         Self::BluetoothOutput,
+        Self::BluetoothHeadphones,
         Self::SpeakerPreset,
         Self::SpeakerSelection,
         Self::FrontSpeakers,
@@ -61,6 +69,7 @@ impl DeviceDetailKind {
             Self::Upscaler => "VSSCH ?",
             Self::InputMode => "SD?",
             Self::BluetoothTransmitter | Self::BluetoothOutput => "BTTX ?",
+            Self::BluetoothHeadphones => "OPTXM ?",
             Self::SpeakerPreset => "SPPR ?",
             Self::SpeakerSelection => "PSSP: ?",
             Self::FrontSpeakers => "PSFRONT?",
@@ -76,6 +85,7 @@ impl DeviceDetailKind {
             Self::Upscaler => "VSSCH",
             Self::InputMode => "SD",
             Self::BluetoothTransmitter | Self::BluetoothOutput => "BTTX ",
+            Self::BluetoothHeadphones => "OPTXM ",
             Self::SpeakerPreset => "SPPR ",
             Self::SpeakerSelection => "PSSP:",
             Self::FrontSpeakers => "PSFRONT ",
@@ -92,6 +102,7 @@ impl DeviceDetailKind {
             Self::InputMode => "input_mode",
             Self::BluetoothTransmitter => "bluetooth_transmitter",
             Self::BluetoothOutput => "bluetooth_output",
+            Self::BluetoothHeadphones => "bluetooth_headphones",
             Self::SpeakerPreset => "speaker_preset",
             Self::SpeakerSelection => "speaker_selection",
             Self::FrontSpeakers => "front_speakers",
@@ -108,6 +119,8 @@ pub enum DeviceDetail {
     InputMode(InputMode),
     BluetoothTransmitter(bool),
     BluetoothOutput(BluetoothOutput),
+    /// Whether headphones are connected to the transmitter.
+    BluetoothHeadphones(bool),
     SpeakerPreset(SpeakerPreset),
     SpeakerSelection(SpeakerSelection),
     FrontSpeakers(FrontSpeakers),
@@ -123,6 +136,7 @@ impl DeviceDetail {
             Self::InputMode(_) => DeviceDetailKind::InputMode,
             Self::BluetoothTransmitter(_) => DeviceDetailKind::BluetoothTransmitter,
             Self::BluetoothOutput(_) => DeviceDetailKind::BluetoothOutput,
+            Self::BluetoothHeadphones(_) => DeviceDetailKind::BluetoothHeadphones,
             Self::SpeakerPreset(_) => DeviceDetailKind::SpeakerPreset,
             Self::SpeakerSelection(_) => DeviceDetailKind::SpeakerSelection,
             Self::FrontSpeakers(_) => DeviceDetailKind::FrontSpeakers,
@@ -157,6 +171,16 @@ impl DeviceDetail {
         })
     }
 
+    /// `OPTXM …`: `AVL` with the transmitter off (X3800H, 2026-12-26). When `NSA` comes is not known;
+    /// no headphones were connected then.
+    pub(crate) fn bluetooth_headphones(value: &str) -> Option<Self> {
+        match value {
+            HEADPHONES_CONNECTED => Some(Self::BluetoothHeadphones(true)),
+            HEADPHONES_DISCONNECTED | "AVL" | "NSA" => Some(Self::BluetoothHeadphones(false)),
+            _ => None,
+        }
+    }
+
     /// `SD…`, no separator; `7.1IN` is `---` on the X3800H.
     pub(crate) fn input_mode(value: &str) -> Option<Self> {
         find_token(&InputMode::ALL, InputMode::token, value).map(Self::InputMode)
@@ -185,6 +209,8 @@ impl DeviceDetail {
             Self::InputMode(mode) => mode.token(),
             Self::BluetoothTransmitter(on) => switch_token(on),
             Self::BluetoothOutput(output) => output.token(),
+            Self::BluetoothHeadphones(true) => HEADPHONES_CONNECTED,
+            Self::BluetoothHeadphones(false) => HEADPHONES_DISCONNECTED,
             Self::SpeakerPreset(preset) => preset.token(),
             Self::SpeakerSelection(selection) => selection.token(),
             Self::FrontSpeakers(front) => front.token(),

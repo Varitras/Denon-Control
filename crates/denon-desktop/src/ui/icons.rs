@@ -213,7 +213,10 @@ pub fn for_text(text: Text) -> Option<char> {
         Text::NetworkControl => NETWORK,
         Text::AirPlay => CAST,
         Text::SpotifyConnect => SPOTIFY,
-        Text::BluetoothOutput | Text::BluetoothTransmitter => BLUETOOTH,
+        Text::BluetoothHeadphones
+        | Text::BluetoothHeadphonesConnected
+        | Text::BluetoothOutput
+        | Text::BluetoothTransmitter => BLUETOOTH,
         Text::MenuLock | Text::SetupLock => LOCK,
         Text::DialogueEnhancer | Text::DialogControl => DIALOGUE,
         Text::AudioDelay
@@ -221,7 +224,7 @@ pub fn for_text(text: Text) -> Option<char> {
         | Text::BassSync
         | Text::DelayTime
         | Text::TimeZone => DELAY,
-        Text::HeadphoneEq => LISTEN,
+        Text::HeadphoneEq | Text::HeadphonesPluggedIn => LISTEN,
         Text::Restorer => RESTORER,
         Text::DynamicEq => CURVE,
         Text::DynamicVolume | Text::LoudnessManagement => LOUDNESS,

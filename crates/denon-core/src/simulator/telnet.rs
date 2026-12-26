@@ -672,12 +672,7 @@ impl TelnetState {
                 == Some(stem)
         });
         if device_query {
-            return self
-                .device_details
-                .iter()
-                .filter(|line| line.starts_with(stem))
-                .cloned()
-                .collect();
+            return self.device_detail_answer(stem);
         }
         let lines = if stem.is_empty() {
             Vec::new()
@@ -1015,13 +1010,14 @@ impl TelnetState {
     /// Settings the simulator answers by replacing its replayed line; `None` for other lines.
     /// A set of the value it already holds is answered with nothing, like a main zone set.
     fn apply_setting(&mut self, change: &StateChange, line: &str) -> Option<Vec<String>> {
-        let already_held = [
-            &self.static_lines,
-            &self.sound_details,
-            &self.device_details,
-        ]
-        .iter()
-        .any(|lines| lines.iter().any(|held| held == line));
+        // The replayed lines keep the device details of the start, whatever was set since.
+        let is_device_detail = matches!(change, StateChange::DeviceDetail(_));
+        let held = if is_device_detail && !self.device_details.is_empty() {
+            vec![&self.device_details]
+        } else {
+            vec![&self.static_lines, &self.sound_details]
+        };
+        let already_held = held.into_iter().flatten().any(|held| held == line);
         // The stored source of Video Select also switches it on. A curve for all or a pair was
         // echoed and taken although its line told that value already (2026-12-24).
         let is_value_set = !matches!(
@@ -1313,9 +1309,8 @@ impl TelnetState {
         Some(self.static_answer(family))
     }
 
-    /// Measured 2026-10-25: each settable detail is echoed; `BTTX ON/OFF` is followed by the
-    /// output mode line. A preset switch also re-sends that preset's speaker setup, which the
-    /// simulator, holding one preset, leaves out.
+    /// Measured 2026-10-25: each settable detail is echoed. A preset switch also re-sends that
+    /// preset's speaker setup, which the simulator, holding one preset, leaves out.
     fn apply_device_detail(
         &mut self,
         detail: DeviceDetail,
@@ -1325,18 +1320,52 @@ impl TelnetState {
         if !SETTABLE_DEVICE_DETAILS.contains(&detail.kind()) {
             return None;
         }
-        replace_same_kind(&mut self.device_details, change, line);
-        let mut echo = vec![line.to_owned()];
-        if let DeviceDetail::BluetoothTransmitter(_) = detail {
-            let output = self.device_details.iter().find(|known| {
-                matches!(
-                    parse_line(known.as_bytes()),
-                    StateChange::DeviceDetail(DeviceDetail::BluetoothOutput(_))
-                )
-            });
-            echo.extend(output.cloned());
+        match detail {
+            DeviceDetail::BluetoothTransmitter(on) => {
+                replace_same_kind(&mut self.device_details, change, line);
+                let state = if on { "OPTXM DIS" } else { "OPTXM AVL" };
+                replace_same_kind(
+                    &mut self.device_details,
+                    &parse_line(state.as_bytes()),
+                    state,
+                );
+                Some(self.bluetooth_block())
+            }
+            DeviceDetail::BluetoothOutput(_) | DeviceDetail::BluetoothHeadphones(_) => {
+                // AppCommand0300 marks both as not adjustable while the transmitter is off.
+                if !self.device_details.iter().any(|held| held == "BTTX ON") {
+                    return None;
+                }
+                replace_same_kind(&mut self.device_details, change, line);
+                Some(self.bluetooth_block())
+            }
+            _ => {
+                replace_same_kind(&mut self.device_details, change, line);
+                Some(vec![line.to_owned()])
+            }
         }
-        Some(echo)
+    }
+
+    /// Measured 2026-12-26: every Bluetooth set is answered with the whole block.
+    fn bluetooth_block(&self) -> Vec<String> {
+        let mut block = self.device_detail_answer("BTTX");
+        block.extend(self.device_detail_answer("OPTXM"));
+        block
+    }
+
+    fn device_detail_answer(&self, stem: &str) -> Vec<String> {
+        let held = self
+            .device_details
+            .iter()
+            .filter(|line| line.starts_with(stem));
+        let mut answer: Vec<String> = held.cloned().collect();
+        if stem == "OPTXM" && !answer.is_empty() {
+            if answer[0] != "OPTXM AVL" {
+                answer.insert(0, "OPTXM ACT".to_owned());
+            }
+            answer.push("OPTXM END".to_owned());
+        }
+        answer
     }
 
     /// Measured 2026-10-25: each set is echoed; a level set also mirrors itself as `SSTTL`, a
@@ -1874,8 +1903,8 @@ mod tests {
         state
     }
 
-    /// Measured 2026-10-25: a set of a settable read value is echoed and read back; `BTTX ON`
-    /// is followed by the output mode line; the others get no echo.
+    /// Measured 2026-10-25: a set of a settable read value is echoed and read back, the others get
+    /// no echo. The Bluetooth lines were measured 2026-12-26.
     #[test]
     fn read_value_sets_are_echoed() {
         let mut state = state_with_details(SimulatorProfile::X3800h);
@@ -1885,8 +1914,20 @@ mod tests {
         assert_eq!(answer(&mut state, "VSAUDIO ?"), ["VSAUDIO TV"]);
         assert_eq!(answer(&mut state, "Z2CSMONO"), ["Z2CSMONO"]);
         assert_eq!(answer(&mut state, "Z2CS?"), ["Z2CSMONO"]);
-        assert_eq!(answer(&mut state, "BTTX ON"), ["BTTX ON", "BTTX SP"]);
+        assert!(answer(&mut state, "OPTXM CON").is_empty());
+        assert!(answer(&mut state, "BTTX BT").is_empty());
+        let block = |output, headphones| ["BTTX ON", output, "OPTXM ACT", headphones, "OPTXM END"];
+        let on = answer(&mut state, "BTTX ON");
+        assert_eq!(on, block("BTTX SP", "OPTXM DIS"));
         assert_eq!(answer(&mut state, "BTTX ?"), ["BTTX ON", "BTTX SP"]);
+        let connected = answer(&mut state, "OPTXM CON");
+        assert_eq!(connected, block("BTTX SP", "OPTXM CON"));
+        let headphones_only = answer(&mut state, "BTTX BT");
+        assert_eq!(headphones_only, block("BTTX BT", "OPTXM CON"));
+        assert_eq!(
+            answer(&mut state, "BTTX OFF"),
+            ["BTTX OFF", "BTTX BT", "OPTXM AVL", "OPTXM END"]
+        );
         assert!(answer(&mut state, "PSGEQ ON").is_empty());
         assert!(answer(&mut state, "VSVPMGAME").is_empty());
         assert_eq!(answer(&mut state, "VSVPM ?"), ["VSVPMAUTO"]);

@@ -35,6 +35,9 @@ pub(crate) const SPEAKER_SETUP_LIST_CONFIRM_DEADLINE: Duration = Duration::from_
 /// A speaker preset switch is echoed after 0.97-1.94 s, behind the preset's whole speaker setup
 /// (write probe 2026-10-25).
 pub(crate) const SPEAKER_PRESET_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
+/// Headphones that had just been connected were back after 0.6 s and gone after 0.8 s (X3800H,
+/// 2026-12-26). The headphones take part in both, so others may be slower.
+pub(crate) const BLUETOOTH_HEADPHONES_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
 /// The receiver answers in order. `SSGEQSPS ?`, asked after a set of the graphic EQ's speakers, and
 /// the set itself are each followed by all curves for up to 0.9 s (X3800H, 2026-12-24).
 pub(crate) const EQUALIZER_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
@@ -173,6 +176,13 @@ pub(crate) fn confirm_deadline(command: &Command) -> Duration {
     );
     if is_speaker_preset {
         return SPEAKER_PRESET_CONFIRM_DEADLINE;
+    }
+    let is_headphones_connection = matches!(
+        command,
+        Command::SetDeviceDetail(DeviceDetail::BluetoothHeadphones(_))
+    );
+    if is_headphones_connection {
+        return BLUETOOTH_HEADPHONES_CONFIRM_DEADLINE;
     }
     if waits_behind_equalizer_curves(command) {
         return EQUALIZER_CONFIRM_DEADLINE;
@@ -627,6 +637,18 @@ mod tests {
         let upscaler = Command::SetDeviceDetail(DeviceDetail::Upscaler(true));
         assert_eq!(confirm_deadline(&upscaler), COMMAND_CONFIRM_DEADLINE);
         assert!(SPEAKER_PRESET_CONFIRM_DEADLINE <= LONGEST_CONFIRM_DEADLINE);
+    }
+
+    #[test]
+    fn a_headphones_connection_gets_its_own_deadline() {
+        for connected in [true, false] {
+            let command = Command::SetDeviceDetail(DeviceDetail::BluetoothHeadphones(connected));
+            assert_eq!(
+                confirm_deadline(&command),
+                BLUETOOTH_HEADPHONES_CONFIRM_DEADLINE
+            );
+        }
+        assert!(BLUETOOTH_HEADPHONES_CONFIRM_DEADLINE <= LONGEST_CONFIRM_DEADLINE);
     }
 
     /// The receiver echoes `MNZST ON` after 2.19 s.

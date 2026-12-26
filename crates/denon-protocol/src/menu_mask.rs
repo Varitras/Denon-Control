@@ -74,6 +74,22 @@ pub fn imax_was_compared(sound_details: &BTreeMap<SoundDetailKind, SoundDetail>)
         && matches!(sound, None | Some(SoundDetail::ImaxAudio(ImaxAudio::Auto)))
 }
 
+/// Whether headphones are plugged in: Bass Sync and the surround parameters are greyed together only
+/// then (X3800H, 2026-12-26). `None` for digits never compared and for the X3600H, which has no Bass
+/// Sync entry and was never recorded with headphones.
+pub fn headphones_plugged(mask: MenuMask, digits: &str) -> Option<bool> {
+    let is_understood = mask == MenuMask::Audio && mask.availability(digits).is_some();
+    if !is_understood {
+        return None;
+    }
+    let digits = digits.as_bytes();
+    (at(digits, 3) != ABSENT).then(|| has_headphones(digits))
+}
+
+fn has_headphones(digits: &[u8]) -> bool {
+    at(digits, 3) == GREYED && at(digits, 4) == GREYED
+}
+
 fn audio_availability(digits: &[u8]) -> Option<BTreeMap<SoundDetailKind, Availability>> {
     if digits.len() != AUDIO_DIGITS {
         return None;
@@ -88,9 +104,7 @@ fn audio_availability(digits: &[u8]) -> Option<BTreeMap<SoundDetailKind, Availab
     let restorer = settable_or_greyed(at(digits, 5));
     let bass_sync = settable(at(digits, 3));
     let audyssey = settable(at(digits, 9));
-    // Bass Sync and the surround parameters are greyed together only while headphones are plugged in
-    // (X3800H, 2026-12-26); the X3600H has no Bass Sync entry.
-    let has_headphones = at(digits, 3) == GREYED && at(digits, 4) == GREYED;
+    let has_headphones = has_headphones(digits);
     let equalizer = settable(at(digits, 10));
     // Dialogue Enhancer has no digit of its own but goes with Graphic EQ: both only without room
     // correction (Dirac switched off and on, 2026-12-24). With headphones the entry is their EQ's.

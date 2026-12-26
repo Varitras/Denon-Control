@@ -663,6 +663,9 @@ fn refused_now(entry: &Entry, model: &DeviceModel) -> Option<Text> {
         }
         Action::SetEqualizerCurves(_) => graphic_eq::refusal_now(&model.state),
         Action::SetSoundDetail(detail) => sound_details::refusal_now(&model.state, detail.kind()),
+        Action::SetDeviceDetail(detail) => {
+            device_details::refusal_now(&model.state.device, detail.kind())
+        }
         Action::SoundMode(_) | Action::SoundModeEntry { .. } => model
             .all_zone_stereo_runs()
             .then_some(Text::ReasonAllZoneStereoRuns),

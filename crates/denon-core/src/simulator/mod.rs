@@ -330,6 +330,7 @@ impl SimulatedReceiver {
             web_control_https,
             dirac: self.http_address.port(),
             heos: self.heos_address.port(),
+            upnp: self.http_address.port(),
         }
     }
 
@@ -604,6 +605,17 @@ impl SimulatedReceiver {
     /// Serves `body` for the AppCommand `name` from now on, instead of the fixture.
     pub fn replace_app_command(&self, name: &str, body: String) {
         self.http.replace_app_command(name, body);
+    }
+
+    /// What the UPnP service says about the Bluetooth headphones from now on: `CONNECTED`,
+    /// `CONNECTING` or `DISCONNECTED`; `None` leaves the question without an answer.
+    pub fn set_bluetooth_status(&self, status: Option<&'static str>) {
+        self.http.set_bluetooth_status(status);
+    }
+
+    /// How often the UPnP service was asked about the Bluetooth headphones.
+    pub fn bluetooth_status_reads(&self) -> usize {
+        self.http.bluetooth_status_reads()
     }
 
     /// Every later AppCommand0300 answer waits `delay`.

@@ -244,6 +244,9 @@ const RULES: &[(&str, Rule)] = &[
     ("BTTX ", |value| {
         DeviceDetail::bluetooth(value).map(StateChange::DeviceDetail)
     }),
+    ("OPTXM ", |value| {
+        DeviceDetail::bluetooth_headphones(value).map(StateChange::DeviceDetail)
+    }),
     ("SPPR ", |value| {
         DeviceDetail::speaker_preset(value).map(StateChange::DeviceDetail)
     }),

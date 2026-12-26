@@ -1,0 +1,5 @@
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>
+<u:GetBluetoothStatusResponse xmlns:u="urn:schemas-denon-com:service:ACT:1">
+<BTConfig>&lt;BluetoothStatus&gt;&lt;connectedStatus&gt;CONNECTING&lt;/connectedStatus&gt;&lt;connectedDevice&gt;&lt;/connectedDevice&gt;&lt;pairedDevices&gt;&lt;/pairedDevices&gt;&lt;hasPairedDevices&gt;0&lt;/hasPairedDevices&gt;&lt;connectionType&gt;TX&lt;/connectionType&gt;&lt;/BluetoothStatus&gt;</BTConfig>
+</u:GetBluetoothStatusResponse>
+</s:Body> </s:Envelope>
