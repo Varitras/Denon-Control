@@ -185,13 +185,29 @@ pub fn playing_media(model: &DeviceModel) -> Option<&NowPlaying> {
     model.state.media.as_ref().filter(|_| on_heos)
 }
 
+/// While HEOS is heard but names no title, between two songs or after stop, the next title is
+/// awaited like a cover on its way.
 fn cover_colour(model: &DeviceModel) -> CoverColour {
-    let url = playing_media(model).and_then(|media| media.image_url.as_deref());
-    url.map_or(CoverColour::Known(None), |url| model.covers.colour(url))
+    if !is_heos_source(model.state.main.source.as_ref()) {
+        return CoverColour::Known(None);
+    }
+    let Some(media) = &model.state.media else {
+        return CoverColour::Awaited;
+    };
+    let has_title = filled(&media.song).or(filled(&media.station)).is_some();
+    match &media.image_url {
+        Some(url) => model.covers.colour(url),
+        None if has_title => CoverColour::Known(None),
+        None => CoverColour::Awaited,
+    }
 }
 
-/// The accent each receiver's covers gave last. While the next cover loads the last one stays:
-/// the window would turn blue for a moment at every title.
+fn filled(text: &Option<String>) -> Option<String> {
+    text.clone().filter(|text| !text.is_empty())
+}
+
+/// The accent each receiver's covers gave last. While the next title or its cover is awaited the
+/// last one stays: the window would turn blue for a moment at every title.
 #[derive(Debug, Default)]
 pub struct CoverAccents {
     by_receiver: BTreeMap<String, Option<Rgb>>,
@@ -260,7 +276,6 @@ impl HeaderWords {
                 ..Self::default()
             };
         };
-        let filled = |text: &Option<String>| text.clone().filter(|text| !text.is_empty());
         let (song, station) = (filled(&media.song), filled(&media.station));
         let named_below = station.clone().filter(|_| song.is_some());
         Self {
