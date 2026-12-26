@@ -1,7 +1,7 @@
 use crate::change::Source;
 use crate::change::{Channel, Zone};
 use crate::command::{Command, QueryTarget};
-use crate::setup_value::{SetupQuery, set_form};
+use crate::setup_value::{SetupQuery, SetupValueKind, set_form};
 use crate::speaker_setup::SpeakerSetupKind;
 use crate::state::{ReceiverState, SourceInfo, Zone2Settings};
 use crate::zone2_setting::{Zone2Channel, Zone2Setting, Zone2SettingKind};
@@ -138,6 +138,12 @@ pub fn unread_value_query(state: &ReceiverState, command: &Command) -> Option<Qu
         Command::SetEqualizerCurve(curve) => (
             state.speaker_curves(curve.target).is_some(),
             QueryTarget::SetupValues(SetupQuery::EqualizerCurvesOfEach),
+        ),
+        Command::SetTriggerEntry { .. } => (
+            state
+                .setup_values
+                .contains_key(&SetupValueKind::TriggerAssignments),
+            QueryTarget::SetupValues(SetupQuery::TriggerAssignments),
         ),
         // Recalling a slot and setting the sleep timer are actions the receiver always takes.
         // The menu set is always sent and followed by its query.

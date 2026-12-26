@@ -826,6 +826,10 @@ texts! {
     WideScreenDisplay => ("21:9-Modus", "21:9 mode"),
     TriggerOutput => ("Trigger-Ausgang 1", "Trigger out 1"),
     TriggerAssignments => ("Trigger 1 schaltet bei", "Trigger 1 switches with"),
+    TriggerHint => (
+        "Schaltet Geräte am Trigger-Ausgang, etwa eine Endstufe.",
+        "Switches devices on the trigger output, such as a power amplifier."
+    ),
     MenuLanguage => ("Menüsprache", "Menu language"),
     MenuLanguageGerman => ("Deutsch", "German"),
     MenuLanguageEnglish => ("Englisch", "English"),

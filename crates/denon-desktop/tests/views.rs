@@ -15942,7 +15942,12 @@ fn the_trigger_entries_can_be_switched_on_the_model_that_takes_them() {
             .get_by_role_and_label(Role::CheckBox, "Blu-ray")
             .click();
         harness.run_steps(SETTLE_FRAMES);
-        assert_eq!(harness.state().actions.len(), 1);
+        let action = Action::SetTriggerEntry {
+            entry: denon_core::TriggerEntry::Source(KnownSource::BluRay),
+            is_on: true,
+        };
+        let sent = vec![(LIVING_ROOM.to_owned(), action)];
+        assert_eq!(harness.state().actions, sent);
         let still_open = harness.query_by_role_and_label(Role::CheckBox, "Main zone");
         assert!(still_open.is_some());
     }

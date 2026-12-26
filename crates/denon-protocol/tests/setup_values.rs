@@ -336,22 +336,76 @@ fn the_state_reports_a_single_value_once() {
 
 #[test]
 fn a_list_replaces_the_stored_one_at_its_end() {
-    let kind = SetupValueKind::TriggerAssignments;
-    let mut state = state_after(&["SSTO1ZMA ON", "SSTO1Z2S OFF", "SSTO1BD ON", "SSTO1 END"]);
-    let before = [("ZMA", "ON"), ("Z2S", "OFF"), ("BD", "ON")];
+    let kind = SetupValueKind::LfeDistribution;
+    let mut state = state_after(&["SSLDSFRO ON", "SSLDSCEN OFF", "SSLDSSUR ON", "SSLDS END"]);
+    let before = [("FRO", "ON"), ("CEN", "OFF"), ("SUR", "ON")];
     assert_eq!(entries(&state, kind), before);
 
-    assert_eq!(state.apply(parsed("SSTO1ZMA OFF")), None);
-    assert_eq!(state.apply(parsed("SSTO1BD ON")), None);
+    assert_eq!(state.apply(parsed("SSLDSFRO OFF")), None);
+    assert_eq!(state.apply(parsed("SSLDSSUR ON")), None);
     assert_eq!(entries(&state, kind), before);
-    let list = [("ZMA", "OFF"), ("BD", "ON")].map(|(name, value)| SetupEntry {
+    let list = [("FRO", "OFF"), ("SUR", "ON")].map(|(name, value)| SetupEntry {
         name: name.to_owned(),
         value: value.to_owned(),
     });
     assert_eq!(
-        state.apply(parsed("SSTO1 END")),
+        state.apply(parsed("SSLDS END")),
         Some(Changed::SetupValue(kind, SetupValue::List(list.to_vec())))
     );
+}
+
+/// The entry's line confirms a set, so the value must be there with it and not only at the end.
+#[test]
+fn a_trigger_entry_counts_at_once_and_the_end_still_drops_missing_ones() {
+    let kind = SetupValueKind::TriggerAssignments;
+    let mut state = state_after(&["SSTO1ZMA ON", "SSTO1Z2S OFF"]);
+    assert!(!state.setup_values.contains_key(&kind), "not complete");
+    state.apply(parsed("SSTO1 END"));
+
+    assert!(state.apply(parsed("SSTO1ZMA OFF")).is_some());
+    assert_eq!(entries(&state, kind), [("ZMA", "OFF"), ("Z2S", "OFF")]);
+    assert!(state.apply(parsed("SSTO1 END")).is_some());
+    assert_eq!(entries(&state, kind), [("ZMA", "OFF")]);
+}
+
+/// The other models list the trigger as well, but no set was tried there.
+#[test]
+fn a_trigger_entry_is_set_on_the_measured_model_only() {
+    use denon_protocol::{KnownSource, TriggerEntry};
+    let set = |entry, is_on| Command::SetTriggerEntry { entry, is_on };
+    let phono = TriggerEntry::Source(KnownSource::Phono);
+    let model = |name: &str| Capabilities {
+        model: name.to_owned(),
+        ..capabilities(2)
+    };
+    let measured = model("AVC-X3800H");
+    for (command, line) in [
+        (set(phono, false), "SSTO1PHONO OFF"),
+        (set(phono, true), "SSTO1PHONO ON"),
+        (set(TriggerEntry::MainZone, false), "SSTO1ZMA OFF"),
+    ] {
+        assert_eq!(encode(&command, Some(&measured)).as_deref(), Ok(line));
+        for other in [Some(&model("AVR-X3600H")), None] {
+            assert!(encode(&command, other).is_err(), "{line}");
+        }
+    }
+    let follow = TriggerEntry::Source(KnownSource::FollowMainZone);
+    assert!(encode(&set(follow, true), Some(&measured)).is_err());
+}
+
+#[test]
+fn a_trigger_entry_is_found_by_its_token() {
+    use denon_protocol::TriggerEntry;
+    for token in [
+        "ZMA", "Z2S", "MO1", "MO2", "TUNER", "PHONO", "CD", "BD", "TV", "SAT/CBL", "GAME1",
+        "MPLAY", "AUX2", "AUX1", "NET",
+    ] {
+        let entry = TriggerEntry::from_token(token);
+        assert_eq!(entry.map(TriggerEntry::token), Some(token));
+    }
+    for unknown in ["DVD", "BT", "SOURCE", "MO3", ""] {
+        assert_eq!(TriggerEntry::from_token(unknown), None, "{unknown}");
+    }
 }
 
 #[test]

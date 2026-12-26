@@ -18,8 +18,8 @@ use denon_protocol::{
     KnownSoundMode, KnownSoundModeCategory, KnownSource, MenuKey, MultEqMode, QueryTarget,
     ReceiverState, SetupQuery, SetupValueKind, SoundDetail, SoundDetailKind, SoundMode,
     SoundModeCategory, SoundModeMenu, Source, SourceInputMode, SpeakerCurves, SpeakerPreset,
-    SpeakerSetupKind, Volume, VolumeDisplay, Zone, Zone2AutoStandby, Zone2Channel, Zone2Channels,
-    Zone2HdmiAudio, Zone2Setting, Zone2SettingKind, Zone2Settings,
+    SpeakerSetupKind, TriggerEntry, Volume, VolumeDisplay, Zone, Zone2AutoStandby, Zone2Channel,
+    Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind, Zone2Settings,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -2777,6 +2777,32 @@ async fn setup_values_are_read_after_going_online() {
     );
     let trigger = &snapshot.state.setup_values[&SetupValueKind::TriggerAssignments];
     assert_eq!(trigger.entries().len(), 7);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_trigger_entry_is_set_and_leaves_the_others_alone() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let kind = SetupValueKind::TriggerAssignments;
+    let told = || {
+        let entries = handle.snapshot().state.setup_values[&kind]
+            .entries()
+            .to_vec();
+        entries
+            .into_iter()
+            .map(|entry| (entry.name, entry.value))
+            .collect::<Vec<_>>()
+    };
+    let before = told();
+    let entry = TriggerEntry::Source(KnownSource::BluRay);
+    let set = |is_on| Command::SetTriggerEntry { entry, is_on };
+    handle.send(set(false)).await.expect("confirmed");
+    assert!(sent(&receiver).contains(&"SSTO1BD OFF".to_owned()));
+    let mut expected = before.clone();
+    let changed = expected.iter_mut().find(|(name, _)| name == "BD");
+    changed.expect("listed").1 = "OFF".to_owned();
+    assert_eq!(told(), expected);
+    handle.send(set(true)).await.expect("confirmed");
+    assert_eq!(told(), before);
 }
 
 /// The option menu's digits with the source NET and with TV (X3800H, 2026-12-24).

@@ -2,13 +2,13 @@
 //! a set, the plain value otherwise; read-only Signal and Device rows are status chips instead.
 
 use denon_core::SetupValueKind;
-use eframe::egui::Ui;
+use eframe::egui::{Checkbox, PopupCloseBehavior, Ui};
 
-use super::widgets::{RowLabel, UNKNOWN_VALUE, choice_row, value_row};
+use super::widgets::{RowLabel, UNKNOWN_VALUE, check_box, choice_row, combo_row_with, value_row};
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
 use crate::model::device_details::DetailRow;
-use crate::model::setup_values::{label, setup_choices, token_name, value_text};
+use crate::model::setup_values::{label, setup_choices, token_name, trigger_rows, value_text};
 use crate::text::{Language, Text, tr};
 
 /// Draws `rows` and adds what the user picked to `actions`.
@@ -56,4 +56,36 @@ pub fn setup_value(
     let pending = model.pending().is_pending(ControlId::SetupValue(kind));
     let text = |token: &String| token_name(model, language, kind, token);
     actions.extend(choice_row(ui, label, value, &choices, text, pending));
+}
+
+/// Draws what switches the trigger output as a list of check boxes that stays open.
+pub fn trigger(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut Vec<Action>) {
+    let kind = SetupValueKind::TriggerAssignments;
+    let label = RowLabel::of(language, label(kind));
+    let value = value_text(model, language, kind);
+    let value = value.as_deref().unwrap_or(UNKNOWN_VALUE);
+    let close = PopupCloseBehavior::CloseOnClickOutside;
+    let drawn = ui.scope(|ui| {
+        combo_row_with(ui, label, label.text, value, false, close, |ui| {
+            let mut switched = None;
+            for row in trigger_rows(model, language) {
+                let is_pending = |entry| model.pending().is_pending(ControlId::TriggerEntry(entry));
+                let is_settable = row.entry.is_some_and(|entry| !is_pending(entry));
+                let mut is_on = row.is_on;
+                let clicked = ui
+                    .add_enabled_ui(is_settable, |ui| {
+                        check_box(ui, Checkbox::new(&mut is_on, row.name)).changed()
+                    })
+                    .inner;
+                let entry = row.entry.filter(|_| clicked);
+                switched = entry
+                    .map(|entry| Action::SetTriggerEntry { entry, is_on })
+                    .or(switched);
+            }
+            switched
+        })
+    });
+    actions.extend(drawn.inner);
+    let hint = tr(language, Text::TriggerHint);
+    drawn.response.on_hover_text(hint);
 }

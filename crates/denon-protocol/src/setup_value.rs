@@ -161,6 +161,12 @@ impl SetupValueKind {
         )
     }
 
+    /// Whether a set changes one entry of this list. Its line then counts at once: it confirms the
+    /// set, while the end of the list follows later.
+    pub(crate) fn is_set_by_entry(self) -> bool {
+        self == Self::TriggerAssignments || self.is_of_the_graphic_eq()
+    }
+
     /// The query that reads this value; of two spellings the one a set was tried in.
     pub fn query(self) -> SetupQuery {
         let rules = SETUP_RULES.iter().map(|(_, rule)| rule);

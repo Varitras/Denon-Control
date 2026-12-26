@@ -90,6 +90,7 @@ fn place(command: &Command) -> (&'static [Zone], Order) {
         | Command::TactileTransducerLowPass(_)
         | Command::SetDeviceDetail(_)
         | Command::SetSetupValue { .. }
+        | Command::SetTriggerEntry { .. }
         | Command::SetSourceName { .. }
         | Command::SetSourceUsage { .. }
         | Command::SetSourceConnector { .. }

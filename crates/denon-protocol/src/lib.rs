@@ -34,6 +34,7 @@ mod speaker_setup;
 mod state;
 mod status_lite;
 mod telnet;
+mod trigger;
 mod unread;
 mod volume;
 mod web_sound_mode;
@@ -178,6 +179,7 @@ pub use telnet::{
     NO_SAMPLE_RATE, QUICK_SELECT_SLOTS, SLEEP_MINUTES, SUBWOOFER_INDICES, encode,
     encode_with_maximum_volume, parse_line,
 };
+pub use trigger::{TriggerEntry, takes_trigger_sets};
 pub use unread::unread_value_query;
 pub use volume::{
     MAXIMUM_SET_DECIBELS, MAXIMUM_SET_VOLUME, MINIMUM_VOLUME_DECIBELS, Volume, VolumeDisplay,

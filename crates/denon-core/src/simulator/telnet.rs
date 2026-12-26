@@ -113,6 +113,7 @@ const VIDEO_SELECT_ON_LINE: &str = "SVON";
 const VIDEO_SELECT_OFF_LINE: &str = "SVOFF";
 const OPTION_MENU_PREFIX: &str = "OPSTS ";
 const LIP_SYNC_PREFIX: &str = "OPALS";
+const TRIGGER_PREFIX: &str = "SSTO1";
 const TACTILE_PREFIX: &str = "SSTTR";
 const TACTILE_SWITCH_PREFIX: &str = "SSTTR O";
 const TACTILE_LEVEL_PREFIX: &str = "SSTTRLEV ";
@@ -737,6 +738,18 @@ impl TelnetState {
         lines
     }
 
+    /// Measured 2026-12-26: answered with the whole list. Never tried on the X3600H.
+    fn apply_trigger_entry(&mut self, line: &str) -> Option<Vec<String>> {
+        let (name, _) = line.rsplit_once(' ')?;
+        let prefix = format!("{name} ");
+        let is_known = !self.static_answer(&prefix).is_empty();
+        if !self.curves_follow_equalizer_speakers || !is_known {
+            return None;
+        }
+        self.replace_static(&prefix, line);
+        Some(self.static_answer(TRIGGER_PREFIX))
+    }
+
     /// Measured 2026-12-24: a curve is echoed, the setting also sends the list it names. Never
     /// tried on the X3600H.
     fn apply_equalizer(&mut self, setup: &SetupLine, line: &str) -> Option<Vec<String>> {
@@ -1115,6 +1128,9 @@ impl TelnetState {
         }
         if setup.kind.is_of_the_graphic_eq() {
             return self.apply_equalizer(setup, line);
+        }
+        if setup.kind == SetupValueKind::TriggerAssignments {
+            return self.apply_trigger_entry(line);
         }
         let (name, _) = line.rsplit_once(' ')?;
         let prefix = format!("{name} ");

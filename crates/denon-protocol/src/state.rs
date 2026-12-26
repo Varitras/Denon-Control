@@ -767,11 +767,14 @@ impl ReceiverState {
     /// already complete.
     fn store_setup_entry(&mut self, kind: SetupValueKind, entry: SetupEntry) -> Option<Changed> {
         let stored = self.setup_values.get(&kind);
-        let Some(SetupValue::List(entries)) = stored.filter(|_| kind.is_of_the_graphic_eq()) else {
+        let Some(SetupValue::List(entries)) = stored.filter(|_| kind.is_set_by_entry()) else {
             self.stage_setup_entry(kind, entry);
             return None;
         };
         let mut entries = entries.clone();
+        if !kind.is_of_the_graphic_eq() {
+            self.stage_setup_entry(kind, entry.clone());
+        }
         match entries.iter_mut().find(|known| known.name == entry.name) {
             Some(known) => *known = entry,
             None => entries.push(entry),

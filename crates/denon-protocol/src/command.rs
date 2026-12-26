@@ -12,6 +12,7 @@ use crate::source_setup::{
     Connector, ConnectorKind, HdcpSetting, SignalFormat, SourceInputMode, SourceName,
 };
 use crate::speaker_setup::{CrossoverGroup, CrossoverSetting, SpeakerSetupKind, SpeakerSetupLine};
+use crate::trigger::TriggerEntry;
 use crate::zone2_setting::{Zone2Channel, Zone2Setting, Zone2SettingKind};
 use crate::{ChannelLevel, Volume};
 
@@ -141,6 +142,12 @@ pub enum Command {
     /// One curve of the graphic EQ, on the AVC-X3800H only. Each kind was echoed while in use, one
     /// for a left and right pair with the EQ off too (2026-12-24).
     SetEqualizerCurve(EqualizerCurve),
+    /// Whether the trigger output is on with this zone, HDMI output or source; on the AVC-X3800H
+    /// only.
+    SetTriggerEntry {
+        entry: TriggerEntry,
+        is_on: bool,
+    },
     /// The receiver pads the name to 16 characters and answers the whole name list.
     SetSourceName {
         source: Source,
@@ -654,6 +661,9 @@ impl Command {
                 StateChange::SetupValue(SetupLine::single(*kind, value))
             }
             Self::SetEqualizerCurve(curve) => StateChange::SetupValue(curve.setup_line()),
+            Self::SetTriggerEntry { entry, is_on } => {
+                StateChange::SetupValue(entry.setup_line(*is_on))
+            }
             Self::SetSourceName { source, name } => StateChange::SourceName {
                 source: source.clone(),
                 name: name.as_str().to_owned(),
@@ -718,6 +728,9 @@ impl Command {
             Self::OnScreenMenu { .. } => Some(QueryTarget::OnScreenMenu),
             Self::SetSetupValue { kind, .. } if *kind != SetupValueKind::AllZoneStereo => {
                 set_form(*kind).map(|(_, query)| QueryTarget::SetupValues(query))
+            }
+            Self::SetTriggerEntry { .. } => {
+                Some(QueryTarget::SetupValues(SetupQuery::TriggerAssignments))
             }
             _ => None,
         }
