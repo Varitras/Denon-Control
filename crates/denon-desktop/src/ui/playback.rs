@@ -105,7 +105,7 @@ const REPEAT_ONE_MARK: &str = "1";
 const REPEAT_ONE_SIZE: f32 = 9.0;
 const BAR_HEIGHT: f32 = 4.0;
 /// The player header's round buttons.
-const ROUND_PLAY_SIDE: f32 = 34.0;
+pub(super) const ROUND_PLAY_SIDE: f32 = 34.0;
 const ROUND_BUTTON_SIDE: f32 = 30.0;
 const ROUND_BUTTON_GAP: f32 = 2.0;
 

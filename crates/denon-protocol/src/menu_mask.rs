@@ -88,15 +88,23 @@ fn audio_availability(digits: &[u8]) -> Option<BTreeMap<SoundDetailKind, Availab
     let restorer = settable_or_greyed(at(digits, 5));
     let bass_sync = settable(at(digits, 3));
     let audyssey = settable(at(digits, 9));
+    // Bass Sync and the surround parameters are greyed together only while headphones are plugged in
+    // (X3800H, 2026-12-26); the X3600H has no Bass Sync entry.
+    let has_headphones = at(digits, 3) == GREYED && at(digits, 4) == GREYED;
+    let equalizer = settable(at(digits, 10));
     // Dialogue Enhancer has no digit of its own but goes with Graphic EQ: both only without room
-    // correction (Dirac switched off and on, 2026-12-24).
-    let without_room_correction = settable(at(digits, 10));
+    // correction (Dirac switched off and on, 2026-12-24). With headphones the entry is their EQ's.
+    let without_room_correction = if has_headphones {
+        Availability::NotAvailable
+    } else {
+        equalizer
+    };
     // Without a digit of its own: greyed whenever Audyssey LFC could be set.
     let containment_amount = match audyssey {
         Availability::Available => Availability::NotAdjustable,
         other => other,
     };
-    Some(BTreeMap::from([
+    let mut availability = BTreeMap::from([
         // The X3800H lists it in another menu; it could be set in every recorded state.
         (SoundDetailKind::AudioDelay, Availability::Available),
         (SoundDetailKind::BassSync, bass_sync),
@@ -105,7 +113,18 @@ fn audio_availability(digits: &[u8]) -> Option<BTreeMap<SoundDetailKind, Availab
         (SoundDetailKind::ContainmentAmount, containment_amount),
         (SoundDetailKind::GraphicEq, without_room_correction),
         (SoundDetailKind::DialogueEnhancer, without_room_correction),
-    ]))
+    ]);
+    // What headphones change on the X3600H was never recorded.
+    let tells_headphones = at(digits, 3) != ABSENT;
+    if tells_headphones {
+        let headphone_eq = if has_headphones && equalizer == Availability::Available {
+            Availability::Available
+        } else {
+            Availability::NotAdjustable
+        };
+        availability.insert(SoundDetailKind::HeadphoneEq, headphone_eq);
+    }
+    Some(availability)
 }
 
 fn surround_availability(digits: &[u8]) -> Option<BTreeMap<SoundDetailKind, Availability>> {

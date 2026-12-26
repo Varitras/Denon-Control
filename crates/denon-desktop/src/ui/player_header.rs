@@ -11,7 +11,7 @@ use eframe::egui::{
 };
 
 use super::cover::cover;
-use super::playback::{self, HeaderButtons};
+use super::playback::{self, HeaderButtons, ROUND_PLAY_SIDE};
 use super::theme::{FAMILY_SEMI_BOLD, RADIUS_SMALL, RADIUS_WINDOW, Tokens, labels};
 use super::widgets::{
     MINUS, PLUS, UNKNOWN_VALUE, focus_ring, pending_slot, pending_slot_width, text_width,
@@ -133,6 +133,7 @@ enum Part {
     Player,
     Library,
     Words,
+    Reading,
     Buttons,
     Slider,
 }
@@ -229,10 +230,20 @@ fn low(
     let switches = switches_width(ui, view);
     let reading = controls::volume_reading(ui, model, view, Zone::Main);
     let reading_text = RichText::new(&reading.text).color(reading.colour);
-    let reading_width = text_width(ui, reading_text.clone()) + pending_slot_width(ui);
-    let room = row.right() - left - switches - reading_width - 4.0 * gap;
-    let title_width = room * LOW_TITLE_SHARE;
-    let words = Rect::from_min_size(pos2(left + gap, row.top()), vec2(title_width, row.height()));
+    // The slider keeps its place whatever comes and goes beside it: a rail that grows under a held
+    // pointer asks for another volume.
+    let reading_width = controls::volume_reading_room(ui, view, Zone::Main);
+    let beside = ROUND_PLAY_SIDE + switches + reading_width + pending_slot_width(ui) + 5.0 * gap;
+    let slider_width = (row.width() - beside) * (1.0 - LOW_TITLE_SHARE);
+    let slider = Rect::from_min_max(
+        pos2(row.right() - switches - gap - slider_width, row.top()),
+        pos2(row.right() - switches - gap, row.bottom()),
+    );
+    let reading_left = slider.left() - gap - pending_slot_width(ui) - reading_width;
+    let words = Rect::from_min_max(
+        pos2(left + gap, row.top()),
+        pos2(reading_left - gap, row.bottom()),
+    );
     part(ui, id, Part::Words, words, in_a_row(), |ui| {
         let words = HeaderWords::of(model, view.language);
         title(ui, words.title.as_deref(), LOW_TITLE_SIZE);
@@ -246,13 +257,15 @@ fn low(
         });
         power(ui, model, view, actions);
     });
-    let slider = Rect::from_min_max(
-        pos2(words.right() + gap, row.top()),
-        pos2(buttons.left() - gap, row.bottom()),
+    let reading_rect = Rect::from_min_max(
+        pos2(reading_left, row.top()),
+        pos2(slider.left() - gap, row.bottom()),
     );
-    part(ui, id, Part::Slider, slider, in_a_row(), |ui| {
+    part(ui, id, Part::Reading, reading_rect, in_a_row(), |ui| {
         ui.label(reading_text);
         pending_slot(ui, waits(model));
+    });
+    part(ui, id, Part::Slider, slider, in_a_row(), |ui| {
         slider_of_main_zone(ui, model, view, actions);
     });
 }

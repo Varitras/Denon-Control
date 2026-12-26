@@ -4,11 +4,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use denon_protocol::{
-    ALL_ZONE_STEREO_MODE, ChannelLevel, CrossoverGroup, DeviceDetail, DeviceDetailKind,
-    EqualizerCurve, EqualizerSpeakers, EqualizerTarget, HdmiTelevisionField, KnownChannel,
-    QueryTarget, SETTABLE_DEVICE_DETAILS, SETTABLE_SETUP_VALUES, SETTABLE_SOUND_DETAILS,
-    SETTABLE_ZONE2_SETTINGS, SOURCE_NAME_LIMIT, SetupLine, SetupValueKind, SoundDetailKind,
-    SoundMode, Source, SpeakerSetupLine, StateChange, Volume, Zone, Zone2Setting, parse_line,
+    ALL_ZONE_STEREO_MODE, Availability, ChannelLevel, CrossoverGroup, DeviceDetail,
+    DeviceDetailKind, EqualizerCurve, EqualizerSpeakers, EqualizerTarget, HdmiTelevisionField,
+    KnownChannel, MenuMask, QueryTarget, SETTABLE_DEVICE_DETAILS, SETTABLE_SETUP_VALUES,
+    SETTABLE_SOUND_DETAILS, SETTABLE_ZONE2_SETTINGS, SOURCE_NAME_LIMIT, SetupLine, SetupValueKind,
+    SoundDetailKind, SoundMode, Source, SpeakerSetupLine, StateChange, Volume, Zone, Zone2Setting,
+    parse_line,
 };
 use tokio::net::TcpStream;
 use tokio::time::Instant;
@@ -76,6 +77,7 @@ const SOUND_MODE_SLOW_ECHO: Duration = Duration::from_millis(1100);
 const SOUND_MODE_MENU_ANSWER: Duration = Duration::from_millis(1600);
 const SOUND_MODE_MENU_QUERY: &str = "OPSMLALL ?";
 const LFE_PREFIX: &str = "PSLFE ";
+const AUDIO_MENU_PREFIX: &str = "SSAUDSTS ";
 const DIRAC_PREFIX: &str = "PSDIRAC ";
 const DIRAC_OFF_LINE: &str = "PSDIRAC OFF";
 /// Measured 2026-12-13 on the X3800H, whose filters had lost their calibration validity: a slot
@@ -801,8 +803,22 @@ impl TelnetState {
 
     /// Probe 2026-11-15: Graphic EQ was taken with Dirac and MultEQ off and ignored with a
     /// Dirac slot active. That MultEQ on blocks it too is from the manual, not measured.
+    /// Probe 2026-12-26: Headphone EQ was taken with headphones plugged in, which the audio menu
+    /// tells; an attempt without them (2026-10-25) was ignored.
     fn is_offered(&self, kind: SoundDetailKind) -> bool {
-        kind != SoundDetailKind::GraphicEq || !self.room_correction_active()
+        match kind {
+            SoundDetailKind::GraphicEq => !self.room_correction_active(),
+            SoundDetailKind::HeadphoneEq => {
+                let audio_menu = self.static_answer(AUDIO_MENU_PREFIX);
+                let digits = audio_menu
+                    .iter()
+                    .find_map(|line| line.strip_prefix(AUDIO_MENU_PREFIX));
+                digits
+                    .and_then(|digits| MenuMask::Audio.availability(digits))
+                    .is_some_and(|told| told.get(&kind) == Some(&Availability::Available))
+            }
+            _ => true,
+        }
     }
 
     /// Dirac on a Dirac model, MultEQ (Audyssey) on the others; a model without the line has

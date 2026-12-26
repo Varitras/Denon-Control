@@ -292,6 +292,25 @@ pub(super) fn volume_reading(
     }
 }
 
+/// Room for the widest reading of a zone, in points: beside a slider the digits change its place
+/// otherwise.
+pub(super) fn volume_reading_room(ui: &Ui, view: &ViewState, zone: Zone) -> f32 {
+    let readings = [MINIMUM_VOLUME_DECIBELS, 0.0].map(|decibels| {
+        let level = Volume::from_decibels(decibels).ok();
+        level.map_or_else(String::new, |level| {
+            volume(view.language, level, view.appearance.volume_scale, zone)
+        })
+    });
+    let digits = '0'..='9';
+    let widths = readings.iter().flat_map(|reading| {
+        digits.clone().map(|digit| {
+            let same_digits = reading.replace(|c: char| c.is_ascii_digit(), &digit.to_string());
+            text_width(ui, RichText::new(same_digits))
+        })
+    });
+    widths.fold(0.0, f32::max)
+}
+
 /// The volume with its steps and its slider. Returns the mute button, drawn if `with_mute`.
 pub(crate) fn volume_rows(
     ui: &mut Ui,

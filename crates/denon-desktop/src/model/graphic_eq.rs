@@ -18,6 +18,10 @@ use crate::text::{Language, Text, band_decibels, tr};
 const FLAT: EqualizerBands = [0; EQUALIZER_BANDS.len()];
 const BAND_SEPARATOR: &str = " / ";
 const ARROW: &str = " → ";
+const LIST_SEPARATOR: &str = ", ";
+const ELLIPSIS: &str = "…";
+/// A question names so many differing bands; more would not be read.
+const DIFFERENCES_NAMED: usize = 3;
 
 /// What the pointer or the keyboard does to one slider.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,7 +81,7 @@ impl GraphicEqWindow {
         let shown = target.and_then(|target| shown_curves(model, target));
         let curve = shown.as_ref().and_then(|shown| shown.first().copied());
         let shown = shown.unwrap_or_default();
-        let lock = lock(model, curve.is_some());
+        let lock = lock(model, target, curve.is_some());
         self.held = self
             .held
             .filter(|held| lock.is_none() && Some(held.target) == target);
@@ -103,6 +107,7 @@ impl GraphicEqWindow {
             speakers_usable: is_reachable
                 && speakers.is_some()
                 && !is_reading
+                && !model.has_curves_on_their_way()
                 && !model.undo_under_way(),
             targets,
             targets_usable: is_reachable,
@@ -169,20 +174,30 @@ fn set_all(model: &DeviceModel, target: EqualizerTarget, curve: EqualizerBands) 
 }
 
 /// The curves of the speakers of `target` in the receiver's layout, front left first; those of its
-/// other speakers when none is there, as for one surround back speaker, whose curve has the name
-/// of a pair's.
+/// other speakers when none is there.
 fn shown_curves(model: &DeviceModel, target: EqualizerTarget) -> Option<Vec<EqualizerBands>> {
     let told = model.speaker_curves(target)?;
-    let labels = speaker_labels(&model.state);
+    let speakers = speakers_with_a_curve(&model.state);
     let curves = |is_shown: &dyn Fn(KnownChannel) -> bool| -> Vec<EqualizerBands> {
         let shown = told.curves.iter().filter(|(channel, _)| is_shown(*channel));
         shown.map(|(_, curve)| *curve).collect()
     };
-    let present = curves(&|channel| labels.contains(&channel.token()));
+    let present = curves(&|channel| speakers.contains(&channel));
     if present.is_empty() {
         return Some(curves(&|_| true));
     }
     Some(present)
+}
+
+/// The names under which the receiver tells the curves of its speakers: for a single surround back
+/// speaker those of the pair.
+fn speakers_with_a_curve(state: &ReceiverState) -> Vec<KnownChannel> {
+    let names = |label: &str| {
+        let targets = equalizer_targets(label);
+        let named = targets.channel.or(targets.group);
+        named.map(EqualizerTarget::channels).unwrap_or_default()
+    };
+    speaker_labels(state).into_iter().flat_map(names).collect()
 }
 
 /// The speakers of the receiver's layout; every one the program knows without it.
@@ -233,14 +248,14 @@ fn offered(state: &ReceiverState, speakers: EqualizerSpeakers) -> Vec<EqualizerT
 }
 
 /// Why the sliders do not move now.
-fn lock(model: &DeviceModel, is_told: bool) -> Option<Text> {
+fn lock(model: &DeviceModel, target: Option<EqualizerTarget>, is_told: bool) -> Option<Text> {
     let refusal = model
         .unavailable_reason()
         .or_else(|| refusal_now(&model.state));
     if refusal.is_some() {
         return refusal;
     }
-    if model.brings_curves_back() {
+    if model.brings_curves_back() || target.is_some_and(|it| model.may_know_old_curves(it)) {
         return Some(Text::HistoryUndoWaiting);
     }
     let mode_waits = model
@@ -318,6 +333,36 @@ pub fn curves_text(language: Language, curves: &SpeakerCurves) -> String {
     };
     let bands = curve.map(|tenths| band_text(language, tenths));
     format!("{} dB", bands.join(BAND_SEPARATOR))
+}
+
+/// The values of `curves` in the bands that differ in `other`, with their speakers; `None` when no
+/// band both tell differs.
+pub fn differing_text(
+    language: Language,
+    curves: &SpeakerCurves,
+    other: &SpeakerCurves,
+) -> Option<String> {
+    let of_speaker = |(channel, curve): &(KnownChannel, EqualizerBands)| {
+        let compared = other.curves.iter().find(|(it, _)| it == channel);
+        let bands = compared.into_iter().flat_map(|(_, compared)| {
+            let differs = |band: &usize| curve[*band] != compared[*band];
+            (0..EQUALIZER_BANDS.len()).filter(differs)
+        });
+        let named = bands.map(|band| {
+            let value = band_text(language, curve[band]);
+            format!("{} {} {value} dB", channel.token(), EQUALIZER_BANDS[band])
+        });
+        named.collect::<Vec<_>>()
+    };
+    let mut differing: Vec<String> = curves.curves.iter().flat_map(of_speaker).collect();
+    if differing.is_empty() {
+        return None;
+    }
+    if differing.len() > DIFFERENCES_NAMED {
+        differing.truncate(DIFFERENCES_NAMED);
+        differing.push(ELLIPSIS.to_owned());
+    }
+    Some(differing.join(LIST_SEPARATOR))
 }
 
 /// What changed between the curves of the same speakers: the band if it was a single one for all.
@@ -1326,6 +1371,48 @@ mod tests {
         assert!(lines[0].starts_with(differ), "{lines:?}");
     }
 
+    /// Both sides read "different curves", and nobody could tell what would be overwritten.
+    #[test]
+    fn a_question_about_mixed_curves_names_what_differs() {
+        use KnownChannel::{FrontLeft, FrontRight};
+        let before = mixed(FRONT, &[(FrontLeft, 10), (FrontRight, 5)]);
+        let mut model = with_curves(&before);
+        change(&mut model, FRONT, 20, 1.0);
+        let entry = newest(&model);
+        let (request, back) = start_undo(&mut model, entry, 5.0);
+        report(&mut model, |state| tell_each(state, &back));
+        model.on_result(request, Ok(()));
+        let restored = model.history().entries().next().expect("listed").id;
+        report(&mut model, |state| tell(state, curve(FRONT_LEFT, 15)));
+        for (language, expected) in [
+            (
+                Language::German,
+                "Grafik-EQ Front: jetzt FL 1 kHz +1,5 dB, nach der Änderung FL 1 kHz +1,0 dB",
+            ),
+            (
+                Language::English,
+                "Graphic EQ Front: now FL 1 kHz +1.5 dB, after the change FL 1 kHz +1.0 dB",
+            ),
+        ] {
+            let planned = model.plan_undo(language, VolumeScale::Decibels, restored, true);
+            let UndoPlan::Ask { lines, .. } = planned else {
+                panic!("{planned:?}");
+            };
+            assert_eq!(lines, [expected]);
+        }
+    }
+
+    /// Without one speaker the lists differ, but no band that both tell does.
+    #[test]
+    fn a_question_without_a_differing_band_keeps_its_words() {
+        let raised = [(KnownChannel::FrontLeft, 10), (KnownChannel::FrontRight, 5)];
+        let all = mixed(EqualizerTarget::All, &raised);
+        let mut fewer = all.clone();
+        fewer.curves.pop();
+        assert_eq!(differing_text(Language::German, &fewer, &all), None);
+        assert_eq!(differing_text(Language::German, &all, &fewer), None);
+    }
+
     /// Two lines of each read arrive without their beginning, not always the same ones.
     #[test]
     fn a_speaker_first_told_later_does_not_count_as_a_change() {
@@ -1455,6 +1542,34 @@ mod tests {
         assert!(!window.view(&model).can_reset);
     }
 
+    /// Beside other speakers its curve was taken for one of speakers that are not there.
+    #[test]
+    fn a_single_surround_back_speaker_counts_among_all_speakers() {
+        let back = |channel| EqualizerTarget::Channel(channel);
+        let mut state = state();
+        state.speaker_map = Some(speaker_map(&["FL", "FR", "SB"]));
+        let each = (EACH, list(&["FL", "FR", "SBL", "SBR", "SHL"]));
+        let all = (SetupValueKind::EqualizerSpeakers, single("ALL"));
+        state.setup_values.extend([each, all]);
+        for channel in [
+            KnownChannel::SurroundBackLeft,
+            KnownChannel::SurroundBackRight,
+        ] {
+            let mut state = state.clone();
+            tell(&mut state, curve(back(channel), 10));
+            let (model, mut window) = opened(state);
+            let view = window.view(&model);
+            assert_eq!(view.note, Some(Text::EqualizerAllDiffer), "{channel:?}");
+            assert!(view.can_reset);
+        }
+        tell(
+            &mut state,
+            curve(back(KnownChannel::SurroundHeightLeft), 10),
+        );
+        let (model, mut window) = opened(state);
+        assert_eq!(window.view(&model).note, None, "not in the layout");
+    }
+
     /// Sent for other speakers then, a curve on its way could overtake or undo a newer one.
     #[test]
     fn the_way_to_set_curves_stays_while_one_is_on_its_way() {
@@ -1472,7 +1587,15 @@ mod tests {
             state.setup_values.extend([told]);
         });
         let entry = newest(&model);
+        model.open_graphic_eq();
+        answer_read(&mut model);
+        let mut window = GraphicEqWindow::default();
+        assert!(window.view(&model).speakers_usable);
         let (request, _) = sent(submit(&mut model, &set(FRONT, 5), 5.0));
+        assert!(
+            !window.view(&model).speakers_usable,
+            "a choice would be lost"
+        );
         let pairs = Action::SetSetupValue {
             kind: SetupValueKind::EqualizerSpeakers,
             value: "LRS".to_owned(),
@@ -1482,6 +1605,7 @@ mod tests {
         assert_eq!(plan(&model, entry, true), waits);
         report(&mut model, |state| tell(state, curve(FRONT, 5)));
         model.on_result(request, Ok(()));
+        assert!(window.view(&model).speakers_usable);
         assert!(matches!(submit(&mut model, &pairs, 5.2), Outcome::Send(..)));
     }
 
@@ -1655,6 +1779,10 @@ mod tests {
         let outcome = submit(&mut model, &set(front_left, 60), 5.1);
         assert_eq!(outcome, Outcome::Dropped);
         model.on_result(request, Ok(()));
+        // The answer can arrive before the curves: what is known of this speaker is still old.
+        assert!(!window.view(&model).usable);
+        let outcome = submit(&mut model, &set(front_left, 60), 5.2);
+        assert_eq!(outcome, Outcome::Dropped);
         report(&mut model, |state| tell_each(state, &back));
         assert!(window.view(&model).usable);
     }

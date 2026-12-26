@@ -486,8 +486,16 @@ pub(crate) fn sound_detail_row(
     let pending = row
         .control
         .is_some_and(|control| model.pending().is_pending(control));
-    let requested = sound_detail_control(ui, language, &row, label, &value, pending);
-    actions.extend(requested);
+    let drawn = ui.scope(|ui| {
+        ui.add_enabled_ui(row.needs.is_none(), |ui| {
+            sound_detail_control(ui, language, &row, label, &value, pending)
+        })
+        .inner
+    });
+    if let Some(needs) = row.needs {
+        drawn.response.on_hover_text(tr(language, needs));
+    }
+    actions.extend(drawn.inner);
 }
 
 fn sound_detail_control(

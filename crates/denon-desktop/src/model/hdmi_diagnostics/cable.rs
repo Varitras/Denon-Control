@@ -86,6 +86,15 @@ impl HdmiDiagnostics {
         self.running = Some(Running::Cable);
     }
 
+    /// Whether HDMI settings are changed, put back or compared with the old ones now. One the user
+    /// chose in between would be taken for one still wrong.
+    pub fn moves_settings(&self) -> bool {
+        matches!(
+            self.running,
+            Some(Running::Cable | Running::Restore | Running::Compare)
+        )
+    }
+
     /// Whether the cable test asked for still has its receiver.
     pub fn runs_cable_test(&self) -> bool {
         self.running == Some(Running::Cable)
@@ -461,7 +470,7 @@ fn rate_name(rate: CableRate) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use denon_core::{ConnectionState, KnownSource, NO_RESOLUTION, NoHdmiTestResult};
+    use denon_core::{ConnectionState, HdcpSetting, KnownSource, NO_RESOLUTION, NoHdmiTestResult};
 
     use super::super::tests::{MODEL, answers_as, opened, play, snapshot, state};
     use super::super::{DiagnosticsView, report, view};
@@ -685,6 +694,40 @@ MPLAY = \"{maximum}\"
         model.hdmi_diagnostics.set_left_settings(None);
         let shown = german(&model);
         assert!(shown.left.is_none() && !shown.is_locked && shown.cable.is_usable);
+    }
+
+    /// Putting back took a value chosen meanwhile for one still wrong, and overwrote it.
+    #[test]
+    fn hdmi_settings_wait_while_a_cable_test_or_its_undoing_moves_them() {
+        let sets = [
+            Action::SetHdcp {
+                source: KnownSource::MediaPlayer,
+                setting: HdcpSetting::Hdcp14,
+            },
+            Action::SetSignalFormat {
+                source: KnownSource::MediaPlayer,
+                format: SignalFormat::Standard,
+            },
+        ];
+        let restoring = || {
+            let mut model = with_left("ENH", "4K18G");
+            ask(&mut model, Action::PutHdmiSettingsBack);
+            model
+        };
+        let testing = || {
+            let mut model = opened(state());
+            ask(&mut model, Action::TestHdmiCable);
+            model
+        };
+        for set in sets {
+            for mut model in [restoring(), testing()] {
+                assert_eq!(ask(&mut model, set.clone()), Outcome::Dropped, "{set:?}");
+            }
+            let mut model = restoring();
+            let done = Ok(CableTestRestore::Done);
+            model.hdmi_diagnostics.finish_restore(done);
+            assert_ne!(ask(&mut model, set.clone()), Outcome::Dropped, "{set:?}");
+        }
     }
 
     #[test]

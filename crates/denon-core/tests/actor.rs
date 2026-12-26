@@ -2190,6 +2190,73 @@ async fn sound_detail_availability_is_read_again_after_a_signal_change() {
     .await;
 }
 
+/// Plugging headphones in pushes a signal line, no line names them (X3800H, 2026-12-26).
+#[tokio::test(start_paused = true)]
+async fn the_headphone_eq_is_taken_only_with_headphones() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| availability_was_read(&snapshot.state)).await;
+    let kind = SoundDetailKind::HeadphoneEq;
+    let on = Command::SetSoundDetail(SoundDetail::HeadphoneEq(true));
+    assert_eq!(
+        availability(&handle, kind),
+        Some(Availability::NotAdjustable)
+    );
+    assert!(handle.send(on.clone()).await.is_err());
+
+    receiver.change_in_setup_menu("SSAUDSTS", "0111202012100000");
+    receiver.inject_line("SYSDA Unknown");
+    wait_for_snapshot(&handle, |snapshot| {
+        let offers = &snapshot.state.audio.sound_detail_availability;
+        offers.get(&kind) == Some(&Availability::Available)
+    })
+    .await;
+    handle.send(on).await.expect("taken");
+    let audio = handle.snapshot().state.audio;
+    let told = audio.sound_details.get(&kind);
+    assert_eq!(told, Some(&SoundDetail::HeadphoneEq(true)));
+}
+
+/// The speakers in use change with the headphones; the format line stays without a signal.
+#[tokio::test(start_paused = true)]
+async fn the_active_speakers_alone_tell_plugged_and_unplugged_headphones() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| availability_was_read(&snapshot.state)).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    for (digits, speakers, offer) in [
+        (
+            "0111202012100000",
+            "22011100000000000000000000000000",
+            Availability::Available,
+        ),
+        (
+            "0212202011200000",
+            "22021100000000000000000000000000",
+            Availability::NotAdjustable,
+        ),
+    ] {
+        receiver.change_in_setup_menu("SSAUDSTS", digits);
+        receiver.inject_line(&format!("OPINFASP {speakers}"));
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let told = availability(&handle, SoundDetailKind::HeadphoneEq);
+        assert_eq!(told, Some(offer), "{digits}");
+    }
+}
+
+/// The web has no word on the headphone EQ.
+#[tokio::test(start_paused = true)]
+async fn a_web_read_keeps_what_telnet_told_about_the_headphone_eq() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| availability_was_read(&snapshot.state)).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let web_reads = receiver.app_command_reads(AVAILABILITY_COMMAND);
+    receiver.set_unanswered(&MASK_QUERIES);
+    receiver.inject_line("SYSDA DTS-HD");
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert!(receiver.app_command_reads(AVAILABILITY_COMMAND) > web_reads);
+    let told = availability(&handle, SoundDetailKind::HeadphoneEq);
+    assert_eq!(told, Some(Availability::NotAdjustable));
+}
+
 #[tokio::test(start_paused = true)]
 async fn surround_parameters_are_set_and_confirmed() {
     let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;

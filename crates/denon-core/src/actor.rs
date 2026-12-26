@@ -1044,6 +1044,17 @@ impl ReceiverHandle {
     }
 }
 
+/// What the device info tells of who the receiver is.
+fn identity_told_by(capabilities: &Capabilities) -> Identity {
+    let mac = capabilities.mac.as_ref();
+    Identity {
+        model: capabilities.model.clone(),
+        mac: mac.map(|mac| mac.as_str().to_owned()),
+        serial: None,
+        firmware: BTreeMap::new(),
+    }
+}
+
 /// What the receiver may keep curves of its own for; not measured.
 #[derive(PartialEq)]
 struct EqualizerPlace {
@@ -1414,15 +1425,11 @@ impl Actor {
     /// Identity must exist before the firmware lines arrive, or the state model drops them.
     fn establish_identity(&mut self, capabilities: &Capabilities) {
         self.snapshot.send_modify(|snapshot| {
-            let identity = snapshot.state.identity.get_or_insert_with(|| Identity {
-                model: capabilities.model.clone(),
-                mac: None,
-                serial: None,
-                firmware: BTreeMap::new(),
-            });
-            identity.model.clone_from(&capabilities.model);
-            if let Some(mac) = &capabilities.mac {
-                identity.mac = Some(mac.as_str().to_owned());
+            let told = identity_told_by(capabilities);
+            let identity = snapshot.state.identity.get_or_insert_with(|| told.clone());
+            identity.model = told.model;
+            if told.mac.is_some() {
+                identity.mac = told.mac;
             }
         });
     }
@@ -1680,9 +1687,10 @@ impl Actor {
             changed,
             Changed::ActiveSpeakers(_) | Changed::InputChannels(_)
         );
-        // Whether a sound detail applies depends on the mode, the signal and the room correction,
-        // and may depend on other details (unmeasured). The detail reads after connecting fall
-        // into the debounce of the first availability read.
+        // Whether a sound detail applies depends on the mode, the signal, the room correction and
+        // plugged headphones, which show in the speakers in use, and may depend on other details
+        // (unmeasured). The detail reads after connecting fall into the debounce of the first
+        // availability read.
         let availability_may_change = matches!(
             changed,
             Changed::SoundMode(_)
@@ -1690,6 +1698,7 @@ impl Actor {
                 | Changed::DiracActiveSlot(_)
                 | Changed::MultEq(_)
                 | Changed::InputFormat(_)
+                | Changed::ActiveSpeakers(_)
                 | Changed::SoundDetail(_)
         );
         // Video Select is offered by source, which only the option menu's digits tell.
@@ -2414,6 +2423,17 @@ impl Actor {
                 return;
             }
         };
+        // Only the audio menu's digits tell it.
+        let headphone_eq = SoundDetailKind::HeadphoneEq;
+        let known = self
+            .snapshot
+            .borrow()
+            .state
+            .audio
+            .sound_detail_availability
+            .get(&headphone_eq)
+            .copied();
+        availability.extend(known.map(|offer| (headphone_eq, offer)));
         availability.append(&mut self.told_during_availability_read);
         self.update_state(|state| state.set_sound_detail_availability(availability));
     }

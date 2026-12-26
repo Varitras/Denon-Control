@@ -102,10 +102,12 @@ impl HdmiDiagnostics {
             Err(Error::HdmiTestRefused(refusal)) => Err(Some(refusal)),
             Err(_) => Err(None),
         };
+        // The source may have changed between the click and the start.
+        let source = attempt.as_ref().map_or(source, |run| run.source);
         if let Ok(run) = &attempt
-            && !run.television_hdcp.is_empty()
+            && let Some(versions) = &run.television_hdcp
         {
-            self.television_hdcp.clone_from(&run.television_hdcp);
+            self.television_hdcp.clone_from(versions);
         }
         self.records
             .retain(|record| (record.test, record.source) != (test, source));
@@ -625,14 +627,20 @@ impl Diagnosis<'_> {
                 Toned::new(Tone::Warning, self.word(no_result_text(reason)))
             }
         };
-        if !run.is_ended {
-            let not_ended = self.word(Text::HdmiTestNotEnded);
-            result.text = format!("{}. {not_ended}", result.text);
-            if result.tone == Tone::Good {
-                result.tone = Tone::Warning;
-            }
-        }
+        self.add_end_note(run, &mut result);
         result
+    }
+
+    /// Says so when the receiver did not take the end of the test, which is no plain success.
+    fn add_end_note(&self, run: &HdmiTestRun, result: &mut Toned) {
+        if run.is_ended {
+            return;
+        }
+        let not_ended = self.word(Text::HdmiTestNotEnded);
+        result.text = format!("{}. {not_ended}", result.text);
+        if result.tone == Tone::Good {
+            result.tone = Tone::Warning;
+        }
     }
 
     fn fault_text(&self, fault: HdmiFault) -> String {
@@ -807,7 +815,9 @@ impl Diagnosis<'_> {
                             joined_or_unknown([input.resolution.clone(), depth])
                         },
                     );
-                    return Toned::new(Tone::Good, text);
+                    let mut result = Toned::new(Tone::Good, text);
+                    self.add_end_note(run, &mut result);
+                    return result;
                 }
                 HdmiTestResult::Failed(_) => {
                     return Toned::new(Tone::Bad, self.word(Text::HdmiInputFailed));
@@ -1093,7 +1103,7 @@ mod tests {
             source,
             result,
             signals: None,
-            television_hdcp: BTreeMap::new(),
+            television_hdcp: None,
             is_ended: true,
         }
     }
@@ -1123,7 +1133,7 @@ mod tests {
                 input: signal(None),
                 output: signal(told("2.3")),
             }),
-            television_hdcp: BTreeMap::from([(HdmiOutput::One, "2.3".to_owned())]),
+            television_hdcp: Some(BTreeMap::from([(HdmiOutput::One, "2.3".to_owned())])),
             ..run_of(KnownSource::MediaPlayer, HdmiTestResult::Passed)
         };
         model.hdmi_diagnostics.finish(Ok(run));
@@ -1449,6 +1459,60 @@ mod tests {
         assert!(shown.text.contains("Bestanden"), "{shown:?}");
         let not_ended = tr(Language::German, Text::HdmiTestNotEnded);
         assert!(shown.text.ends_with(not_ended), "{shown:?}");
+    }
+
+    /// Green in the table of inputs, a warning in the summary: one result, told twice.
+    #[test]
+    fn an_input_test_the_receiver_did_not_end_is_no_plain_success_in_the_table() {
+        let mut model = opened(state());
+        ask(&mut model, HdmiTest::Input);
+        let run = HdmiTestRun {
+            is_ended: false,
+            ..run_of(KnownSource::MediaPlayer, HdmiTestResult::Passed)
+        };
+        model.hdmi_diagnostics.finish(Ok(run));
+        for language in Language::ALL {
+            let name = model.source_name(KnownSource::MediaPlayer.token());
+            let not_ended = tr(language, Text::HdmiTestNotEnded);
+            let view = view(&model, language);
+            let row = view.inputs.iter().find(|row| row.name == name);
+            let shown = &row.expect("its row").last_test;
+            assert_eq!(shown.tone, Tone::Warning);
+            let report = report(&model, language);
+            assert_eq!(report.matches(not_ended).count(), 2, "{report}");
+        }
+    }
+
+    /// The source changed between the click and the start: the result belongs to the one tested.
+    #[test]
+    fn a_result_is_told_for_the_source_that_was_tested() {
+        let mut model = opened(state());
+        ask(&mut model, HdmiTest::Video);
+        play(&mut model, KnownSource::BluRay);
+        let run = run_of(KnownSource::BluRay, HdmiTestResult::Passed);
+        model.hdmi_diagnostics.finish(Ok(run));
+        let passed = Toned::new(Tone::Good, "Blu-ray: Bestanden");
+        assert_eq!(result(&german(&model), HdmiTest::Video), passed);
+    }
+
+    /// Another TV that tells no version stood there with the one of the TV before.
+    #[test]
+    fn a_new_search_without_a_version_forgets_the_old_one() {
+        let mut model = opened(state());
+        passed_input(&mut model);
+        assert!(!model.hdmi_diagnostics.television_hdcp.is_empty());
+        finish(&mut model, HdmiTest::Video, HdmiTestResult::Passed);
+        assert!(
+            !model.hdmi_diagnostics.television_hdcp.is_empty(),
+            "not asked"
+        );
+        ask(&mut model, HdmiTest::Input);
+        let run = HdmiTestRun {
+            television_hdcp: Some(BTreeMap::new()),
+            ..run_of(KnownSource::MediaPlayer, HdmiTestResult::Passed)
+        };
+        model.hdmi_diagnostics.finish(Ok(run));
+        assert!(model.hdmi_diagnostics.television_hdcp.is_empty());
     }
 
     #[test]

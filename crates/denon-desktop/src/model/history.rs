@@ -940,13 +940,22 @@ impl Words<'_> {
             Some(value) => self.value(change, value),
             None => self.tr(Text::HistoryValueNotKnown),
         };
+        let after = change.after.as_ref();
+        let (mut now_text, mut after_text) = (word(now), word(after));
+        // Two sets of different curves have the same words.
+        if let (Some(Reported::EqualizerCurves(now)), Some(Reported::EqualizerCurves(after))) =
+            (now, after)
+            && now_text == after_text
+            && let Some(now_bands) = graphic_eq::differing_text(self.language, now, after)
+            && let Some(after_bands) = graphic_eq::differing_text(self.language, after, now)
+        {
+            (now_text, after_text) = (now_bands, after_bands);
+        }
         format!(
-            "{}: {} {}, {} {}",
+            "{}: {} {now_text}, {} {after_text}",
             self.label(&change.key),
             self.tr(Text::HistoryNow),
-            word(now),
             self.tr(Text::HistoryAfterChange),
-            word(change.after.as_ref()),
         )
     }
 
