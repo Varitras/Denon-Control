@@ -3,9 +3,11 @@
 //! `model::player_header`; here it is only drawn, with the functions the rows use.
 
 use denon_core::{Zone, is_heos_source};
+use eframe::egui::text::LayoutJob;
 use eframe::egui::{
     Align, Align2, Button, CornerRadius, FontFamily, FontId, Id, Label, Layout, Rect, Response,
-    RichText, Role, Sense, Stroke, StrokeKind, TextWrapMode, Ui, UiBuilder, WidgetInfo, pos2, vec2,
+    RichText, Role, Sense, Stroke, StrokeKind, TextStyle, TextWrapMode, Ui, UiBuilder, WidgetInfo,
+    pos2, vec2,
 };
 
 use super::cover::cover;
@@ -44,6 +46,10 @@ const PLAYER_ROW_HEIGHT: f32 = 38.0;
 const NARROW_PLAYER_ROW_HEIGHT: f32 = 34.0;
 /// Between the buttons and the time beside them.
 const TIME_GAP: f32 = 12.0;
+/// As many lines of small text as the buttons are tall.
+const NOTE_LINES: usize = 2;
+/// Two times of more than an hour stand clear of each other under a bar this wide.
+const BAR_MINIMUM_WIDTH: f32 = 100.0;
 /// Between the title and the buttons at its right.
 const LIBRARY_GAP: f32 = 12.0;
 /// The lines under the title stand closer than the rows of a card.
@@ -364,6 +370,7 @@ fn time(ui: &mut Ui, model: &DeviceModel, view: &ViewState, form: HeaderForm) {
         && form == HeaderForm::Wide
         && progress.remaining_text().is_some()
         && note.is_none()
+        && ui.available_width() >= BAR_MINIMUM_WIDTH
     {
         let bar_height = playback::progress_bar_height(ui);
         let size = vec2(ui.available_width(), bar_height);
@@ -379,10 +386,17 @@ fn time(ui: &mut Ui, model: &DeviceModel, view: &ViewState, form: HeaderForm) {
     if words.is_empty() {
         return;
     }
-    let dim = Tokens::get(ui.ctx()).text_dim;
     let separator = format!(" {SIGNAL_SEPARATOR} ");
-    let text = RichText::new(words.join(&separator)).small().color(dim);
-    ui.add(Label::new(text).wrap());
+    note_beside_buttons(ui, words.join(&separator));
+}
+
+/// Small text beside the buttons, cut where the strip has no more lines for it; whole on hover.
+fn note_beside_buttons(ui: &mut Ui, text: String) {
+    let dim = Tokens::get(ui.ctx()).text_dim;
+    let font = TextStyle::Small.resolve(ui.style());
+    let mut lines = LayoutJob::simple(text, font, dim, ui.available_width());
+    lines.wrap.max_rows = NOTE_LINES;
+    ui.add(Label::new(lines).wrap());
 }
 
 /// What arrives from a source without HEOS, each value named on hover as in the signal line.

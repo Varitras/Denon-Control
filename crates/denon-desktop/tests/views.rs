@@ -17689,13 +17689,15 @@ fn the_player_header_fits_every_window() {
         (SMALLEST_WINDOW_ZOOMED, 60.0),
     ];
     // Around the width where the volume moves beside the words.
-    const BETWEEN: [(Vec2, f32); 6] = [
+    const BETWEEN: [(Vec2, f32); 7] = [
         (Vec2::new(776.0, 480.0), 178.0),
         (Vec2::new(800.0, 480.0), 178.0),
         (Vec2::new(880.0, 480.0), 178.0),
         (Vec2::new(899.0, 480.0), 178.0),
         (Vec2::new(900.0, 480.0), 178.0),
-        (Vec2::new(960.0, 480.0), 178.0),
+        // The narrowest with the volume beside the words.
+        (Vec2::new(916.0, 480.0), 150.0),
+        (Vec2::new(960.0, 480.0), 150.0),
     ];
     let models = [long_station(), long_song(), blu_ray_with_every_value()];
     for language in Language::ALL {

@@ -6,15 +6,13 @@ use std::collections::BTreeMap;
 
 use denon_core::{NowPlaying, Zone, is_heos_source};
 
-use super::auto_columns::ColumnLimits;
+use super::auto_columns::{ColumnLimits, STACK_BELOW_WIDTH};
 use super::cover::CoverColour;
 use super::device::{DeviceModel, menu_sound_mode_text, sound_mode_text};
 use super::layout::{ItemId, Section, TabLayout};
 use crate::appearance::{Appearance, Rgb};
 use crate::text::{Language, Text, tr};
 
-/// Below this width the volume stands under the title.
-const NARROW_BELOW_WIDTH: f32 = 760.0;
 /// Below this height the strip is one row, or the tabs would have no room.
 const LOW_BELOW_HEIGHT: f32 = 420.0;
 
@@ -34,7 +32,7 @@ impl HeaderForm {
         if height < LOW_BELOW_HEIGHT {
             return Self::Low;
         }
-        if width < NARROW_BELOW_WIDTH {
+        if width < STACK_BELOW_WIDTH {
             return Self::Narrow;
         }
         Self::Wide

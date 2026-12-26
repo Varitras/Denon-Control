@@ -8,6 +8,9 @@ use crate::model::layout::{
     ItemId, LEFT_COLUMN, Section, SectionId, TabLayout, own_rows, spans_columns,
 };
 
+/// Below this width a tab's columns are stacked, and the player header puts the volume under the
+/// title.
+pub const STACK_BELOW_WIDTH: f32 = 900.0;
 /// A wide window shows a tab in this many columns.
 pub const WIDE_COLUMNS: usize = 3;
 

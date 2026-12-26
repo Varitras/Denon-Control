@@ -14,7 +14,7 @@ use super::player_header;
 use super::widgets::{CARD_GAP, notice_line, notice_with_button, tab};
 use crate::appearance::Appearance;
 use crate::model::action::Action;
-use crate::model::auto_columns::{WIDE_COLUMNS, spread_if, widen_tab};
+use crate::model::auto_columns::{STACK_BELOW_WIDTH, WIDE_COLUMNS, spread_if, widen_tab};
 use crate::model::customisation::{Customisation, shown_layout, visible_layout};
 use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::DeviceModel;
@@ -26,8 +26,6 @@ use crate::model::layout::{
 use crate::model::player_header::HeaderStrip;
 use crate::text::{Text, tr};
 
-/// Below this width a tab's two columns are stacked.
-pub const STACK_BELOW_WIDTH: f32 = 900.0;
 /// No card grows wider than this: a control far from its label is hard to follow.
 pub const CARD_WIDTH: f32 = 460.0;
 
