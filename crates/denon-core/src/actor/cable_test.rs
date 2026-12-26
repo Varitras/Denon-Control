@@ -288,15 +288,17 @@ impl ReceiverHandle {
         // Without the page only the source tested is known to be concerned.
         let limits = self.auxiliary.read_hdmi_limits().await.unwrap_or_default();
         let hdcp = |state: &ReceiverState| hdcp_sets(record, state, &limits);
-        self.send_after(QueryTarget::SourceHdcp, hdcp).await;
+        self.send_after(record, QueryTarget::SourceHdcp, hdcp).await;
         let formats = |state: &ReceiverState| format_sets(record, state, &limits);
-        self.send_after(QueryTarget::SourceSignalFormats, formats)
+        self.send_after(record, QueryTarget::SourceSignalFormats, formats)
             .await;
     }
 
-    /// Reads `list` and sends what `sets` makes of it; nothing without the list.
+    /// Reads `list` and sends what `sets` makes of it; nothing without the list, and nothing to another
+    /// receiver: the address may have gone to one since the restore began.
     async fn send_after(
         &self,
+        record: &CableTestRecord,
         list: QueryTarget,
         sets: impl FnOnce(&ReceiverState) -> Vec<Command>,
     ) {
@@ -305,6 +307,9 @@ impl ReceiverHandle {
         }
         let sets = sets(&self.snapshot.borrow().state);
         for command in sets {
+            if self.is_receiver_of(record) != Some(true) {
+                return tracing::warn!("HDMI settings not put back: not surely the same receiver");
+            }
             if let Err(error) = self.send(command).await {
                 tracing::warn!(%error, "HDMI setting not put back");
             }

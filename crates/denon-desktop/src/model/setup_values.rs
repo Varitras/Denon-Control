@@ -190,7 +190,7 @@ pub fn refusal_now(state: &ReceiverState, kind: SetupValueKind, value: &str) -> 
             is_set_to(state, SetupValueKind::VideoSelectOffer, ON),
             Text::ReasonVideoSelectNotOffered,
         ),
-        // Set while pass-through was on; with either off the receiver's own page greys it.
+        // Set while pass-through was on; with both off the receiver's own page greys it.
         SetupValueKind::HdmiPassThroughSource => (
             is_set_to(state, SetupValueKind::HdmiPassThrough, ON)
                 || is_set_to(state, SetupValueKind::HdmiControl, ON),
@@ -304,10 +304,18 @@ pub fn trigger_rows(model: &DeviceModel, language: Language) -> Vec<TriggerRow> 
     }
     let told = reported(&model.state, SetupValueKind::TriggerAssignments);
     let entries = told.map(SetupValue::entries).unwrap_or_default();
-    let row = |told: &SetupEntry| TriggerRow {
-        name: trigger_name(model, language, &told.name),
-        is_on: told.value == ON,
-        entry: switch(&told.value).and_then(|_| TriggerEntry::from_token(&told.name)),
+    let row = |told: &SetupEntry| {
+        let name = trigger_name(model, language, &told.name);
+        let state = switch(&told.value);
+        TriggerRow {
+            // An empty box alone would read as "off".
+            name: match state {
+                Some(_) => name,
+                None => format!("{name}: {}", told.value),
+            },
+            is_on: state == Some(true),
+            entry: state.and_then(|_| TriggerEntry::from_token(&told.name)),
+        }
     };
     entries.iter().map(row).collect()
 }

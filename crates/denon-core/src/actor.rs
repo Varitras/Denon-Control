@@ -395,6 +395,7 @@ impl Receiver {
             headphones_read: None,
             headphones_due: None,
             headphones_again_due: None,
+            headphones_answered: false,
             held_volume_limit: None,
             availability_due: None,
             menu_masks_due: None,
@@ -1201,6 +1202,8 @@ struct Actor {
     headphones_due: Option<Instant>,
     /// Once more, since the line can come before the service knows.
     headphones_again_due: Option<Instant>,
+    /// Whether the service answered since the line that asked for it.
+    headphones_answered: bool,
     /// A `MVMAX 98` and when it is taken, see `WRONG_VOLUME_LIMIT_HOLD`.
     held_volume_limit: Option<(StateChange, Instant)>,
     /// When the next sound detail availability read starts; pushed back by every trigger, so
@@ -1536,6 +1539,7 @@ impl Actor {
         if change == StateChange::DeviceDetail(DeviceDetail::BluetoothHeadphones(true)) {
             self.headphones_due = Some(now);
             self.headphones_again_due = Some(now + HEADPHONES_SETTLE);
+            self.headphones_answered = false;
         }
         if let Some(line) = unrecognised {
             self.publish(Event::UnrecognisedLine(line));
@@ -1666,6 +1670,7 @@ impl Actor {
     fn apply(&mut self, change: StateChange) -> bool {
         let mut changed = None;
         let mut derived_availability = None;
+        let mut search_ended = false;
         let mut preset_switched = false;
         let mut source_was_known = false;
         self.snapshot.send_if_modified(|snapshot| {
@@ -1675,7 +1680,9 @@ impl Actor {
             }
             source_was_known = snapshot.state.main.source.is_some();
             let availability_before = snapshot.state.audio.sound_detail_availability.clone();
+            let was_searched = snapshot.state.device.headphones_searched;
             changed = snapshot.state.apply(change);
+            search_ended = was_searched && !snapshot.state.device.headphones_searched;
             // The sound mode decides Center Spread on its own; that change is published like
             // one the availability read finds.
             let availability = &snapshot.state.audio.sound_detail_availability;
@@ -1761,6 +1768,9 @@ impl Actor {
             self.publish(Event::Changed(Changed::SoundDetailAvailability(
                 availability,
             )));
+        }
+        if search_ended {
+            self.publish(Event::Changed(Changed::HeadphonesSearched(false)));
         }
         if main_source_changed {
             self.follow_heos_source();
@@ -2324,11 +2334,21 @@ impl Actor {
         }));
     }
 
-    /// Without an answer the receiver's own line is all there is.
+    /// Without an answer to either question the receiver's own line is all there is, also after an
+    /// earlier line was told as a search.
     fn on_headphones_searched(&mut self, result: Result<bool, Error>) {
         match result {
-            Ok(searched) => self.update_state(|state| state.set_headphones_searched(searched)),
-            Err(error) => tracing::debug!(%error, "Bluetooth status unavailable"),
+            Ok(searched) => {
+                self.headphones_answered = true;
+                self.update_state(|state| state.set_headphones_searched(searched));
+            }
+            Err(error) => {
+                tracing::debug!(%error, "Bluetooth status unavailable");
+                let is_last = self.headphones_again_due.is_none();
+                if is_last && !self.headphones_answered {
+                    self.update_state(|state| state.set_headphones_searched(false));
+                }
+            }
         }
     }
 
