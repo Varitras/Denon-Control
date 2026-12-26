@@ -8,18 +8,19 @@ use std::time::Duration;
 use denon_core::MenuKey;
 use denon_core::QuickSelectName;
 use denon_core::{
-    AutoStandby, Availability, Capabilities, Channel, ChannelCell, ChannelLevel, ChannelPresence,
-    ConnectionState, CrossoverGroup, CrossoverSetting, DeviceDetail, DeviceDetailKind, DimmerLevel,
-    DiracChannel, DiracSlot, DiracSlotState, DistanceUnit, DynamicCompression, DynamicVolumeLevel,
-    EcoMode, FeetRatio, HdmiAudioOutput, HeosPlayback, HistoryKind, Identity, Intensity,
-    KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownDynamicVolumeLevel, KnownEcoMode,
-    KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory, KnownSource, LibraryIds, LibraryItem,
-    LibraryItemKind, LibraryPage, LibrarySection, MAXIMUM_SET_DECIBELS, MediaKind, MultEqMode,
-    NowPlaying, PlayMode, PlayState, PlaybackCommand, Progress, QueueCommand, QueueEntry,
-    ReceiverState, Repeat, SetupEntry, SetupQuery, SetupValue, SetupValueKind, Snapshot,
-    SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry,
-    Source, SourceInfo, SpeakerLayout, SpeakerMap, SpeakerPreset, VideoProcessing, Volume,
-    VolumeDisplay, Zone, Zone2Channels, Zone2HdmiAudio, Zone2Setting,
+    AutoStandby, Availability, BluetoothOutput, Capabilities, Channel, ChannelCell, ChannelLevel,
+    ChannelPresence, ConnectionState, CrossoverGroup, CrossoverSetting, DeviceDetail,
+    DeviceDetailKind, DimmerLevel, DiracChannel, DiracSlot, DiracSlotState, DistanceUnit,
+    DynamicCompression, DynamicVolumeLevel, EcoMode, FeetRatio, HdmiAudioOutput, HeosPlayback,
+    HistoryKind, Identity, Intensity, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
+    KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory,
+    KnownSource, LibraryIds, LibraryItem, LibraryItemKind, LibraryPage, LibrarySection,
+    MAXIMUM_SET_DECIBELS, MediaKind, MultEqMode, NowPlaying, PlayMode, PlayState, PlaybackCommand,
+    Progress, QueueCommand, QueueEntry, ReceiverState, Repeat, SetupEntry, SetupQuery, SetupValue,
+    SetupValueKind, Snapshot, SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory,
+    SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SpeakerLayout, SpeakerMap,
+    SpeakerPreset, VideoProcessing, Volume, VolumeDisplay, Zone, Zone2Channels, Zone2HdmiAudio,
+    Zone2Setting,
 };
 use denon_core::{
     BrowseContainer, BrowseEntry, BrowseEntryKind, BrowseLocation, MusicSource, MusicSourceKind,
@@ -1921,6 +1922,28 @@ fn channel_levels_are_greyed_with_a_hint_while_dirac_is_on() {
         assert_eq!(shows_on_hover(&mut harness, "FL", hint), is_greyed);
         click_in_row(&mut harness, "FL", "+");
         assert_eq!(harness.state().actions.is_empty(), is_greyed);
+    }
+}
+
+/// The receiver greys its output mode while the transmitter is off.
+#[test]
+fn the_bluetooth_output_is_greyed_with_a_hint_while_the_transmitter_is_off() {
+    let (label, hint) = (
+        english(Text::BluetoothOutput),
+        english(Text::ReasonBluetoothTransmitterOff),
+    );
+    for is_on in [false, true] {
+        let mut state = playing_state();
+        for detail in [
+            DeviceDetail::BluetoothTransmitter(is_on),
+            DeviceDetail::BluetoothOutput(BluetoothOutput::WithSpeakers),
+        ] {
+            state.device.details.insert(detail.kind(), detail);
+        }
+        let mut harness = harness_for_on(Text::TabDevice, state);
+        let choice = harness.get_by_role_and_label(Role::ComboBox, label);
+        assert_eq!(choice.accesskit_node().is_disabled(), !is_on);
+        assert_eq!(shows_on_hover(&mut harness, label, hint), !is_on);
     }
 }
 
