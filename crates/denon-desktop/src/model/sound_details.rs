@@ -26,6 +26,8 @@ pub struct SoundDetailRow {
     pub choices: Vec<Choice<SoundDetailText>>,
     /// The stepped numbers (Audio Delay, Bass Sync) instead of choices.
     pub step: Option<Step>,
+    /// What the user can do about a value that cannot be set now; its choices are then greyed.
+    pub needs: Option<Text>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,19 +56,21 @@ pub fn sound_detail_rows(audio: &AudioState) -> Vec<SoundDetailRow> {
             if availability == Some(&Availability::NotAvailable) {
                 return None;
             }
-            let is_adjustable = not_offered_reason(audio, *kind).is_none();
-            let is_settable = SETTABLE_SOUND_DETAILS.contains(kind) && is_adjustable;
+            let refusal = not_offered_reason(audio, *kind);
+            let is_settable = SETTABLE_SOUND_DETAILS.contains(kind) && refusal.is_none();
+            let needs = refusal.filter(|reason| *reason != Text::ReasonNotOfferedNow);
             Some(SoundDetailRow {
                 item: ItemId::SoundDetail(*kind),
                 label: label(*kind),
                 value: value(detail),
                 control: is_settable.then_some(ControlId::SoundDetail(*kind)),
-                choices: if is_settable {
+                choices: if is_settable || needs.is_some() {
                     sound_choices(*detail)
                 } else {
                     Vec::new()
                 },
                 step: is_settable.then(|| sound_step(*detail)).flatten(),
+                needs,
             })
         })
         .collect()
@@ -84,7 +88,11 @@ pub fn refusal_now(state: &ReceiverState, kind: SoundDetailKind) -> Option<Text>
 pub fn not_offered_reason(audio: &AudioState, kind: SoundDetailKind) -> Option<Text> {
     let offer = audio.sound_detail_availability.get(&kind);
     let is_offered = offer.is_none_or(|offer| *offer == Availability::Available);
-    (!is_offered).then_some(Text::ReasonNotOfferedNow)
+    let reason = match kind {
+        SoundDetailKind::HeadphoneEq => Text::ReasonNeedsHeadphones,
+        _ => Text::ReasonNotOfferedNow,
+    };
+    (!is_offered).then_some(reason)
 }
 
 fn sound_choices(detail: SoundDetail) -> Vec<Choice<SoundDetailText>> {
@@ -102,6 +110,7 @@ fn sound_choices(detail: SoundDetail) -> Vec<Choice<SoundDetailText>> {
         SoundDetail::CinemaEq(_) => SWITCH_STATES.map(SoundDetail::CinemaEq).to_vec(),
         SoundDetail::CenterSpread(_) => SWITCH_STATES.map(SoundDetail::CenterSpread).to_vec(),
         SoundDetail::GraphicEq(_) => SWITCH_STATES.map(SoundDetail::GraphicEq).to_vec(),
+        SoundDetail::HeadphoneEq(_) => SWITCH_STATES.map(SoundDetail::HeadphoneEq).to_vec(),
         SoundDetail::SpeakerVirtualizer(_) => {
             SWITCH_STATES.map(SoundDetail::SpeakerVirtualizer).to_vec()
         }
@@ -117,7 +126,6 @@ fn sound_choices(detail: SoundDetail) -> Vec<Choice<SoundDetailText>> {
         // Stepped instead, or shown only: the receiver takes no set for them.
         SoundDetail::AudioDelay(_)
         | SoundDetail::BassSync(_)
-        | SoundDetail::HeadphoneEq(_)
         | SoundDetail::AudysseyLfc(_)
         | SoundDetail::ContainmentAmount(_)
         | SoundDetail::NeuralX(_)

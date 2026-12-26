@@ -35,12 +35,14 @@ const THREE_DIGITS: usize = 3;
 /// Restorer, offered there, and Center Spread in Dolby Surround. Graphic EQ only without room
 /// correction (probe 2026-11-15: echoed with Dirac and MultEQ off, ignored with a Dirac slot
 /// active). Dynamic Compression, Loudness Management and Cinema EQ with Dolby TrueHD (probe
-/// 2026-12-21), ignored with stereo PCM. The others got no echo in any mode and kept their value.
-pub const SETTABLE_SOUND_DETAILS: [SoundDetailKind; 17] = [
+/// 2026-12-21), ignored with stereo PCM. Headphone EQ while headphones are plugged in, also with a
+/// Dirac slot active (probe 2026-12-26), ignored without them. The others got no echo in any mode and kept their value.
+pub const SETTABLE_SOUND_DETAILS: [SoundDetailKind; 18] = [
     SoundDetailKind::DialogueEnhancer,
     SoundDetailKind::AudioDelay,
     SoundDetailKind::BassSync,
     SoundDetailKind::GraphicEq,
+    SoundDetailKind::HeadphoneEq,
     SoundDetailKind::SpeakerVirtualizer,
     SoundDetailKind::Imax,
     SoundDetailKind::ImaxAudio,

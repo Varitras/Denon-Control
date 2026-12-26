@@ -1687,9 +1687,10 @@ impl Actor {
             changed,
             Changed::ActiveSpeakers(_) | Changed::InputChannels(_)
         );
-        // Whether a sound detail applies depends on the mode, the signal and the room correction,
-        // and may depend on other details (unmeasured). The detail reads after connecting fall
-        // into the debounce of the first availability read.
+        // Whether a sound detail applies depends on the mode, the signal, the room correction and
+        // plugged headphones, which show in the speakers in use, and may depend on other details
+        // (unmeasured). The detail reads after connecting fall into the debounce of the first
+        // availability read.
         let availability_may_change = matches!(
             changed,
             Changed::SoundMode(_)
@@ -1697,6 +1698,7 @@ impl Actor {
                 | Changed::DiracActiveSlot(_)
                 | Changed::MultEq(_)
                 | Changed::InputFormat(_)
+                | Changed::ActiveSpeakers(_)
                 | Changed::SoundDetail(_)
         );
         // Video Select is offered by source, which only the option menu's digits tell.
@@ -2421,6 +2423,17 @@ impl Actor {
                 return;
             }
         };
+        // Only the audio menu's digits tell it.
+        let headphone_eq = SoundDetailKind::HeadphoneEq;
+        let known = self
+            .snapshot
+            .borrow()
+            .state
+            .audio
+            .sound_detail_availability
+            .get(&headphone_eq)
+            .copied();
+        availability.extend(known.map(|offer| (headphone_eq, offer)));
         availability.append(&mut self.told_during_availability_read);
         self.update_state(|state| state.set_sound_detail_availability(availability));
     }
