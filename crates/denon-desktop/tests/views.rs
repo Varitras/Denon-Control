@@ -1925,6 +1925,63 @@ fn channel_levels_are_greyed_with_a_hint_while_dirac_is_on() {
     }
 }
 
+/// A longer text made one drop-down wider than those above and below it.
+#[test]
+fn the_choices_of_every_setting_fit_a_drop_down() {
+    use denon_desktop::model::{device_details, setup_values, sound_details, zone2_settings};
+    let mut state = playing_state();
+    for detail in [
+        DeviceDetail::HdmiMonitor(denon_core::HdmiMonitor::Auto),
+        DeviceDetail::HdmiAudioOutput(HdmiAudioOutput::Amplifier),
+        DeviceDetail::Upscaler(true),
+        DeviceDetail::BluetoothTransmitter(true),
+        DeviceDetail::BluetoothOutput(BluetoothOutput::WithSpeakers),
+        DeviceDetail::BluetoothHeadphones(true),
+        DeviceDetail::SpeakerPreset(SpeakerPreset::One),
+    ] {
+        state.device.details.insert(detail.kind(), detail);
+    }
+    state.audio.sound_details = with_every_row(true).state.audio.sound_details;
+    let model = device(LIVING_ROOM, 2, true, state);
+    let state = &model.state;
+    for language in [Language::German, Language::English] {
+        let mut rows = device_details::signal_detail_rows(&state.device);
+        rows.extend(device_details::device_detail_rows(&state.device));
+        rows.extend(zone2_settings::zone2_setting_rows(&state.zone2_settings));
+        let choices = rows.into_iter().flat_map(|row| row.choices);
+        let mut texts: Vec<String> = choices
+            .map(|choice| tr(language, choice.text).to_owned())
+            .collect();
+        assert!(texts.len() > 10, "{texts:?}");
+        let sound = sound_details::sound_detail_rows(&state.audio).into_iter();
+        let sound = sound.flat_map(|row| row.choices);
+        texts.extend(sound.map(|choice| sound_details::sound_detail_text(language, choice.text)));
+        let setup = denon_core::SETTABLE_SETUP_VALUES.iter();
+        texts.extend(setup.flat_map(|(kind, tokens)| {
+            let name = |token: &&str| setup_values::token_text(language, *kind, token);
+            tokens.iter().map(name).collect::<Vec<_>>()
+        }));
+        let harness = harness(vec![device(LIVING_ROOM, 2, true, playing_state())], WIDE);
+        let style = harness.ctx.global_style();
+        let around = 2.0 * style.spacing.button_padding.x
+            + style.spacing.icon_width
+            + style.spacing.icon_spacing;
+        let font = eframe::egui::TextStyle::Button.resolve(&style);
+        let width = |text: &str| {
+            let line = |fonts: &mut eframe::egui::epaint::text::FontsView<'_>| {
+                fonts.layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE)
+            };
+            harness.ctx.fonts_mut(line).size().x + around
+        };
+        let too_wide: Vec<(String, f32)> = texts
+            .into_iter()
+            .map(|text| (text.clone(), width(&text)))
+            .filter(|(_, width)| *width > denon_desktop::ui::widgets::COMBO_WIDTH)
+            .collect();
+        assert!(too_wide.is_empty(), "{language:?}: {too_wide:?}");
+    }
+}
+
 /// The receiver marks both as not adjustable while the transmitter is off (AppCommand0300, X3800H,
 /// 2026-12-26).
 #[test]
