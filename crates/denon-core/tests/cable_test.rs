@@ -439,6 +439,37 @@ async fn another_receiver_at_the_address_keeps_its_limit() {
     assert!(limits.is_empty(), "{limits:?}");
 }
 
+/// The same while the restore waits for the format its limit brings: that wait can last longer than
+/// a reconnection, and what follows it goes out over Telnet.
+#[tokio::test(start_paused = true)]
+async fn another_receiver_during_the_restore_keeps_its_formats() {
+    let lab = Lab::new().await;
+    lab.receiver.delay_custom_format(Duration::from_secs(60));
+    let own_info = lab.receiver.device_info().to_owned();
+    let running = lab.start(&lab.record().await);
+    wait_for_set(&lab.receiver, LIMIT_BACK).await;
+    lose(&lab.receiver);
+    let other_info = own_info.replace("MAC_REDACTED", "OTHER");
+    lab.receiver.replace_device_info(other_info);
+    // Settings of its own.
+    lab.receiver.set_hdmi_format("MPLAY", "STD", "1080P");
+    lab.receiver.change_in_setup_menu("SSHDCMPLAY", "1P4");
+    let before = lab.receiver.sent_lines().len();
+    lab.receiver.set_answering(true);
+    let run = running.await.expect("task").expect("run");
+    assert_eq!(run.restore, CableTestRestore::NotRead);
+    let sent = lab.receiver.sent_lines().split_off(before);
+    let is_hdmi_set = |line: &String| {
+        !line.ends_with('?') && (line.starts_with("SS48K") || line.starts_with("SSHDC"))
+    };
+    let sets: Vec<String> = sent
+        .into_iter()
+        .map(|(_, line)| line)
+        .filter(is_hdmi_set)
+        .collect();
+    assert!(sets.is_empty(), "{sets:?}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_connection_that_stays_away_leaves_the_record_for_later() {
     let lab = Lab::new().await;

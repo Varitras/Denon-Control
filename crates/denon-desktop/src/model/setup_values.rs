@@ -968,7 +968,7 @@ mod tests {
             ("Main zone", true, true),
             ("CD", false, true),
             ("NEW", true, false),
-            ("BD", false, false),
+            ("BD: ABC", false, false),
         ];
         assert_eq!(shown, expected);
     }

@@ -2330,6 +2330,54 @@ async fn headphones_count_as_connected_where_the_service_does_not_answer() {
     assert!(!handle.snapshot().state.device.headphones_searched);
 }
 
+/// Told as searched, then found while the service falls silent: the repeated line then counts, or the
+/// headphones could no longer be disconnected.
+#[tokio::test(start_paused = true)]
+async fn headphones_told_again_without_the_service_are_no_longer_searched() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let is_searched = || handle.snapshot().state.device.headphones_searched;
+    receiver.set_bluetooth_status(Some("CONNECTING"));
+    receiver.inject_line("OPTXM CON");
+    wait_for_snapshot(&handle, |told| told.state.device.headphones_searched).await;
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    receiver.set_bluetooth_status(None);
+    receiver.inject_line("OPTXM CON");
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert!(!is_searched());
+
+    // An answer to the first of the two questions still counts when only the second fails.
+    receiver.set_bluetooth_status(Some("CONNECTING"));
+    receiver.inject_line("OPTXM CON");
+    wait_for_snapshot(&handle, |told| told.state.device.headphones_searched).await;
+    receiver.set_bluetooth_status(None);
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert!(is_searched());
+}
+
+/// A client that follows the events, as `denon watch` prints them, is told of the end, too.
+#[tokio::test(start_paused = true)]
+async fn a_search_ended_by_a_disconnection_is_an_event() {
+    let (receiver, handle, mut events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let mut searched_events = move || {
+        let mut told = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            if let Event::Changed(Changed::HeadphonesSearched(searched)) = event {
+                told.push(searched);
+            }
+        }
+        told
+    };
+    searched_events();
+    receiver.set_bluetooth_status(Some("CONNECTING"));
+    receiver.inject_line("OPTXM CON");
+    wait_for_snapshot(&handle, |told| told.state.device.headphones_searched).await;
+    for _ in 0..2 {
+        receiver.inject_line("OPTXM DIS");
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    }
+    assert_eq!(searched_events(), [true, false]);
+}
+
 /// The web has no word on the headphone EQ.
 #[tokio::test(start_paused = true)]
 async fn a_web_read_keeps_what_telnet_told_about_the_headphone_eq() {
@@ -2784,10 +2832,12 @@ async fn pass_through_arc_and_the_trigger_output_are_set_and_put_back() {
     use SetupValueKind as Kind;
     let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
     for (kind, other) in [
-        (Kind::HdmiPassThrough, ["ON", "OFF"]),
-        (Kind::HdmiPassThroughSource, ["HD2", "LAS"]),
-        (Kind::HdmiArc, ["OFF", "ON"]),
-        (Kind::TriggerOutput, ["OFF", "ON"]),
+        // In the order measured: the source while pass-through is on.
+        (Kind::HdmiPassThrough, vec!["ON"]),
+        (Kind::HdmiPassThroughSource, vec!["HD2", "LAS"]),
+        (Kind::HdmiPassThrough, vec!["OFF"]),
+        (Kind::HdmiArc, vec!["OFF", "ON"]),
+        (Kind::TriggerOutput, vec!["OFF", "ON"]),
     ] {
         for value in other {
             let set = Command::SetSetupValue {
