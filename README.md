@@ -91,8 +91,9 @@ The command-line tool reads the same `config.toml` (see [Configuration](#configu
 ## Desktop app
 
 One tab per receiver, each with a status dot (online, standby, connecting, synchronising,
-unreachable). A strip at the top always shows what is playing, with its playback buttons, and the
-main zone's volume, mute and power. Below it are these tabs:
+unreachable). A strip at the top shows the main zone's volume, mute and power on every tab, and what is
+playing: for HEOS music with cover and playback buttons, for other sources with the incoming signal.
+A very low window keeps only play/pause and the volume there. Below it are these tabs:
 
 | Tab | Content |
 |---|---|
