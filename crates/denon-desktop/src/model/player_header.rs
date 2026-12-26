@@ -632,7 +632,12 @@ mod tests {
             assert_eq!(accents.of(&devices[0]), Some(RED));
         };
         // Between two songs and after stop HEOS has no title for a while.
-        for no_title in [None, Some(NowPlaying::default())] {
+        let empty_words = NowPlaying {
+            song: Some(String::new()),
+            image_url: Some(String::new()),
+            ..NowPlaying::default()
+        };
+        for no_title in [None, Some(NowPlaying::default()), Some(empty_words)] {
             red(&mut devices, &mut accents);
             devices[0].state.media = no_title;
             accents.follow(&devices);
