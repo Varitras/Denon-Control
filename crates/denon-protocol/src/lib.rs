@@ -34,6 +34,7 @@ mod speaker_setup;
 mod state;
 mod status_lite;
 mod telnet;
+mod trigger;
 mod unread;
 mod volume;
 mod web_sound_mode;
@@ -120,9 +121,9 @@ pub use setup_overview::{
     OverviewArea, OverviewEntry, OverviewGroup, OverviewPage, parse_overview_page,
 };
 pub use setup_value::{
-    ALL_ZONE_STEREO_MODE, SETTABLE_SETUP_VALUES, SUBWOOFER_OUTPUT_LFE, SetupEntry, SetupLine,
-    SetupQuery, SetupValue, SetupValueKind, is_all_zone_stereo_mode, is_settable_setup_value,
-    settable_setup_tokens, setup_volume, starts_all_zone_stereo,
+    ALL_ZONE_STEREO_MODE, SETTABLE_ON_THE_X3800H, SETTABLE_SETUP_VALUES, SUBWOOFER_OUTPUT_LFE,
+    SetupEntry, SetupLine, SetupQuery, SetupValue, SetupValueKind, is_all_zone_stereo_mode,
+    is_settable_setup_value, settable_setup_tokens, setup_volume, starts_all_zone_stereo,
 };
 pub use sound_detail::{
     AUDIO_DELAY_MILLISECONDS, AuroMaticMode, AuroMaticPreset, BASS_SYNC_LEVELS,
@@ -178,6 +179,7 @@ pub use telnet::{
     NO_SAMPLE_RATE, QUICK_SELECT_SLOTS, SLEEP_MINUTES, SUBWOOFER_INDICES, encode,
     encode_with_maximum_volume, parse_line,
 };
+pub use trigger::{TriggerEntry, takes_trigger_sets};
 pub use unread::unread_value_query;
 pub use volume::{
     MAXIMUM_SET_DECIBELS, MAXIMUM_SET_VOLUME, MINIMUM_VOLUME_DECIBELS, Volume, VolumeDisplay,

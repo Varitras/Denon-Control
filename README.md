@@ -100,9 +100,9 @@ A very low window keeps play/pause, the title, the volume, mute and power in one
 | **Home** | The parts you use most; at first the main zone and the active speakers. |
 | **Listen** | The incoming signal, the main zone's source, quick select and sleep timer, a zone 2 line, sound mode and Dirac slot, and the HEOS queue. |
 | **Sound** | Sound mode, Dirac slot, tone, subwoofer and channel levels, Audyssey values and the sound details of the current mode, with Auto Lip Sync. On the AVC-X3800H, **Adjust EQ…** opens the graphic EQ with nine sliders, for all speakers, left/right pairs or single speakers; they move only while room correction (Dirac or Audyssey) is off. |
-| **Signal and picture** | Input format, sample rate, channels, resolutions, HDMI and video settings, input signal and active speakers, the TV and HDMI card, and the receiver's HDMI control settings. |
+| **Signal and picture** | Input format, sample rate, channels, resolutions, HDMI and video settings, input signal and active speakers, the TV and HDMI card, and the receiver's HDMI control settings (ARC and pass-through can be changed on the AVC-X3800H only). |
 | **Zone 2** | Receivers with a second zone: power, volume, mute, source, quick select, sleep timer, the zone 2 settings, the zone's fixed or variable volume, volume limit, power-on volume and mute level, and All Zone Stereo (starting it asks first). |
-| **Device** | Display brightness, auto standby, Bluetooth transmitter and headphones, speaker preset, the receiver's menu language, read-only device settings, and the volume and on-screen display settings of the receiver's setup menu. Most of these can be changed; the TV format is shown only, and so is the main zone's volume limit on the AVR-X3600H. |
+| **Device** | Display brightness, auto standby, Bluetooth transmitter and headphones, speaker preset, the receiver's menu language, the trigger output and what switches it (can be changed on the AVC-X3800H only), read-only device settings, and the volume and on-screen display settings of the receiver's setup menu. Most of these can be changed; the TV format is shown only, and so is the main zone's volume limit on the AVR-X3600H. |
 
 Controls that do not apply right now are left out, for example bass and treble while tone
 control is off. Values the receiver does not let you change over the network are shown without a
@@ -348,10 +348,12 @@ that file helps to support it.
   receiver or a zone on or off, or changes the main zone's source, volume or mute, and keeps what
   it has read so far.
 - The file `denon_scan_<date>_<time>.json` lands in the current folder; an existing file is never
-  replaced.
+  replaced. It starts with a list of Denon Control's functions and whether the receiver told their
+  values; whether it lets them be changed is not tried. A second list names what this project does
+  not know yet, such as functions only your model has.
 - These are replaced with `[redacted]` or a placeholder: serial numbers, MAC addresses, private IP
   addresses, e-mail addresses, the Wi-Fi name, user names of music services, HEOS player and group
-  numbers, and the names of the receiver, its zones, sources and Dirac filters.
+  numbers, and the names of the receiver, its zones, sources, quick selects and Dirac filters.
 - A name can also turn up in an answer that does not mark it as a name. The scan replaces the copies
   it recognizes, but can miss some, above all names shorter than four characters. Look through the
   file before you share it.

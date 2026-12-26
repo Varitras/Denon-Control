@@ -4,8 +4,9 @@
 use std::iter;
 
 use denon_core::{
-    QueryTarget, ReceiverState, SUBWOOFER_OUTPUT_LFE, SetupValue, SetupValueKind,
-    is_settable_setup_value, settable_setup_tokens, setup_volume, starts_all_zone_stereo,
+    QueryTarget, ReceiverState, SUBWOOFER_OUTPUT_LFE, SetupEntry, SetupValue, SetupValueKind,
+    TriggerEntry, is_settable_setup_value, settable_setup_tokens, setup_volume,
+    starts_all_zone_stereo, takes_trigger_sets,
 };
 
 use super::action::Action;
@@ -14,7 +15,8 @@ use super::graphic_eq;
 use super::setting_control::{Choice, choices};
 use crate::text::{Language, Text, measure, on_count, tr};
 
-/// Here and below, what can be changed stands before what is only shown.
+/// Here and below, what every receiver can change stands before what is only shown or can be changed
+/// on some.
 pub(crate) const ZONE2_KINDS: [SetupValueKind; 5] = [
     SetupValueKind::Zone2VolumeLevel,
     SetupValueKind::Zone2VolumeLimit,
@@ -188,6 +190,12 @@ pub fn refusal_now(state: &ReceiverState, kind: SetupValueKind, value: &str) -> 
             is_set_to(state, SetupValueKind::VideoSelectOffer, ON),
             Text::ReasonVideoSelectNotOffered,
         ),
+        // Set while pass-through was on; with both off the receiver's own page greys it.
+        SetupValueKind::HdmiPassThroughSource => (
+            is_set_to(state, SetupValueKind::HdmiPassThrough, ON)
+                || is_set_to(state, SetupValueKind::HdmiControl, ON),
+            Text::NoEffectHdmiControlAndPassThroughOff,
+        ),
         SetupValueKind::EqualizerSpeakers => return graphic_eq::refusal_now(state),
         SetupValueKind::VolumeLimit => {
             let told = state.setup_values.get(&kind).and_then(SetupValue::single);
@@ -279,6 +287,73 @@ pub fn list_text(model: &DeviceModel, language: Language, kind: SetupValueKind) 
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
+/// One line of the list behind the trigger output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TriggerRow {
+    pub name: String,
+    pub is_on: bool,
+    /// `None` for one only shown.
+    pub entry: Option<TriggerEntry>,
+}
+
+/// What switches the trigger output, for a receiver that takes a set; empty for any other and
+/// until the list was told.
+pub fn trigger_rows(model: &DeviceModel, language: Language) -> Vec<TriggerRow> {
+    if !takes_trigger_sets(model.capabilities.as_ref()) {
+        return Vec::new();
+    }
+    let told = reported(&model.state, SetupValueKind::TriggerAssignments);
+    let entries = told.map(SetupValue::entries).unwrap_or_default();
+    let row = |told: &SetupEntry| {
+        let name = trigger_name(model, language, &told.name);
+        let state = switch(&told.value);
+        TriggerRow {
+            // An empty box alone would read as "off".
+            name: match state {
+                Some(_) => name,
+                None => format!("{name}: {}", told.value),
+            },
+            is_on: state == Some(true),
+            entry: state.and_then(|_| TriggerEntry::from_token(&told.name)),
+        }
+    };
+    entries.iter().map(row).collect()
+}
+
+/// Whether the trigger output is on with `entry`; `None` while the receiver did not tell.
+pub fn trigger_entry(state: &ReceiverState, entry: TriggerEntry) -> Option<bool> {
+    let entries = reported(state, SetupValueKind::TriggerAssignments)?.entries();
+    let told = entries.iter().find(|told| told.name == entry.token())?;
+    switch(&told.value)
+}
+
+fn switch(value: &str) -> Option<bool> {
+    match value {
+        ON => Some(true),
+        OFF => Some(false),
+        _ => None,
+    }
+}
+
+/// What a change of `kind` can cost, shown on hover.
+pub fn warning(kind: SetupValueKind) -> Option<Text> {
+    match kind {
+        SetupValueKind::HdmiArc => Some(Text::ArcHint),
+        SetupValueKind::TriggerOutput | SetupValueKind::TriggerAssignments => {
+            Some(Text::TriggerHint)
+        }
+        _ => None,
+    }
+}
+
+/// Whether the value of `kind` is only shown on this receiver now.
+pub fn is_only_shown(model: &DeviceModel, kind: SetupValueKind) -> bool {
+    match kind {
+        SetupValueKind::TriggerAssignments => trigger_rows(model, Language::English).is_empty(),
+        _ => setup_choices(model, kind).is_empty(),
+    }
+}
+
 /// The value of entry `name` of a list of settings.
 pub fn entry_text(
     state: &ReceiverState,
@@ -299,7 +374,7 @@ pub fn is_answered(answered: &[QueryTarget], kind: SetupValueKind) -> bool {
         .any(|target| matches!(target, QueryTarget::SetupValues(query) if query.reads(kind)))
 }
 
-fn trigger_name(model: &DeviceModel, language: Language, token: &str) -> String {
+pub(crate) fn trigger_name(model: &DeviceModel, language: Language, token: &str) -> String {
     match token {
         TRIGGER_MAIN_ZONE => tr(language, Text::MainZone).to_owned(),
         TRIGGER_ZONE2 => tr(language, Text::Zone2).to_owned(),
@@ -619,6 +694,26 @@ mod tests {
         }
     }
 
+    /// Its own page greys the source while neither switch is on.
+    #[test]
+    fn the_pass_through_source_is_offered_only_while_something_uses_it() {
+        use SetupValueKind as Kind;
+        let kind = Kind::HdmiPassThroughSource;
+        for (control, pass_through, is_offered) in [
+            ("OFF", "OFF", false),
+            ("OFF", "ON", true),
+            ("ON", "OFF", true),
+        ] {
+            let mut model = receiver("AVC-X3800H", kind, single("LAS"));
+            model.state.setup_values.extend([
+                (Kind::HdmiControl, single(control)),
+                (Kind::HdmiPassThrough, single(pass_through)),
+            ]);
+            let choices = setup_choices(&model, kind);
+            assert_eq!(!choices.is_empty(), is_offered, "{control} {pass_through}");
+        }
+    }
+
     #[test]
     fn the_hdmi_settings_are_offered_only_while_hdmi_control_is_on() {
         use SetupValueKind as Kind;
@@ -862,6 +957,28 @@ mod tests {
             list_text(&model, Language::German, SetupValueKind::TimeZone),
             None
         );
+    }
+
+    #[test]
+    fn a_trigger_entry_without_a_known_name_or_value_is_only_shown() {
+        let entries = [("ZMA", "ON"), ("CD", "OFF"), ("NEW", "ON"), ("BD", "ABC")];
+        let kind = SetupValueKind::TriggerAssignments;
+        let other = receiver("AVR-X3600H", kind, list(&entries));
+        assert!(is_only_shown(&other, kind));
+        let model = receiver("AVC-X3800H", kind, list(&entries));
+        assert!(!is_only_shown(&model, kind));
+        let rows = trigger_rows(&model, Language::English);
+        let shown: Vec<_> = rows
+            .iter()
+            .map(|row| (row.name.as_str(), row.is_on, row.entry.is_some()))
+            .collect();
+        let expected = [
+            ("Main zone", true, true),
+            ("CD", false, true),
+            ("NEW", true, false),
+            ("BD: ABC", false, false),
+        ];
+        assert_eq!(shown, expected);
     }
 
     /// The receiver's own web pages grey these settings out in the same states.

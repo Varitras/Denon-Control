@@ -228,6 +228,10 @@ pub fn describe(command: &Command) -> (String, String) {
             ),
             equalizer_bands(curve),
         ),
+        Command::SetTriggerEntry { entry, is_on } => (
+            format!("Trigger with {}", entry.token()),
+            on_off(*is_on).to_owned(),
+        ),
         Command::SetSourceName { source, name } => {
             (format!("Source {source} name"), name.as_str().to_owned())
         }

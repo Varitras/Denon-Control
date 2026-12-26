@@ -15,6 +15,7 @@ use super::action::{Action, ControlId, is_selectable_source};
 use super::device::DeviceModel;
 use super::hdmi::HdmiSettingKind;
 use super::inputs::{InputValue, source_row};
+use super::setup_values;
 use crate::text::Text;
 
 /// What changes of one gesture share: the control, plus the source where `ControlId` names none
@@ -137,6 +138,7 @@ fn recorded_key(action: &Action) -> Option<GroupKey> {
         | Action::SetDeviceDetail(_)
         | Action::SetSetupValue { .. }
         | Action::SetEqualizerCurves(_)
+        | Action::SetTriggerEntry { .. }
         | Action::Playback(_)
         | Action::PlayLibraryItem { .. }
         | Action::PlayBrowseEntry { .. }
@@ -278,6 +280,14 @@ pub fn restore_for(model: &DeviceModel, action: &Action) -> Restore {
             state.speaker_curves(curves.target),
             Action::SetEqualizerCurves,
         ),
+        Action::SetTriggerEntry { entry, .. } => {
+            set_from(setup_values::trigger_entry(state, *entry), |is_on| {
+                Action::SetTriggerEntry {
+                    entry: *entry,
+                    is_on,
+                }
+            })
+        }
         Action::SetSourceValue { source, value } => {
             source_restore(*source, source_value(state, *source, value.field()))
         }
@@ -450,7 +460,9 @@ pub fn reported(model: &DeviceModel, key: &GroupKey) -> Option<Reported> {
 /// no value.
 pub fn sent_value(action: &Action) -> Option<Reported> {
     let value = match action {
-        Action::ZonePower { on, .. } | Action::SystemPower { on } => Reported::Flag(*on),
+        Action::ZonePower { on, .. }
+        | Action::SystemPower { on }
+        | Action::SetTriggerEntry { is_on: on, .. } => Reported::Flag(*on),
         Action::Mute { muted, .. } => Reported::Flag(*muted),
         Action::ToneControl(on) | Action::SubwooferMode(on) | Action::TactileTransducer(on) => {
             Reported::Flag(*on)
@@ -597,6 +609,9 @@ fn control_reported(state: &ReceiverState, control: ControlId) -> Option<Reporte
         }
         ControlId::EqualizerCurve(target) => {
             state.speaker_curves(target).map(Reported::EqualizerCurves)
+        }
+        ControlId::TriggerEntry(entry) => {
+            setup_values::trigger_entry(state, entry).map(Reported::Flag)
         }
         ControlId::SourceSetup(source, field) => {
             source_value(state, source, field).map(Reported::SourceValue)
@@ -1236,6 +1251,14 @@ mod tests {
             system_power: Some(true),
             ..Default::default()
         };
+        let phono = SetupEntry {
+            name: "PHONO".to_owned(),
+            value: "ON".to_owned(),
+        };
+        state.setup_values.insert(
+            SetupValueKind::TriggerAssignments,
+            SetupValue::List(vec![phono]),
+        );
         for zone in [Zone::Main, Zone::Zone2] {
             let zone_values = zone_state(&mut state, zone);
             zone_values.power = Some(true);
@@ -1429,6 +1452,16 @@ mod tests {
                         tenths: *tenths,
                     });
                 }
+            }
+            Action::SetTriggerEntry { entry, is_on } => {
+                let told = SetupEntry {
+                    name: entry.token().to_owned(),
+                    value: if *is_on { "ON" } else { "OFF" }.to_owned(),
+                };
+                let list = SetupValue::List(vec![told]);
+                state
+                    .setup_values
+                    .insert(SetupValueKind::TriggerAssignments, list);
             }
             Action::SetSourceValue { source, value } => {
                 let info = state.sources.get_mut(source.token()).unwrap();
@@ -1668,6 +1701,13 @@ mod tests {
                         (KnownChannel::Center, [0, 0, 0, 0, 10, 0, 0, 0, -200]),
                     ],
                 }),
+                Set,
+            ),
+            (
+                Action::SetTriggerEntry {
+                    entry: denon_core::TriggerEntry::Source(KnownSource::Phono),
+                    is_on: false,
+                },
                 Set,
             ),
             (Action::Playback(PlaybackCommand::Next), NotReversible),

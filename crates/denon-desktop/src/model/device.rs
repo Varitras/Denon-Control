@@ -45,6 +45,7 @@ use super::progress::ProgressAnchor;
 use super::queue::queue_content_revision;
 use super::remote::{RemoteAvailability, availability, sends_to_the_menu};
 use super::setup_overview::{OverviewSection, SetupOverview};
+use super::setup_values;
 use super::sources::SourcesView;
 use super::speaker_setup::is_speaker_list;
 use super::throttle::VolumeThrottle;
@@ -2200,6 +2201,10 @@ impl DeviceModel {
             Action::SetEqualizerCurves(curves) => {
                 let told = self.state.speaker_curves(curves.target);
                 let is_held = told.is_some_and(|told| told.holds(curves));
+                is_held && is_up_to_date(self, &group_key(action))
+            }
+            Action::SetTriggerEntry { entry, is_on } => {
+                let is_held = setup_values::trigger_entry(&self.state, *entry) == Some(*is_on);
                 is_held && is_up_to_date(self, &group_key(action))
             }
             Action::SetZone2Setting(setting) => is_reported(&self.state.zone2_settings, *setting),

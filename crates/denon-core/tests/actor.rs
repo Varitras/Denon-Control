@@ -18,8 +18,8 @@ use denon_protocol::{
     KnownSoundMode, KnownSoundModeCategory, KnownSource, MenuKey, MultEqMode, QueryTarget,
     ReceiverState, SetupQuery, SetupValueKind, SoundDetail, SoundDetailKind, SoundMode,
     SoundModeCategory, SoundModeMenu, Source, SourceInputMode, SpeakerCurves, SpeakerPreset,
-    SpeakerSetupKind, Volume, VolumeDisplay, Zone, Zone2AutoStandby, Zone2Channel, Zone2Channels,
-    Zone2HdmiAudio, Zone2Setting, Zone2SettingKind, Zone2Settings,
+    SpeakerSetupKind, TriggerEntry, Volume, VolumeDisplay, Zone, Zone2AutoStandby, Zone2Channel,
+    Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind, Zone2Settings,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -2330,6 +2330,54 @@ async fn headphones_count_as_connected_where_the_service_does_not_answer() {
     assert!(!handle.snapshot().state.device.headphones_searched);
 }
 
+/// Told as searched, then found while the service falls silent: the repeated line then counts, or the
+/// headphones could no longer be disconnected.
+#[tokio::test(start_paused = true)]
+async fn headphones_told_again_without_the_service_are_no_longer_searched() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let is_searched = || handle.snapshot().state.device.headphones_searched;
+    receiver.set_bluetooth_status(Some("CONNECTING"));
+    receiver.inject_line("OPTXM CON");
+    wait_for_snapshot(&handle, |told| told.state.device.headphones_searched).await;
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    receiver.set_bluetooth_status(None);
+    receiver.inject_line("OPTXM CON");
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert!(!is_searched());
+
+    // An answer to the first of the two questions still counts when only the second fails.
+    receiver.set_bluetooth_status(Some("CONNECTING"));
+    receiver.inject_line("OPTXM CON");
+    wait_for_snapshot(&handle, |told| told.state.device.headphones_searched).await;
+    receiver.set_bluetooth_status(None);
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert!(is_searched());
+}
+
+/// A client that follows the events, as `denon watch` prints them, is told of the end, too.
+#[tokio::test(start_paused = true)]
+async fn a_search_ended_by_a_disconnection_is_an_event() {
+    let (receiver, handle, mut events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let mut searched_events = move || {
+        let mut told = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            if let Event::Changed(Changed::HeadphonesSearched(searched)) = event {
+                told.push(searched);
+            }
+        }
+        told
+    };
+    searched_events();
+    receiver.set_bluetooth_status(Some("CONNECTING"));
+    receiver.inject_line("OPTXM CON");
+    wait_for_snapshot(&handle, |told| told.state.device.headphones_searched).await;
+    for _ in 0..2 {
+        receiver.inject_line("OPTXM DIS");
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    }
+    assert_eq!(searched_events(), [true, false]);
+}
+
 /// The web has no word on the headphone EQ.
 #[tokio::test(start_paused = true)]
 async fn a_web_read_keeps_what_telnet_told_about_the_headphone_eq() {
@@ -2777,6 +2825,55 @@ async fn setup_values_are_read_after_going_online() {
     );
     let trigger = &snapshot.state.setup_values[&SetupValueKind::TriggerAssignments];
     assert_eq!(trigger.entries().len(), 7);
+}
+
+#[tokio::test(start_paused = true)]
+async fn pass_through_arc_and_the_trigger_output_are_set_and_put_back() {
+    use SetupValueKind as Kind;
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    for (kind, other) in [
+        // In the order measured: the source while pass-through is on.
+        (Kind::HdmiPassThrough, vec!["ON"]),
+        (Kind::HdmiPassThroughSource, vec!["HD2", "LAS"]),
+        (Kind::HdmiPassThrough, vec!["OFF"]),
+        (Kind::HdmiArc, vec!["OFF", "ON"]),
+        (Kind::TriggerOutput, vec!["OFF", "ON"]),
+    ] {
+        for value in other {
+            let set = Command::SetSetupValue {
+                kind,
+                value: value.to_owned(),
+            };
+            handle.send(set).await.expect(value);
+            assert_eq!(setup_value(&handle.snapshot(), kind), Some(value));
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_trigger_entry_is_set_and_leaves_the_others_alone() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let kind = SetupValueKind::TriggerAssignments;
+    let told = || {
+        let entries = handle.snapshot().state.setup_values[&kind]
+            .entries()
+            .to_vec();
+        entries
+            .into_iter()
+            .map(|entry| (entry.name, entry.value))
+            .collect::<Vec<_>>()
+    };
+    let before = told();
+    let entry = TriggerEntry::Source(KnownSource::BluRay);
+    let set = |is_on| Command::SetTriggerEntry { entry, is_on };
+    handle.send(set(false)).await.expect("confirmed");
+    assert!(sent(&receiver).contains(&"SSTO1BD OFF".to_owned()));
+    let mut expected = before.clone();
+    let changed = expected.iter_mut().find(|(name, _)| name == "BD");
+    changed.expect("listed").1 = "OFF".to_owned();
+    assert_eq!(told(), expected);
+    handle.send(set(true)).await.expect("confirmed");
+    assert_eq!(told(), before);
 }
 
 /// The option menu's digits with the source NET and with TV (X3800H, 2026-12-24).

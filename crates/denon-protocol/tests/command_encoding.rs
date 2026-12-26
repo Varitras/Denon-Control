@@ -8,8 +8,9 @@ use denon_protocol::{
     KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory,
     KnownSource, MENU_NAMES, MenuKey, MenuMask, ProtocolError, QueryTarget, ReceiverState,
     SETTABLE_SETUP_VALUES, SetupQuery, SetupValueKind, SignalFormat, SoundDetail, SoundDetailKind,
-    SoundMode, Source, SourceInputMode, SourceName, SpeakerSetupKind, StateChange, Volume, Zone,
-    Zone2Channel, Zone2Setting, Zone2SettingKind, encode, parse_line, unread_value_query,
+    SoundMode, Source, SourceInputMode, SourceName, SpeakerSetupKind, StateChange, TriggerEntry,
+    Volume, Zone, Zone2Channel, Zone2Setting, Zone2SettingKind, encode, parse_line,
+    unread_value_query,
 };
 
 const NOT_YET_KNOWN: &str = "capabilities not yet known";
@@ -1224,6 +1225,10 @@ fn set_command_prototypes() -> Vec<Command> {
             target: EqualizerTarget::All,
             tenths: [0; 9],
         }),
+        Command::SetTriggerEntry {
+            entry: TriggerEntry::MainZone,
+            is_on: true,
+        },
         Command::SetSourceName {
             source: aux2(),
             name: SourceName::new("CD").unwrap(),
@@ -1473,6 +1478,14 @@ fn command_samples(prototype: &Command) -> Vec<Command> {
                 })
             })
         })
+        .collect(),
+        Command::SetTriggerEntry { .. } => [
+            TriggerEntry::MainZone,
+            TriggerEntry::HdmiOutput(HdmiOutput::Two),
+            TriggerEntry::Source(KnownSource::Phono),
+        ]
+        .into_iter()
+        .flat_map(|entry| SWITCH_STATES.map(|is_on| Command::SetTriggerEntry { entry, is_on }))
         .collect(),
         Command::SetSourceName { .. } => ["CD", "A&B Ü", "ABCDEFGHIJKLMNOP"]
             .map(|name| Command::SetSourceName {

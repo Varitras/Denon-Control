@@ -1956,7 +1956,9 @@ fn the_choices_of_every_setting_fit_a_drop_down() {
         let sound = sound_details::sound_detail_rows(&state.audio).into_iter();
         let sound = sound.flat_map(|row| row.choices);
         texts.extend(sound.map(|choice| sound_details::sound_detail_text(language, choice.text)));
-        let setup = denon_core::SETTABLE_SETUP_VALUES.iter();
+        let setup = denon_core::SETTABLE_SETUP_VALUES
+            .iter()
+            .chain(denon_core::SETTABLE_ON_THE_X3800H);
         texts.extend(setup.flat_map(|(kind, tokens)| {
             let name = |token: &&str| setup_values::token_text(language, *kind, token);
             tokens.iter().map(name).collect::<Vec<_>>()
@@ -15703,6 +15705,40 @@ fn a_settable_setup_value_is_a_drop_down_that_sends_its_token() {
     }
 }
 
+#[test]
+fn pass_through_arc_and_the_trigger_output_are_drop_downs_on_the_model_that_takes_them() {
+    use SetupValueKind as Kind;
+    for (tab, kind, current, choice, sent) in [
+        (Text::TabSignal, Kind::HdmiArc, "ON", "Off", "OFF"),
+        (Text::TabSignal, Kind::HdmiPassThrough, "OFF", "On", "ON"),
+        (
+            Text::TabSignal,
+            Kind::HdmiPassThroughSource,
+            "LAS",
+            "HDMI 2",
+            "HD2",
+        ),
+        (Text::TabDevice, Kind::TriggerOutput, "ON", "Off", "OFF"),
+    ] {
+        let label = english(denon_desktop::model::setup_values::label(kind));
+        let mut state = playing_state();
+        let control_on = (Kind::HdmiControl, setup_single("ON"));
+        let told = [control_on, (kind, setup_single(current))];
+        state.setup_values.extend(told);
+        let mut model = device(LIVING_ROOM, 2, true, state);
+        let receiver = model.capabilities.as_mut().expect("capabilities");
+        receiver.model = "AVC-X3800H".to_owned();
+        let mut harness = harness_on(tab, vec![model], WIDE);
+        pick_in_named_combo(&mut harness, label, choice);
+        let action = Action::SetSetupValue {
+            kind,
+            value: sent.to_owned(),
+        };
+        let expected = vec![(LIVING_ROOM.to_owned(), action)];
+        assert_eq!(harness.state().actions, expected, "{kind:?}");
+    }
+}
+
 /// By the user's name for the source; with a source that does not offer it, it is only shown.
 #[test]
 fn video_select_is_a_drop_down_only_while_the_receiver_offers_it() {
@@ -15914,6 +15950,79 @@ fn the_trigger_row_names_what_switches_it_on_hover() {
     let mut harness = harness_for_on(Text::TabDevice, state);
     let hint = "Main zone: On\nBlu-ray: Off";
     assert!(shows_on_hover(&mut harness, "1 of 2 on", hint));
+}
+
+/// The open list stays open for the next tick. Elsewhere the values are only shown: no other model
+/// was seen to take a set.
+#[test]
+fn the_trigger_entries_can_be_switched_on_the_model_that_takes_them() {
+    let name = english(Text::TriggerAssignments);
+    for model_name in ["AVC-X3800H", "AVR-X3600H"] {
+        let mut state = playing_state();
+        state.setup_values.insert(
+            SetupValueKind::TriggerAssignments,
+            setup_list(&[("ZMA", "ON"), ("BD", "OFF")]),
+        );
+        let mut model = device(LIVING_ROOM, 2, true, state);
+        let receiver = model.capabilities.as_mut().expect("capabilities");
+        receiver.model = model_name.to_owned();
+        let mut harness = harness_on(Text::TabDevice, vec![model], WIDE);
+        let combo = harness.query_by_role_and_label(Role::ComboBox, name);
+        assert_eq!(combo.is_some(), model_name == "AVC-X3800H");
+        let Some(combo) = combo else {
+            continue;
+        };
+        combo.click();
+        harness.run_steps(SETTLE_FRAMES);
+        harness
+            .get_by_role_and_label(Role::CheckBox, "Blu-ray")
+            .click();
+        harness.run_steps(SETTLE_FRAMES);
+        let action = Action::SetTriggerEntry {
+            entry: denon_core::TriggerEntry::Source(KnownSource::BluRay),
+            is_on: true,
+        };
+        let sent = vec![(LIVING_ROOM.to_owned(), action)];
+        assert_eq!(harness.state().actions, sent);
+        let still_open = harness.query_by_role_and_label(Role::CheckBox, "Main zone");
+        assert!(still_open.is_some());
+    }
+}
+
+/// egui limits a new popup to 400 points: the last of the fifteen entries was cut off although the
+/// window had room.
+#[test]
+fn a_long_drop_down_shows_its_last_entry_whole() {
+    let entries = [
+        "ZMA", "Z2S", "MO1", "MO2", "TUNER", "PHONO", "CD", "BD", "TV", "SAT/CBL", "GAME1",
+        "MPLAY", "AUX2", "AUX1", "NET",
+    ];
+    let mut state = playing_state();
+    state.setup_values.insert(
+        SetupValueKind::TriggerAssignments,
+        setup_list(&entries.map(|name| (name, "ON"))),
+    );
+    let mut model = device(LIVING_ROOM, 2, true, state);
+    let receiver = model.capabilities.as_mut().expect("capabilities");
+    receiver.model = "AVC-X3800H".to_owned();
+    let mut harness = harness_on(Text::TabDevice, vec![model], WIDE);
+    let name = english(Text::TriggerAssignments);
+    harness.get_by_role_and_label(Role::ComboBox, name).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let boxes: Vec<Rect> = harness
+        .query_all_by_role(Role::CheckBox)
+        .map(|node| node.rect())
+        .collect();
+    assert_eq!(boxes.len(), entries.len());
+    let layer = harness
+        .ctx
+        .layer_id_at(boxes[0].center())
+        .expect("the list's layer");
+    let list = harness.ctx.memory(|memory| memory.area_rect(layer.id));
+    let margin = harness.ctx.global_style().spacing.menu_margin;
+    let list = list.expect("the open list") - margin;
+    let last = boxes.last().expect("entries");
+    assert!(list.contains_rect(*last), "{list:?} {last:?}");
 }
 
 /// Adds `queries` to what the model's speaker setup read answered.

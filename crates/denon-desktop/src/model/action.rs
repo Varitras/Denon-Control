@@ -9,10 +9,10 @@ use denon_core::{
     LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, LibraryItem, MAXIMUM_DISTANCE_RAW, MenuKey,
     PlaybackCommand, ProtocolError, QueueCommand, QueueMode, QuietRefusal, SETTABLE_DEVICE_DETAILS,
     SETTABLE_SOUND_DETAILS, SETTABLE_ZONE2_SETTINGS, SetupValueKind, SignalFormat, SoundDetail,
-    SoundDetailKind, SoundMode, Source, SourceName, SpeakerCurves, TACTILE_LEVEL_DECIBELS, Volume,
-    ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2Channel, Zone2Setting,
-    Zone2SettingKind, check_step, check_volume, is_settable_setup_value, offered_crossover_hertz,
-    starts_all_zone_stereo,
+    SoundDetailKind, SoundMode, Source, SourceName, SpeakerCurves, TACTILE_LEVEL_DECIBELS,
+    TriggerEntry, Volume, ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone,
+    Zone2Channel, Zone2Setting, Zone2SettingKind, check_step, check_volume,
+    is_settable_setup_value, offered_crossover_hertz, starts_all_zone_stereo, takes_trigger_sets,
 };
 
 use super::device::DeviceModel;
@@ -115,6 +115,11 @@ pub enum Action {
     SetSetupValue {
         kind: SetupValueKind,
         value: String,
+    },
+    /// Whether the trigger output is on with this zone, HDMI output or source.
+    SetTriggerEntry {
+        entry: TriggerEntry,
+        is_on: bool,
     },
     /// Brings each of these speakers to its curve: the same for all of them, or from an undo the
     /// ones they had before.
@@ -224,6 +229,7 @@ pub enum ControlId {
     DeviceDetail(DeviceDetailKind),
     SetupValue(SetupValueKind),
     EqualizerCurve(EqualizerTarget),
+    TriggerEntry(TriggerEntry),
     /// The whole playback row: one HEOS command at a time.
     Playback,
     /// The library dialog and the save-as-favourite button: one library request at a time.
@@ -314,6 +320,7 @@ impl Action {
                 ControlId::SetupValue(*kind)
             }
             Self::SetEqualizerCurves(curves) => ControlId::EqualizerCurve(curves.target),
+            Self::SetTriggerEntry { entry, .. } => ControlId::TriggerEntry(*entry),
             Self::OpenGraphicEq => ControlId::SetupValue(SetupValueKind::EqualizerSpeakers),
             Self::Playback(_) => ControlId::Playback,
             Self::PlayLibraryItem { .. }
@@ -790,6 +797,13 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
             Command::SetSetupValue {
                 kind: *kind,
                 value: value.clone(),
+            }
+        }
+        Action::SetTriggerEntry { entry, is_on } => {
+            require_settable(takes_trigger_sets(model.capabilities.as_ref()))?;
+            Command::SetTriggerEntry {
+                entry: *entry,
+                is_on: *is_on,
             }
         }
         Action::OnScreenMenu { open } => Command::OnScreenMenu { open: *open },

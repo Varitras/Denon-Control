@@ -17,6 +17,7 @@ use crate::sound_mode_menu::is_directly_settable;
 use crate::source_setup::ConnectorKind;
 use crate::source_setup::{HDMI_SETTING_SOURCES, SOURCE_LEVEL_DECIBELS};
 use crate::speaker_setup::{MAXIMUM_DISTANCE_RAW, TACTILE_LEVEL_DECIBELS, offered_crossover_hertz};
+use crate::trigger::takes_trigger_sets;
 use crate::volume::{DECIBEL_OFFSET, MAXIMUM_SET_VOLUME};
 use crate::zone2_setting::{
     SETTABLE_ZONE2_SETTINGS, ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone2Setting,
@@ -194,6 +195,7 @@ fn requirement(command: &Command) -> Option<Requirement> {
         | Command::SetSoundDetail(_)
         | Command::SetDeviceDetail(_)
         | Command::SetEqualizerCurve(_)
+        | Command::SetTriggerEntry { .. }
         | Command::SetSourceName { .. }
         | Command::SetSourceUsage { .. }
         | Command::SetSourceConnector { .. }
@@ -620,6 +622,12 @@ fn encode_line(
             })
         }
         Command::SetEqualizerCurve(curve) => equalizer_curve(curve, capabilities),
+        Command::SetTriggerEntry { entry, is_on } => {
+            if !takes_trigger_sets(capabilities) || !entry.is_settable() {
+                return Err(unsupported(NOT_SETTABLE));
+            }
+            Ok(entry.setup_line(*is_on).to_telnet())
+        }
         Command::MenuKey(key) => Ok(key.telnet().to_owned()),
         Command::OnScreenMenu { open } => Ok(format!("{ON_SCREEN_MENU}{}", switch_token(*open))),
         Command::Query(target) => Ok(target.telnet().to_owned()),

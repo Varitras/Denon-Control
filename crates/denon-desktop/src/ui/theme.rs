@@ -41,6 +41,9 @@ const INTERACT_SIZE: Vec2 = Vec2::new(18.0, 22.0);
 const WINDOW_MARGIN: i8 = 16;
 const MENU_MARGIN: i8 = 6;
 const TOOLTIP_WIDTH: f32 = 280.0;
+/// egui measures a new popup within this height or the window's, whichever is less. Its own 400
+/// points cut off a long drop-down in a window with room for all of it.
+const POPUP_HEIGHT_LIMIT: f32 = 2000.0;
 const WINDOW_SHADOW_OFFSET: i8 = 10;
 const WINDOW_SHADOW_BLUR: u8 = 32;
 const POPUP_SHADOW_OFFSET: i8 = 6;
@@ -571,6 +574,7 @@ fn style(tokens: &Tokens) -> Style {
     style.spacing.window_margin = Margin::same(WINDOW_MARGIN);
     style.spacing.menu_margin = Margin::same(MENU_MARGIN);
     style.spacing.tooltip_width = TOOLTIP_WIDTH;
+    style.spacing.default_area_size.y = POPUP_HEIGHT_LIMIT;
     // egui's floating bars lay over the content and covered the end of drop-down entries.
     style.spacing.scroll = ScrollStyle::solid();
     // The handle then takes the text colour of its state; the card colour it took otherwise sat

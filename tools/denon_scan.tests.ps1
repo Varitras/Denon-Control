@@ -49,6 +49,135 @@ foreach ($command in $AppCommands + @($AppCommands0300.Keys)) {
     Assert-True ($command.StartsWith('Get') -and $command -notmatch 'Lock|QuickSelect|Update|Firmware') "$command only reads"
 }
 
+# -- everything the app reads ------------------------------------------------------------
+
+# The scan fell behind the app once: a function added there went unnoticed here.
+$protocolSource = Join-Path $PSScriptRoot '../crates/denon-protocol/src'
+$isRepository = Test-Path -LiteralPath $protocolSource
+Assert-True ($isRepository -or -not (Test-Path (Join-Path $PSScriptRoot '../Cargo.toml'))) 'the protocol sources are found'
+if ($isRepository) {
+    $sourceText = @(Get-ChildItem -LiteralPath $protocolSource -Recurse -Filter '*.rs' | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
+    $appQueries = @([regex]::Matches($sourceText, '"([A-Z][A-Z0-9/ .:]*\?)"') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+    Assert-True ($appQueries.Count -gt 100) "the app's queries are found: $($appQueries.Count)"
+    # The sources also name what must never be sent.
+    $appQueries = @($appQueries | Where-Object { -not (Test-Throws { Assert-ReadOnlyQuery $_ }) })
+    $missing = @($appQueries | Where-Object { $TelnetQueries -notcontains $_ -and $StateQueries -notcontains $_ })
+    Assert-True ($missing.Count -eq 0) "the scan asks all the app asks: $($missing -join ', ')"
+    $availability = [IO.File]::ReadAllText((Join-Path $protocolSource 'sound_detail_availability.rs'))
+    $pairs = @([regex]::Matches($availability, '\(\s*"(Get\w+)",\s*"(\w+)"'))
+    Assert-True ($pairs.Count -gt 10) "the app's sound detail parameters are found: $($pairs.Count)"
+    foreach ($pair in $pairs) {
+        $command = $pair.Groups[1].Value
+        $parameter = $pair.Groups[2].Value
+        Assert-True (@($AppCommands0300[$command]) -contains $parameter) "the scan asks $command for '$parameter'"
+    }
+}
+
+# -- which functions the receiver has ----------------------------------------------------
+
+$listed = @($AppFunctions.Values | ForEach-Object { $_ })
+$unknown = @($listed | Where-Object { $TelnetQueries -notcontains $_ })
+Assert-True ($unknown.Count -eq 0) "every function is told by a query of the scan: $($unknown -join ', ')"
+$functionEntries = @(
+    [ordered]@{ part = 'telnet'; request = 'PSDIRAC ?'; lines = @('PSDIRAC OFF') },
+    [ordered]@{ part = 'telnet'; request = 'SPPR ?'; lines = @() },
+    # Lines of something else, or a list without an entry, are no answer.
+    [ordered]@{ part = 'telnet'; request = 'PSHEQ ?'; lines = @('SYSMI Stereo') },
+    [ordered]@{ part = 'telnet'; request = 'SSTO1 ?'; lines = @('SSTO1 END') },
+    [ordered]@{ part = 'telnet'; request = 'OPALS ?'; lines = @() },
+    [ordered]@{ part = 'telnet'; request = 'SSALS ?'; lines = @('SSALSSET OFF') },
+    # This end line has no space.
+    [ordered]@{ part = 'telnet'; request = 'SSAEQEAC ?'; lines = @('SSAEQEACEND') },
+    # Silent when asked, told while a page was read.
+    [ordered]@{ part = 'telnet'; request = 'SS4SF ?'; lines = @() },
+    [ordered]@{ part = 'video'; request = '3'; status = 200; answer = '<x/>'; lines = @('SS4SFMRC OFF', 'PSBSC 00') },
+    [ordered]@{ part = 'state'; request = 'before Z2?'; lines = @('Z2OFF') },
+    # The transmitter's power says nothing about headphones, a second output nothing about the first.
+    [ordered]@{ part = 'telnet'; request = 'OPTXM ?'; lines = @('OPTXM ACT', 'OPTXM END') },
+    [ordered]@{ part = 'telnet'; request = 'TR?'; lines = @('TR2 OFF') },
+    # The highest resolution is no limit.
+    [ordered]@{ part = 'telnet'; request = 'SYHDDMAX ?'; lines = @('SYHDDMAXBD 4K18G') },
+    [ordered]@{ part = 'telnet'; request = 'SYHDDHDR ?'; lines = @() }
+)
+$functions = Get-AppFunctions $functionEntries
+foreach ($expected in @(@('Dirac Live', 'yes'), @('Speaker presets', 'no answer'), @('Headphone EQ', 'no answer'),
+        @('Trigger output assignment', 'no answer'), @('Auto Lip Sync', 'yes'), @('Bass Sync', 'not asked'),
+        @('Graphic EQ curves', 'no answer'), @('4K format of all inputs', 'yes'), @('4K/8K format per input', 'not asked'), @('Zone 2', 'yes'),
+        @('Bluetooth headphones', 'no answer'), @('Trigger output', 'no answer'),
+        @('HDMI limits per input', 'no answer'), @('Highest resolution per input', 'yes'))) {
+    Assert-True ($functions[$expected[0]] -eq $expected[1]) "$($expected[0]) is '$($expected[1])': $($functions[$expected[0]])"
+}
+
+# -- what the project does not know yet ---------------------------------------------------
+
+$unknownEntries = @(
+    [ordered]@{ part = 'telnet'; request = 'PSBAS ?'; lines = @('PSBAS 50', 'QQNEWFL 495', 'R1Synthetic Room') },
+    # Sent unasked while a page was read; the second line of a list adds nothing.
+    [ordered]@{ part = 'video'; request = '3'; status = 200; answer = '<x/>'; lines = @('SSZZZ ON', 'QQNEWFL 50', 'SSTTLFL 50') },
+    [ordered]@{ part = 'http'; request = '/goform/Deviceinfo.xml'; status = 200; answer = '<Device_Info><FuncName>AudioDelay</FuncName><FuncName>HologramMode</FuncName><Commands><GetHologram>1</GetHologram><SetHologram>1</SetHologram><GetZoneName>1</GetZoneName></Commands></Device_Info>' },
+    [ordered]@{ part = 'audio'; request = '1'; status = 200; answer = '<listSetupMenu><Audyssey>3</Audyssey><DACFilter layer1="DAC Filter">3</DACFilter><BilingualMode>1</BilingualMode></listSetupMenu>'; lines = @() },
+    # An entry the receiver only shows while the transmitter is on.
+    [ordered]@{ part = 'option'; request = '1'; status = 200; answer = '<ListOptionMenu><BluetoothTransmitter>3</BluetoothTransmitter></ListOptionMenu>'; lines = @() },
+    # A page that is no menu: its values are settings, not entries.
+    [ordered]@{ part = 'control'; request = '1'; status = 200; answer = '<MainZone><Hologram>3</Hologram></MainZone>'; lines = @() }
+)
+$unknown = Get-Unknown $unknownEntries
+Assert-True (($unknown.telnet -join ', ') -eq 'QQNEWFL (telnet PSBAS ?), SSZZZ (video 3)') "unknown Telnet lines are listed once, without their value: $($unknown.telnet -join ', ')"
+Assert-True (($unknown.functions -join ', ') -eq 'HologramMode') "unknown functions of the device info: $($unknown.functions -join ', ')"
+Assert-True (($unknown.commands -join ', ') -eq 'GetHologram, SetHologram') "unknown commands of the device info: $($unknown.commands -join ', ')"
+Assert-True (($unknown.menu_entries -join ', ') -eq 'audio/DACFilter') "unknown menu entries the receiver offers: $($unknown.menu_entries -join ', ')"
+
+# Unredacted, as the scan sees it: both receivers the lists were made from offer this entry.
+$networkMenu = [ordered]@{ part = 'network'; request = '1'; status = 200; answer = '<listSetupMenu><FriendlyName>3</FriendlyName><RoonReady>3</RoonReady></listSetupMenu>'; lines = @() }
+Assert-True (@((Get-Unknown @($networkMenu)).menu_entries).Count -eq 0) 'the entries of the known receivers are not new'
+if ($isRepository) {
+    $fixtures = Join-Path $PSScriptRoot '../crates/denon-protocol/tests/fixtures/telnet'
+    $recorded = @(Get-ChildItem -LiteralPath $fixtures -Filter '*.txt' | ForEach-Object { [IO.File]::ReadAllLines($_.FullName) } | Where-Object { $_ })
+    Assert-True ($recorded.Count -gt 500) "the recorded lines are found: $($recorded.Count)"
+    $reported = @((Get-Unknown @([ordered]@{ part = 'telnet'; request = 'x'; lines = $recorded })).telnet)
+    Assert-True ($reported.Count -eq 0) "no recorded line counts as new: $($reported -join ', ')"
+}
+# A line can lose its beginning; the rest may be a name or a serial number.
+$bareName = @(
+    [ordered]@{ part = 'telnet'; request = 'NSFRN ?'; lines = @('NSFRN SYNTHROOM DENON') },
+    [ordered]@{ part = 'telnet'; request = 'PSBAS ?'; lines = @('SYNTHROOM DENON', 'ABC1234567890', '00:500:500') }
+)
+$summary = Get-Summary $bareName ''
+Assert-True (@($summary.unknown.telnet).Count -eq 0) "no part of a name or number is listed as new: $($summary.unknown.telnet -join ', ')"
+
+# -- lines nobody asked for ---------------------------------------------------------------
+
+# They come under any query and while a page is read, each with something personal.
+$personal = [ordered]@{
+    'R1Synthetic Lounge' = 'R1 [redacted]'; 'R2Synthetic Den' = 'R2 [redacted]'; 'R3Bob' = 'R3 [redacted]'
+    'SSQS1QSN Demo Movie' = 'SSQS1QSN [redacted]'; 'SSQS4QSN Bob' = 'SSQS4QSN [redacted]'
+    'VIALLPRODUCTID:0001000001' = 'VIALLPRODUCTID [redacted]'; 'VIALLRSTR:0000001' = 'VIALLRSTR [redacted]'
+    'VIALLS/N.QQ1234' = 'VIALLS/N [redacted]'; 'NSET1PDN 198.51.100.7' = 'NSET1PDN [redacted]'
+    # Defaults and settings tell nothing about anyone.
+    'R1MAIN ZONE' = 'R1MAIN ZONE'; 'R2ZONE2' = 'R2ZONE2'; 'SSQS1QSN Quick Select 1' = 'SSQS1QSN Quick Select 1'
+    'SSQS1VOL ON' = 'SSQS1VOL ON'; 'SSQS1 END' = 'SSQS1 END'; 'NSET1DHC OFF' = 'NSET1DHC OFF'; 'VIALLDSP:39.30' = 'VIALLDSP:39.30'
+}
+$personalReport = New-Report
+[void](Add-Entry $personalReport 'telnet' 'ZM?' ([ordered]@{ lines = @($personal.Keys) }))
+[void](Add-Entry $personalReport 'video' '3' ([ordered]@{ status = 200; answer = '<Text>Synthetic Lounge</Text><Zone>ZONE2</Zone>'; lines = @('R1Synthetic Lounge') }))
+$protectedPersonal = Protect-Report $personalReport ''
+$kept = @($protectedPersonal.entries[0].lines)
+$position = 0
+foreach ($line in $personal.Keys) {
+    Assert-True ($kept[$position] -eq $personal[$line]) "'$line' becomes '$($personal[$line])': $($kept[$position])"
+    $position++
+}
+Assert-True ($protectedPersonal.entries[1].lines[0] -eq 'R1 [redacted]') 'a name is hidden in the lines of a page, too'
+Assert-True ($protectedPersonal.entries[1].answer -eq "<Text>$Redacted</Text><Zone>ZONE2</Zone>") "a copy of the name goes, a default one stays: $($protectedPersonal.entries[1].answer)"
+
+# -- Bluetooth headphones ----------------------------------------------------------------
+
+# The answer names the headphones and their address; only the state is kept.
+$bluetoothAnswer = '<s:Envelope><BTConfig>&lt;BluetoothStatus&gt;&lt;connectedStatus&gt;CONNECTED&lt;/connectedStatus&gt;&lt;connectedDevice&gt;&lt;name&gt;Synthetic Ears&lt;/name&gt;&lt;/connectedDevice&gt;&lt;hasPairedDevices&gt;1&lt;/hasPairedDevices&gt;&lt;connectionType&gt;TX&lt;/connectionType&gt;&lt;/BluetoothStatus&gt;</BTConfig></s:Envelope>'
+$bluetoothState = Get-BluetoothState $bluetoothAnswer
+Assert-True ($bluetoothState -eq 'connectedStatus=CONNECTED connectionType=TX hasPairedDevices=1') "only the Bluetooth state is kept: $bluetoothState"
+Assert-True ((Get-BluetoothState '<html>Synthetic Ears</html>') -eq '') 'an answer without a state keeps nothing'
+
 # -- stop when the receiver changes -----------------------------------------------------
 
 $baseline = @{}
@@ -468,8 +597,10 @@ foreach ($line in $old.Telnet) {
 }
 Assert-True ($old.Telnet.Count -eq $TelnetQueries.Count + 2 * $StateQueries.Count) "every query is asked once: $($old.Telnet.Count)"
 $methods = @($old.Http | ForEach-Object { ($_ -split ' ')[1] + ' ' + ($_ -split ' ')[2] } | Where-Object { $_ -notlike 'GET *' })
-Assert-True (@($methods | Where-Object { $_ -notmatch '^POST /goform/AppCommand(0300)?\.xml$' }).Count -eq 0) "only the app commands are posted: $($methods -join ', ')"
+Assert-True (@($methods | Where-Object { $_ -notmatch '^POST /(goform/AppCommand(0300)?\.xml|ACT/control)$' }).Count -eq 0) "only the app commands are posted: $($methods -join ', ')"
 $posted = @($old.Http | Where-Object { $_ -like '* POST *' }) -join ' '
+Assert-True ($old.Report.functions['Zone 2'] -eq 'yes' -and $old.Report.functions['Dirac Live'] -eq 'no answer') 'the file says which functions the receiver has'
+Assert-True (@($old.Report.unknown.telnet).Count -eq 0 -and $old.Text.IndexOf('"unknown"') -lt $old.Text.IndexOf('"entries"')) 'the file lists what is unknown before the answers'
 Assert-True ($posted -notmatch 'Lock|QuickSelect') 'no lock or quick select is asked'
 foreach ($secret in @('Synthetic', '0A1B2C3D4E5F', '127.0.0.1')) {
     Assert-True (-not $old.Text.Contains($secret)) "'$secret' is not in the file"
@@ -494,7 +625,7 @@ Assert-True ($null -eq $newScan.Report.stopped) "a newer receiver with nothing o
 $script:Checkpoints = New-Object System.Collections.Generic.List[string]
 $protectEntries = ${function:Protect-Entries}
 function Protect-Entries {
-    $protected = @(& $protectEntries @args)
+    $protected = & $protectEntries @args
     $script:Checkpoints.Add((ConvertTo-JsonText $protected))
     return , $protected
 }
@@ -526,6 +657,9 @@ Assert-True ($standby.Report.standby -and $standby.Text.Contains('"standby": tru
 Assert-True ($standby.Report.web_control.generation -eq 'none') 'no Web Control, no pages'
 
 $changed = Invoke-FakeScan $telnetAnswers @{} 20
+Assert-True ($changed.Report.functions['Zone 2'] -eq 'yes' -and $changed.Report.functions['Trigger output'] -eq 'not asked') 'a stopped scan tells what it did not ask'
+$summaryText = @(Get-SummaryText $changed.Report) -join " "
+Assert-True ($summaryText -like '*not asked*') "the console says so, too: $summaryText"
 Assert-True ([string]$changed.Report.stopped -like 'receiver changed: MV30') "operating the receiver stops the scan: $($changed.Report.stopped)"
 Assert-True ((Test-ValidJson $changed.Text) -and $changed.Text.Contains('receiver changed')) 'a stopped scan still saves its file'
 Assert-True ($changed.Telnet.Count -lt 30) "nothing is asked after the stop: $($changed.Telnet.Count)"

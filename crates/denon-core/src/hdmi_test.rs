@@ -289,7 +289,15 @@ impl Auxiliary {
             return Ok(run);
         }
         let page = HdmiTestPage::Input(index);
-        let test = self.run_test_page(page, INPUT_TEST_LIMIT, watch).await?;
+        let test = match self.run_test_page(page, INPUT_TEST_LIMIT, watch).await {
+            Ok(test) => test,
+            // What the search found is new and stays.
+            Err(error) => {
+                tracing::warn!(%error, "HDMI input test not started after the search");
+                run.result = HdmiTestResult::None(NoHdmiTestResult::NotRead);
+                return Ok(run);
+            }
+        };
         run.result = test_result(page, &test.result);
         run.is_ended &= test.is_ended;
         if let Ok(page) = &test.result {

@@ -811,13 +811,17 @@ fn speaker_selection_applies(model: &DeviceModel) -> bool {
 /// The Device card shows its settings before its chips.
 fn device_section(model: &DeviceModel, scope: LayoutScope) -> Section {
     let (settable, read_only) = split_by_control(device_detail_rows(&model.state.device));
+    let (setup_shown, setup_settable): (Vec<ItemId>, Vec<ItemId>) =
+        setup_value_items(model, &setup_values::DEVICE_KINDS)
+            .partition(|item| is_chip(model, item));
     let now: Vec<ItemId> = [ItemId::Dimmer, ItemId::AutoStandby]
         .into_iter()
         .chain(settable)
         .chain(setup_value_items(model, &[SetupValueKind::MenuLanguage]))
+        .chain(setup_settable)
         .chain([ItemId::EcoChip])
         .chain(read_only)
-        .chain(setup_value_items(model, &setup_values::DEVICE_KINDS))
+        .chain(setup_shown)
         .filter(|item| *item != SPEAKER_SELECTION || speaker_selection_applies(model))
         .collect();
     let items = match scope {
@@ -858,7 +862,7 @@ pub fn is_chip(model: &DeviceModel, item: &ItemId) -> bool {
     match item {
         ItemId::SignalChip(_) | ItemId::EcoChip | ItemId::DiracFilter | ItemId::Service(_) => true,
         ItemId::SetupValue(SetupValueKind::EqualizerSpeakers) => !graphic_eq::is_adjustable(model),
-        ItemId::SetupValue(kind) => setup_values::setup_choices(model, *kind).is_empty(),
+        ItemId::SetupValue(kind) => setup_values::is_only_shown(model, *kind),
         ItemId::DeviceDetail(_) => detail_row(model, item).is_some_and(|row| row.control.is_none()),
         _ => false,
     }

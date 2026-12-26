@@ -762,6 +762,9 @@ fn read_list(key: &GroupKey) -> Option<QueryTarget> {
         ControlId::EqualizerCurve(_) => Some(QueryTarget::SetupValue(
             SetupValueKind::EqualizerCurvesOfEach,
         )),
+        ControlId::TriggerEntry(_) => {
+            Some(QueryTarget::SetupValue(SetupValueKind::TriggerAssignments))
+        }
         _ => None,
     }
 }
@@ -1057,6 +1060,10 @@ impl Words<'_> {
             ControlId::EqualizerCurve(target) => {
                 let speakers = graphic_eq::target_name(target).text(self.language);
                 self.named(Text::GraphicEq, &speakers)
+            }
+            ControlId::TriggerEntry(entry) => {
+                let name = setup_values::trigger_name(self.model, self.language, entry.token());
+                self.named(Text::TriggerAssignments, &name)
             }
             ControlId::SourceSetup(source, field) => self.of_source(input_label(field), source),
             ControlId::Playback => self.tr(Text::Playback),

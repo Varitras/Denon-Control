@@ -493,6 +493,9 @@ pub fn draw_item(
         ItemId::SetupValue(SetupValueKind::EqualizerSpeakers) => {
             graphic_eq::sound_row(ui, model, language, actions);
         }
+        ItemId::SetupValue(SetupValueKind::TriggerAssignments) => {
+            detail_rows::trigger(ui, model, language, actions);
+        }
         ItemId::SetupValue(kind) => {
             detail_rows::setup_value(ui, model, language, *kind, actions);
         }

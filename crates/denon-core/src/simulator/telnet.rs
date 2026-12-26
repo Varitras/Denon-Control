@@ -6,10 +6,10 @@ use std::time::Duration;
 use denon_protocol::{
     ALL_ZONE_STEREO_MODE, Availability, ChannelLevel, CrossoverGroup, DeviceDetail,
     DeviceDetailKind, EqualizerCurve, EqualizerSpeakers, EqualizerTarget, HdmiTelevisionField,
-    KnownChannel, MenuMask, QueryTarget, SETTABLE_DEVICE_DETAILS, SETTABLE_SETUP_VALUES,
-    SETTABLE_SOUND_DETAILS, SETTABLE_ZONE2_SETTINGS, SOURCE_NAME_LIMIT, SetupLine, SetupValueKind,
-    SoundDetailKind, SoundMode, Source, SpeakerSetupLine, StateChange, Volume, Zone, Zone2Setting,
-    parse_line,
+    KnownChannel, MenuMask, QueryTarget, SETTABLE_DEVICE_DETAILS, SETTABLE_ON_THE_X3800H,
+    SETTABLE_SETUP_VALUES, SETTABLE_SOUND_DETAILS, SETTABLE_ZONE2_SETTINGS, SOURCE_NAME_LIMIT,
+    SetupLine, SetupValueKind, SoundDetailKind, SoundMode, Source, SpeakerSetupLine, StateChange,
+    Volume, Zone, Zone2Setting, parse_line,
 };
 use tokio::net::TcpStream;
 use tokio::time::Instant;
@@ -113,6 +113,7 @@ const VIDEO_SELECT_ON_LINE: &str = "SVON";
 const VIDEO_SELECT_OFF_LINE: &str = "SVOFF";
 const OPTION_MENU_PREFIX: &str = "OPSTS ";
 const LIP_SYNC_PREFIX: &str = "OPALS";
+const TRIGGER_PREFIX: &str = "SSTO1";
 const TACTILE_PREFIX: &str = "SSTTR";
 const TACTILE_SWITCH_PREFIX: &str = "SSTTR O";
 const TACTILE_LEVEL_PREFIX: &str = "SSTTRLEV ";
@@ -737,6 +738,18 @@ impl TelnetState {
         lines
     }
 
+    /// Measured 2026-12-26: answered with the whole list. Never tried on the X3600H.
+    fn apply_trigger_entry(&mut self, line: &str) -> Option<Vec<String>> {
+        let (name, _) = line.rsplit_once(' ')?;
+        let prefix = format!("{name} ");
+        let is_known = !self.static_answer(&prefix).is_empty();
+        if !self.curves_follow_equalizer_speakers || !is_known {
+            return None;
+        }
+        self.replace_static(&prefix, line);
+        Some(self.static_answer(TRIGGER_PREFIX))
+    }
+
     /// Measured 2026-12-24: a curve is echoed, the setting also sends the list it names. Never
     /// tried on the X3600H.
     fn apply_equalizer(&mut self, setup: &SetupLine, line: &str) -> Option<Vec<String>> {
@@ -1116,10 +1129,19 @@ impl TelnetState {
         if setup.kind.is_of_the_graphic_eq() {
             return self.apply_equalizer(setup, line);
         }
+        if setup.kind == SetupValueKind::TriggerAssignments {
+            return self.apply_trigger_entry(line);
+        }
         let (name, _) = line.rsplit_once(' ')?;
         let prefix = format!("{name} ");
+        let on_this_model = if self.curves_follow_equalizer_speakers {
+            SETTABLE_ON_THE_X3800H
+        } else {
+            &[]
+        };
         let (_, offered) = SETTABLE_SETUP_VALUES
             .iter()
+            .chain(on_this_model)
             .find(|(settable, _)| *settable == setup.kind)?;
         let is_limit = setup.kind == SetupValueKind::VolumeLimit;
         let is_refused = is_limit && !offered.contains(&setup.value.as_str());
@@ -1644,7 +1666,10 @@ fn volume_limit_pair(line: &str) -> Option<VolumeLimitPair> {
                 | SetupValueKind::HdmiControl
                 | SetupValueKind::TvAudioSwitching
                 | SetupValueKind::HdmiPowerOffControl
-                | SetupValueKind::HdmiPowerSaving,
+                | SetupValueKind::HdmiPowerSaving
+                | SetupValueKind::HdmiArc
+                | SetupValueKind::HdmiPassThrough
+                | SetupValueKind::HdmiPassThroughSource,
             ..
         }) => Some(SLOW_LIMITS),
         _ => None,
@@ -2048,7 +2073,16 @@ mod tests {
             answer(&mut state, "SSVCTZMALIM OFF"),
             ["MVMAX 84", "SSVCTZMALIM OFF"]
         );
-        assert!(volume_limit_pair("SSHOSCON ON").is_some());
+        // Measured 2026-12-26, as is that the trigger output sends none.
+        for line in [
+            "SSHOSCON ON",
+            "SSHOSPAS ON",
+            "SSHOSCONSTS HD2",
+            "SSHOSCONARC OFF",
+        ] {
+            assert!(volume_limit_pair(line).is_some(), "{line}");
+        }
+        assert!(volume_limit_pair("TR1 OFF").is_none());
     }
 
     /// Measured 2026-12-20 on the X3800H, with zone 2 off before.

@@ -147,6 +147,20 @@ async fn the_input_test_finds_the_device_first_and_tells_the_signal() {
 }
 
 /// The simulator finds a device at the input of the media player only.
+/// What the search told about the TV is new and must not get lost with the test after it.
+#[tokio::test(start_paused = true)]
+async fn an_input_test_that_cannot_start_keeps_what_the_search_found() {
+    const RUNNING: u16 = 2;
+    let (receiver, handle) = playing().await;
+    receiver.show_hdmi_test_status(INPUT, Some(RUNNING));
+    let run = handle.run_hdmi_test(HdmiTest::Input).await;
+    let run = run.expect("the search was started");
+    assert_no_result(&run, NoHdmiTestResult::NotRead);
+    assert!(run.television_hdcp.is_some());
+    let starts = receiver.hdmi_test_sets();
+    assert!(!starts.contains(&INPUT_START.to_owned()), "{starts:?}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_input_without_a_device_is_not_tested() {
     let (receiver, handle) = online(SimulatorProfile::X3800h).await;
