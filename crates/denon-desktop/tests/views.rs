@@ -18166,3 +18166,59 @@ fn greyed_out_settings_alone_keep_no_tab_below_the_strip() {
     let home = english(Text::TabHome).to_owned();
     assert!(!tab_names(&greyed).contains(&home));
 }
+
+/// Narrowed or zoomed in, the window showed a row of tabs with none marked.
+#[test]
+fn the_chosen_and_the_focused_tab_come_into_sight() {
+    for layout in ["classic", "player_header"] {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        let state = format!("[appearance]\nlayout = \"{layout}\"\n");
+        std::fs::write(folder.path().join("denon-desktop.state.toml"), state).expect("write");
+        let devices = vec![player()];
+        let mut harness = harness_in(devices, Language::German, FIRST_WINDOW, folder.path());
+        let tab = |harness: &Harness<'_, Fixture>, tab: Text| {
+            let name = tr(Language::German, tab);
+            harness.get_by_role_and_label(Role::Tab, name).rect()
+        };
+        let last = tr(Language::German, Text::TabDevice);
+        harness.get_by_role_and_label(Role::Tab, last).click();
+        harness.run_steps(SETTLE_FRAMES);
+        let narrow = Vec2::new(427.0, 480.0);
+        harness.set_size(narrow);
+        harness.run_steps(SCROLL_FRAMES);
+        let place = tab(&harness, Text::TabDevice);
+        assert!(place.right() <= narrow.x, "{layout}, chosen: {place}");
+        let first = tr(Language::German, Text::TabHome);
+        harness.get_by_role_and_label(Role::Tab, first).focus();
+        harness.run_steps(SCROLL_FRAMES);
+        let place = tab(&harness, Text::TabHome);
+        assert!(place.left() >= 0.0, "{layout}, focused: {place}");
+    }
+}
+
+/// The row of tabs cut the ring at its left edge.
+#[test]
+fn the_focus_ring_of_the_first_tab_is_whole() {
+    let mut harness = harness(vec![player()], FIRST_WINDOW);
+    harness
+        .get_by_role_and_label(Role::Tab, english(Text::TabListen))
+        .focus();
+    harness.run_steps(SETTLE_FRAMES);
+    let tab = harness.get_by_role_and_label(Role::Tab, english(Text::TabListen));
+    let tab = tab.rect();
+    let accent = accent(&harness);
+    let shapes = harness.output().shapes.iter();
+    let rings: Vec<_> = shapes
+        .filter_map(|clipped| match &clipped.shape {
+            eframe::egui::Shape::Rect(ring) if ring.stroke.color == accent => {
+                Some((ring.rect, clipped.clip_rect))
+            }
+            _ => None,
+        })
+        .filter(|(ring, _)| ring.expand(4.0).contains_rect(tab) && ring.width() < tab.width() + 9.0)
+        .collect();
+    assert!(!rings.is_empty(), "no ring around {tab}");
+    for (ring, clip) in rings {
+        assert!(clip.contains_rect(ring), "{ring} is cut by {clip}");
+    }
+}
