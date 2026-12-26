@@ -12,7 +12,7 @@ use denon_protocol::{
 };
 use tokio::time::Instant;
 
-use super::ReceiverHandle;
+use super::{ReceiverHandle, identity_told_by};
 use crate::cable_test::{
     CableTestFailure, CableTestRecord, CableTestRestore, CableTestRun, HdmiDifference, HdmiSettings,
 };
@@ -219,7 +219,17 @@ impl ReceiverHandle {
         }
     }
 
-    /// Writes the old code of every limit that differs. Adds the sources whose format that turns
+    /// Whether the receiver of `record` answers at its address now. Asked over the web, as Telnet
+    /// may not have noticed yet that the address went to another one.
+    async fn answers_as_receiver_of(&self, record: &CableTestRecord) -> bool {
+        let told = match self.auxiliary.read_capabilities().await {
+            Ok(told) if told.mac.is_some() => told,
+            _ => return self.is_receiver_of(record) == Some(true),
+        };
+        record.belongs_to(&identity_told_by(&told))
+    }
+
+    /// Writes the old code of every limit that differs, to no other receiver. Adds the sources whose format that turns
     /// custom to `turning_custom`, also without an answer: the set may have been carried out.
     async fn put_limits_back(
         &self,
@@ -230,6 +240,9 @@ impl ReceiverHandle {
             Ok(now) => now,
             Err(error) => return tracing::warn!(%error, "HDMI limits not read"),
         };
+        if !self.answers_as_receiver_of(record).await {
+            return tracing::warn!("HDMI limits not put back: not surely the same receiver");
+        }
         let now = HdmiSettings::without_lists(&ReceiverState::default(), now);
         let sources = HDMI_SETTING_SOURCES.into_iter();
         for source in sources.filter(|source| record.concerns(*source, &now)) {

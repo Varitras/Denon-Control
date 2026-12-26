@@ -1044,6 +1044,17 @@ impl ReceiverHandle {
     }
 }
 
+/// What the device info tells of who the receiver is.
+fn identity_told_by(capabilities: &Capabilities) -> Identity {
+    let mac = capabilities.mac.as_ref();
+    Identity {
+        model: capabilities.model.clone(),
+        mac: mac.map(|mac| mac.as_str().to_owned()),
+        serial: None,
+        firmware: BTreeMap::new(),
+    }
+}
+
 /// What the receiver may keep curves of its own for; not measured.
 #[derive(PartialEq)]
 struct EqualizerPlace {
@@ -1414,15 +1425,11 @@ impl Actor {
     /// Identity must exist before the firmware lines arrive, or the state model drops them.
     fn establish_identity(&mut self, capabilities: &Capabilities) {
         self.snapshot.send_modify(|snapshot| {
-            let identity = snapshot.state.identity.get_or_insert_with(|| Identity {
-                model: capabilities.model.clone(),
-                mac: None,
-                serial: None,
-                firmware: BTreeMap::new(),
-            });
-            identity.model.clone_from(&capabilities.model);
-            if let Some(mac) = &capabilities.mac {
-                identity.mac = Some(mac.as_str().to_owned());
+            let told = identity_told_by(capabilities);
+            let identity = snapshot.state.identity.get_or_insert_with(|| told.clone());
+            identity.model = told.model;
+            if told.mac.is_some() {
+                identity.mac = told.mac;
             }
         });
     }
