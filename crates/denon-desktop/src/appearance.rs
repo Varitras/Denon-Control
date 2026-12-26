@@ -54,10 +54,10 @@ pub enum VolumeScale {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DashboardLayout {
-    #[default]
     Classic,
     /// What plays, its buttons and the main zone's volume in a strip above the tabs, the cards
     /// without frames.
+    #[default]
     PlayerHeader,
 }
 
@@ -338,6 +338,15 @@ pub fn percent_of(factor: f32) -> f32 {
 }
 
 impl Appearance {
+    /// The built-in looks in the classic layout, whose colours most tests name.
+    #[cfg(test)]
+    pub(crate) fn classic() -> Self {
+        Self {
+            layout: DashboardLayout::Classic,
+            ..Self::default()
+        }
+    }
+
     pub fn has_player_header(&self) -> bool {
         self.layout == DashboardLayout::PlayerHeader
     }
@@ -443,7 +452,7 @@ mod tests {
         for decided in [None, Some(true)] {
             let mut looks = Appearance {
                 accent_from_cover: decided,
-                ..Appearance::default()
+                ..Appearance::classic()
             };
             assert!(!looks.shows_cover_accent(), "{decided:?}");
             looks.layout = DashboardLayout::PlayerHeader;

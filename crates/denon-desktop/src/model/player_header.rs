@@ -439,7 +439,7 @@ mod tests {
 
     #[test]
     fn only_the_header_layout_has_the_strip() {
-        let mut looks = Appearance::default();
+        let mut looks = Appearance::classic();
         let blu_ray = model("BD", None);
         let of = |looks: &Appearance, model| HeaderStrip::of(looks, model, 1184.0, 780.0);
         assert_eq!(of(&looks, &blu_ray), HeaderStrip::Absent);

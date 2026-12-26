@@ -957,7 +957,7 @@ mod tests {
         ctx.run_ui(RawInput::default(), |_| {})
             .textures_delta
             .clear();
-        apply(&ctx, dark, &crate::appearance::Appearance::default());
+        apply(&ctx, dark, &crate::appearance::Appearance::classic());
         let mut output = ctx.run_ui(RawInput::default(), draw);
         output.textures_delta.clear();
         let mut fills = Vec::new();
@@ -995,7 +995,7 @@ mod tests {
         ctx.run_ui(RawInput::default(), |_| {})
             .textures_delta
             .clear();
-        apply(&ctx, true, &crate::appearance::Appearance::default());
+        apply(&ctx, true, &crate::appearance::Appearance::classic());
         let mut output = ctx.run_ui(RawInput::default(), |ui| {
             row_label(ui, RowLabel::dashboard(None, "Upscaler"));
         });
@@ -1019,6 +1019,11 @@ mod tests {
             assert!(fills.contains(&tokens.card), "card fill, dark={dark}");
             assert!(fills.contains(&tokens.success), "dot fill, dark={dark}");
         }
+    }
+
+    /// The colours a harness draws with: those of the first start.
+    fn harness_tokens() -> Tokens {
+        Tokens::built_in(crate::appearance::DashboardLayout::default(), true)
     }
 
     /// A harness with fonts and theme ready, accessibility check on.
@@ -1067,7 +1072,7 @@ mod tests {
         ctx.run_ui(RawInput::default(), |_| {})
             .textures_delta
             .clear();
-        apply(&ctx, dark, &crate::appearance::Appearance::default());
+        apply(&ctx, dark, &crate::appearance::Appearance::classic());
         let mut output = ctx.run_ui(RawInput::default(), draw);
         output.textures_delta.clear();
         let mut sizes = Vec::new();
@@ -1147,7 +1152,7 @@ mod tests {
 
     #[test]
     fn hovered_enabled_toggle_draws_the_hover_colour() {
-        let tokens = Tokens::dark();
+        let tokens = harness_tokens();
         let mut harness = toggle_harness(false, true);
         assert!(!painted_fills(&harness).contains(&tokens.hover));
         harness.get_by_role(Role::Switch).hover();
@@ -1157,7 +1162,7 @@ mod tests {
 
     #[test]
     fn hovered_on_toggle_draws_the_hover_accent() {
-        let tokens = Tokens::dark();
+        let tokens = harness_tokens();
         let mut harness = toggle_harness(true, true);
         assert!(painted_fills(&harness).contains(&tokens.accent));
         harness.get_by_role(Role::Switch).hover();
@@ -1167,7 +1172,7 @@ mod tests {
 
     #[test]
     fn hovered_disabled_toggle_draws_no_hover_colour() {
-        let tokens = Tokens::dark();
+        let tokens = harness_tokens();
         for on in [false, true] {
             let mut harness = toggle_harness(on, false);
             harness.get_by_role(Role::Switch).hover();
@@ -1180,7 +1185,7 @@ mod tests {
 
     #[test]
     fn focused_toggle_draws_the_focus_ring() {
-        let tokens = Tokens::dark();
+        let tokens = harness_tokens();
         let mut harness = toggle_harness(false, true);
         assert!(!painted_ring_colours(&harness).contains(&tokens.accent));
         harness.get_by_role(Role::Switch).focus();
@@ -1269,7 +1274,7 @@ mod tests {
     /// An unticked checkbox on a card had no visible box.
     #[test]
     fn an_unticked_checkbox_shows_its_box() {
-        let tokens = Tokens::dark();
+        let tokens = harness_tokens();
         let harness = harness_with_state(
             |ui, checked: &mut bool| {
                 check_box(ui, egui::Checkbox::new(checked, "Show"));
@@ -1328,7 +1333,7 @@ mod tests {
             .clear();
         let appearance = Appearance {
             accent: Some(Rgb([0xff, 0xd4, 0x00])),
-            ..Appearance::default()
+            ..Appearance::classic()
         };
         apply(&ctx, true, &appearance);
         let mut text = String::new();
@@ -1392,7 +1397,7 @@ mod tests {
     /// could not be seen.
     #[test]
     fn a_slider_rail_shows_the_whole_range() {
-        let tokens = Tokens::dark();
+        let tokens = harness_tokens();
         let mut harness = harness_with_state(
             |ui, value: &mut f32| {
                 let named = egui::Slider::new(value, 0.0..=1.0).text("Brightness");
@@ -1403,9 +1408,9 @@ mod tests {
         harness.run();
         let fills = painted_fills(&harness);
         assert!(
-            fills.contains(&tokens.field),
+            fills.contains(&tokens.rail()),
             "{fills:?} {:?}",
-            tokens.field
+            tokens.rail()
         );
     }
 

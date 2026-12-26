@@ -307,11 +307,11 @@ fn appearance(ui: &mut Ui, view: &ViewState) -> Option<HeaderRequest> {
         chosen.theme = theme;
     }
     let layouts = [
-        (DashboardLayout::Classic, tr(language, Text::LayoutClassic)),
         (
             DashboardLayout::PlayerHeader,
             tr(language, Text::LayoutPlayerHeader),
         ),
+        (DashboardLayout::Classic, tr(language, Text::LayoutClassic)),
     ];
     let name = tr(language, Text::DashboardLayout);
     if let Some(layout) = choice_row(ui, name, current.layout, &layouts) {

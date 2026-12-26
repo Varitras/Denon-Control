@@ -667,8 +667,12 @@ mod tests {
     /// field colour: the horizontal bar of the Inputs table was invisible.
     #[test]
     fn the_scroll_bar_handle_stands_out_from_its_bar_and_the_window() {
-        for dark in [true, false] {
-            let (ctx, _) = tokens_for(&Appearance::default(), dark);
+        let layouts = [Appearance::classic(), Appearance::default()];
+        for (looks, dark) in layouts
+            .iter()
+            .flat_map(|looks| [(looks, true), (looks, false)])
+        {
+            let (ctx, _) = tokens_for(looks, dark);
             let style = ctx.global_style();
             let widgets = &style.visuals.widgets;
             for (state, visuals) in [
@@ -698,7 +702,7 @@ mod tests {
     #[test]
     fn theme_survives_os_light_dark_switch() {
         let ctx = Context::default();
-        apply(&ctx, true, &Appearance::default());
+        apply(&ctx, true, &Appearance::classic());
         ctx.set_theme(ThemePreference::Light);
         let light = ctx.global_style();
         ctx.set_theme(ThemePreference::Dark);
@@ -712,7 +716,7 @@ mod tests {
     #[test]
     fn light_mode_uses_light_tokens_in_both_themes() {
         let ctx = Context::default();
-        apply(&ctx, false, &Appearance::default());
+        apply(&ctx, false, &Appearance::classic());
         ctx.set_theme(ThemePreference::Dark);
 
         assert_eq!(
@@ -776,7 +780,7 @@ mod tests {
     /// Base colours can be changed per theme, not only the accent.
     #[test]
     fn a_chosen_base_colour_replaces_only_its_themes_colour() {
-        let mut appearance = Appearance::default();
+        let mut appearance = Appearance::classic();
         appearance
             .colours
             .dark
@@ -965,7 +969,7 @@ mod tests {
 
     #[test]
     fn no_accent_keeps_the_blue() {
-        let (_, tokens) = tokens_for(&Appearance::default(), true);
+        let (_, tokens) = tokens_for(&Appearance::classic(), true);
         assert_eq!(tokens, Tokens::dark());
     }
 
