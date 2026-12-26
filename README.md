@@ -4,7 +4,7 @@ Read and control Denon AV receivers over your home network: a desktop app for Wi
 and a command-line tool. Both show the receiver's live state and change its settings without the
 remote control or the receiver's on-screen menu.
 
-> **Alpha:** Denon Control is early software. Expect rough edges and changes between versions,
+> **Beta:** Denon Control is still in development. Expect rough edges and changes between versions,
 > and keep the remote control at hand.
 >
 > This is an independent project. It is not affiliated with or endorsed by Denon or Marantz. Denon,
@@ -106,9 +106,9 @@ A very low window keeps play/pause, the title, the volume, mute and power in one
 | **Zone 2** | Receivers with a second zone: power, volume, mute, source, quick select, sleep timer, the zone 2 settings, the zone's fixed or variable volume, volume limit, power-on volume and mute level, and All Zone Stereo (starting it asks first). |
 | **Device** | Display brightness, auto standby, Bluetooth transmitter and headphones, speaker preset, the receiver's menu language, the trigger output and what switches it (can be changed on the AVC-X3800H only), read-only device settings, and the volume and on-screen display settings of the receiver's setup menu. Most of these can be changed; the TV format is shown only, and so is the main zone's volume limit on the AVR-X3600H. |
 
-Controls that do not apply right now are left out, for example bass and treble while tone
-control is off. Values the receiver does not let you change over the network are shown without a
-control.
+Some controls that do not apply right now are left out, for example bass and treble while tone
+control is off. Others stay visible but greyed out, for example the channel levels while Dirac is
+on. Values the app cannot change on your receiver are shown without a control.
 
 The speaker button beside the volume mutes the zone. While the zone is muted, the button is filled
 and the volume is grey; you can still change it.
@@ -124,7 +124,7 @@ and the volume is grey; you can still change it.
 - **Settings:** language, the tab to open at start, light or dark theme, zoom and all colours;
   symbols with words, or words only, on buttons, tabs and rows; more than one column when
   there is room; the volume in dB or on the receiver's 0–98
-  scale; settings that do not apply right now shown greyed out instead of left out. The **About**
+  scale; all settings that do not apply right now shown greyed out instead of left out. The **About**
   tab shows the version of the app.
 - **Two layouts** (Settings → Appearance → Layout): **With header** is the one described here. Its
   accent colour follows the cover; **Accent colour from the cover** under Colours switches that off.
@@ -187,7 +187,8 @@ and the volume is grey; you can still change it.
   needs the receiver's built-in web pages (*Web Control*). Receivers with the older Web Control
   (HTTPS, such as the AVR-X3600H) do not have these pages, so the button is not shown. If a single
   page cannot be read, the window says which area is incomplete.
-- **Library…** (beside the title in the strip at the top): your HEOS favourites, recently played stations
+- **Library…** (beside the title in the strip at the top; in the classic layout or a very low window
+  under Now playing on the Listen tab): your HEOS favourites, recently played stations
   and tracks, playlists, and the music sources, with a search where the source offers one. The
   receiver must be signed in to a HEOS account (in the HEOS app).
 
@@ -271,7 +272,7 @@ Good to know:
   names its device. If the output is too slow and events are skipped, it prints the current state
   afterwards.
 - `--json` uses field names in `snake_case` (lower case with underscores). While Denon Control is
-  alpha, a new version may rename them; the release notes say so. `status` always gives an array
+  in beta, a new version may rename them; the release notes say so. `status` always gives an array
   with one entry per device. `sleep_minutes` and `dirac_slot` are `null` when unknown and `0` when
   off.
 - A value outside the allowed range always ends with exit code 1, and the message names the range.
@@ -330,7 +331,7 @@ Files next to the programs:
 | `config.toml` | The receivers. |
 | `config.toml.<seconds>.bak` | The previous `config.toml`, kept by every change the app makes to it and by **Set up again**. Never overwritten or deleted by the app. |
 | `denon-desktop.log`, `denon.log` | Logs; at program start a file above 1 MB is rolled to `*.log.1`. In a folder that is not writable the programs run without a log. |
-| `denon-desktop.state.toml` | The app's settings and your customisations. |
+| `denon-desktop.state.toml` | The app's settings and your customisations, and after an interrupted cable test the HDMI settings still to be put back. |
 | `denon-desktop.state.toml.<seconds>.bak` | A `denon-desktop.state.toml` that could not be read at all, kept before the app wrote a new one. |
 
 ## Other receivers
@@ -399,8 +400,8 @@ check. It needs `rustfmt`, `clippy`, `cargo-audit` and `cargo-about`
 pwsh ./check.ps1
 ```
 
-`-Part lint` runs only the checks of the code and `-Part test` only the tests, as GitHub does side by
-side.
+`-Part test` runs only the Rust tests and `-Part lint` everything else, including the tests of the
+scan tool. GitHub runs both side by side.
 
 Tests against a real receiver are ignored by default and skip themselves while
 `DENON_TEST_HOST` is unset. Most only read. The ones that change a setting also need
