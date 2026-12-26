@@ -101,6 +101,8 @@ $unknownEntries = @(
     [ordered]@{ part = 'video'; request = '3'; status = 200; answer = '<x/>'; lines = @('SSZZZ ON', 'QQNEWFL 50', 'SSTTLFL 50') },
     [ordered]@{ part = 'http'; request = '/goform/Deviceinfo.xml'; status = 200; answer = '<Device_Info><FuncName>AudioDelay</FuncName><FuncName>HologramMode</FuncName><Commands><GetHologram>1</GetHologram><SetHologram>1</SetHologram><GetZoneName>1</GetZoneName></Commands></Device_Info>' },
     [ordered]@{ part = 'audio'; request = '1'; status = 200; answer = '<listSetupMenu><Audyssey>3</Audyssey><DACFilter layer1="DAC Filter">3</DACFilter><BilingualMode>1</BilingualMode></listSetupMenu>'; lines = @() },
+    # An entry the receiver only shows while the transmitter is on.
+    [ordered]@{ part = 'option'; request = '1'; status = 200; answer = '<ListOptionMenu><BluetoothTransmitter>3</BluetoothTransmitter></ListOptionMenu>'; lines = @() },
     # A page that is no menu: its values are settings, not entries.
     [ordered]@{ part = 'control'; request = '1'; status = 200; answer = '<MainZone><Hologram>3</Hologram></MainZone>'; lines = @() }
 )

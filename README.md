@@ -349,7 +349,8 @@ that file helps to support it.
   it has read so far.
 - The file `denon_scan_<date>_<time>.json` lands in the current folder; an existing file is never
   replaced. It starts with a list of Denon Control's functions and whether the receiver told their
-  values; whether it lets them be changed is not tried.
+  values; whether it lets them be changed is not tried. A second list names what this project does
+  not know yet, such as functions only your model has.
 - These are replaced with `[redacted]` or a placeholder: serial numbers, MAC addresses, private IP
   addresses, e-mail addresses, the Wi-Fi name, user names of music services, HEOS player and group
   numbers, and the names of the receiver, its zones, sources and Dirac filters.

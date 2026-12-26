@@ -25,7 +25,9 @@ characters. Look through the file before you share it.
 The file starts with a list of Denon Control's functions and whether the
 receiver told their values. "no answer" can also mean that a function does
 not apply right now or that the receiver is in standby. Whether a function
-can be changed is not tried.
+can be changed is not tried. A second list names what the project does not
+know yet: lines nobody asked for, functions, commands and menu entries.
+Nothing is guessed or tried to find more.
 
 Close Denon Control and other control apps first: some receivers accept
 only one Telnet connection. The scan stops when someone switches the
@@ -237,6 +239,63 @@ $NameRewrites = [ordered]@{ 'FOUR' = '4'; 'EIGHT' = '8'; 'TWO' = '2'; 'SURROUNDP
 # are personal), no playing media.
 $HeosPlayerCommands = @('get_player_info', 'get_play_state', 'get_volume', 'get_mute', 'get_play_mode')
 
+# -- what the project knows ---------------------------------------------------------
+
+# Everything else a receiver tells is listed apart, so a new function shows.
+# Names from an AVC-X3800H and an AVR-X3600H: the functions and commands
+# (without Get and Set) of their device info, and the offered setup menu entries.
+$KnownFunctions = @(
+    'AUX1', 'AUX2', 'Adjust', 'AirPlay', 'AllZoneMute', 'AllZonePower', 'AllZoneStereo', 'AllowUpdate', 'AspectRatio',
+    'AudioDelay', 'Audyssey', 'AudysseyLfc', 'Auro3DMode', 'AuroMatic3DPreset', 'AuroMatic3DStrength', 'AutoLipSync',
+    'AutoSetupMenuOff', 'AutoUpdate', 'BTTX', 'Bass', 'BassSync', 'BatteryMode', 'Blu-ray', 'Bluetooth', 'CBL/SAT',
+    'CD', 'CenterSpread', 'ChannelLevel', 'CinemaEq', 'Clock', 'ClockAdjust', 'Connection', 'ContainmentAmount',
+    'Cursor', 'DTSNeuralX', 'DVD', 'DelayTime', 'DeviceColor', 'DialogControl', 'DialogEnhancer', 'DialogLevel',
+    'DiracLive', 'DynamicCompression', 'DynamicEq', 'DynamicVolume', 'ECO', 'EQAdjustDB', 'EQBand', 'EffectLevel',
+    'ExternalContol', 'FirmwareUpdate', 'FrontDisplay', 'GAME', 'GAME1', 'GraphicEQ', 'HDMIUpscaler', 'HEOSapp',
+    'HdmiAudioOut', 'HdmiSetup', 'HdmiVideoOut', 'HideSources', 'HighPassFilter', 'IMAX', 'IMAXAudioSettings',
+    'InputMode', 'InputSelect', 'IpScaler', 'LFE', 'LchLevel', 'Lock', 'Loudness', 'LowPassFilter', 'Media Player',
+    'MenuLock', 'MultEq', 'NETWORK', 'NetLink', 'NetworkInfo', 'OutputMode', 'OutputSettings', 'PHONO', 'PartyMode',
+    'PictureMode', 'ProgressiveMode', 'Quick Select1', 'Quick Select2', 'Quick Select3', 'Quick Select4',
+    'QuickSelectName', 'RchLevel', 'RefLevOffset', 'ResolutionAnalog', 'ResolutionHdmi', 'Restorer', 'RoomSize',
+    'SOURCE', 'SetupLock', 'Sharpness', 'SleepTimer', 'SoundMode', 'SourceRename', 'SpeakerAB', 'SpeakerPreset',
+    'SpeakerSelect', 'SpeakerSelection', 'SpeakerSelectionAll', 'SpeakerSelectionEach', 'SpeakerSelectionLR',
+    'SpeakerVirtualizer', 'Spotify', 'StatusInfo', 'Subwoofer', 'SubwooferLevel', 'SubwooferMode', 'SubwooferOutput',
+    'SurroundLevelCompensation', 'SurroundParameter', 'SystemFavorites', 'TUNER', 'TV AUDIO', 'ToneControl',
+    'Transmitter', 'Treble', 'Update', 'UserManualViewer', 'VideoMode', 'VideoSelect', 'WakeupTimer', 'Zone2Setup',
+    'ZoneRename', 'iPod/USB'
+)
+$KnownCommands = @(
+    'ActiveSpeaker', 'AirPlay', 'AllZoneStereo', 'AllZoneVolume', 'AudioDelay', 'AudioInfo', 'Audyssey',
+    'AudysseyEQCurveType', 'AudyssyInfo', 'AutoPreset', 'AutoRename', 'AutoStandby', 'BTTX', 'BassSync', 'BassTreble',
+    'ChLevel', 'CheckUpdate', 'DefSourceRename', 'DeleteSource', 'DialogEnhancer', 'DialogLevel', 'Dimmer',
+    'DiracLive', 'DiracLiveInfo', 'DynCompList', 'ECO', 'ECODisplay', 'ECOMeter', 'ECOMode', 'ECOPwOnDefault',
+    'EQAdjustChList', 'EQOtherFunc', 'EQParameter', 'EQSetting', 'ExternalContol', 'Firmware', 'HEOSapp', 'HdmiSetup',
+    'HideSources', 'IMAXList', 'InputSelect', 'InputSignal', 'IpScalerList', 'LRchLevel', 'MaxVolume', 'MenuLock',
+    'NetworkInfo', 'OptionBTTX', 'OutputSettings', 'PictureMode', 'PresetList', 'PresetListPOST', 'PresetMemory',
+    'PresetName', 'PresetNameDefault', 'PresetSkip', 'QuickSelect', 'QuickSelectMemory', 'QuickSelectName',
+    'QuickSelectNameDefault', 'RenameSource', 'RestorerMode', 'SetupLock', 'SoundMode', 'SoundModeList',
+    'SourceRename', 'SourceRenameDefault', 'SpeakerPreset', 'Spotify', 'Status', 'SubwooferLevel',
+    'SurroundParameter', 'ToneControl', 'TunerTuneMode', 'Update', 'UpdateInfo', 'VideoInfo', 'VideoSelect',
+    'ZoneName', 'ZoneNameDefault'
+)
+$KnownMenuEntries = @(
+    'AirPlay', 'AllZoneSelect', 'AmpAssign', 'AudioDelay', 'Audyssey', 'Bass', 'BassSync', 'CenterLevelAdjust',
+    'CrestronConnected', 'Crossovers', 'Diagnostics', 'DiracLive', 'DiracLiveSetup', 'Distances', 'ECO', 'Firmware',
+    'FourKEightKSignalFormatPerInput', 'FourKSignalFormat', 'FrontDisplay', 'FrontSpeaker', 'GraphicEQ', 'HDCPSetup',
+    'HDMISetup', 'HideSource', 'Information', 'InputAssign', 'LFEDistribution', 'LPFforLFE', 'Language', 'Levels',
+    'NetworkControl', 'OnScreenDisplay', 'OutputSettings', 'OwnerManual', 'PictureAdjust', 'QobuzConnect',
+    'QuickSelectNames', 'QuickSelectOptions', 'Restorer', 'RoonReady', 'SaveLoad', 'ScreenSaver', 'Settings',
+    'SetupLock', 'SourceLevel', 'SourceRename', 'SpeakerConfig', 'SpeakerLayout', 'SpeakerPreset', 'SpotifyConnect',
+    'SubwooferLevelAdjust', 'SubwooferOutput', 'SurroundParameter', 'TVFormat', 'TactileTransducer', 'TidalConnect',
+    'TriggerOut1', 'UsageData', 'VideoSelect', 'Volume', 'ZONE2Setup', 'ZONERename'
+)
+# Offered only now and then, such as with the Bluetooth transmitter on.
+$KnownMenuEntries += @('BluetoothTransmitter', 'ChannelLevelAdjust', 'DialogEnhancer', 'Subwoofer', 'Tone')
+# Telnet lines that come without a query of their own: mirrored and channel
+# levels, zone names, quick select contents, locks, serial numbers.
+$KnownLines = @('SSTTL', 'CV', 'OPSML', 'R1', 'R2', 'R3', 'SSQS', 'SYMNLOCK', 'SYPANEL', 'SYREMOTE', 'SSINFCON', 'VIALL', 'NSE',
+    'PCLEV', 'PCCFR', 'PCSDE')
+
 # -- timing ----------------------------------------------------------------------
 
 # An AVC-X3800H pauses up to 0.52 s inside its speaker preset lists; a shorter
@@ -433,6 +492,43 @@ function Get-AppFunctions($Entries) {
         $found[$function] = if ($answered.Count) { 'yes' } elseif ($asked.Count) { 'no answer' } else { 'not asked' }
     }
     return $found
+}
+
+# -- what the project does not know yet ---------------------------------------------
+
+# The names only, with where they turned up; the values are in the entries.
+function Get-Unknown($Entries) {
+    $known = @($TelnetQueries + $StateQueries | ForEach-Object { $_.TrimEnd('?').TrimEnd() }) + $KnownLines
+    $telnet = [ordered]@{}
+    $functions = @()
+    $commands = @()
+    $menuEntries = @()
+    foreach ($entry in $Entries) {
+        foreach ($line in @($entry['lines'])) {
+            $name = [regex]::Match([string]$line, '^[A-Z0-9]{2,}').Value
+            $isKnown = -not $name -or @($known | Where-Object { ([string]$line).StartsWith($_, [StringComparison]::Ordinal) }).Count
+            if (-not $isKnown -and -not $telnet.Contains($name)) { $telnet[$name] = "$name ($($entry.part) $($entry.request))" }
+        }
+        $answer = [string]$entry['answer']
+        if ($entry.request -eq $HttpPages[0]) {
+            $functions += @(Get-ElementTexts $answer @('FuncName') | Where-Object { $KnownFunctions -notcontains $_ })
+            $names = @([regex]::Matches($answer, '<((?:Get|Set)[A-Z]\w*)') | ForEach-Object { $_.Groups[1].Value })
+            $commands += @($names | Where-Object { $KnownCommands -notcontains $_.Substring(3) })
+        }
+        # Of a menu page, the entries it offers (2 = greyed, 3 = shown).
+        if ($entry.request -eq "$MenuPage" -and $answer -match '<(listSetupMenu|ListOptionMenu)\b') {
+            foreach ($match in [regex]::Matches($answer, '<(\w+)(?:\s[^>]*)?>([^<]*)</\1>')) {
+                $isOffered = $OfferedValues -contains $match.Groups[2].Value.Trim()
+                if ($isOffered -and $KnownMenuEntries -notcontains $match.Groups[1].Value) { $menuEntries += "$($entry.part)/$($match.Groups[1].Value)" }
+            }
+        }
+    }
+    return [ordered]@{
+        telnet       = @($telnet.Values)
+        functions    = @($functions | Sort-Object -Unique)
+        commands     = @($commands | Sort-Object -Unique)
+        menu_entries = @($menuEntries | Sort-Object -Unique)
+    }
 }
 
 # -- the older Web Control's own menus ---------------------------------------------
@@ -831,6 +927,7 @@ function New-Report {
         standby     = $false
         web_control = $null
         functions   = $null
+        unknown     = $null
         entries     = New-Object System.Collections.Generic.List[object]
     }
 }
@@ -1086,6 +1183,7 @@ function Invoke-Scan([string]$Target, [string]$Path) {
         if ($telnet -and -not $output.Refused) {
             $report.finished = (Get-Date).ToString('s')
             $report.functions = Get-AppFunctions $report.entries
+            $report.unknown = Get-Unknown $report.entries
             Save-Report $report $output $Target
         }
     }
@@ -1108,6 +1206,8 @@ if ($MyInvocation.InvocationName -ne '.') {
     $present = @($report.functions.Values | Where-Object { $_ -eq 'yes' })
     Write-Host "$($present.Count) of $($report.functions.Count) functions of Denon Control are there."
     if ($silent.Count) { Write-Host "No answer to: $($silent -join ', ')." }
+    $new = @($report.unknown.Values | ForEach-Object { $_ })
+    if ($new.Count) { Write-Host "New to the project, please share the file: $($new -join ', ')." }
     Write-Host 'Addresses, serial numbers and the names the scan recognizes are replaced; look through the file before you share it.'
     if ($report.stopped) { exit 2 }
 }
