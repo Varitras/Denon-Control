@@ -197,7 +197,8 @@ impl Tokens {
     }
 
     /// The colour of a cover as the accent, in the shade nearest to it that reads as text on the
-    /// canvas and on a card. Unchanged where no shade does, between a light and a dark one.
+    /// canvas and on a card. The accent stays as it is where one of the two is so light and the
+    /// other so dark that no shade reads on both.
     pub fn with_cover_accent(self, cover: Rgb) -> Self {
         match readable_shade(cover, &[self.canvas, self.card]) {
             Some(shade) => self.with_accent(shade),
@@ -880,7 +881,7 @@ mod tests {
         assert!((hue - hsv_of(blue).hue).abs() < 2.0, "{accent:?}");
     }
 
-    /// No shade reads on a black canvas and on a white card.
+    /// No shade reads both on a dark grey canvas and on a white card.
     #[test]
     fn a_cover_no_shade_of_which_is_readable_leaves_the_accent_alone() {
         let appearance = header(|looks| {

@@ -104,8 +104,7 @@ pub struct Appearance {
     )]
     pub accent: Option<Rgb>,
     /// The user's own choice whether the cover sets the accent; read it with
-    /// [`Appearance::takes_accent_from_cover`]. Written as `None` it would stand in the file as an
-    /// accent of its own.
+    /// [`Appearance::takes_accent_from_cover`].
     #[serde(
         default,
         deserialize_with = "lenient",

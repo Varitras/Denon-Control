@@ -616,14 +616,27 @@ mod tests {
             accents.follow(devices);
             assert_eq!(accents.of(&devices[0]), Some(RED));
         };
-        red(&mut devices, &mut accents);
-        devices[0].state.media = None;
+        // Between two songs and after stop HEOS has no title for a while.
+        for no_title in [None, Some(NowPlaying::default())] {
+            red(&mut devices, &mut accents);
+            devices[0].state.media = no_title;
+            accents.follow(&devices);
+            assert_eq!(accents.of(&devices[0]), Some(RED), "no title");
+        }
+        devices[0].state.media = Some(NowPlaying {
+            image_url: None,
+            ..media()
+        });
         accents.follow(&devices);
-        assert_eq!(accents.of(&devices[0]), None, "no title");
+        assert_eq!(accents.of(&devices[0]), None, "a title without a cover");
         red(&mut devices, &mut accents);
         devices[0].state.main.source = Some(Source::from_token("BD"));
         accents.follow(&devices);
         assert_eq!(accents.of(&devices[0]), None, "another source");
+        devices[0].state.main.source = Some(Source::from_token("NET"));
+        devices[0].state.media = None;
+        accents.follow(&devices);
+        assert_eq!(accents.of(&devices[0]), None, "back without a title");
         red(&mut devices, &mut accents);
         arrives(&mut devices[0], "http://a/1.jpg", None);
         accents.follow(&devices);
