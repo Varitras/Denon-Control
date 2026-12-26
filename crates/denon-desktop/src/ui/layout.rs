@@ -47,6 +47,7 @@ pub fn panel_width(ui: &Ui) -> Option<f32> {
 }
 
 const TAB_ROW_ID: &str = "tab-row";
+const FOCUS_RING_ROOM: f32 = 3.0;
 
 /// From this width on the cards of the header layout stand in three columns: without frames they
 /// may be narrower than [`CARD_WIDTH`].
@@ -144,10 +145,20 @@ pub fn show<'a>(
             player_header::show(ui, model, view, strip, actions);
             ui.add_space(CARD_GAP);
         }
+        // Not in every frame: scrolling away from the chosen tab stays possible.
+        let view_id = ui.scope_id().with(TAB_ROW_ID);
+        let seen = (shown, ui.available_width());
+        let is_new_view = ui.data_mut(|data| data.get_temp(view_id) != Some(seen));
+        ui.data_mut(|data| data.insert_temp(view_id, seen));
         // A narrow or zoomed window can be less wide than the tabs. The bar shows only then.
         let picked = ScrollArea::horizontal()
             .id_salt(TAB_ROW_ID)
-            .show(ui, |ui| tab_row(ui, view, edit, &layout, shown))
+            .show(ui, |ui| {
+                // The ring of a focused tab stands out of the row, which would cut it.
+                let clip = ui.clip_rect().expand2(vec2(FOCUS_RING_ROOM, 0.0));
+                ui.set_clip_rect(clip);
+                tab_row(ui, view, edit, &layout, shown, is_new_view)
+            })
             .inner;
         if let Some(note) = strip_note(strip, edit.editing, layout.is_empty()) {
             ui.weak(tr(view.language, note));
@@ -255,6 +266,7 @@ fn tab_row(
     edit: &mut Edit,
     layout: &[TabLayout],
     shown: DashboardTab,
+    is_new_view: bool,
 ) -> Option<DashboardTab> {
     ui.horizontal(|ui| {
         let mut picked = None;
@@ -271,6 +283,9 @@ fn tab_row(
                     tab(ui, Some(icons::tab(candidate)), label, candidate == shown)
                 })
                 .inner;
+            if response.gained_focus() || (is_new_view && candidate == shown) {
+                response.scroll_to_me(None);
+            }
             if response.clicked() {
                 picked = Some(candidate);
             }
