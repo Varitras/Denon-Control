@@ -7,8 +7,8 @@ remote control or the receiver's on-screen menu.
 > **Alpha:** Denon Control is early software. Expect rough edges and changes between versions,
 > and keep the remote control at hand.
 >
-> This is an independent project. It is not affiliated with or endorsed by Denon. Denon and other
-> product names are trademarks of their respective owners.
+> This is an independent project. It is not affiliated with or endorsed by Denon or Marantz. Denon,
+> Marantz and other product names are trademarks of their respective owners.
 
 ![The Listen tab: what is playing and the volume in a strip at the top, below it source, sound mode and the queue](docs/images/listen.png)
 
@@ -16,6 +16,8 @@ remote control or the receiver's on-screen menu.
 
 Tested on an **AVC-X3800H** (reading and changing settings) and an **AVR-X3600H** (reading only).
 Other Denon receivers of the HEOS generation may work but are not tested.
+Marantz AV receivers are closely related and may work in part; none was tried yet.
+If you have an untested model, [a scan of it](#other-receivers) helps.
 
 ## What you can do
 
@@ -333,7 +335,7 @@ Files next to the programs:
 
 ## Other receivers
 
-Is your Denon receiver not tested yet? The scan tool reads everything the receiver tells over the
+Is your Denon or Marantz receiver not tested yet? The scan tool reads everything the receiver tells over the
 network into one file. Attached to an [issue](https://github.com/Varitras/Denon-Control/issues),
 that file helps to support it.
 
