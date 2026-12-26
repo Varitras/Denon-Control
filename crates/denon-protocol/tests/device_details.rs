@@ -142,6 +142,11 @@ fn every_kind_with_a_query_is_answered_by_its_kind() {
         (DeviceDetailKind::Upscaler, "VSSCH ?", "VSSCHOFF"),
         (DeviceDetailKind::InputMode, "SD?", "SDEARC"),
         (DeviceDetailKind::BluetoothTransmitter, "BTTX ?", "BTTX OFF"),
+        (
+            DeviceDetailKind::BluetoothHeadphones,
+            "OPTXM ?",
+            "OPTXM AVL",
+        ),
         (DeviceDetailKind::SpeakerPreset, "SPPR ?", "SPPR 1"),
         (DeviceDetailKind::SpeakerSelection, "PSSP: ?", "PSSP:HF"),
         (DeviceDetailKind::FrontSpeakers, "PSFRONT?", "PSFRONT SPA"),

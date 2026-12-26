@@ -16,6 +16,7 @@ use denon_core::{
 };
 
 use super::device::DeviceModel;
+use super::device_details;
 use super::hdmi::HdmiSettingKind;
 use super::history::DecidedValues;
 use super::inputs::InputValue;
@@ -775,6 +776,9 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
         }
         Action::SetDeviceDetail(detail) => {
             require_settable(SETTABLE_DEVICE_DETAILS.contains(&detail.kind()))?;
+            if let Some(reason) = device_details::refusal_now(&model.state.device, detail.kind()) {
+                return Err(Refusal::NotNow(reason));
+            }
             Command::SetDeviceDetail(*detail)
         }
         Action::SetSetupValue { kind, value } => {

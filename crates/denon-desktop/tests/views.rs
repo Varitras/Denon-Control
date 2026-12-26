@@ -1925,18 +1925,20 @@ fn channel_levels_are_greyed_with_a_hint_while_dirac_is_on() {
     }
 }
 
-/// The receiver greys its output mode while the transmitter is off.
+/// The receiver's own web page greys both while the transmitter is off.
 #[test]
-fn the_bluetooth_output_is_greyed_with_a_hint_while_the_transmitter_is_off() {
-    let (label, hint) = (
-        english(Text::BluetoothOutput),
-        english(Text::ReasonBluetoothTransmitterOff),
-    );
-    for is_on in [false, true] {
+fn the_bluetooth_settings_are_greyed_with_a_hint_while_the_transmitter_is_off() {
+    let hint = english(Text::ReasonBluetoothTransmitterOff);
+    let labels = [Text::BluetoothOutput, Text::BluetoothHeadphones].map(english);
+    for (label, is_on) in labels
+        .into_iter()
+        .flat_map(|label| [(label, false), (label, true)])
+    {
         let mut state = playing_state();
         for detail in [
             DeviceDetail::BluetoothTransmitter(is_on),
             DeviceDetail::BluetoothOutput(BluetoothOutput::WithSpeakers),
+            DeviceDetail::BluetoothHeadphones(false),
         ] {
             state.device.details.insert(detail.kind(), detail);
         }

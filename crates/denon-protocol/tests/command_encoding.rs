@@ -689,6 +689,10 @@ fn queries_use_measured_syntax() {
             "BTTX ?",
         ),
         (
+            QueryTarget::DeviceDetail(DeviceDetailKind::BluetoothHeadphones),
+            "OPTXM ?",
+        ),
+        (
             QueryTarget::DeviceDetail(DeviceDetailKind::SpeakerPreset),
             "SPPR ?",
         ),

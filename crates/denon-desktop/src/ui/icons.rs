@@ -213,7 +213,7 @@ pub fn for_text(text: Text) -> Option<char> {
         Text::NetworkControl => NETWORK,
         Text::AirPlay => CAST,
         Text::SpotifyConnect => SPOTIFY,
-        Text::BluetoothOutput | Text::BluetoothTransmitter => BLUETOOTH,
+        Text::BluetoothHeadphones | Text::BluetoothOutput | Text::BluetoothTransmitter => BLUETOOTH,
         Text::MenuLock | Text::SetupLock => LOCK,
         Text::DialogueEnhancer | Text::DialogControl => DIALOGUE,
         Text::AudioDelay

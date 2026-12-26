@@ -1236,7 +1236,7 @@ async fn read_snapshot_reports_device_details() {
     let snapshot: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
     let settings = &snapshot["device_settings"];
     let details = settings["details"].as_array().expect("device details");
-    assert_eq!(details.len(), 10);
+    assert_eq!(details.len(), 11);
     let detail = |name: &str| {
         details
             .iter()
@@ -1247,6 +1247,7 @@ async fn read_snapshot_reports_device_details() {
     assert_eq!(detail("hdmi_audio_output"), "amplifier");
     assert_eq!(detail("input_mode"), "earc");
     assert_eq!(detail("bluetooth_output"), "with_speakers");
+    assert_eq!(detail("bluetooth_headphones"), "disconnected");
     assert_eq!(detail("upscaler"), "off");
     assert_eq!(settings["services"]["airplay"], false);
     assert_eq!(settings["services"]["menu_lock"], false);

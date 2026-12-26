@@ -40,6 +40,8 @@ pub fn device_detail_text(detail: &DeviceDetail) -> String {
             BluetoothOutput::WithSpeakers => "with_speakers",
             BluetoothOutput::BluetoothOnly => "bluetooth_only",
         },
+        DeviceDetail::BluetoothHeadphones(true) => "connected",
+        DeviceDetail::BluetoothHeadphones(false) => "disconnected",
         DeviceDetail::SpeakerPreset(preset) => preset.token(),
         DeviceDetail::SpeakerSelection(selection) => match selection {
             SpeakerSelection::Floor => "floor",

@@ -7065,6 +7065,39 @@ mod tests {
     }
 
     #[test]
+    fn no_bluetooth_setting_is_sent_or_taken_back_while_the_transmitter_is_off() {
+        use denon_core::BluetoothOutput::{BluetoothOnly, WithSpeakers};
+        let reason = Text::ReasonBluetoothTransmitterOff;
+        let transmitter = |on| Action::SetDeviceDetail(DeviceDetail::BluetoothTransmitter(on));
+        for (before, after) in [
+            (
+                DeviceDetail::BluetoothOutput(WithSpeakers),
+                DeviceDetail::BluetoothOutput(BluetoothOnly),
+            ),
+            (
+                DeviceDetail::BluetoothHeadphones(true),
+                DeviceDetail::BluetoothHeadphones(false),
+            ),
+        ] {
+            let mut model = online_model();
+            hold_per_source_value(&mut model, &transmitter(true));
+            let change = (
+                Action::SetDeviceDetail(before),
+                Action::SetDeviceDetail(after),
+            );
+            let entry = per_source_change(&mut model, tv(), &change, 1.0);
+            let undo = UndoPlan::Send(vec![change.0.clone()]);
+            assert_eq!(plan(&model, entry, true), undo);
+
+            hold_per_source_value(&mut model, &transmitter(false));
+            let outcome = model.submit(&change.0, Origin::Click, 60.0, CLOCK, false);
+            assert_eq!(outcome, Outcome::Refused, "{before:?}");
+            assert_eq!(model.notice().map(Notice::text), Some(reason));
+            assert_eq!(plan(&model, entry, true), UndoPlan::Blocked(reason));
+        }
+    }
+
+    #[test]
     fn no_channel_level_is_sent_or_taken_back_while_dirac_is_on() {
         let reason = Text::ReasonDiracOn;
         let front = denon_core::KnownChannel::FrontLeft;

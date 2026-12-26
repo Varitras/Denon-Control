@@ -142,6 +142,7 @@ item.device_detail.upscaler
 item.device_detail.input_mode
 item.device_detail.bluetooth_transmitter
 item.device_detail.bluetooth_output
+item.device_detail.bluetooth_headphones
 item.device_detail.speaker_preset
 item.device_detail.speaker_selection
 item.device_detail.front_speakers

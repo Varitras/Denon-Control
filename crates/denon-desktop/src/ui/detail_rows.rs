@@ -28,9 +28,16 @@ pub fn show(
         };
         let pending = model.pending().is_pending(control);
         let text = |text: &Text| tr(language, *text).to_owned();
-        if let Some(action) = choice_row(ui, label, value, &row.choices, text, pending) {
-            actions.push(action);
+        let drawn = ui.scope(|ui| {
+            ui.add_enabled_ui(row.needs.is_none(), |ui| {
+                choice_row(ui, label, value, &row.choices, text, pending)
+            })
+            .inner
+        });
+        if let Some(needs) = row.needs {
+            drawn.response.on_hover_text(tr(language, needs));
         }
+        actions.extend(drawn.inner);
     }
 }
 

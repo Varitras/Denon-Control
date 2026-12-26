@@ -372,6 +372,12 @@ pub fn moved_by(key: &GroupKey) -> &'static [ControlId] {
             ControlId::SetupValue(SetupValueKind::Zone2VolumeLevel),
             ALL_ZONE_STEREO,
         ],
+        // Known headphones connect by themselves some time after the transmitter was switched on.
+        ControlId::DeviceDetail(DeviceDetailKind::BluetoothHeadphones) => {
+            &[ControlId::DeviceDetail(
+                DeviceDetailKind::BluetoothTransmitter,
+            )]
+        }
         ControlId::ZonePower(Zone::Main) => &[ControlId::SystemPower],
         ControlId::ZonePower(Zone::Zone2) => &[
             ControlId::SystemPower,
@@ -412,7 +418,10 @@ pub fn moves_others(action: &Action) -> bool {
         | Action::Zone2QuickSelect(_)
         | Action::ZonePower { .. }
         | Action::SystemPower { .. } => true,
-        Action::SetDeviceDetail(detail) => detail.kind() == DeviceDetailKind::SpeakerPreset,
+        Action::SetDeviceDetail(detail) => matches!(
+            detail.kind(),
+            DeviceDetailKind::SpeakerPreset | DeviceDetailKind::BluetoothTransmitter
+        ),
         Action::SetSetupValue { kind, .. } => matches!(
             kind,
             SetupValueKind::AllZoneStereo | SetupValueKind::Zone2VolumeLevel
