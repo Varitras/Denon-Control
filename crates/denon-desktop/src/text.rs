@@ -712,6 +712,7 @@ texts! {
     ReasonEqualizerDirac => ("Geht nur bei ausgeschaltetem Dirac", "Works only while Dirac is off"),
     ReasonEqualizerMultEq => ("Geht nur bei ausgeschaltetem MultEQ", "Works only while MultEQ is off"),
     ReasonNotOfferedNow => ("Bietet der Receiver gerade nicht an", "The receiver does not offer this now"),
+    ReasonNeedsHeadphones => ("Bietet der Receiver nur mit eingestecktem Kopfhörer an", "The receiver offers this only with headphones plugged in"),
     ReasonVideoSelectNotOffered => ("Bietet der Receiver bei der laufenden Quelle nicht an", "The receiver does not offer this with the current source"),
     ReasonMainZoneOff => ("Geht nur bei eingeschalteter Hauptzone", "Works only while the main zone is on"),
     ReasonZone2VolumeFixed => ("Geht nur bei variabler Lautstärke von Zone 2", "Works only while zone 2's volume is variable"),

@@ -139,6 +139,37 @@ fn dynamic_compression_is_greyed_without_loudness_management() {
     }
 }
 
+/// The menu entry of the graphic EQ is the headphone EQ's while headphones are plugged in, also with
+/// Dirac on (X3800H, stereo, 2026-12-26: without and with headphones).
+#[test]
+fn plugged_headphones_offer_their_eq_instead_of_the_graphic_one() {
+    let cases = [
+        ("SSAUDSTS 0212202011200000", NotAdjustable, NotAvailable),
+        ("SSAUDSTS 0222102012200000", NotAdjustable, Available),
+        ("SSAUDSTS 0111202012100000", Available, NotAvailable),
+        // Not recorded: the entry greyed although headphones are plugged in.
+        ("SSAUDSTS 0111202011100000", NotAdjustable, NotAvailable),
+    ];
+    for (line, headphone_eq, without_headphones) in cases {
+        let availability = told(line).unwrap_or_else(|| panic!("{line} is understood"));
+        for (kind, wanted) in [
+            (Kind::HeadphoneEq, headphone_eq),
+            (Kind::GraphicEq, without_headphones),
+            (Kind::DialogueEnhancer, without_headphones),
+        ] {
+            assert_eq!(availability.get(&kind), Some(&wanted), "{line} {kind:?}");
+        }
+    }
+}
+
+/// Its menu greys the same entry without headphones, and what they change there was never recorded.
+#[test]
+fn the_x3600h_tells_nothing_about_the_headphone_eq() {
+    let availability = told("SSAUDSTS 1101222022000000").expect("understood");
+    assert_eq!(availability.get(&Kind::HeadphoneEq), None);
+    assert_eq!(availability.get(&Kind::GraphicEq), Some(&Available));
+}
+
 /// Each follows its own digit, whatever the other says.
 #[test]
 fn loudness_management_and_dynamic_compression_are_read_apart() {

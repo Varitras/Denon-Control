@@ -1924,6 +1924,30 @@ fn channel_levels_are_greyed_with_a_hint_while_dirac_is_on() {
     }
 }
 
+/// Without headphones the receiver keeps the value but takes no other one.
+#[test]
+fn the_headphone_eq_is_greyed_with_a_hint_without_headphones() {
+    let (label, hint) = (
+        english(Text::HeadphoneEq),
+        english(Text::ReasonNeedsHeadphones),
+    );
+    for (offer, is_greyed) in [
+        (Availability::NotAdjustable, true),
+        (Availability::Available, false),
+    ] {
+        let mut state = playing_state();
+        let detail = SoundDetail::HeadphoneEq(false);
+        state.audio.sound_details.insert(detail.kind(), detail);
+        let offers = &mut state.audio.sound_detail_availability;
+        offers.insert(detail.kind(), offer);
+        let model = device(LIVING_ROOM, 2, true, state);
+        let mut harness = harness_on(Text::TabSound, vec![model], WIDE);
+        let choice = harness.get_by_role_and_label(Role::ComboBox, label);
+        assert_eq!(choice.accesskit_node().is_disabled(), is_greyed);
+        assert_eq!(shows_on_hover(&mut harness, label, hint), is_greyed);
+    }
+}
+
 #[test]
 fn lfe_cannot_step_above_zero() {
     let mut state = playing_state();

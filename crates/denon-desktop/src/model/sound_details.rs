@@ -593,7 +593,7 @@ pub(super) mod tests {
 
     #[test]
     fn shown_only_sound_details_get_no_control() {
-        let audio = audio_with(&[SoundDetail::HeadphoneEq(false), SoundDetail::NeuralX(true)]);
+        let audio = audio_with(&[SoundDetail::AudysseyLfc(false), SoundDetail::NeuralX(true)]);
         for row in sound_detail_rows(&audio) {
             assert_eq!(row.control, None);
             assert!(row.choices.is_empty());

@@ -138,11 +138,20 @@ fn settable_values_encode_as_their_answer_form() {
     );
 }
 
+/// Taken while headphones are plugged in (X3800H, 2026-12-26).
+#[test]
+fn the_headphone_eq_can_be_set() {
+    for (on, line) in [(true, "PSHEQ ON"), (false, "PSHEQ OFF")] {
+        let command = Command::SetSoundDetail(SoundDetail::HeadphoneEq(on));
+        assert_eq!(encoded(command), line);
+    }
+}
+
 /// The probe of 2026-10-25 got no echo for these; zone 2 bass has its own command.
 #[test]
 fn values_outside_the_settable_lists_are_refused() {
     for command in [
-        Command::SetSoundDetail(SoundDetail::HeadphoneEq(true)),
+        Command::SetSoundDetail(SoundDetail::NeuralX(true)),
         Command::SetZone2Setting(Zone2Setting::Bass(1)),
         Command::SetDeviceDetail(DeviceDetail::VideoProcessing(VideoProcessing::Game)),
         Command::SetDeviceDetail(DeviceDetail::FrontSpeakers(FrontSpeakers::B)),
