@@ -18021,3 +18021,148 @@ fn the_player_header_shows_power_repeat_one_and_a_waiting_mute() {
     assert!(waiting.right() < power.left(), "{waiting:?}");
     assert!((waiting.center().y - power.center().y).abs() < power.height());
 }
+
+/// The low strip's slider shares its row. When the music ended or a digit went, its rail grew under
+/// a pointer held still, and that asked for a louder volume.
+#[test]
+fn a_volume_slider_held_still_stays_where_it_is() {
+    let set_volume = |model: &mut DeviceModel, decibels: f32| {
+        model.state.main.volume = Some(Volume::from_decibels(decibels).expect("valid volume"));
+    };
+    for size in [SMALLEST_WINDOW_ZOOMED, SMALLEST_WINDOW, FIRST_WINDOW] {
+        for scale in ["decibels", "absolute"] {
+            let looks = format!("volume_scale = \"{scale}\"\n");
+            let mut model = player();
+            set_volume(&mut model, -10.0);
+            let playback = model.state.playback.clone();
+            let mut harness = header_harness_in(vec![model], size, Language::German, &looks);
+            harness.run_steps(SETTLE_FRAMES);
+            let slider = |harness: &Harness<'_, Fixture>| {
+                let name = main_zone(Language::German, Text::Volume);
+                harness.get_by_role_and_label(Role::Slider, &name).rect()
+            };
+            let place = slider(&harness);
+            let held_at = Pos2::new(place.left() + place.width() * 0.3, place.center().y);
+            harness.drag_at(held_at);
+            harness.run_steps(SETTLE_FRAMES);
+            harness.state_mut().actions.clear();
+            let asked = |harness: &Harness<'_, Fixture>| -> Vec<Action> {
+                let actions = harness.state().actions.iter();
+                actions.map(|(_, action)| action.clone()).collect()
+            };
+            let before = {
+                harness.run_steps(1);
+                asked(&harness)
+            };
+            for change in 0..4 {
+                let model = &mut harness.state_mut().devices[0];
+                match change {
+                    0 => model.state.playback = None,
+                    1 => model.state.playback.clone_from(&playback),
+                    2 => set_volume(model, -9.5),
+                    _ => set_volume(model, 0.0),
+                }
+                harness.run_steps(SETTLE_FRAMES);
+                assert_eq!(slider(&harness), place, "{size} {scale}, change {change}");
+                let now = asked(&harness);
+                let is_same = now
+                    .iter()
+                    .all(|action| before.is_empty() || before.contains(action));
+                assert!(is_same, "{size} {scale}, change {change}: {now:?}");
+            }
+        }
+    }
+}
+
+/// Zoomed in, the last tabs of a narrow window stood beyond its edge and nothing led there.
+#[test]
+fn every_tab_can_be_reached_in_a_narrow_window() {
+    let state = |layout: &str, labels: &str| {
+        format!("[appearance]\nlayout = \"{layout}\"\nlabels = \"{labels}\"\n")
+    };
+    for language in Language::ALL {
+        for (layout, labels) in [
+            ("classic", "symbols_and_text"),
+            ("player_header", "symbols_and_text"),
+            ("player_header", "text"),
+        ] {
+            for height in [400.0, 480.0] {
+                let folder = tempfile::tempdir().expect("temporary folder");
+                let path = folder.path().join("denon-desktop.state.toml");
+                std::fs::write(path, state(layout, labels)).expect("write");
+                let size = Vec2::new(427.0, height);
+                let mut harness = harness_in(vec![player()], language, size, folder.path());
+                harness.run_steps(SETTLE_FRAMES);
+                let last = tr(language, Text::TabDevice);
+                let tab = |harness: &Harness<'_, Fixture>| {
+                    harness.get_by_role_and_label(Role::Tab, last).rect()
+                };
+                let context = format!("{language:?} {layout} {labels} {height}");
+                let first = harness.get_by_role_and_label(Role::Tab, tr(language, Text::TabHome));
+                harness.hover_at(first.rect().center());
+                harness.event(eframe::egui::Event::MouseWheel {
+                    unit: eframe::egui::MouseWheelUnit::Point,
+                    delta: Vec2::new(-400.0, 0.0),
+                    phase: eframe::egui::TouchPhase::Move,
+                    modifiers: eframe::egui::Modifiers::NONE,
+ source: eframe::egui::MouseWheelSource::Unknown,
+                });
+                harness.run_steps(30);
+                assert!(
+                    tab(&harness).right() <= size.x,
+                    "{context}: {}",
+                    tab(&harness)
+                );
+                harness.hover_at(tab(&harness).center());
+                harness.run_steps(2);
+                harness.get_by_role_and_label(Role::Tab, last).click();
+                harness.run_steps(SETTLE_FRAMES);
+                let is_chosen = harness.get_by_role_and_label(Role::Tab, last);
+                assert_eq!(
+                    is_chosen.accesskit_node().toggled(),
+                    Some(eframe::egui::accesskit::Toggled::True),
+                    "{context}"
+                );
+            }
+        }
+    }
+}
+
+fn state_with_greyed(layout: &str, is_greyed: bool, customisation: &str) -> String {
+    format!(
+        "start_tab = \"home\"\n\n[appearance]\nlayout = \"{layout}\"\n\
+         show_unavailable = {is_greyed}\n\n[customisations.Test]\n{customisation}"
+    )
+}
+
+/// With the greyed-out settings shown, a part collected from a hidden tab was gone from Home.
+#[test]
+fn greyed_out_settings_keep_what_was_collected_from_a_hidden_tab() {
+    let customisation = "collected = [\"section.main_zone\"]\nhidden = [\"tab.listen\"]\n";
+    for layout in ["classic", "player_header"] {
+        let [plain, greyed] = [false, true].map(|is_greyed| {
+            harness_with_state(&state_with_greyed(layout, is_greyed, customisation))
+        });
+        assert_eq!(tab_names(&greyed), tab_names(&plain), "{layout}");
+        for harness in [&plain, &greyed] {
+            let source = harness.query_all_by_label(english(Text::Source)).count();
+            assert!(source > 0, "{layout}");
+        }
+    }
+}
+
+/// The strip takes the volume, and bass alone is greyed out: that is no reason for a tab.
+#[test]
+fn greyed_out_settings_alone_keep_no_tab_below_the_strip() {
+    let customisation = "collected = [\"item.volume.main\", \"item.bass\"]\n";
+    let mut state = playing_state();
+    state.audio.tone_control = Some(false);
+    let device = device(LIVING_ROOM, 2, true, state);
+    let [plain, greyed] = [false, true].map(|is_greyed| {
+        let state = state_with_greyed("player_header", is_greyed, customisation);
+        harness_with_state_for(vec![device.clone()], &state)
+    });
+    assert_eq!(tab_names(&greyed), tab_names(&plain));
+    let home = english(Text::TabHome).to_owned();
+    assert!(!tab_names(&greyed).contains(&home));
+}
