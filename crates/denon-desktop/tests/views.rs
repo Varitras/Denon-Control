@@ -17825,3 +17825,118 @@ fn check_strip_fits(harness: &Harness<'_, Fixture>, size: Vec2, language: Langua
     let card = card.expect("the first card").rect();
     assert!(card.bottom() + 25.0 < size.y, "{context}: {card:?}");
 }
+
+/// The painted rectangles, circles left out.
+fn painted_rects(harness: &Harness<'_, Fixture>) -> Vec<eframe::egui::epaint::RectShape> {
+    fn walk(shape: &eframe::egui::Shape, out: &mut Vec<eframe::egui::epaint::RectShape>) {
+        match shape {
+            eframe::egui::Shape::Rect(rect) => out.push(rect.clone()),
+            eframe::egui::Shape::Vec(shapes) => shapes.iter().for_each(|inner| walk(inner, out)),
+            _ => {}
+        }
+    }
+    let mut rects = Vec::new();
+    for clipped in &harness.output().shapes {
+        walk(&clipped.shape, &mut rects);
+    }
+    rects
+}
+
+/// The rail was white on the white strip.
+#[test]
+fn the_rails_of_the_player_header_are_seen_in_both_themes() {
+    for theme in ["light", "dark"] {
+        let looks = format!("theme = \"{theme}\"\n");
+        let models = vec![with_cover(player(), RED_COVER)];
+        let mut harness = header_harness_in(models, FIRST_WINDOW, Language::English, &looks);
+        let tokens = Tokens::get(&harness.ctx);
+        assert_eq!(tokens.dark, theme == "dark");
+        let slider = rect_of(&harness, &strip_name(Text::Volume));
+        let times = rect_of(&harness, "0:13").union(rect_of(&harness, "-3:52"));
+        let above_the_times = times.translate(Vec2::new(0.0, -times.height()));
+        let fills = |harness: &Harness<'_, Fixture>, place: Rect| -> Vec<Color32> {
+            let bars = painted_rects(harness).into_iter();
+            let bars = bars.filter(|bar| place.expand(2.0).contains_rect(bar.rect));
+            bars.map(|bar| bar.fill).collect()
+        };
+        for place in [slider, above_the_times] {
+            let shown = [tokens.rail(), tokens.accent];
+            assert_eq!(fills(&harness, place), shown, "{theme} {place:?}");
+        }
+        harness.state_mut().devices[0].state.main.muted = Some(true);
+        harness.run_steps(SETTLE_FRAMES);
+        let shown = [tokens.rail(), tokens.muted_fill()];
+        assert_eq!(fills(&harness, slider), shown, "{theme}, muted");
+        for colour in [tokens.rail(), tokens.muted_fill(), tokens.accent] {
+            assert_ne!(colour, tokens.card, "{theme}");
+        }
+    }
+}
+
+#[test]
+fn cards_have_a_frame_in_the_classic_layout_only() {
+    let framed = |harness: &Harness<'_, Fixture>| {
+        let tokens = Tokens::get(&harness.ctx);
+        let titles = harness.query_all_by_role_and_label(Role::Label, english(Text::MainZone));
+        let title = titles.last().expect("the card's title").rect();
+        painted_rects(harness).iter().any(|shape| {
+            let is_card = shape.fill == tokens.card && shape.stroke.color == tokens.card_border;
+            is_card && shape.rect.contains_rect(title)
+        })
+    };
+    assert!(framed(&harness(vec![player()], FIRST_WINDOW)));
+    assert!(!framed(&header_harness(vec![player()], FIRST_WINDOW)));
+    let own = "[appearance.colours.dark]\ncard_border = \"#506070\"\n";
+    let model = vec![player()];
+    let own_border = header_harness_in(model, FIRST_WINDOW, Language::English, own);
+    assert!(framed(&own_border));
+}
+
+/// Taken out before the cards were spread, the player left the right column free: the sound card
+/// moved over there, and a card dropped beside it was stored in another column than it stood in.
+#[test]
+fn cards_stay_in_their_column_when_the_player_header_takes_one_out() {
+    let harness = header_harness(vec![living_room()], Vec2::new(960.0, 780.0));
+    let left = |card: Text| {
+        let titles = harness.query_all_by_role_and_label(Role::Label, english(card));
+        titles.last().expect("the card's title").rect().left()
+    };
+    assert!((left(Text::MainZone) - left(Text::Sound)).abs() < SAME_LINE);
+}
+
+#[test]
+fn the_player_header_shows_power_repeat_one_and_a_waiting_mute() {
+    let mut harness = header_harness(vec![player()], FIRST_WINDOW);
+    let tokens = Tokens::get(&harness.ctx);
+    let power = rect_of(&harness, &strip_name(Text::Power));
+    assert_eq!(text_colours_in(&harness, power), [tokens.success]);
+    let is_marked = |harness: &Harness<'_, Fixture>, value: Text| {
+        let button = rect_of(harness, &repeat_label(value));
+        harness.output().shapes.iter().any(|clipped| {
+            matches!(&clipped.shape, eframe::egui::Shape::Text(text)
+                if text.galley.text() == "1"
+                    && button.expand(4.0).contains_rect(text.visual_bounding_rect()))
+        })
+    };
+    assert!(!is_marked(&harness, Text::RepeatOff));
+    assert!(harness.query_by_label("…").is_none());
+
+    let mute = Action::Mute {
+        zone: Zone::Main,
+        muted: true,
+    };
+    let model = &mut harness.state_mut().devices[0];
+    model.submit(&mute, Origin::Click, 0.0, CLOCK, false);
+    let playback = model.state.playback.as_mut().expect("playback");
+    playback.mode = Some(PlayMode {
+        repeat: Repeat::One,
+        shuffle: false,
+    });
+    model.state.main.power = Some(false);
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(text_colours_in(&harness, power), [tokens.text_dim]);
+    assert!(is_marked(&harness, Text::RepeatOne));
+    let waiting = rect_of(&harness, "…");
+    assert!(waiting.right() < power.left(), "{waiting:?}");
+    assert!((waiting.center().y - power.center().y).abs() < power.height());
+}
