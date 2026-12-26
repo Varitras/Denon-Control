@@ -8308,6 +8308,9 @@ fn the_panel_folds_its_areas_and_a_search_opens_them() {
 /// the pictures in the README.
 const PANEL_WINDOWS: [Vec2; 2] = [Vec2::new(1116.0, 706.0), Vec2::new(1200.0, 780.0)];
 
+/// The first window the header layout shows three columns in, the window's margins included.
+const NARROWEST_THREE_COLUMNS: Vec2 = Vec2::new(1096.0, 780.0);
+
 /// A receiver with a value for nearly every row, for checks over all of them.
 fn with_every_row(has_dirac: bool) -> DeviceModel {
     let mut state = levels_state();
@@ -8432,6 +8435,78 @@ fn customising_keeps_every_name_clear_of_its_control() {
                 }
             }
         }
+    }
+}
+
+/// The receiver whose curves can be set: that row holds a value and a button.
+fn with_every_row_and_curves() -> DeviceModel {
+    equalizer_model(with_every_row(true).state)
+}
+
+/// The row with the longest name, value and button has the least room where cards are narrowest.
+#[test]
+fn the_equalizer_row_stays_clear_of_its_name_in_narrow_cards() {
+    for language in Language::ALL {
+        let devices = vec![with_every_row_and_curves()];
+        let mut three_columns = header_harness_in(devices, NARROWEST_THREE_COLUMNS, language, "");
+        let mut beside_the_panel =
+            customising_in(with_every_row_and_curves(), language, PANEL_WINDOWS[0]);
+        for harness in [&mut three_columns, &mut beside_the_panel] {
+            harness
+                .get_by_role_and_label(Role::Tab, tr(language, Text::TabSound))
+                .click();
+            harness.run_steps(SETTLE_FRAMES);
+            let adjust = tr(language, Text::EqualizerAdjust);
+            assert!(harness.query_by_label(adjust).is_some());
+            let touching = touching_labels(harness);
+            assert!(touching.is_empty(), "{language:?}: {touching:#?}");
+        }
+    }
+}
+
+/// In the header layout three columns begin where cards are narrower than anywhere else.
+#[test]
+fn three_columns_below_the_player_header_keep_names_clear() {
+    for language in Language::ALL {
+        let devices = vec![with_every_row(true)];
+        let mut harness = header_harness_in(devices, NARROWEST_THREE_COLUMNS, language, "");
+        for tab in [
+            Text::TabListen,
+            Text::TabSound,
+            Text::TabSignal,
+            Text::TabZone2,
+            Text::TabDevice,
+        ] {
+            harness
+                .get_by_role_and_label(Role::Tab, tr(language, tab))
+                .click();
+            harness.run_steps(SETTLE_FRAMES);
+            let touching = touching_labels(&harness);
+            assert!(touching.is_empty(), "{language:?} {tab:?}: {touching:#?}");
+        }
+    }
+}
+
+/// A tab long enough to scroll stood half a scroll bar further left than the tab row.
+#[test]
+fn a_tab_that_scrolls_stays_below_the_tab_row() {
+    let inset = |height: f32, layout: &str| {
+        let looks = format!("{RECEIVER_TABS_STATE}\n[appearance]\nlayout = \"{layout}\"\n");
+        let folder = tempfile::tempdir().expect("temporary folder");
+        std::fs::write(folder.path().join("denon-desktop.state.toml"), looks).expect("write");
+        let size = Vec2::new(1084.0, height);
+        let devices = vec![with_every_row(true)];
+        let mut harness = harness_in(devices, Language::English, size, folder.path());
+        open_tab(&mut harness, Text::TabSound);
+        let first_tab = harness.get_by_role_and_label(Role::Tab, english(Text::TabListen));
+        card_title(&harness, Text::Sound).left() - first_tab.rect().left()
+    };
+    for layout in ["classic", "player_header"] {
+        let (scrolling, whole) = (inset(500.0, layout), inset(1_800.0, layout));
+        assert!(
+            (scrolling - whole).abs() < 0.5,
+            "{layout}: {scrolling} {whole}"
+        );
     }
 }
 
