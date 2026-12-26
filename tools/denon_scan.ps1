@@ -5,10 +5,10 @@ one JSON file, to help support a model the project has no access to.
 
 .DESCRIPTION
 Asks the receiver over Telnet (port 23), its HTTP interface (8080), the
-Web Control setup pages (11080 or 10443), the UPnP description (60006),
-HEOS (1255) and Dirac Live (8090). Only reads: every Telnet line ends in
-"?" and HTTP only fetches pages and asks "Get" commands. Of the setup
-pages, the older Web Control (10443) is asked for the pages its own menus
+Web Control setup pages (11080 or 10443), UPnP (60006: the description and
+whether Bluetooth headphones are connected), HEOS (1255) and Dirac Live
+(8090). Only reads: every Telnet line ends in "?" and HTTP only fetches
+pages and asks "Get" commands. Of the setup pages, the older Web Control (10443) is asked for the pages its own menus
 offer, without quick select, firmware, usage data, lock, save/load, reset,
 diagnostics, remote ID and Crestron entries, plus a fixed set of global
 pages; the newer one (11080) for a fixed list without diagnostics,
@@ -102,8 +102,8 @@ foreach ($family in 'PCLEV', 'PCCFR', 'PCSDE') {
         foreach ($filter in '', 'SL1', 'SL2', 'SL3') { $TelnetQueries += "$family$preset$filter ?" }
     }
 }
-# What Denon Control can read, and the queries that tell it; where models spell
-# one differently, either answer counts.
+# The functions of Denon Control a model may lack, and the queries that tell
+# them; where models spell one differently, either answer counts.
 $AppFunctions = [ordered]@{
     'Zone 2'                      = @('Z2?')
     'Sleep timer'                 = @('SLP?')
@@ -289,12 +289,13 @@ $KnownMenuEntries = @(
     'SubwooferLevelAdjust', 'SubwooferOutput', 'SurroundParameter', 'TVFormat', 'TactileTransducer', 'TidalConnect',
     'TriggerOut1', 'UsageData', 'VideoSelect', 'Volume', 'ZONE2Setup', 'ZONERename'
 )
-# Offered only now and then, such as with the Bluetooth transmitter on.
-$KnownMenuEntries += @('BluetoothTransmitter', 'ChannelLevelAdjust', 'DialogEnhancer', 'Subwoofer', 'Tone')
+# The receiver's name, and entries offered only now and then, such as with the
+# Bluetooth transmitter on.
+$KnownMenuEntries += @('FriendlyName', 'BluetoothTransmitter', 'ChannelLevelAdjust', 'DialogEnhancer', 'Subwoofer', 'Tone')
 # Telnet lines that come without a query of their own: mirrored and channel
 # levels, zone names, quick select contents, locks, serial numbers.
 $KnownLines = @('SSTTL', 'CV', 'OPSML', 'R1', 'R2', 'R3', 'SSQS', 'SYMNLOCK', 'SYPANEL', 'SYREMOTE', 'SSINFCON', 'VIALL', 'NSE',
-    'PCLEV', 'PCCFR', 'PCSDE')
+    'PCLEV', 'PCCFR', 'PCSDE', 'OPZST', 'SSDYNEQ', 'SSDYNVOL')
 
 # -- timing ----------------------------------------------------------------------
 
@@ -479,16 +480,17 @@ function Get-BluetoothState([string]$Answer) {
 # time, and the end line of an empty list tells nothing.
 function Test-Answered([string]$Query, [string[]]$Lines) {
     $name = $Query.TrimEnd('?').TrimEnd()
-    return @($Lines | Where-Object { $_ -and $_.StartsWith($name, [StringComparison]::Ordinal) -and $_ -notmatch '\bEND$' }).Count -gt 0
+    return @($Lines | Where-Object { $_ -and $_.StartsWith($name, [StringComparison]::Ordinal) -and $_.Substring($name.Length).Trim() -ne 'END' }).Count -gt 0
 }
 
 function Get-AppFunctions($Entries) {
-    $replies = @{}
-    foreach ($entry in $Entries) { if ($entry.part -eq 'telnet') { $replies[$entry.request] = @($entry['lines']) } }
+    $requests = @($Entries | Where-Object { $_.part -in 'telnet', 'state' } | ForEach-Object { $_.request -replace '^(before|after) ', '' })
+    # From all of them: a value can come under the next query or with a page.
+    $lines = @($Entries | ForEach-Object { $_['lines'] } | Where-Object { $_ })
     $found = [ordered]@{}
     foreach ($function in $AppFunctions.Keys) {
-        $asked = @($AppFunctions[$function] | Where-Object { $replies.ContainsKey($_) })
-        $answered = @($asked | Where-Object { Test-Answered $_ $replies[$_] })
+        $asked = @($AppFunctions[$function] | Where-Object { $requests -contains $_ })
+        $answered = @($asked | Where-Object { Test-Answered $_ $lines })
         $found[$function] = if ($answered.Count) { 'yes' } elseif ($asked.Count) { 'no answer' } else { 'not asked' }
     }
     return $found
@@ -496,17 +498,19 @@ function Get-AppFunctions($Entries) {
 
 # -- what the project does not know yet ---------------------------------------------
 
-# The names only, with where they turned up; the values are in the entries.
+# The names only, with where they turned up; the values are in the entries. A new
+# line that starts like a known short one (MS, SI, TR) is not noticed.
 function Get-Unknown($Entries) {
     $known = @($TelnetQueries + $StateQueries | ForEach-Object { $_.TrimEnd('?').TrimEnd() }) + $KnownLines
+    $knownPattern = '^(?:' + (@($known | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')'
     $telnet = [ordered]@{}
     $functions = @()
     $commands = @()
     $menuEntries = @()
     foreach ($entry in $Entries) {
         foreach ($line in @($entry['lines'])) {
-            $name = [regex]::Match([string]$line, '^[A-Z0-9]{2,}').Value
-            $isKnown = -not $name -or @($known | Where-Object { ([string]$line).StartsWith($_, [StringComparison]::Ordinal) }).Count
+            $name = [regex]::Match([string]$line, '^[A-Z][A-Z0-9]+').Value
+            $isKnown = -not $name -or $line -cmatch $knownPattern
             if (-not $isKnown -and -not $telnet.Contains($name)) { $telnet[$name] = "$name ($($entry.part) $($entry.request))" }
         }
         $answer = [string]$entry['answer']
@@ -915,6 +919,26 @@ function ConvertTo-JsonText($Value) {
     return ConvertTo-JsonText ([string]$Value)
 }
 
+# -- the summary ---------------------------------------------------------------------
+
+# What is unknown comes from the redacted answers: a line that lost its
+# beginning may start with a name or a serial number.
+function Get-Summary($Entries, [string]$Target) {
+    return [ordered]@{ functions = Get-AppFunctions $Entries; unknown = Get-Unknown (Protect-Entries $Entries $Target) }
+}
+
+function Get-SummaryText($Report) {
+    $states = $Report.functions
+    $namesOf = { param($state) @($states.Keys | Where-Object { $states[$_] -eq $state }) }
+    "$(@(& $namesOf 'yes').Count) of $($states.Count) functions of Denon Control are there."
+    $silent = @(& $namesOf 'no answer')
+    if ($silent.Count) { "No answer to: $($silent -join ', ')." }
+    $notAsked = @(& $namesOf 'not asked')
+    if ($notAsked.Count) { "$($notAsked.Count) functions were not asked for." }
+    $new = @($Report.unknown.Values | ForEach-Object { $_ })
+    if ($new.Count) { "New to the project, please share the file: $($new -join ', ')." }
+}
+
 # -- the report ----------------------------------------------------------------------
 
 function New-Report {
@@ -1182,8 +1206,9 @@ function Invoke-Scan([string]$Target, [string]$Path) {
         # a file that is not this scan's own stays untouched.
         if ($telnet -and -not $output.Refused) {
             $report.finished = (Get-Date).ToString('s')
-            $report.functions = Get-AppFunctions $report.entries
-            $report.unknown = Get-Unknown $report.entries
+            $summary = Get-Summary $report.entries $Target
+            $report.functions = $summary.functions
+            $report.unknown = $summary.unknown
             Save-Report $report $output $Target
         }
     }
@@ -1202,12 +1227,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     $report = Invoke-Scan $HostName $OutFile
     if (-not $report.finished) { exit 2 }
     Write-Host "$($report.entries.Count) answers written to $OutFile."
-    $silent = @($report.functions.Keys | Where-Object { $report.functions[$_] -eq 'no answer' })
-    $present = @($report.functions.Values | Where-Object { $_ -eq 'yes' })
-    Write-Host "$($present.Count) of $($report.functions.Count) functions of Denon Control are there."
-    if ($silent.Count) { Write-Host "No answer to: $($silent -join ', ')." }
-    $new = @($report.unknown.Values | ForEach-Object { $_ })
-    if ($new.Count) { Write-Host "New to the project, please share the file: $($new -join ', ')." }
+    Get-SummaryText $report | ForEach-Object { Write-Host $_ }
     Write-Host 'Addresses, serial numbers and the names the scan recognizes are replaced; look through the file before you share it.'
     if ($report.stopped) { exit 2 }
 }
