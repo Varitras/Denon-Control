@@ -1326,6 +1326,37 @@ mod tests {
         assert!(lines[0].starts_with(differ), "{lines:?}");
     }
 
+    /// Both sides read "different curves", and nobody could tell what would be overwritten.
+    #[test]
+    fn a_question_about_mixed_curves_names_what_differs() {
+        use KnownChannel::{FrontLeft, FrontRight};
+        let before = mixed(FRONT, &[(FrontLeft, 10), (FrontRight, 5)]);
+        let mut model = with_curves(&before);
+        change(&mut model, FRONT, 20, 1.0);
+        let entry = newest(&model);
+        let (request, back) = start_undo(&mut model, entry, 5.0);
+        report(&mut model, |state| tell_each(state, &back));
+        model.on_result(request, Ok(()));
+        let restored = model.history().entries().next().expect("listed").id;
+        report(&mut model, |state| tell(state, curve(FRONT_LEFT, 15)));
+        for (language, expected) in [
+            (
+                Language::German,
+                "Grafik-EQ Front: jetzt FL 1 kHz 1,5 dB, nach der Änderung FL 1 kHz 1,0 dB",
+            ),
+            (
+                Language::English,
+                "Graphic EQ Front: now FL 1 kHz 1.5 dB, after the change FL 1 kHz 1.0 dB",
+            ),
+        ] {
+            let planned = model.plan_undo(language, VolumeScale::Decibels, restored, true);
+            let UndoPlan::Ask { lines, .. } = planned else {
+                panic!("{planned:?}");
+            };
+            assert_eq!(lines, [expected]);
+        }
+    }
+
     /// Two lines of each read arrive without their beginning, not always the same ones.
     #[test]
     fn a_speaker_first_told_later_does_not_count_as_a_change() {
@@ -1455,6 +1486,34 @@ mod tests {
         assert!(!window.view(&model).can_reset);
     }
 
+    /// Beside other speakers its curve was taken for one of speakers that are not there.
+    #[test]
+    fn a_single_surround_back_speaker_counts_among_all_speakers() {
+        let back = |channel| EqualizerTarget::Channel(channel);
+        let mut state = state();
+        state.speaker_map = Some(speaker_map(&["FL", "FR", "SB"]));
+        let each = (EACH, list(&["FL", "FR", "SBL", "SBR", "SHL"]));
+        let all = (SetupValueKind::EqualizerSpeakers, single("ALL"));
+        state.setup_values.extend([each, all]);
+        for channel in [
+            KnownChannel::SurroundBackLeft,
+            KnownChannel::SurroundBackRight,
+        ] {
+            let mut state = state.clone();
+            tell(&mut state, curve(back(channel), 10));
+            let (model, mut window) = opened(state);
+            let view = window.view(&model);
+            assert_eq!(view.note, Some(Text::EqualizerAllDiffer), "{channel:?}");
+            assert!(view.can_reset);
+        }
+        tell(
+            &mut state,
+            curve(back(KnownChannel::SurroundHeightLeft), 10),
+        );
+        let (model, mut window) = opened(state);
+        assert_eq!(window.view(&model).note, None, "not in the layout");
+    }
+
     /// Sent for other speakers then, a curve on its way could overtake or undo a newer one.
     #[test]
     fn the_way_to_set_curves_stays_while_one_is_on_its_way() {
@@ -1472,7 +1531,15 @@ mod tests {
             state.setup_values.extend([told]);
         });
         let entry = newest(&model);
+        model.open_graphic_eq();
+        answer_read(&mut model);
+        let mut window = GraphicEqWindow::default();
+        assert!(window.view(&model).speakers_usable);
         let (request, _) = sent(submit(&mut model, &set(FRONT, 5), 5.0));
+        assert!(
+            !window.view(&model).speakers_usable,
+            "a choice would be lost"
+        );
         let pairs = Action::SetSetupValue {
             kind: SetupValueKind::EqualizerSpeakers,
             value: "LRS".to_owned(),
@@ -1482,6 +1549,7 @@ mod tests {
         assert_eq!(plan(&model, entry, true), waits);
         report(&mut model, |state| tell(state, curve(FRONT, 5)));
         model.on_result(request, Ok(()));
+        assert!(window.view(&model).speakers_usable);
         assert!(matches!(submit(&mut model, &pairs, 5.2), Outcome::Send(..)));
     }
 
@@ -1655,6 +1723,10 @@ mod tests {
         let outcome = submit(&mut model, &set(front_left, 60), 5.1);
         assert_eq!(outcome, Outcome::Dropped);
         model.on_result(request, Ok(()));
+        // The answer can arrive before the curves: what is known of this speaker is still old.
+        assert!(!window.view(&model).usable);
+        let outcome = submit(&mut model, &set(front_left, 60), 5.2);
+        assert_eq!(outcome, Outcome::Dropped);
         report(&mut model, |state| tell_each(state, &back));
         assert!(window.view(&model).usable);
     }
