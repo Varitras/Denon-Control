@@ -15916,6 +15916,38 @@ fn the_trigger_row_names_what_switches_it_on_hover() {
     assert!(shows_on_hover(&mut harness, "1 of 2 on", hint));
 }
 
+/// The open list stays open for the next tick. Elsewhere the values are only shown: no other model
+/// was seen to take a set.
+#[test]
+fn the_trigger_entries_can_be_switched_on_the_model_that_takes_them() {
+    let name = english(Text::TriggerAssignments);
+    for model_name in ["AVC-X3800H", "AVR-X3600H"] {
+        let mut state = playing_state();
+        state.setup_values.insert(
+            SetupValueKind::TriggerAssignments,
+            setup_list(&[("ZMA", "ON"), ("BD", "OFF")]),
+        );
+        let mut model = device(LIVING_ROOM, 2, true, state);
+        let receiver = model.capabilities.as_mut().expect("capabilities");
+        receiver.model = model_name.to_owned();
+        let mut harness = harness_on(Text::TabDevice, vec![model], WIDE);
+        let combo = harness.query_by_role_and_label(Role::ComboBox, name);
+        assert_eq!(combo.is_some(), model_name == "AVC-X3800H");
+        let Some(combo) = combo else {
+            continue;
+        };
+        combo.click();
+        harness.run_steps(SETTLE_FRAMES);
+        harness
+            .get_by_role_and_label(Role::CheckBox, "Blu-ray")
+            .click();
+        harness.run_steps(SETTLE_FRAMES);
+        assert_eq!(harness.state().actions.len(), 1);
+        let still_open = harness.query_by_role_and_label(Role::CheckBox, "Main zone");
+        assert!(still_open.is_some());
+    }
+}
+
 /// Adds `queries` to what the model's speaker setup read answered.
 fn answer_speaker_queries(model: &mut DeviceModel, queries: &[SetupQuery]) {
     let Some(SpeakerSetupDetails::Read(read)) = &mut model.speaker_setup_details else {
