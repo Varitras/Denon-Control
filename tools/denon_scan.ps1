@@ -17,7 +17,7 @@ firmware, usage data, lock, quick select, save/load and the print pages.
 These are replaced with [redacted] or a placeholder: serial numbers, MAC
 addresses, private IP addresses, e-mail addresses, the Wi-Fi name, user
 names of music services, HEOS player and group numbers, and the names of
-the receiver, its zones, sources and Dirac filters. A name can also turn up
+the receiver, its zones, sources, quick selects and Dirac filters. A name can also turn up
 in an answer that does not mark it as a name: the scan replaces the copies
 it recognizes, but can miss some, above all names shorter than four
 characters. Look through the file before you share it.
@@ -150,8 +150,11 @@ $AppFunctions = [ordered]@{
     'HDMI signal'                 = @('SSINFSIGCOS ?')
     'What the TV supports'        = @('SSINFMO1RES ?', 'SSINFMO1HDR ?')
     'HDCP per input'              = @('SSHDC ?')
-    '4K/8K format per input'      = @('SS48K ?', 'SS4SF ?')
-    'HDMI limits per input'       = @('SYHDDMAX ?')
+    '4K format of all inputs'     = @('SS4SF ?')
+    '4K/8K format per input'      = @('SS48K ?')
+    'Highest resolution per input' = @('SYHDDMAX ?')
+    'HDMI limits per input'       = @('SYHDDEDI ?', 'SYHDDHCP ?', 'SYHDDHDR ?', 'SYHDDDCR ?', 'SYHDDDVN ?', 'SYHDDDTS ?', 'SYHDDDAT ?',
+        'SYHDDPCM ?')
     'HDMI control'                = @('SSHOS ?')
     'On-screen display'           = @('SSOSD ?')
     'On-screen setup menu'        = @('MNMEN?')
@@ -168,6 +171,9 @@ $AppFunctions = [ordered]@{
     'Auto standby'                = @('STBY?')
     'ECO mode'                    = @('ECO?')
 }
+# Where a line of the same family can tell something else: the power of the
+# Bluetooth transmitter, or another trigger output.
+$AnswerPatterns = @{ 'OPTXM ?' = '^OPTXM (?!ACT$|END$)'; 'TR?' = '^TR1 ' }
 # Quick select contents, memory, reset, reboot and the locks: some of these
 # act on an older model even as a query, so none of them is ever sent.
 $ForbiddenPrefixes = @('SSQS', 'MEMORY', 'CVZRL', 'formi', 'NSRBT', 'SYRST', 'RCKSK', 'SYPANEL', 'SYREMOTE', 'SYMNLOCK')
@@ -479,6 +485,7 @@ function Get-BluetoothState([string]$Answer) {
 # Whether a reply tells the value asked for: other lines can arrive at the same
 # time, and the end line of an empty list tells nothing.
 function Test-Answered([string]$Query, [string[]]$Lines) {
+    if ($AnswerPatterns.ContainsKey($Query)) { return @($Lines | Where-Object { $_ -cmatch $AnswerPatterns[$Query] }).Count -gt 0 }
     $name = $Query.TrimEnd('?').TrimEnd()
     return @($Lines | Where-Object { $_ -and $_.StartsWith($name, [StringComparison]::Ordinal) -and $_.Substring($name.Length).Trim() -ne 'END' }).Count -gt 0
 }
@@ -587,10 +594,14 @@ $SensitiveElements = @('FriendlyName', 'friendlyName', 'CurrentName', 'SSID', 'M
 $NameOnlyAnswers = @('AppCommand GetZoneName', 'AppCommand GetRenameSource', 'globals 6')
 # Telnet lines that carry a name after the command, the name in the second
 # group. Dirac slot names come as PCDLSSL<n>NAMESP<n> and as OPDLSSL<n>NAME.
-$TelnetNameLines = @('^(NSFRN|Z2NAME|Z3NAME)\s*(\S.*)$', '^(PCDLSSL\S*NAME\S*)\s(.*)$', '^(OPDLSSL\d+NAME)\s*(\S.*)$')
-# The time zone and the source names, which are not shared: the receiver's own
+# The zones (R1 to R3), the quick selects and the block with the serial numbers
+# are sent without a query, under any other one; the receiver's defaults stay.
+$TelnetNameLines = @('^(NSFRN|Z2NAME|Z3NAME)\s*(\S.*)$', '^(PCDLSSL\S*NAME\S*)\s(.*)$', '^(OPDLSSL\d+NAME)\s*(\S.*)$',
+    '^(R[123])(?!(?:MAIN ZONE|ZONE ?[23])$)\s*(\S.*)$', '^(SSQS\d+QSN)\s+(?!Quick Select ?\d$)(\S.*)$',
+    '^(VIALL(?:PRODUCTID|RSTR|S/N|\w*MAC))\W*(\S.*)$')
+# The network setup, the time zone and the source names, which are not shared: the receiver's own
 # source names cannot be told from given ones in these lines.
-$SensitiveTelnet = $TelnetNameLines + @('^(SSTIZ)\s*(\S.*)$', '^(SSFUN\S+)\s(.*)$')
+$SensitiveTelnet = $TelnetNameLines + @('^(NSET\d(?!CON|DHC)[A-Z]+)\s*(\S.*)$', '^(SSTIZ)\s*(\S.*)$', '^(SSFUN\S+)\s(.*)$')
 $HeosKeys = @('name', 'ip', 'serial', 'mac', 'ssid', 'service_username')
 $HeosKeysAlways = @('ip', 'serial', 'mac', 'ssid', 'service_username')
 $DiracKeys = @('name', 'description', 'path')

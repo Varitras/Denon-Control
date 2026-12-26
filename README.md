@@ -353,7 +353,7 @@ that file helps to support it.
   not know yet, such as functions only your model has.
 - These are replaced with `[redacted]` or a placeholder: serial numbers, MAC addresses, private IP
   addresses, e-mail addresses, the Wi-Fi name, user names of music services, HEOS player and group
-  numbers, and the names of the receiver, its zones, sources and Dirac filters.
+  numbers, and the names of the receiver, its zones, sources, quick selects and Dirac filters.
 - A name can also turn up in an answer that does not mark it as a name. The scan replaces the copies
   it recognizes, but can miss some, above all names shorter than four characters. Look through the
   file before you share it.
