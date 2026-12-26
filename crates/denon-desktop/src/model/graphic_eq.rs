@@ -335,8 +335,13 @@ pub fn curves_text(language: Language, curves: &SpeakerCurves) -> String {
     format!("{} dB", bands.join(BAND_SEPARATOR))
 }
 
-/// The values of `curves` in the bands that differ in `other`, with their speakers.
-pub fn differing_text(language: Language, curves: &SpeakerCurves, other: &SpeakerCurves) -> String {
+/// The values of `curves` in the bands that differ in `other`, with their speakers; `None` when no
+/// band both tell differs.
+pub fn differing_text(
+    language: Language,
+    curves: &SpeakerCurves,
+    other: &SpeakerCurves,
+) -> Option<String> {
     let of_speaker = |(channel, curve): &(KnownChannel, EqualizerBands)| {
         let compared = other.curves.iter().find(|(it, _)| it == channel);
         let bands = compared.into_iter().flat_map(|(_, compared)| {
@@ -350,11 +355,14 @@ pub fn differing_text(language: Language, curves: &SpeakerCurves, other: &Speake
         named.collect::<Vec<_>>()
     };
     let mut differing: Vec<String> = curves.curves.iter().flat_map(of_speaker).collect();
+    if differing.is_empty() {
+        return None;
+    }
     if differing.len() > DIFFERENCES_NAMED {
         differing.truncate(DIFFERENCES_NAMED);
         differing.push(ELLIPSIS.to_owned());
     }
-    differing.join(LIST_SEPARATOR)
+    Some(differing.join(LIST_SEPARATOR))
 }
 
 /// What changed between the curves of the same speakers: the band if it was a single one for all.
@@ -1392,6 +1400,17 @@ mod tests {
             };
             assert_eq!(lines, [expected]);
         }
+    }
+
+    /// Without one speaker the lists differ, but no band that both tell does.
+    #[test]
+    fn a_question_without_a_differing_band_keeps_its_words() {
+        let raised = [(KnownChannel::FrontLeft, 10), (KnownChannel::FrontRight, 5)];
+        let all = mixed(EqualizerTarget::All, &raised);
+        let mut fewer = all.clone();
+        fewer.curves.pop();
+        assert_eq!(differing_text(Language::German, &fewer, &all), None);
+        assert_eq!(differing_text(Language::German, &all, &fewer), None);
     }
 
     /// Two lines of each read arrive without their beginning, not always the same ones.

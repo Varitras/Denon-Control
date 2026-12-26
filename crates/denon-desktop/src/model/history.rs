@@ -946,9 +946,10 @@ impl Words<'_> {
         if let (Some(Reported::EqualizerCurves(now)), Some(Reported::EqualizerCurves(after))) =
             (now, after)
             && now_text == after_text
+            && let Some(now_bands) = graphic_eq::differing_text(self.language, now, after)
+            && let Some(after_bands) = graphic_eq::differing_text(self.language, after, now)
         {
-            now_text = graphic_eq::differing_text(self.language, now, after);
-            after_text = graphic_eq::differing_text(self.language, after, now);
+            (now_text, after_text) = (now_bands, after_bands);
         }
         format!(
             "{}: {} {now_text}, {} {after_text}",
