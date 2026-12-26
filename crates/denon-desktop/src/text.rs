@@ -384,7 +384,7 @@ texts! {
     BluetoothHeadphonesConnected => ("Bluetooth-Kopfhörer verbunden", "Bluetooth headphones connected"),
     HeadphonesConnected => ("Verbunden", "Connected"),
     HeadphonesDisconnected => ("Getrennt", "Disconnected"),
-    WithSpeakers => ("Bluetooth + Lautsprecher", "Bluetooth + speakers"),
+    WithSpeakers => ("Mit Lautsprechern", "With speakers"),
     BluetoothOnly => ("Nur Bluetooth", "Bluetooth only"),
     Floor => ("Boden", "Floor"),
     HeightAndFloor => ("Höhe + Boden", "Height + floor"),
