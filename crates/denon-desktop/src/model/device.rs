@@ -770,6 +770,11 @@ impl DeviceModel {
         self.speaker_setup_switching() && (is_speaker_setup(key) || is_of_the_graphic_eq(key))
     }
 
+    /// Whether an HDMI setting has to wait for a cable test, or for what it changed to be put back.
+    pub fn waits_for_a_cable_test(&self, key: &GroupKey) -> bool {
+        matches!(key, GroupKey::Hdmi(..)) && self.hdmi_diagnostics.moves_settings()
+    }
+
     /// Whether the value of `key` may still move by itself: a command of this app that is on its
     /// way, or the main zone's source changed a moment ago. The one question every check of a
     /// reported value against the receiver's next one asks. Ends with the report, a failure, the
@@ -1726,6 +1731,7 @@ impl DeviceModel {
         self.pending.is_pending(control)
             || volume_waiting
             || self.waits_for_a_curve(&change.key)
+            || self.waits_for_a_cable_test(&change.key)
             || undo_under_way
             || self.may_still_move(&change.key)
     }
@@ -1987,6 +1993,7 @@ impl DeviceModel {
         // Into an unknown preset or source: the switch's report tells where a write would land.
         let key = group_key(action);
         let place_unknown = self.waits_for_speaker_setup_switch(&key)
+            || self.waits_for_a_cable_test(&key)
             || (is_of_the_graphic_eq(&key) && self.may_still_move(&key))
             || (matches!(action, Action::SetSetupValue { .. }) && self.waits_for_a_curve(&key))
             || (is_of_the_graphic_eq(&key) && self.brings_curves_back())

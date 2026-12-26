@@ -241,7 +241,8 @@ pub fn setting_row(
         HdmiSettingKind::Hdcp => "hdmi-hdcp",
         HdmiSettingKind::SignalFormat => "hdmi-signal-format",
     };
-    let pending = model.pending().is_pending(ControlId::HdmiSetting(kind));
+    let pending = model.pending().is_pending(ControlId::HdmiSetting(kind))
+        || model.hdmi_diagnostics.moves_settings();
     let picked = combo_row(ui, label, id_salt, &current, pending, |ui| {
         let mut chosen = None;
         for choice in &row.choices {
