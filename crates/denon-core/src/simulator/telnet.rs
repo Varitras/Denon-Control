@@ -2070,7 +2070,16 @@ mod tests {
             answer(&mut state, "SSVCTZMALIM OFF"),
             ["MVMAX 84", "SSVCTZMALIM OFF"]
         );
-        assert!(volume_limit_pair("SSHOSCON ON").is_some());
+        // Measured 2026-12-26, as is that the trigger output sends none.
+        for line in [
+            "SSHOSCON ON",
+            "SSHOSPAS ON",
+            "SSHOSCONSTS HD2",
+            "SSHOSCONARC OFF",
+        ] {
+            assert!(volume_limit_pair(line).is_some(), "{line}");
+        }
+        assert!(volume_limit_pair("TR1 OFF").is_none());
     }
 
     /// Measured 2026-12-20 on the X3800H, with zone 2 off before.

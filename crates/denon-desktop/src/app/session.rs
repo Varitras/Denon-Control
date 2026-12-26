@@ -1041,7 +1041,7 @@ mod tests {
         DeviceConfiguration, EqualizerSpeakers, EqualizerTarget, HdmiTest, KnownChannel,
         KnownSource, LibraryPage, LibrarySection, MacAddress, NoHdmiTestResult, OverviewArea,
         QuietRefusal, ReceiverState, SetupValue, SimulatedReceiver, SimulatorProfile, Snapshot,
-        SoundDetailKind, Source, SpeakerCurves, Volume, Zone,
+        SoundDetailKind, Source, SpeakerCurves, TriggerEntry, Volume, Zone,
     };
     use tokio::sync::mpsc;
 
@@ -1056,6 +1056,7 @@ mod tests {
     use crate::model::overview_cards::testing::lines;
     use crate::model::pending::PENDING_TIMEOUT_SECONDS;
     use crate::model::setup_overview::{OverviewSection, SectionState, SetupOverview};
+    use crate::model::setup_values::trigger_entry;
     use crate::model::sources::{ReadState, SourcesRead, SourcesView};
     use crate::settings::STATE_FILE;
     use crate::text::{Language, Text, tr};
@@ -2101,6 +2102,26 @@ Connection: close
         let state = &fixture.session.models()[0].state;
         let curve = state.equalizer_curve(LAST_OF_THE_LIST).expect("read");
         assert_eq!(curve, [0, 0, 0, 0, 10, 0, 0, 0, 0]);
+    }
+
+    /// As a receiver sends it, in 150 to 230 ms: the first entry came long before the changed one.
+    #[tokio::test]
+    async fn an_undos_read_of_the_trigger_ends_with_the_whole_list() {
+        const LIST_DURATION: Duration = Duration::from_millis(170);
+        let kind = SetupValueKind::TriggerAssignments;
+        let last = TriggerEntry::Source(KnownSource::Game1);
+        let mut fixture = Fixture::online().await;
+        let told = |session: &Session| trigger_entry(&session.models()[0].state, last);
+        fixture
+            .receive_until(|session| told(session) == Some(true))
+            .await;
+        fixture.simulator.set_slow_list("SSTO1 ?", LIST_DURATION);
+        fixture.simulator.change_in_setup_menu("SSTO1GAME1", "OFF");
+        fixture.session.read_setup_value(DEVICE, kind);
+        fixture
+            .receive_until(|session| session.models()[0].setup_value_read_ended(kind))
+            .await;
+        assert_eq!(told(&fixture.session), Some(false));
     }
 
     fn graphic_eq(session: &Session) -> GraphicEqView {

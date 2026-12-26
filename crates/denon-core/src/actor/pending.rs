@@ -628,6 +628,17 @@ mod tests {
         assert!(SPEAKER_SETUP_LIST_CONFIRM_DEADLINE <= LONGEST_CONFIRM_DEADLINE);
     }
 
+    /// Each set of the trigger is answered with the whole list, twice with its query, and several
+    /// entries can be switched one right after another.
+    #[test]
+    fn a_trigger_entry_waits_like_the_list_that_answers_it() {
+        let set = Command::SetTriggerEntry {
+            entry: denon_protocol::TriggerEntry::MainZone,
+            is_on: true,
+        };
+        assert_eq!(confirm_deadline(&set), SPEAKER_SETUP_LIST_CONFIRM_DEADLINE);
+    }
+
     /// Probe 2026-10-25: a preset switch is echoed after 0.97-1.94 s.
     #[test]
     fn speaker_preset_gets_the_preset_deadline() {
