@@ -86,9 +86,8 @@ impl HdmiDiagnostics {
         self.running = Some(Running::Cable);
     }
 
-    /// Whether the cable test asked for still has its receiver.
-    /// Whether HDMI settings are changed and put back now. One the user chose in between would be
-    /// taken for one still wrong.
+    /// Whether HDMI settings are changed, put back or compared with the old ones now. One the user
+    /// chose in between would be taken for one still wrong.
     pub fn moves_settings(&self) -> bool {
         matches!(
             self.running,
@@ -96,6 +95,7 @@ impl HdmiDiagnostics {
         )
     }
 
+    /// Whether the cable test asked for still has its receiver.
     pub fn runs_cable_test(&self) -> bool {
         self.running == Some(Running::Cable)
     }
