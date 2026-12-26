@@ -122,6 +122,9 @@ and the volume is grey; you can still change it.
   and, if you like, a third one in wide windows; the volume in dB or on the receiver's 0–98
   scale; settings that do not apply right now shown greyed out instead of left out. The **About**
   tab shows the version of the app.
+- **Two layouts** (Settings → Appearance → Layout): **Classic**, or **With header**, which keeps the
+  cover, title, playback buttons and the main zone's volume in a strip above all tabs. There the
+  accent colour follows the cover; **Accent colour from the cover** under Colours switches that off.
 - **Header buttons** beside the device menu: the remote, the inputs, the speaker setup, Dirac
   details (on a receiver with Dirac), device info, the history and all settings. The ones that
   do not fit move into the device menu, all settings first; the remote always stays.
