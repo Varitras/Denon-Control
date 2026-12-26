@@ -93,6 +93,23 @@ foreach ($expected in @(@('Dirac Live', 'yes'), @('Speaker presets', 'no answer'
     Assert-True ($functions[$expected[0]] -eq $expected[1]) "$($expected[0]) is '$($expected[1])': $($functions[$expected[0]])"
 }
 
+# -- what the project does not know yet ---------------------------------------------------
+
+$unknownEntries = @(
+    [ordered]@{ part = 'telnet'; request = 'PSBAS ?'; lines = @('PSBAS 50', 'QQNEWFL 495', 'R1Synthetic Room') },
+    # Sent unasked while a page was read; the second line of a list adds nothing.
+    [ordered]@{ part = 'video'; request = '3'; status = 200; answer = '<x/>'; lines = @('SSZZZ ON', 'QQNEWFL 50', 'SSTTLFL 50') },
+    [ordered]@{ part = 'http'; request = '/goform/Deviceinfo.xml'; status = 200; answer = '<Device_Info><FuncName>AudioDelay</FuncName><FuncName>HologramMode</FuncName><Commands><GetHologram>1</GetHologram><SetHologram>1</SetHologram><GetZoneName>1</GetZoneName></Commands></Device_Info>' },
+    [ordered]@{ part = 'audio'; request = '1'; status = 200; answer = '<listSetupMenu><Audyssey>3</Audyssey><DACFilter layer1="DAC Filter">3</DACFilter><BilingualMode>1</BilingualMode></listSetupMenu>'; lines = @() },
+    # A page that is no menu: its values are settings, not entries.
+    [ordered]@{ part = 'control'; request = '1'; status = 200; answer = '<MainZone><Hologram>3</Hologram></MainZone>'; lines = @() }
+)
+$unknown = Get-Unknown $unknownEntries
+Assert-True (($unknown.telnet -join ', ') -eq 'QQNEWFL (telnet PSBAS ?), SSZZZ (video 3)') "unknown Telnet lines are listed once, without their value: $($unknown.telnet -join ', ')"
+Assert-True (($unknown.functions -join ', ') -eq 'HologramMode') "unknown functions of the device info: $($unknown.functions -join ', ')"
+Assert-True (($unknown.commands -join ', ') -eq 'GetHologram, SetHologram') "unknown commands of the device info: $($unknown.commands -join ', ')"
+Assert-True (($unknown.menu_entries -join ', ') -eq 'audio/DACFilter') "unknown menu entries the receiver offers: $($unknown.menu_entries -join ', ')"
+
 # -- Bluetooth headphones ----------------------------------------------------------------
 
 # The answer names the headphones and their address; only the state is kept.
@@ -523,6 +540,7 @@ $methods = @($old.Http | ForEach-Object { ($_ -split ' ')[1] + ' ' + ($_ -split 
 Assert-True (@($methods | Where-Object { $_ -notmatch '^POST /(goform/AppCommand(0300)?\.xml|ACT/control)$' }).Count -eq 0) "only the app commands are posted: $($methods -join ', ')"
 $posted = @($old.Http | Where-Object { $_ -like '* POST *' }) -join ' '
 Assert-True ($old.Report.functions['Zone 2'] -eq 'yes' -and $old.Report.functions['Dirac Live'] -eq 'no answer') 'the file says which functions the receiver has'
+Assert-True (@($old.Report.unknown.telnet).Count -eq 0 -and $old.Text.IndexOf('"unknown"') -lt $old.Text.IndexOf('"entries"')) 'the file lists what is unknown before the answers'
 Assert-True ($posted -notmatch 'Lock|QuickSelect') 'no lock or quick select is asked'
 foreach ($secret in @('Synthetic', '0A1B2C3D4E5F', '127.0.0.1')) {
     Assert-True (-not $old.Text.Contains($secret)) "'$secret' is not in the file"
