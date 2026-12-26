@@ -88,8 +88,9 @@ pub struct HdmiTestRun {
     pub result: HdmiTestResult,
     /// What an input test measured.
     pub signals: Option<TestedSignals>,
-    /// The HDCP version of each TV that told one; only an input test asks for it.
-    pub television_hdcp: BTreeMap<HdmiOutput, String>,
+    /// The HDCP version of each TV that told one; `None` when the test did not ask for it, as only
+    /// an input test does.
+    pub television_hdcp: Option<BTreeMap<HdmiOutput, String>>,
     /// Whether the receiver took the end of the test.
     pub is_ended: bool,
 }
@@ -250,7 +251,7 @@ impl Auxiliary {
             source: watch.source,
             result: test_result(page, &run.result),
             signals: None,
-            television_hdcp: BTreeMap::new(),
+            television_hdcp: None,
             is_ended: run.is_ended,
         })
     }
@@ -265,7 +266,7 @@ impl Auxiliary {
             source: watch.source,
             result: HdmiTestResult::NoDevice,
             signals: None,
-            television_hdcp: BTreeMap::new(),
+            television_hdcp: None,
             is_ended: search.is_ended,
         };
         let found = match search.result {
@@ -283,7 +284,7 @@ impl Auxiliary {
             run.result = HdmiTestResult::None(NoHdmiTestResult::NotRead);
             return Ok(run);
         };
-        run.television_hdcp = found.television_hdcp;
+        run.television_hdcp = Some(found.television_hdcp);
         if !found.inputs.contains(index) {
             return Ok(run);
         }

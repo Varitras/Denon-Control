@@ -16691,7 +16691,7 @@ fn the_hdmi_diagnostics_fit_small_windows_in_both_languages() {
                 source: KnownSource::MediaPlayer,
                 result: HdmiTestResult::Failed(HdmiFault::Known(HdmiFaultPart::Player, 11)),
                 signals: None,
-                television_hdcp: BTreeMap::new(),
+                television_hdcp: None,
                 is_ended: false,
             }));
             let harness = hdmi_diagnostics_in(model, language, size);

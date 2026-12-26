@@ -133,7 +133,8 @@ async fn the_input_test_finds_the_device_first_and_tells_the_signal() {
     assert_eq!(signals.input.resolution.as_deref(), Some("4K60"));
     assert_eq!(signals.input.hdcp, None);
     assert_eq!(signals.output.hdcp.as_deref(), Some("2.3"));
-    assert_eq!(run.television_hdcp[&HdmiOutput::One], "2.3");
+    let versions = run.television_hdcp.expect("asked for");
+    assert_eq!(versions[&HdmiOutput::One], "2.3");
     assert!(run.is_ended);
     let expected = [
         SEARCH_START,

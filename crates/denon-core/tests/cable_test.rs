@@ -420,6 +420,25 @@ async fn a_connection_that_comes_back_within_a_minute_puts_back() {
     lab.assert_all_as_before().await;
 }
 
+/// The address went to another receiver during the test, one with a limit of its own. The web is
+/// written to before Telnet is back, so the web has to tell first who answers there.
+#[tokio::test(start_paused = true)]
+async fn another_receiver_at_the_address_keeps_its_limit() {
+    let lab = Lab::new().await;
+    let own_info = lab.receiver.device_info().to_owned();
+    let running = lab.start(&lab.record().await);
+    wait_for_set(&lab.receiver, START).await;
+    tokio::time::sleep(AMID_THE_TEST).await;
+    lose(&lab.receiver);
+    let other_info = own_info.replace("MAC_REDACTED", "OTHER");
+    lab.receiver.replace_device_info(other_info);
+    let run = running.await.expect("task").expect("run");
+    assert_eq!(run.restore, CableTestRestore::NotRead);
+    let sets = lab.receiver.hdmi_test_sets();
+    let limits: Vec<_> = sets.iter().filter(|set| set.starts_with("8 ")).collect();
+    assert!(limits.is_empty(), "{limits:?}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_connection_that_stays_away_leaves_the_record_for_later() {
     let lab = Lab::new().await;
