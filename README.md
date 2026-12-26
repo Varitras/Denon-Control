@@ -10,7 +10,7 @@ remote control or the receiver's on-screen menu.
 > This is an independent project. It is not affiliated with or endorsed by Denon. Denon and other
 > product names are trademarks of their respective owners.
 
-![The Listen tab with volume, source, what is playing and the queue](docs/images/listen.png)
+![The Listen tab: what is playing and the volume in a strip at the top, below it source, sound mode and the queue](docs/images/listen.png)
 
 *The Listen tab. All pictures show example data.*
 
@@ -91,12 +91,13 @@ The command-line tool reads the same `config.toml` (see [Configuration](#configu
 ## Desktop app
 
 One tab per receiver, each with a status dot (online, standby, connecting, synchronising,
-unreachable). Each receiver's dashboard has these tabs:
+unreachable). A strip at the top always shows what is playing, with its playback buttons, and the
+main zone's volume, mute and power. Below it are these tabs:
 
 | Tab | Content |
 |---|---|
 | **Home** | The parts you use most; at first the main zone and the active speakers. |
-| **Listen** | The incoming signal, the main zone, a zone 2 line, sound mode and Dirac slot, what is playing (with cover, progress bar and playback buttons) and the HEOS queue. |
+| **Listen** | The incoming signal, the main zone's source, quick select and sleep timer, a zone 2 line, sound mode and Dirac slot, and the HEOS queue. |
 | **Sound** | Sound mode, Dirac slot, tone, subwoofer and channel levels, Audyssey values and the sound details of the current mode, with Auto Lip Sync. On the AVC-X3800H, **Adjust EQ…** opens the graphic EQ with nine sliders, for all speakers, left/right pairs or single speakers; they move only while room correction (Dirac or Audyssey) is off. |
 | **Signal and picture** | Input format, sample rate, channels, resolutions, HDMI and video settings, input signal and active speakers, the TV and HDMI card, and the receiver's HDMI control settings. |
 | **Zone 2** | Receivers with a second zone: power, volume, mute, source, quick select, sleep timer, the zone 2 settings, the zone's fixed or variable volume, volume limit, power-on volume and mute level, and All Zone Stereo (starting it asks first). |
@@ -118,13 +119,16 @@ and the volume is grey; you can still change it.
   stands beside the cards; in a small window **+ Add** in the header opens it. Right-click a part
   to hide it, move it, put it on Home or in the other column.
 - **Settings:** language, the tab to open at start, light or dark theme, zoom and all colours;
-  symbols with words, or words only, on buttons, tabs and rows; two columns when there is room
-  and, if you like, a third one in wide windows; the volume in dB or on the receiver's 0–98
+  symbols with words, or words only, on buttons, tabs and rows; more than one column when
+  there is room; the volume in dB or on the receiver's 0–98
   scale; settings that do not apply right now shown greyed out instead of left out. The **About**
   tab shows the version of the app.
-- **Two layouts** (Settings → Appearance → Layout): **Classic**, or **With header**, which keeps the
-  cover, title, playback buttons and the main zone's volume in a strip above all tabs. There the
+- **Two layouts** (Settings → Appearance → Layout): **With header** is the one described here. Its
   accent colour follows the cover; **Accent colour from the cover** under Colours switches that off.
+  **Classic** has no strip: the Listen tab shows what is playing and the volume in cards.
+
+  ![The Listen tab in the classic layout, with cards for the main zone, sound, what is playing and the queue](docs/images/listen-classic.png)
+
 - **Header buttons** beside the device menu: the remote, the inputs, the speaker setup, Dirac
   details (on a receiver with Dirac), device info, the history and all settings. The ones that
   do not fit move into the device menu, all settings first; the remote always stays.
@@ -180,7 +184,7 @@ and the volume is grey; you can still change it.
   needs the receiver's built-in web pages (*Web Control*). Receivers with the older Web Control
   (HTTPS, such as the AVR-X3600H) do not have these pages, so the button is not shown. If a single
   page cannot be read, the window says which area is incomplete.
-- **Library…** (in Now playing on the Listen tab): your HEOS favourites, recently played stations
+- **Library…** (beside the title in the strip at the top): your HEOS favourites, recently played stations
   and tracks, playlists, and the music sources, with a search where the source offers one. The
   receiver must be signed in to a HEOS account (in the HEOS app).
 
