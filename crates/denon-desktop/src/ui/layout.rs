@@ -144,15 +144,11 @@ pub fn show<'a>(
             player_header::show(ui, model, view, strip, actions);
             ui.add_space(CARD_GAP);
         }
-        let picked = if strip.is_low() {
-            // The low strip is for windows the tabs can be wider than. The bar shows only then.
-            ScrollArea::horizontal()
-                .id_salt(TAB_ROW_ID)
-                .show(ui, |ui| tab_row(ui, view, edit, &layout, shown))
-                .inner
-        } else {
-            tab_row(ui, view, edit, &layout, shown)
-        };
+        // A narrow or zoomed window can be less wide than the tabs. The bar shows only then.
+        let picked = ScrollArea::horizontal()
+            .id_salt(TAB_ROW_ID)
+            .show(ui, |ui| tab_row(ui, view, edit, &layout, shown))
+            .inner;
         if let Some(note) = strip_note(strip, edit.editing, layout.is_empty()) {
             ui.weak(tr(view.language, note));
         }

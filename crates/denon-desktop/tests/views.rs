@@ -18105,7 +18105,7 @@ fn every_tab_can_be_reached_in_a_narrow_window() {
                     delta: Vec2::new(-400.0, 0.0),
                     phase: eframe::egui::TouchPhase::Move,
                     modifiers: eframe::egui::Modifiers::NONE,
- source: eframe::egui::MouseWheelSource::Unknown,
+                    source: eframe::egui::MouseWheelSource::Unknown,
                 });
                 harness.run_steps(30);
                 assert!(
