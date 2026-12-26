@@ -15,7 +15,7 @@ use super::widgets::{CARD_GAP, notice_line, notice_with_button, tab};
 use crate::appearance::Appearance;
 use crate::model::action::Action;
 use crate::model::auto_columns::{STACK_BELOW_WIDTH, WIDE_COLUMNS, spread_if, widen_tab};
-use crate::model::customisation::{Customisation, shown_layout, visible_layout};
+use crate::model::customisation::shown_layout;
 use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::DeviceModel;
 use crate::model::hdmi_diagnostics::left_notice;
@@ -102,7 +102,7 @@ pub fn show<'a>(
     // Customising works on what applies now; the greyed-out extras are only for reading.
     let greyed = view.appearance.show_unavailable && !edit.editing;
     let full = if greyed {
-        tabs_shown_in(layout_with_unavailable(model), &now, edit.customisation)
+        layout_with_unavailable(model)
     } else {
         now.clone()
     };
@@ -118,13 +118,17 @@ pub fn show<'a>(
         shown_layout(now.clone(), edit.customisation, true),
         edit.spread,
     );
+    let arranged = |layout: Vec<TabLayout>| {
+        let layout = shown_layout(layout, edit.customisation, edit.editing);
+        // After the spread, so a card dropped here lands in the column it is stored in.
+        strip.without_parts(spread_if(layout, edit.spread))
+    };
+    let layout = if greyed {
+        only_tabs_of(&arranged(now.clone()), arranged(full.clone()))
+    } else {
+        arranged(full.clone())
+    };
     edit.layout = now;
-    let layout = spread_if(
-        shown_layout(full.clone(), edit.customisation, edit.editing),
-        edit.spread,
-    );
-    // After the spread, so a card dropped here lands in the column it is stored in.
-    let layout = strip.without_parts(layout);
     let shown = shown_tab(view.tab, &layout);
     edit.shown = shown;
     let panel_width = match edit.adding {
@@ -524,19 +528,12 @@ fn column(ui: &mut Ui, width: f32, add_contents: impl FnOnce(&mut Ui)) {
     });
 }
 
-/// The tabs of `full` that `now` shows too. A tab with only greyed-out parts would stand on screen
-/// while menu moves, worked out on `now`, pass over it as empty.
-fn tabs_shown_in(
-    full: Vec<TabLayout>,
-    now: &[TabLayout],
-    customisation: Option<&Customisation>,
-) -> Vec<TabLayout> {
-    let shown: Vec<DashboardTab> = visible_layout(now.to_vec(), customisation)
-        .iter()
-        .map(|tab| tab.tab)
-        .collect();
-    full.into_iter()
-        .filter(|tab| shown.contains(&tab.tab))
+/// The tabs of `now`, with what `greyed` adds to them. A tab with only greyed-out parts would stand
+/// on screen while menu moves, worked out on `now`, pass over it as empty.
+fn only_tabs_of(now: &[TabLayout], greyed: Vec<TabLayout>) -> Vec<TabLayout> {
+    let with_greyed = |tab: &TabLayout| greyed.iter().find(|other| other.tab == tab.tab);
+    now.iter()
+        .map(|tab| with_greyed(tab).unwrap_or(tab).clone())
         .collect()
 }
 
