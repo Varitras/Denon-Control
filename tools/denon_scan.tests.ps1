@@ -49,6 +49,56 @@ foreach ($command in $AppCommands + @($AppCommands0300.Keys)) {
     Assert-True ($command.StartsWith('Get') -and $command -notmatch 'Lock|QuickSelect|Update|Firmware') "$command only reads"
 }
 
+# -- everything the app reads ------------------------------------------------------------
+
+# The scan fell behind the app once: a function added there went unnoticed here.
+$protocolSource = Join-Path $PSScriptRoot '../crates/denon-protocol/src'
+$isRepository = Test-Path -LiteralPath $protocolSource
+Assert-True ($isRepository -or -not (Test-Path (Join-Path $PSScriptRoot '../Cargo.toml'))) 'the protocol sources are found'
+if ($isRepository) {
+    $sourceText = @(Get-ChildItem -LiteralPath $protocolSource -Recurse -Filter '*.rs' | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
+    $appQueries = @([regex]::Matches($sourceText, '"([A-Z][A-Z0-9/ .:]*\?)"') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+    Assert-True ($appQueries.Count -gt 100) "the app's queries are found: $($appQueries.Count)"
+    $missing = @($appQueries | Where-Object { $TelnetQueries -notcontains $_ -and $StateQueries -notcontains $_ })
+    Assert-True ($missing.Count -eq 0) "the scan asks all the app asks: $($missing -join ', ')"
+    $availability = [IO.File]::ReadAllText((Join-Path $protocolSource 'sound_detail_availability.rs'))
+    $pairs = @([regex]::Matches($availability, '\(\s*"(Get\w+)",\s*"(\w+)"'))
+    Assert-True ($pairs.Count -gt 10) "the app's sound detail parameters are found: $($pairs.Count)"
+    foreach ($pair in $pairs) {
+        $command = $pair.Groups[1].Value
+        $parameter = $pair.Groups[2].Value
+        Assert-True (@($AppCommands0300[$command]) -contains $parameter) "the scan asks $command for '$parameter'"
+    }
+}
+
+# -- which functions the receiver has ----------------------------------------------------
+
+$listed = @($AppFunctions.Values | ForEach-Object { $_ })
+$unknown = @($listed | Where-Object { $TelnetQueries -notcontains $_ })
+Assert-True ($unknown.Count -eq 0) "every function is told by a query of the scan: $($unknown -join ', ')"
+$functionEntries = @(
+    [ordered]@{ part = 'telnet'; request = 'PSDIRAC ?'; lines = @('PSDIRAC OFF') },
+    [ordered]@{ part = 'telnet'; request = 'SPPR ?'; lines = @() },
+    # Lines of something else, or a list without an entry, are no answer.
+    [ordered]@{ part = 'telnet'; request = 'PSHEQ ?'; lines = @('SYSMI Stereo') },
+    [ordered]@{ part = 'telnet'; request = 'SSTO1 ?'; lines = @('SSTO1 END') },
+    [ordered]@{ part = 'telnet'; request = 'OPALS ?'; lines = @() },
+    [ordered]@{ part = 'telnet'; request = 'SSALS ?'; lines = @('SSALSSET OFF') }
+)
+$functions = Get-AppFunctions $functionEntries
+foreach ($expected in @(@('Dirac Live', 'yes'), @('Speaker presets', 'no answer'), @('Headphone EQ', 'no answer'),
+        @('Trigger output assignment', 'no answer'), @('Auto Lip Sync', 'yes'), @('Bass Sync', 'not asked'))) {
+    Assert-True ($functions[$expected[0]] -eq $expected[1]) "$($expected[0]) is '$($expected[1])': $($functions[$expected[0]])"
+}
+
+# -- Bluetooth headphones ----------------------------------------------------------------
+
+# The answer names the headphones and their address; only the state is kept.
+$bluetoothAnswer = '<s:Envelope><BTConfig>&lt;BluetoothStatus&gt;&lt;connectedStatus&gt;CONNECTED&lt;/connectedStatus&gt;&lt;connectedDevice&gt;&lt;name&gt;Synthetic Ears&lt;/name&gt;&lt;/connectedDevice&gt;&lt;hasPairedDevices&gt;1&lt;/hasPairedDevices&gt;&lt;connectionType&gt;TX&lt;/connectionType&gt;&lt;/BluetoothStatus&gt;</BTConfig></s:Envelope>'
+$bluetoothState = Get-BluetoothState $bluetoothAnswer
+Assert-True ($bluetoothState -eq 'connectedStatus=CONNECTED connectionType=TX hasPairedDevices=1') "only the Bluetooth state is kept: $bluetoothState"
+Assert-True ((Get-BluetoothState '<html>Synthetic Ears</html>') -eq '') 'an answer without a state keeps nothing'
+
 # -- stop when the receiver changes -----------------------------------------------------
 
 $baseline = @{}
@@ -468,8 +518,9 @@ foreach ($line in $old.Telnet) {
 }
 Assert-True ($old.Telnet.Count -eq $TelnetQueries.Count + 2 * $StateQueries.Count) "every query is asked once: $($old.Telnet.Count)"
 $methods = @($old.Http | ForEach-Object { ($_ -split ' ')[1] + ' ' + ($_ -split ' ')[2] } | Where-Object { $_ -notlike 'GET *' })
-Assert-True (@($methods | Where-Object { $_ -notmatch '^POST /goform/AppCommand(0300)?\.xml$' }).Count -eq 0) "only the app commands are posted: $($methods -join ', ')"
+Assert-True (@($methods | Where-Object { $_ -notmatch '^POST /(goform/AppCommand(0300)?\.xml|ACT/control)$' }).Count -eq 0) "only the app commands are posted: $($methods -join ', ')"
 $posted = @($old.Http | Where-Object { $_ -like '* POST *' }) -join ' '
+Assert-True ($old.Report.functions['Zone 2'] -eq 'yes' -and $old.Report.functions['Dirac Live'] -eq 'no answer') 'the file says which functions the receiver has'
 Assert-True ($posted -notmatch 'Lock|QuickSelect') 'no lock or quick select is asked'
 foreach ($secret in @('Synthetic', '0A1B2C3D4E5F', '127.0.0.1')) {
     Assert-True (-not $old.Text.Contains($secret)) "'$secret' is not in the file"
