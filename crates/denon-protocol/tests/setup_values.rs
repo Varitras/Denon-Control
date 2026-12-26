@@ -393,6 +393,32 @@ fn a_trigger_entry_is_set_on_the_measured_model_only() {
     assert!(encode(&set(follow, true), Some(&measured)).is_err());
 }
 
+/// Taken by the X3800H on 2026-12-26; never tried on another model.
+#[test]
+fn pass_through_arc_and_the_trigger_output_are_set_on_the_measured_model_only() {
+    use SetupValueKind as Kind;
+    let model = |name: &str| Capabilities {
+        model: name.to_owned(),
+        ..capabilities(2)
+    };
+    let measured = model("AVC-X3800H");
+    let other = model("AVR-X3600H");
+    for (kind, value, line) in [
+        (Kind::HdmiPassThrough, "ON", "SSHOSPAS ON"),
+        (Kind::HdmiPassThroughSource, "HD2", "SSHOSCONSTS HD2"),
+        (Kind::HdmiPassThroughSource, "LAS", "SSHOSCONSTS LAS"),
+        (Kind::HdmiArc, "OFF", "SSHOSCONARC OFF"),
+        (Kind::TriggerOutput, "OFF", "TR1 OFF"),
+    ] {
+        let command = set(kind, value);
+        assert_eq!(encode(&command, Some(&measured)).as_deref(), Ok(line));
+        assert!(encode(&command, Some(&other)).is_err(), "{line}");
+        assert!(encode(&command, None).is_err(), "{line}");
+    }
+    let missing_socket = set(Kind::HdmiPassThroughSource, "HD7");
+    assert!(encode(&missing_socket, Some(&measured)).is_err());
+}
+
 #[test]
 fn a_trigger_entry_is_found_by_its_token() {
     use denon_protocol::TriggerEntry;
