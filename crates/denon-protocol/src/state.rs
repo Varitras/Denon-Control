@@ -764,7 +764,8 @@ impl ReceiverState {
     }
 
     /// The echo of a curve is a single line without the end of its list, so it goes into the list
-    /// already complete.
+    /// already complete. A trigger entry comes with its whole list: it counts at once, too, and the
+    /// end of the list then drops what the receiver no longer names.
     fn store_setup_entry(&mut self, kind: SetupValueKind, entry: SetupEntry) -> Option<Changed> {
         let stored = self.setup_values.get(&kind);
         let Some(SetupValue::List(entries)) = stored.filter(|_| kind.is_set_by_entry()) else {

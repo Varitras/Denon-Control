@@ -1,7 +1,7 @@
-//! Values of the receiver's own setup menu that it tells over Telnet. Those in
-//! `SETTABLE_SETUP_VALUES` take a set, the others are read only. The protocol sheet has `SV`,
-//! `MNZST` and `TR` only; the forms come from reads of an X3800H and an X3600H (2026-12-18/19)
-//! and from the sets the X3800H echoed (2026-12-19/20).
+//! Values of the receiver's own setup menu that it tells over Telnet. Which of them take a set on
+//! which receiver is told by `is_settable_setup_value`, and for the lists by the graphic EQ and the
+//! trigger. The protocol sheet has `SV`, `MNZST` and `TR` only; the forms come from reads of an
+//! X3800H and an X3600H (2026-12-18/19) and from the sets the X3800H echoed (2026-12-19 to 26).
 
 use std::ops::RangeInclusive;
 
@@ -163,7 +163,7 @@ impl SetupValueKind {
 
     /// Whether a set changes one entry of this list. Its line then counts at once: it confirms the
     /// set, while the end of the list follows later.
-    pub(crate) fn is_set_by_entry(self) -> bool {
+    pub fn is_set_by_entry(self) -> bool {
         self == Self::TriggerAssignments || self.is_of_the_graphic_eq()
     }
 
@@ -579,8 +579,8 @@ const SETTABLE_LEVEL_DIGITS: usize = 2;
 /// for either.
 const MODEL_WITH_OTHER_SPELLINGS: &str = "AVR-X3600H";
 
-/// The only model whose Video Select and graphic EQ curves were set (2026-12-24) and whose HDMI
-/// diagnostics were run (2026-12-25).
+/// The only model whose Video Select and graphic EQ curves were set (2026-12-24), whose HDMI
+/// diagnostics were run (2026-12-25) and whose trigger, pass-through and ARC were set (2026-12-26).
 const MODEL_WITH_TRIED_SETS: &str = "AVC-X3800H";
 pub(crate) const VIDEO_SELECT_OFF: &str = "OFF";
 pub(crate) const VIDEO_SELECT_ON: &str = "ON";
@@ -630,7 +630,7 @@ pub fn is_settable_setup_value(
         || (takes_tried_sets(capabilities) && is_tried_value(kind, value))
 }
 
-/// Whether this is the model on which Video Select and the graphic EQ curves were set.
+/// Whether this is the model on which the sets were tried that no other model is offered.
 pub(crate) fn takes_tried_sets(capabilities: Option<&Capabilities>) -> bool {
     capabilities.is_some_and(|receiver| receiver.model == MODEL_WITH_TRIED_SETS)
 }

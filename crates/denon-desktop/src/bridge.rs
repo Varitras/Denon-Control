@@ -785,7 +785,7 @@ async fn run_job(job: Job, outbox: Outbox) {
         },
         Work::ReadSetupValue(kind, read) => {
             // Asked for by its kind, a list counts as answered with its first entry.
-            let target = if kind.is_of_the_graphic_eq() {
+            let target = if kind.is_set_by_entry() {
                 QueryTarget::SetupValues(kind.query())
             } else {
                 QueryTarget::SetupValue(kind)

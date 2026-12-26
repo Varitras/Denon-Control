@@ -1666,7 +1666,10 @@ fn volume_limit_pair(line: &str) -> Option<VolumeLimitPair> {
                 | SetupValueKind::HdmiControl
                 | SetupValueKind::TvAudioSwitching
                 | SetupValueKind::HdmiPowerOffControl
-                | SetupValueKind::HdmiPowerSaving,
+                | SetupValueKind::HdmiPowerSaving
+                | SetupValueKind::HdmiArc
+                | SetupValueKind::HdmiPassThrough
+                | SetupValueKind::HdmiPassThroughSource,
             ..
         }) => Some(SLOW_LIMITS),
         _ => None,

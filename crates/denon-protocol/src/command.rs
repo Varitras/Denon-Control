@@ -718,8 +718,9 @@ impl Command {
     /// the menu already has gets no echo (probes 2026-12-13), and the app's state may be
     /// stale (the menu also closes by timeout and from the remote), so the answer confirms it.
     /// The same holds for a setup menu setting: an X3800H sent no line when the power-on volume,
-    /// the volume limit and the screen saver were changed in its own menu (2026-12-19; the other
-    /// settings were not tried), and the answer also brings the true value when a set is refused.
+    /// the volume limit and the screen saver were changed in its own menu (2026-12-19; it did for
+    /// HDMI pass-through on 2026-12-26), and the answer also brings the true value when a set is
+    /// refused.
     /// Not for All Zone Stereo: the receiver tells its start and stop by itself, and answers the
     /// query with a burst of sound lines.
     pub fn query_after(&self) -> Option<QueryTarget> {

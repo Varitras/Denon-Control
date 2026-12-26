@@ -15,7 +15,8 @@ use super::graphic_eq;
 use super::setting_control::{Choice, choices};
 use crate::text::{Language, Text, measure, on_count, tr};
 
-/// Here and below, what can be changed stands before what is only shown.
+/// Here and below, what every receiver can change stands before what is only shown or can be changed
+/// on some.
 pub(crate) const ZONE2_KINDS: [SetupValueKind; 5] = [
     SetupValueKind::Zone2VolumeLevel,
     SetupValueKind::Zone2VolumeLimit,

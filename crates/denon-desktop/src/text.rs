@@ -827,8 +827,8 @@ texts! {
     TriggerOutput => ("Trigger-Ausgang 1", "Trigger out 1"),
     TriggerAssignments => ("Trigger 1 schaltet bei", "Trigger 1 switches with"),
     ArcHint => (
-        "Ohne ARC kommt der Ton des Fernsehers nicht über HDMI zum Receiver.",
-        "Without ARC the TV's sound does not reach the receiver over HDMI."
+        "Ohne ARC kann der Ton des Fernsehers am Receiver fehlen.",
+        "Without ARC the TV's sound may not reach the receiver."
     ),
     TriggerHint => (
         "Schaltet Geräte am Trigger-Ausgang, etwa eine Endstufe.",
