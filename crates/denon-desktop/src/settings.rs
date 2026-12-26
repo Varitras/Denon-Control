@@ -682,7 +682,7 @@ zoom_percent = 120
 
     /// A layout of a newer version opens as the usual one, and an unreadable switch as undecided.
     #[test]
-    fn an_unknown_layout_opens_as_classic_and_keeps_the_rest() {
+    fn an_unknown_layout_opens_as_the_usual_one_and_keeps_the_rest() {
         use crate::appearance::DashboardLayout;
         let folder = tempfile::tempdir().expect("temporary folder");
         fs::write(
@@ -695,10 +695,37 @@ zoom_percent = 120
         )
         .expect("write");
         let looks = load_state(folder.path()).appearance;
-        assert_eq!(looks.layout, DashboardLayout::Classic);
+        assert_eq!(looks.layout, DashboardLayout::PlayerHeader);
         assert_eq!(looks.accent_from_cover, None);
         assert_eq!(looks.zoom_percent, 120);
-        assert_eq!(Appearance::default().layout, DashboardLayout::Classic);
+    }
+
+    /// The first start and settings from before there were layouts; only a choice stays.
+    #[test]
+    fn the_player_header_is_the_usual_layout() {
+        use crate::appearance::DashboardLayout;
+        for (stored, expected) in [
+            ("", DashboardLayout::PlayerHeader),
+            (
+                "[appearance]\nzoom_percent = 120\n",
+                DashboardLayout::PlayerHeader,
+            ),
+            (
+                "[appearance]\nlayout = \"classic\"\n",
+                DashboardLayout::Classic,
+            ),
+        ] {
+            let folder = tempfile::tempdir().expect("temporary folder");
+            fs::write(folder.path().join(STATE_FILE), stored).expect("write");
+            assert_eq!(
+                load_state(folder.path()).appearance.layout,
+                expected,
+                "{stored}"
+            );
+        }
+        let empty = tempfile::tempdir().expect("temporary folder");
+        let first_start = load_state(empty.path()).appearance.layout;
+        assert_eq!(first_start, DashboardLayout::PlayerHeader);
     }
 
     /// `appearance` written as text instead of a table must not cost the rest of the file.

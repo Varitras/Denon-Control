@@ -39,7 +39,9 @@ use denon_core::{EqualizerTarget, SpeakerCurves};
 use denon_core::{Error, OverviewArea, OverviewEntry, OverviewGroup, OverviewPage};
 use denon_core::{HdmiFault, HdmiFaultPart, HdmiTest, HdmiTestResult, HdmiTestRun};
 use denon_desktop::Dashboard;
-use denon_desktop::appearance::{Appearance, BaseColour, Rgb, StatusColour, ThemeChoice};
+use denon_desktop::appearance::{
+    Appearance, BaseColour, DashboardLayout, Rgb, StatusColour, ThemeChoice,
+};
 use denon_desktop::cover_image::CoverImage;
 use denon_desktop::model::action::{Action, Origin, Outcome, Request};
 use denon_desktop::model::customisation::DEFAULT_HOME;
@@ -274,8 +276,14 @@ fn harness_in(
     size: Vec2,
     state_folder: &Path,
 ) -> Harness<'static, Fixture> {
+    let mut dashboard = Dashboard::new(language, state_folder.to_path_buf());
+    // Every part has a place of its own in the classic layout, so tests get it unless they name one.
+    let stored = std::fs::read_to_string(state_folder.join("denon-desktop.state.toml"));
+    if !stored.is_ok_and(|content| content.contains("layout = ")) {
+        dashboard.view.appearance.layout = DashboardLayout::Classic;
+    }
     let fixture = Fixture {
-        dashboard: Dashboard::new(language, state_folder.to_path_buf()),
+        dashboard,
         devices,
         actions: Vec::new(),
         requests: Vec::new(),
@@ -17114,7 +17122,6 @@ fn the_classic_layout_has_no_player_header() {
 /// The choice shows at once and is stored; the way back brings every row back where it was.
 #[test]
 fn the_layout_is_chosen_in_the_settings() {
-    use denon_desktop::appearance::DashboardLayout;
     let mut harness = harness(vec![player()], FIRST_WINDOW);
     let rows = |harness: &Harness<'_, Fixture>| {
         let labels = harness.query_all_by_role(Role::Label);
@@ -17620,7 +17627,6 @@ fn a_tab_the_player_header_empties_leaves_the_row() {
     harness.get_by_label(english(Text::CustomiseDone)).click();
     harness.run_steps(SETTLE_FRAMES);
 
-    use denon_desktop::appearance::DashboardLayout;
     harness.state_mut().dashboard.view.tab = DashboardTab::Home;
     harness.state_mut().dashboard.view.appearance.layout = DashboardLayout::Classic;
     harness.run_steps(SETTLE_FRAMES);
