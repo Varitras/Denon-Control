@@ -18,6 +18,10 @@ use crate::text::{Language, Text, band_decibels, tr};
 const FLAT: EqualizerBands = [0; EQUALIZER_BANDS.len()];
 const BAND_SEPARATOR: &str = " / ";
 const ARROW: &str = " → ";
+const LIST_SEPARATOR: &str = ", ";
+const ELLIPSIS: &str = "…";
+/// A question names so many differing bands; more would not be read.
+const DIFFERENCES_NAMED: usize = 3;
 
 /// What the pointer or the keyboard does to one slider.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,7 +81,7 @@ impl GraphicEqWindow {
         let shown = target.and_then(|target| shown_curves(model, target));
         let curve = shown.as_ref().and_then(|shown| shown.first().copied());
         let shown = shown.unwrap_or_default();
-        let lock = lock(model, curve.is_some());
+        let lock = lock(model, target, curve.is_some());
         self.held = self
             .held
             .filter(|held| lock.is_none() && Some(held.target) == target);
@@ -103,6 +107,7 @@ impl GraphicEqWindow {
             speakers_usable: is_reachable
                 && speakers.is_some()
                 && !is_reading
+                && !model.has_curves_on_their_way()
                 && !model.undo_under_way(),
             targets,
             targets_usable: is_reachable,
@@ -169,20 +174,30 @@ fn set_all(model: &DeviceModel, target: EqualizerTarget, curve: EqualizerBands) 
 }
 
 /// The curves of the speakers of `target` in the receiver's layout, front left first; those of its
-/// other speakers when none is there, as for one surround back speaker, whose curve has the name
-/// of a pair's.
+/// other speakers when none is there.
 fn shown_curves(model: &DeviceModel, target: EqualizerTarget) -> Option<Vec<EqualizerBands>> {
     let told = model.speaker_curves(target)?;
-    let labels = speaker_labels(&model.state);
+    let speakers = speakers_with_a_curve(&model.state);
     let curves = |is_shown: &dyn Fn(KnownChannel) -> bool| -> Vec<EqualizerBands> {
         let shown = told.curves.iter().filter(|(channel, _)| is_shown(*channel));
         shown.map(|(_, curve)| *curve).collect()
     };
-    let present = curves(&|channel| labels.contains(&channel.token()));
+    let present = curves(&|channel| speakers.contains(&channel));
     if present.is_empty() {
         return Some(curves(&|_| true));
     }
     Some(present)
+}
+
+/// The names under which the receiver tells the curves of its speakers: for a single surround back
+/// speaker those of the pair.
+fn speakers_with_a_curve(state: &ReceiverState) -> Vec<KnownChannel> {
+    let names = |label: &str| {
+        let targets = equalizer_targets(label);
+        let named = targets.channel.or(targets.group);
+        named.map(EqualizerTarget::channels).unwrap_or_default()
+    };
+    speaker_labels(state).into_iter().flat_map(names).collect()
 }
 
 /// The speakers of the receiver's layout; every one the program knows without it.
@@ -233,14 +248,14 @@ fn offered(state: &ReceiverState, speakers: EqualizerSpeakers) -> Vec<EqualizerT
 }
 
 /// Why the sliders do not move now.
-fn lock(model: &DeviceModel, is_told: bool) -> Option<Text> {
+fn lock(model: &DeviceModel, target: Option<EqualizerTarget>, is_told: bool) -> Option<Text> {
     let refusal = model
         .unavailable_reason()
         .or_else(|| refusal_now(&model.state));
     if refusal.is_some() {
         return refusal;
     }
-    if model.brings_curves_back() {
+    if model.brings_curves_back() || target.is_some_and(|it| model.may_know_old_curves(it)) {
         return Some(Text::HistoryUndoWaiting);
     }
     let mode_waits = model
@@ -318,6 +333,28 @@ pub fn curves_text(language: Language, curves: &SpeakerCurves) -> String {
     };
     let bands = curve.map(|tenths| band_text(language, tenths));
     format!("{} dB", bands.join(BAND_SEPARATOR))
+}
+
+/// The values of `curves` in the bands that differ in `other`, with their speakers.
+pub fn differing_text(language: Language, curves: &SpeakerCurves, other: &SpeakerCurves) -> String {
+    let of_speaker = |(channel, curve): &(KnownChannel, EqualizerBands)| {
+        let compared = other.curves.iter().find(|(it, _)| it == channel);
+        let bands = compared.into_iter().flat_map(|(_, compared)| {
+            let differs = |band: &usize| curve[*band] != compared[*band];
+            (0..EQUALIZER_BANDS.len()).filter(differs)
+        });
+        let named = bands.map(|band| {
+            let value = band_text(language, curve[band]);
+            format!("{} {} {value} dB", channel.token(), EQUALIZER_BANDS[band])
+        });
+        named.collect::<Vec<_>>()
+    };
+    let mut differing: Vec<String> = curves.curves.iter().flat_map(of_speaker).collect();
+    if differing.len() > DIFFERENCES_NAMED {
+        differing.truncate(DIFFERENCES_NAMED);
+        differing.push(ELLIPSIS.to_owned());
+    }
+    differing.join(LIST_SEPARATOR)
 }
 
 /// What changed between the curves of the same speakers: the band if it was a single one for all.
@@ -1342,11 +1379,11 @@ mod tests {
         for (language, expected) in [
             (
                 Language::German,
-                "Grafik-EQ Front: jetzt FL 1 kHz 1,5 dB, nach der Änderung FL 1 kHz 1,0 dB",
+                "Grafik-EQ Front: jetzt FL 1 kHz +1,5 dB, nach der Änderung FL 1 kHz +1,0 dB",
             ),
             (
                 Language::English,
-                "Graphic EQ Front: now FL 1 kHz 1.5 dB, after the change FL 1 kHz 1.0 dB",
+                "Graphic EQ Front: now FL 1 kHz +1.5 dB, after the change FL 1 kHz +1.0 dB",
             ),
         ] {
             let planned = model.plan_undo(language, VolumeScale::Decibels, restored, true);
