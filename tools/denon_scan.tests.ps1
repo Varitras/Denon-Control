@@ -85,11 +85,18 @@ $functionEntries = @(
     [ordered]@{ part = 'telnet'; request = 'PSHEQ ?'; lines = @('SYSMI Stereo') },
     [ordered]@{ part = 'telnet'; request = 'SSTO1 ?'; lines = @('SSTO1 END') },
     [ordered]@{ part = 'telnet'; request = 'OPALS ?'; lines = @() },
-    [ordered]@{ part = 'telnet'; request = 'SSALS ?'; lines = @('SSALSSET OFF') }
+    [ordered]@{ part = 'telnet'; request = 'SSALS ?'; lines = @('SSALSSET OFF') },
+    # This end line has no space.
+    [ordered]@{ part = 'telnet'; request = 'SSAEQEAC ?'; lines = @('SSAEQEACEND') },
+    # Silent when asked, told while a page was read.
+    [ordered]@{ part = 'telnet'; request = 'SS4SF ?'; lines = @() },
+    [ordered]@{ part = 'video'; request = '3'; status = 200; answer = '<x/>'; lines = @('SS4SFMRC OFF', 'PSBSC 00') },
+    [ordered]@{ part = 'state'; request = 'before Z2?'; lines = @('Z2OFF') }
 )
 $functions = Get-AppFunctions $functionEntries
 foreach ($expected in @(@('Dirac Live', 'yes'), @('Speaker presets', 'no answer'), @('Headphone EQ', 'no answer'),
-        @('Trigger output assignment', 'no answer'), @('Auto Lip Sync', 'yes'), @('Bass Sync', 'not asked'))) {
+        @('Trigger output assignment', 'no answer'), @('Auto Lip Sync', 'yes'), @('Bass Sync', 'not asked'),
+        @('Graphic EQ curves', 'no answer'), @('4K/8K format per input', 'yes'), @('Zone 2', 'yes'))) {
     Assert-True ($functions[$expected[0]] -eq $expected[1]) "$($expected[0]) is '$($expected[1])': $($functions[$expected[0]])"
 }
 
@@ -111,6 +118,24 @@ Assert-True (($unknown.telnet -join ', ') -eq 'QQNEWFL (telnet PSBAS ?), SSZZZ (
 Assert-True (($unknown.functions -join ', ') -eq 'HologramMode') "unknown functions of the device info: $($unknown.functions -join ', ')"
 Assert-True (($unknown.commands -join ', ') -eq 'GetHologram, SetHologram') "unknown commands of the device info: $($unknown.commands -join ', ')"
 Assert-True (($unknown.menu_entries -join ', ') -eq 'audio/DACFilter') "unknown menu entries the receiver offers: $($unknown.menu_entries -join ', ')"
+
+# Unredacted, as the scan sees it: both receivers the lists were made from offer this entry.
+$networkMenu = [ordered]@{ part = 'network'; request = '1'; status = 200; answer = '<listSetupMenu><FriendlyName>3</FriendlyName><RoonReady>3</RoonReady></listSetupMenu>'; lines = @() }
+Assert-True (@((Get-Unknown @($networkMenu)).menu_entries).Count -eq 0) 'the entries of the known receivers are not new'
+if ($isRepository) {
+    $fixtures = Join-Path $PSScriptRoot '../crates/denon-protocol/tests/fixtures/telnet'
+    $recorded = @(Get-ChildItem -LiteralPath $fixtures -Filter '*.txt' | ForEach-Object { [IO.File]::ReadAllLines($_.FullName) } | Where-Object { $_ })
+    Assert-True ($recorded.Count -gt 500) "the recorded lines are found: $($recorded.Count)"
+    $reported = @((Get-Unknown @([ordered]@{ part = 'telnet'; request = 'x'; lines = $recorded })).telnet)
+    Assert-True ($reported.Count -eq 0) "no recorded line counts as new: $($reported -join ', ')"
+}
+# A line can lose its beginning; the rest may be a name or a serial number.
+$bareName = @(
+    [ordered]@{ part = 'telnet'; request = 'NSFRN ?'; lines = @('NSFRN SYNTHROOM DENON') },
+    [ordered]@{ part = 'telnet'; request = 'PSBAS ?'; lines = @('SYNTHROOM DENON', 'ABC1234567890', '00:500:500') }
+)
+$summary = Get-Summary $bareName ''
+Assert-True (@($summary.unknown.telnet).Count -eq 0) "no part of a name or number is listed as new: $($summary.unknown.telnet -join ', ')"
 
 # -- Bluetooth headphones ----------------------------------------------------------------
 
@@ -567,7 +592,7 @@ Assert-True ($null -eq $newScan.Report.stopped) "a newer receiver with nothing o
 $script:Checkpoints = New-Object System.Collections.Generic.List[string]
 $protectEntries = ${function:Protect-Entries}
 function Protect-Entries {
-    $protected = @(& $protectEntries @args)
+    $protected = & $protectEntries @args
     $script:Checkpoints.Add((ConvertTo-JsonText $protected))
     return , $protected
 }
@@ -599,6 +624,9 @@ Assert-True ($standby.Report.standby -and $standby.Text.Contains('"standby": tru
 Assert-True ($standby.Report.web_control.generation -eq 'none') 'no Web Control, no pages'
 
 $changed = Invoke-FakeScan $telnetAnswers @{} 20
+Assert-True ($changed.Report.functions['Zone 2'] -eq 'yes' -and $changed.Report.functions['Trigger output'] -eq 'not asked') 'a stopped scan tells what it did not ask'
+$summaryText = @(Get-SummaryText $changed.Report) -join " "
+Assert-True ($summaryText -like '*not asked*') "the console says so, too: $summaryText"
 Assert-True ([string]$changed.Report.stopped -like 'receiver changed: MV30') "operating the receiver stops the scan: $($changed.Report.stopped)"
 Assert-True ((Test-ValidJson $changed.Text) -and $changed.Text.Contains('receiver changed')) 'a stopped scan still saves its file'
 Assert-True ($changed.Telnet.Count -lt 30) "nothing is asked after the stop: $($changed.Telnet.Count)"
