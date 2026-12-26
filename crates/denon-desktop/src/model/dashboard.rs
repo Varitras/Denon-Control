@@ -113,7 +113,8 @@ pub fn connected_headphones(model: &DeviceModel) -> Vec<Text> {
             Text::HeadphonesPluggedIn,
         ),
         (
-            bluetooth == Some(&DeviceDetail::BluetoothHeadphones(true)),
+            bluetooth == Some(&DeviceDetail::BluetoothHeadphones(true))
+                && !state.device.headphones_searched,
             Text::BluetoothHeadphonesConnected,
         ),
     ]

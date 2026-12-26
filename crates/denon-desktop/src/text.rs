@@ -383,7 +383,7 @@ texts! {
     HeadphonesPluggedIn => ("Kopfhörer eingesteckt", "Headphones plugged in"),
     BluetoothHeadphonesConnected => ("Bluetooth-Kopfhörer verbunden", "Bluetooth headphones connected"),
     HeadphonesConnected => ("Verbunden", "Connected"),
-    HeadphonesSearched => ("Wird gesucht …", "Searching …"),
+    HeadphonesSearched => ("Wird gesucht…", "Searching…"),
     HeadphonesDisconnected => ("Getrennt", "Disconnected"),
     WithSpeakers => ("Mit Lautsprechern", "With speakers"),
     BluetoothOnly => ("Nur Bluetooth", "Bluetooth only"),

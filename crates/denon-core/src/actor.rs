@@ -89,6 +89,9 @@ const AVAILABILITY_DEBOUNCE: Duration = Duration::from_secs(2);
 /// sound mode or Dirac set (X3800H, 2026-12-24), so this only gathers those lines. For a new signal
 /// that was not measured, so they are asked for once more after `AVAILABILITY_DEBOUNCE`.
 const MENU_MASK_DEBOUNCE: Duration = Duration::from_millis(300);
+/// One second after the receiver found the headphones its UPnP service said so too (X3800H,
+/// 2026-12-26).
+const HEADPHONES_SETTLE: Duration = Duration::from_secs(2);
 /// The new `OPINFASP` came 6.5 s and 7.0 s after the echo of a speaker preset switch (X3800H,
 /// 2026-10-28); in two other recordings it did not come by itself.
 const PRESET_SPEAKER_DIGITS_SETTLE: Duration = Duration::from_secs(10);
@@ -389,6 +392,9 @@ impl Receiver {
             availability_read: None,
             services_read: None,
             names_read: None,
+            headphones_read: None,
+            headphones_due: None,
+            headphones_again_due: None,
             held_volume_limit: None,
             availability_due: None,
             menu_masks_due: None,
@@ -1109,6 +1115,7 @@ type HdmiPageRead = Pin<Box<dyn Future<Output = Result<ResolutionLists, Error>> 
 type AudysseyRead = Pin<Box<dyn Future<Output = Result<bool, Error>> + Send>>;
 type ServicesRead = Pin<Box<dyn Future<Output = Result<DeviceServices, Error>> + Send>>;
 type NamesRead = Pin<Box<dyn Future<Output = Result<ReceiverNames, Error>> + Send>>;
+type HeadphonesRead = Pin<Box<dyn Future<Output = Result<bool, Error>> + Send>>;
 type AvailabilityRead =
     Pin<Box<dyn Future<Output = Result<BTreeMap<SoundDetailKind, Availability>, Error>> + Send>>;
 
@@ -1189,6 +1196,11 @@ struct Actor {
     services_read: Option<ServicesRead>,
     /// Read once per connection after going online; zone and quick select names rarely change.
     names_read: Option<NamesRead>,
+    /// Whether the headphones told as connected are; read after every such line.
+    headphones_read: Option<HeadphonesRead>,
+    headphones_due: Option<Instant>,
+    /// Once more, since the line can come before the service knows.
+    headphones_again_due: Option<Instant>,
     /// A `MVMAX 98` and when it is taken, see `WRONG_VOLUME_LIMIT_HOLD`.
     held_volume_limit: Option<(StateChange, Instant)>,
     /// When the next sound detail availability read starts; pushed back by every trigger, so
@@ -1268,6 +1280,10 @@ impl Actor {
                     self.names_read = None;
                     self.on_receiver_names(names);
                 }
+                searched = completion(&mut self.headphones_read) => {
+                    self.headphones_read = None;
+                    self.on_headphones_searched(searched);
+                }
                 availability = completion(&mut self.availability_read) => {
                     self.availability_read = None;
                     self.on_sound_detail_availability(availability);
@@ -1309,6 +1325,10 @@ impl Actor {
             // A due read waits for the running one; its completion wakes the loop anyway.
             self.availability_due
                 .filter(|_| self.availability_read.is_none()),
+            self.headphones_due
+                .filter(|_| self.headphones_read.is_none()),
+            self.headphones_again_due
+                .filter(|_| self.headphones_read.is_none()),
         ]
         .into_iter()
         .flatten()
@@ -1511,6 +1531,11 @@ impl Actor {
         }
         if let StateChange::MenuMask { mask, digits } = &change {
             self.on_menu_mask(*mask, digits, now);
+        }
+        // Also when it is told again: that is how the receiver says that it found them.
+        if change == StateChange::DeviceDetail(DeviceDetail::BluetoothHeadphones(true)) {
+            self.headphones_due = Some(now);
+            self.headphones_again_due = Some(now + HEADPHONES_SETTLE);
         }
         if let Some(line) = unrecognised {
             self.publish(Event::UnrecognisedLine(line));
@@ -2284,6 +2309,29 @@ impl Actor {
         }
     }
 
+    fn read_due_headphones(&mut self, now: Instant) {
+        if self.headphones_read.is_some() {
+            return;
+        }
+        let first = self.headphones_due.take_if(|due| now >= *due);
+        let again = self.headphones_again_due.take_if(|due| now >= *due);
+        if first.or(again).is_none() || self.startup == Startup::Commands {
+            return;
+        }
+        let auxiliary = Arc::clone(&self.auxiliary);
+        self.headphones_read = Some(Box::pin(async move {
+            auxiliary.read_headphones_searched().await
+        }));
+    }
+
+    /// Without an answer the receiver's own line is all there is.
+    fn on_headphones_searched(&mut self, result: Result<bool, Error>) {
+        match result {
+            Ok(searched) => self.update_state(|state| state.set_headphones_searched(searched)),
+            Err(error) => tracing::debug!(%error, "Bluetooth status unavailable"),
+        }
+    }
+
     fn read_receiver_names(&mut self) {
         if self.startup == Startup::Commands {
             return;
@@ -2676,6 +2724,7 @@ impl Actor {
         if self.availability_due.is_some_and(|due| now >= due) {
             self.start_availability_read();
         }
+        self.read_due_headphones(now);
         let first = self.menu_masks_due.take_if(|due| now >= *due);
         let again = self.menu_masks_again_due.take_if(|due| now >= *due);
         if first.or(again).is_some() {
@@ -2949,6 +2998,9 @@ impl Actor {
         self.told_during_availability_read.clear();
         self.services_read = None;
         self.names_read = None;
+        self.headphones_read = None;
+        self.headphones_due = None;
+        self.headphones_again_due = None;
         self.held_volume_limit = None;
         self.resolution_read_at = None;
         self.dirac_list_due = None;

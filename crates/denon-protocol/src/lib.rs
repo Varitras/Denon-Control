@@ -1,5 +1,6 @@
 mod appcommand;
 mod audyssey;
+mod bluetooth_status;
 mod cable_test_page;
 mod capabilities;
 mod change;
@@ -44,6 +45,10 @@ pub use appcommand::{
     app_command_request, parse_app_command_response,
 };
 pub use audyssey::parse_audyssey_setup;
+pub use bluetooth_status::{
+    BLUETOOTH_STATUS_ACTION, BLUETOOTH_STATUS_PATH, bluetooth_status_request,
+    parse_headphones_searched,
+};
 pub use cable_test_page::{
     CableRate, CableTestPage, HdmiLimits, MAXIMUM_RESOLUTION_ITEM, TESTED_SOCKETS,
     UNLIMITED_RESOLUTION, hdmi_limit_list, hdmi_limit_query, hdmi_limits_query, parse_cable_test,

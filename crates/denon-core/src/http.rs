@@ -36,6 +36,7 @@ const HTTPS_SCHEME: &str = "https";
 /// Answers on both generations and is cheap: the zone power flags.
 const WEB_CONTROL_PROBE_PATH: &str = "/ajax/globals/get_config?type=4";
 const XML_CONTENT_TYPE: &str = "text/xml";
+const SOAP_ACTION_HEADER: &str = "SOAPACTION";
 
 pub(crate) struct DeviceHttp {
     client: reqwest::Client,
@@ -90,6 +91,24 @@ impl DeviceHttp {
     /// `get` for a page the receiver is known to take longer for.
     pub(crate) async fn get_within(&self, url: &str, deadline: Duration) -> Result<String, Error> {
         let response = self.client.get(url).timeout(deadline).send().await;
+        answer_text(url, response).await
+    }
+
+    /// One action of a UPnP service.
+    pub(crate) async fn post_soap(
+        &self,
+        url: &str,
+        action: &str,
+        body: String,
+    ) -> Result<String, Error> {
+        let response = self
+            .client
+            .post(url)
+            .header(reqwest::header::CONTENT_TYPE, XML_CONTENT_TYPE)
+            .header(SOAP_ACTION_HEADER, action)
+            .body(body)
+            .send()
+            .await;
         answer_text(url, response).await
     }
 

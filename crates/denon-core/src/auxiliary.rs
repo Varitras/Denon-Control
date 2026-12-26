@@ -12,16 +12,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use denon_protocol::{
-    Availability, Capabilities, DeviceServices, DiracSlot, HIDE_SOURCES_TYPE, HdmiOutput,
-    INPUT_ASSIGN_TYPE, INPUTS_AREA, InputDefaults, InputSetupPage, KnownSoundModeCategory,
-    KnownSource, MAXIMUM_APP_COMMANDS_PER_REQUEST, NowPlaying, OverviewArea, OverviewPage,
-    ReceiverNames, ResolutionEntry, SOUND_DETAIL_AVAILABILITY, SOURCE_RENAME_TYPE, SoundDetailKind,
-    Source, SpeakerMap, VolumeDisplay, WEB_SOUND_MODE_AREA, WEB_SOUND_MODE_LIST_TYPE, XmlElement,
-    app_command_request, device_services_request, input_defaults_request,
+    Availability, BLUETOOTH_STATUS_ACTION, BLUETOOTH_STATUS_PATH, Capabilities, DeviceServices,
+    DiracSlot, HIDE_SOURCES_TYPE, HdmiOutput, INPUT_ASSIGN_TYPE, INPUTS_AREA, InputDefaults,
+    InputSetupPage, KnownSoundModeCategory, KnownSource, MAXIMUM_APP_COMMANDS_PER_REQUEST,
+    NowPlaying, OverviewArea, OverviewPage, ReceiverNames, ResolutionEntry,
+    SOUND_DETAIL_AVAILABILITY, SOURCE_RENAME_TYPE, SoundDetailKind, Source, SpeakerMap,
+    VolumeDisplay, WEB_SOUND_MODE_AREA, WEB_SOUND_MODE_LIST_TYPE, XmlElement, app_command_request,
+    bluetooth_status_request, device_services_request, input_defaults_request,
     parse_app_command_response, parse_audyssey_setup, parse_device_info, parse_device_services,
-    parse_dirac_slots, parse_hdmi_resolutions, parse_input_setup, parse_overview_page,
-    parse_receiver_names, parse_sound_detail_availability, parse_speaker_map, parse_status_lite,
-    parse_web_sound_mode_list, parse_xml_tree, receiver_names_request,
+    parse_dirac_slots, parse_hdmi_resolutions, parse_headphones_searched, parse_input_setup,
+    parse_overview_page, parse_receiver_names, parse_sound_detail_availability, parse_speaker_map,
+    parse_status_lite, parse_web_sound_mode_list, parse_xml_tree, receiver_names_request,
     sound_detail_availability_requests, web_sound_mode_category_query, web_sound_mode_entry_query,
 };
 use tokio::sync::{Mutex, MutexGuard, OnceCell, mpsc, watch};
@@ -163,6 +164,17 @@ impl Auxiliary {
         parse_status_lite(&body)?
             .volume_display
             .ok_or_else(|| Error::Malformed("status lacks a known volume display".to_owned()))
+    }
+
+    /// Whether the receiver still looks for the Bluetooth headphones. Exempt from the turn: the
+    /// streaming module answers, not the receiver's web server.
+    pub(crate) async fn read_headphones_searched(&self) -> Result<bool, Error> {
+        let http = self.http()?;
+        let url = http.url(self.ports.upnp, BLUETOOTH_STATUS_PATH);
+        let answer = http
+            .post_soap(&url, BLUETOOTH_STATUS_ACTION, bluetooth_status_request())
+            .await?;
+        Ok(parse_headphones_searched(&answer)?)
     }
 
     pub(crate) async fn read_setup(&self, area: &str, kind: u16) -> Result<XmlElement, Error> {

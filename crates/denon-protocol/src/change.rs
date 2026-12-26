@@ -684,6 +684,8 @@ pub enum Changed {
     /// Whether Audyssey is calibrated, read from the audio page after synchronisation.
     AudysseyCalibrated(bool),
     HeadphonesPlugged(bool),
+    /// Whether the receiver still looks for the Bluetooth headphones it tells as connected.
+    HeadphonesSearched(bool),
 }
 
 #[cfg(test)]

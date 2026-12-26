@@ -572,6 +572,9 @@ impl ReceiverState {
                 if unchanged {
                     return None;
                 }
+                if detail == DeviceDetail::BluetoothHeadphones(false) {
+                    self.device.headphones_searched = false;
+                }
                 self.device.details.insert(detail.kind(), detail);
                 Some(Changed::DeviceDetail(detail))
             }
@@ -654,6 +657,18 @@ impl ReceiverState {
         let mut availability = self.audio.sound_detail_availability.clone();
         availability.extend(told);
         self.set_sound_detail_availability(availability)
+    }
+
+    /// An answer that arrives after the headphones were told as disconnected says nothing any more.
+    pub fn set_headphones_searched(&mut self, searched: bool) -> Option<Changed> {
+        let told = self
+            .device
+            .details
+            .get(&DeviceDetailKind::BluetoothHeadphones);
+        let searched = searched && told == Some(&DeviceDetail::BluetoothHeadphones(true));
+        let has_changed = self.device.headphones_searched != searched;
+        self.device.headphones_searched = searched;
+        has_changed.then_some(Changed::HeadphonesSearched(searched))
     }
 
     pub fn set_device_services(&mut self, services: DeviceServices) -> Option<Changed> {

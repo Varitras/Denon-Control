@@ -369,6 +369,9 @@ pub fn describe_change(change: &Changed) -> WatchLine {
         Changed::HeadphonesPlugged(plugged) => {
             WatchLine::new("headphones_plugged", None, yes_no(*plugged))
         }
+        Changed::HeadphonesSearched(searched) => {
+            WatchLine::new("bluetooth_headphones_searched", None, yes_no(*searched))
+        }
         Changed::DiracActiveSlot(slot) => WatchLine::new(
             "dirac_active_slot",
             None,

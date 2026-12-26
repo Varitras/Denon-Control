@@ -99,7 +99,7 @@ fn reported_rows(device: &DeviceSettings, kinds: &[DeviceDetailKind]) -> Vec<Det
             Some(DetailRow {
                 item: ItemId::DeviceDetail(*kind),
                 label: label(*kind),
-                value: Some(value(detail)),
+                value: Some(shown_value(device, detail)),
                 control: is_settable.then_some(ControlId::DeviceDetail(*kind)),
                 choices: if is_settable {
                     device_choices(*detail)
@@ -112,6 +112,14 @@ fn reported_rows(device: &DeviceSettings, kinds: &[DeviceDetailKind]) -> Vec<Det
         .collect()
 }
 
+fn shown_value(device: &DeviceSettings, detail: &DeviceDetail) -> Text {
+    let is_headphones = detail.kind() == DeviceDetailKind::BluetoothHeadphones;
+    if is_headphones && device.headphones_searched {
+        return Text::HeadphonesSearched;
+    }
+    value(detail)
+}
+
 /// Why the receiver would not take a change of `kind` now. An unknown state gives no reason.
 pub fn refusal_now(device: &DeviceSettings, kind: DeviceDetailKind) -> Option<Text> {
     let needs_transmitter = matches!(
@@ -120,7 +128,12 @@ pub fn refusal_now(device: &DeviceSettings, kind: DeviceDetailKind) -> Option<Te
     );
     let transmitter = device.details.get(&DeviceDetailKind::BluetoothTransmitter);
     let is_off = transmitter == Some(&DeviceDetail::BluetoothTransmitter(false));
-    (needs_transmitter && is_off).then_some(Text::ReasonBluetoothTransmitterOff)
+    if needs_transmitter && is_off {
+        return Some(Text::ReasonBluetoothTransmitterOff);
+    }
+    // It ignores a disconnection until it found them.
+    let is_searched = kind == DeviceDetailKind::BluetoothHeadphones && device.headphones_searched;
+    is_searched.then_some(Text::ReasonHeadphonesSearched)
 }
 
 fn device_choices(detail: DeviceDetail) -> Vec<Choice> {
