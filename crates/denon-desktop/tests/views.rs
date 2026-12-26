@@ -15953,6 +15953,42 @@ fn the_trigger_entries_can_be_switched_on_the_model_that_takes_them() {
     }
 }
 
+/// egui limits a new popup to 400 points: the last of the fifteen entries was cut off although the
+/// window had room.
+#[test]
+fn a_long_drop_down_shows_its_last_entry_whole() {
+    let entries = [
+        "ZMA", "Z2S", "MO1", "MO2", "TUNER", "PHONO", "CD", "BD", "TV", "SAT/CBL", "GAME1",
+        "MPLAY", "AUX2", "AUX1", "NET",
+    ];
+    let mut state = playing_state();
+    state.setup_values.insert(
+        SetupValueKind::TriggerAssignments,
+        setup_list(&entries.map(|name| (name, "ON"))),
+    );
+    let mut model = device(LIVING_ROOM, 2, true, state);
+    let receiver = model.capabilities.as_mut().expect("capabilities");
+    receiver.model = "AVC-X3800H".to_owned();
+    let mut harness = harness_on(Text::TabDevice, vec![model], WIDE);
+    let name = english(Text::TriggerAssignments);
+    harness.get_by_role_and_label(Role::ComboBox, name).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let boxes: Vec<Rect> = harness
+        .query_all_by_role(Role::CheckBox)
+        .map(|node| node.rect())
+        .collect();
+    assert_eq!(boxes.len(), entries.len());
+    let layer = harness
+        .ctx
+        .layer_id_at(boxes[0].center())
+        .expect("the list's layer");
+    let list = harness.ctx.memory(|memory| memory.area_rect(layer.id));
+    let margin = harness.ctx.global_style().spacing.menu_margin;
+    let list = list.expect("the open list") - margin;
+    let last = boxes.last().expect("entries");
+    assert!(list.contains_rect(*last), "{list:?} {last:?}");
+}
+
 /// Adds `queries` to what the model's speaker setup read answered.
 fn answer_speaker_queries(model: &mut DeviceModel, queries: &[SetupQuery]) {
     let Some(SpeakerSetupDetails::Read(read)) = &mut model.speaker_setup_details else {
