@@ -17677,46 +17677,97 @@ fn the_player_header_layout_opens_with_three_columns() {
 }
 
 /// Every form of the strip in both languages, with symbols and with words: its controls stand in
-/// the window clear of each other, and below them a tab and a card have room.
+/// the strip clear of each other, and below them a tab and a card have room. Between 776 and 900
+/// a station's note once wrapped word by word over the tabs and the first card.
 #[test]
 fn the_player_header_fits_every_window() {
-    const FORMS: [(Vec2, f32); 4] = [
+    const FORMS: [(Vec2, f32); 5] = [
         (FIRST_WINDOW, 150.0),
         (SMALLEST_WINDOW, 178.0),
         (EQUALIZER_WINDOW, 178.0),
+        (Vec2::new(427.0, 480.0), 178.0),
         (SMALLEST_WINDOW_ZOOMED, 60.0),
     ];
-    for (size, tallest) in FORMS {
-        for language in Language::ALL {
-            for labels in ["symbols_and_text", "text"] {
-                let looks = format!("labels = \"{labels}\"\n");
-                let mut long = station();
-                let media = long.state.media.as_mut().expect("media");
-                media.song = Some("A very long title ".repeat(20));
-                media.artist = Some("A very long name ".repeat(20));
-                let mute = Action::Mute {
-                    zone: Zone::Main,
-                    muted: true,
-                };
-                long.submit(&mute, Origin::Click, 0.0, CLOCK, false);
-                long.note_undo(Notice::Unconfirmed);
-                let mut harness = header_harness_in(vec![long], size, language, &looks);
-                check_strip_fits(&harness, size, language, tallest);
-                let mut blu_ray = living_room();
-                blu_ray.state.signal.sample_rate = Some("192 kHz".to_owned());
-                blu_ray.state.signal.channel_layout = Some("3/4/.1".to_owned());
-                blu_ray.state.signal.output_resolution = Some("4K24".to_owned());
-                blu_ray.note_undo(Notice::Unconfirmed);
-                harness.state_mut().devices = vec![blu_ray];
-                harness.run_steps(SETTLE_FRAMES);
-                check_strip_fits(&harness, size, language, tallest);
+    // Around the width where the volume moves beside the words.
+    const BETWEEN: [(Vec2, f32); 6] = [
+        (Vec2::new(776.0, 480.0), 178.0),
+        (Vec2::new(800.0, 480.0), 178.0),
+        (Vec2::new(880.0, 480.0), 178.0),
+        (Vec2::new(899.0, 480.0), 178.0),
+        (Vec2::new(900.0, 480.0), 178.0),
+        (Vec2::new(960.0, 480.0), 178.0),
+    ];
+    let models = [long_station(), long_song(), blu_ray_with_every_value()];
+    for language in Language::ALL {
+        for labels in ["symbols_and_text", "text"] {
+            let looks = format!("labels = \"{labels}\"\n");
+            let mut harness =
+                header_harness_in(vec![models[0].clone()], FIRST_WINDOW, language, &looks);
+            // The German words are the longer ones.
+            let between = match language {
+                Language::German => BETWEEN.as_slice(),
+                Language::English => &[],
+            };
+            for &(size, tallest) in FORMS.iter().chain(between) {
+                harness.set_size(size);
+                for model in &models {
+                    harness.state_mut().devices = vec![model.clone()];
+                    harness.run_steps(RESIZE_FRAMES);
+                    check_strip_fits(&harness, size, language, tallest);
+                }
             }
         }
     }
 }
 
+/// The first frame lays out for the new size, the second with the measured one.
+const RESIZE_FRAMES: usize = 2;
+const LONG_ELAPSED: Duration = Duration::from_secs(4_354);
+const LONG_DURATION: Duration = Duration::from_secs(12_159);
+
+/// With a notice above and a change on its way.
+fn with_notice_and_change(mut model: DeviceModel) -> DeviceModel {
+    let mute = Action::Mute {
+        zone: Zone::Main,
+        muted: true,
+    };
+    model.submit(&mute, Origin::Click, 0.0, CLOCK, false);
+    model.note_undo(Notice::Unconfirmed);
+    model
+}
+
+fn long_station() -> DeviceModel {
+    let mut model = station();
+    let media = model.state.media.as_mut().expect("media");
+    media.song = Some("A very long title ".repeat(20));
+    media.artist = Some("A very long name ".repeat(20));
+    let playback = model.state.playback.as_mut().expect("playback");
+    playback.progress = Some(Progress {
+        position: LONG_ELAPSED,
+        duration: None,
+    });
+    with_notice_and_change(model)
+}
+
+fn long_song() -> DeviceModel {
+    let mut model = player();
+    let playback = model.state.playback.as_mut().expect("playback");
+    playback.progress = Some(Progress {
+        position: LONG_ELAPSED,
+        duration: Some(LONG_DURATION),
+    });
+    with_notice_and_change(model)
+}
+
+fn blu_ray_with_every_value() -> DeviceModel {
+    let mut model = living_room();
+    model.state.signal.sample_rate = Some("192 kHz".to_owned());
+    model.state.signal.channel_layout = Some("3/4/.1".to_owned());
+    model.state.signal.output_resolution = Some("4K24".to_owned());
+    with_notice_and_change(model)
+}
+
 fn check_strip_fits(harness: &Harness<'_, Fixture>, size: Vec2, language: Language, tallest: f32) {
-    let window = Rect::from_min_size(Pos2::ZERO, size);
     let listen = harness.get_by_role_and_label(Role::Tab, tr(language, Text::TabListen));
     let tabs = listen.rect();
     let notice = tr(language, Text::ReceiverDidNotConfirm);
@@ -17725,19 +17776,23 @@ fn check_strip_fits(harness: &Harness<'_, Fixture>, size: Vec2, language: Langua
     // The strip and the gaps above and below it.
     let strip = tabs.top() - notice.bottom();
     assert!(strip <= tallest + 25.0, "{context}: {strip} high");
-    let between = |rect: Rect| rect.top() > notice.bottom() && rect.bottom() < tabs.top();
+    let strip = Rect::from_min_max(
+        Pos2::new(0.0, notice.bottom()),
+        Pos2::new(size.x, tabs.top()),
+    );
     let mut places: Vec<(String, Rect)> = Vec::new();
     for role in [Role::Button, Role::Slider, Role::Label] {
         for node in harness.query_all_by_role(role) {
             let place = node.rect();
-            if !between(place) || !place.is_positive() {
+            // Also what only reaches into the strip, or out of it.
+            if !place.is_positive() || !strip.shrink(1.0).intersects(place) {
                 continue;
             }
             let data = node.accesskit_node();
             let name = data.label().or(data.value()).unwrap_or_default();
             assert!(
-                window.contains_rect(place),
-                "{context}: {name} at {place:?}"
+                strip.contains_rect(place),
+                "{context}: {name} at {place:?} leaves the strip {strip:?}"
             );
             let on_one_line = role != Role::Button || place.height() < 36.0;
             assert!(on_one_line, "{context}: {name} at {place:?}");

@@ -411,8 +411,8 @@ mod tests {
     fn the_room_in_the_window_chooses_the_form() {
         for (width, height, form) in [
             (1184.0, 780.0, HeaderForm::Wide),
-            (760.0, 420.0, HeaderForm::Wide),
-            (759.0, 480.0, HeaderForm::Narrow),
+            (900.0, 420.0, HeaderForm::Wide),
+            (899.0, 480.0, HeaderForm::Narrow),
             (411.0, 320.0, HeaderForm::Low),
             (1184.0, 419.0, HeaderForm::Low),
         ] {
