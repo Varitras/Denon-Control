@@ -195,8 +195,8 @@ fn cover_colour(model: &DeviceModel) -> CoverColour {
         return CoverColour::Awaited;
     };
     let has_title = filled(&media.song).or(filled(&media.station)).is_some();
-    match &media.image_url {
-        Some(url) => model.covers.colour(url),
+    match filled(&media.image_url) {
+        Some(url) => model.covers.colour(&url),
         None if has_title => CoverColour::Known(None),
         None => CoverColour::Awaited,
     }
