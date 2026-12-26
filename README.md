@@ -390,6 +390,9 @@ check. It needs `rustfmt`, `clippy`, `cargo-audit` and `cargo-about`
 pwsh ./check.ps1
 ```
 
+`-Part lint` runs only the checks of the code and `-Part test` only the tests, as GitHub does side by
+side.
+
 Tests against a real receiver are ignored by default and skip themselves while
 `DENON_TEST_HOST` is unset. Most only read. The ones that change a setting also need
 `DENON_TEST_ALLOW_WRITES=1` and run only against an AVC-X3800H. They put back the settings and the

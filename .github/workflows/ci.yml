@@ -17,6 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [windows-latest, ubuntu-latest]
+        part: [lint, test]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
@@ -26,7 +27,8 @@ jobs:
       # Prebuilt binaries: `cargo install` of these tools costs minutes per run. Only cargo-audit
       # is unpinned: Dependabot does not update tool versions here, and an outdated cargo-audit
       # can fail on a newer advisory database.
-      - uses: taiki-e/install-action@v2
+      - if: matrix.part == 'lint'
+        uses: taiki-e/install-action@v2
         with:
           tool: cargo-audit,cargo-about@0.9
-      - run: pwsh ./check.ps1
+      - run: pwsh ./check.ps1 -Part ${{ matrix.part }}
