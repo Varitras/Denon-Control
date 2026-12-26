@@ -27,9 +27,10 @@ use denon_protocol::{
     QueueCommand, QueueEntry, QueueMode, ReceiverNames, ReceiverState, ResolutionEntry,
     SearchCriterion, SetupLine, SetupQuery, SetupValue, SetupValueKind, SoundDetailKind, Source,
     SpeakerCurves, SpeakerLayout, SpeakerMap, SpeakerSetupKind, StateChange, VolumeDisplay,
-    XmlElement, Zone, Zone2SettingKind, encode, encode_with_maximum_volume, imax_was_compared,
-    offers_hdmi_diagnostics, parse_line, parse_speaker_layout, speaker_map_from_digits,
-    starts_all_zone_stereo, tells_menu_masks, tells_speaker_digits, unread_value_query,
+    XmlElement, Zone, Zone2SettingKind, encode, encode_with_maximum_volume, headphones_plugged,
+    imax_was_compared, offers_hdmi_diagnostics, parse_line, parse_speaker_layout,
+    speaker_map_from_digits, starts_all_zone_stereo, tells_menu_masks, tells_speaker_digits,
+    unread_value_query,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -2350,6 +2351,9 @@ impl Actor {
     fn on_menu_mask(&mut self, mask: MenuMask, digits: &str, now: Instant) {
         if !tells_menu_masks(self.capabilities.as_ref()) {
             return;
+        }
+        if let Some(plugged) = headphones_plugged(mask, digits) {
+            self.update_state(|state| state.set_headphones_plugged(plugged));
         }
         let offers_imax = |told: &BTreeMap<SoundDetailKind, Availability>| {
             told.get(&SoundDetailKind::Imax) == Some(&Availability::Available)

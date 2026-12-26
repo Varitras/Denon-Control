@@ -11,13 +11,14 @@ use eframe::egui::{
 
 use super::theme::{RADIUS_SMALL, Tokens, labels};
 use super::widgets::{
-    ROW_ICON_SIZE, RowLabel, StepperLimits, UNKNOWN_VALUE, combo_row, control_room, focus_ring,
-    labelled_row, limited_stepper_row, painted_icon, pending_slot, reading_row_height,
+    ROW_ICON_SIZE, ROW_ICON_WIDTH, RowLabel, StepperLimits, UNKNOWN_VALUE, combo_row, control_room,
+    focus_ring, labelled_row, limited_stepper_row, painted_icon, pending_slot, reading_row_height,
     reading_stepper, row_control_width, row_label, section_label, slider, status_chips, text_width,
     toggle_row,
 };
 use super::{ViewState, icons};
 use crate::model::action::{Action, ControlId};
+use crate::model::dashboard::connected_headphones;
 use crate::model::device::{DeviceModel, SourceChoice};
 use crate::model::layout::Zone2Row;
 use crate::model::names::{custom_zone_name, quick_select_label};
@@ -311,6 +312,31 @@ pub(super) fn volume_reading_room(ui: &Ui, view: &ViewState, zone: Zone) -> f32 
     widths.fold(0.0, f32::max)
 }
 
+/// A symbol for the plugged headphones and one for those over Bluetooth, each while connected.
+pub(super) fn headphone_symbols(ui: &mut Ui, model: &DeviceModel, language: Language) {
+    let mut connected = connected_headphones(model);
+    if ui.layout().prefer_right_to_left() {
+        connected.reverse();
+    }
+    let colour = Tokens::get(ui.ctx()).accent_foreground();
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let symbol = |name| Some((icons::for_text(name)?, name));
+        for (icon, headphones) in connected.into_iter().filter_map(symbol) {
+            let name = tr(language, headphones);
+            let response = painted_icon(ui, icon, colour);
+            response.widget_info(|| WidgetInfo::labeled(Role::Image, true, name));
+            response.on_hover_text(name);
+        }
+    });
+}
+
+/// The room [`headphone_symbols`] takes with the gap beside it, kept free while there are none: a
+/// slider beside them would otherwise move under a held pointer.
+pub(super) fn headphone_symbols_room(ui: &Ui) -> f32 {
+    2.0 * ROW_ICON_WIDTH + ui.spacing().item_spacing.x
+}
+
 /// The volume with its steps and its slider. Returns the mute button, drawn if `with_mute`.
 pub(crate) fn volume_rows(
     ui: &mut Ui,
@@ -340,6 +366,9 @@ pub(crate) fn volume_rows(
                         with_mute.then(|| mute_button(ui, model, language, zone, name, actions));
                     let step = reading_stepper(ui, &reading.text, reading.colour, enabled);
                     pending_slot(ui, reading.step_pending || mute_pending);
+                    if zone == Zone::Main {
+                        headphone_symbols(ui, model, language);
+                    }
                     (step, mute_response)
                 })
                 .inner;

@@ -626,6 +626,12 @@ impl ReceiverState {
             .then_some(Changed::AudysseyCalibrated(calibrated))
     }
 
+    /// Read from the menu masks, see `headphones_plugged`.
+    pub fn set_headphones_plugged(&mut self, plugged: bool) -> Option<Changed> {
+        update(&mut self.audio.headphones_plugged, plugged)
+            .then_some(Changed::HeadphonesPlugged(plugged))
+    }
+
     pub fn set_sound_detail_availability(
         &mut self,
         availability: BTreeMap<SoundDetailKind, Availability>,

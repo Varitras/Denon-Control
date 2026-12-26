@@ -107,7 +107,7 @@ pub use input_setup::{
     InputSetupPage, SOURCE_RENAME_TYPE, input_defaults_request, parse_input_setup,
     web_source_index,
 };
-pub use menu_mask::{MenuMask, imax_was_compared, tells_menu_masks};
+pub use menu_mask::{MenuMask, headphones_plugged, imax_was_compared, tells_menu_masks};
 pub use receiver_names::{
     QuickSelectName, ReceiverNames, parse_receiver_names, receiver_names_request,
 };

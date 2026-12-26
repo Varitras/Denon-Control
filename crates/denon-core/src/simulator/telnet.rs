@@ -1309,8 +1309,8 @@ impl TelnetState {
         Some(self.static_answer(family))
     }
 
-    /// Measured 2026-10-25: each settable detail is echoed. A preset switch also re-sends that preset's speaker setup, which the
-    /// simulator, holding one preset, leaves out.
+    /// Measured 2026-10-25: each settable detail is echoed. A preset switch also re-sends that
+    /// preset's speaker setup, which the simulator, holding one preset, leaves out.
     fn apply_device_detail(
         &mut self,
         detail: DeviceDetail,
@@ -1332,7 +1332,7 @@ impl TelnetState {
                 Some(self.bluetooth_block())
             }
             DeviceDetail::BluetoothOutput(_) | DeviceDetail::BluetoothHeadphones(_) => {
-                // The receiver's web page greys both while the transmitter is off.
+                // AppCommand0300 marks both as not adjustable while the transmitter is off.
                 if !self.device_details.iter().any(|held| held == "BTTX ON") {
                     return None;
                 }

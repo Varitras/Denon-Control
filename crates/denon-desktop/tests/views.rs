@@ -1925,7 +1925,8 @@ fn channel_levels_are_greyed_with_a_hint_while_dirac_is_on() {
     }
 }
 
-/// The receiver's own web page greys both while the transmitter is off.
+/// The receiver marks both as not adjustable while the transmitter is off (AppCommand0300, X3800H,
+/// 2026-12-26).
 #[test]
 fn the_bluetooth_settings_are_greyed_with_a_hint_while_the_transmitter_is_off() {
     let hint = english(Text::ReasonBluetoothTransmitterOff);
@@ -17980,8 +17981,9 @@ fn connect_headphones(model: &mut DeviceModel, wired: bool, bluetooth: bool) {
     details.insert(connected.kind(), connected);
 }
 
-/// Beside the main zone's volume in every form of the window. The slider keeps its place, or a held
-/// pointer would ask for another volume when headphones are plugged in.
+/// Beside the main zone's volume in every form of the window, in a low one also in its row below. The
+/// slider keeps its place, or a held pointer would ask for another volume when headphones are
+/// plugged in.
 #[test]
 fn connected_headphones_show_beside_the_volume() {
     let names = [
@@ -18007,15 +18009,19 @@ fn connected_headphones_show_beside_the_volume() {
         for shown in [[true, false], [false, true], [true, true], [false, false]] {
             connect_headphones(&mut harness.state_mut().devices[0], shown[0], shown[1]);
             harness.run_steps(SETTLE_FRAMES);
-            let seen = names.map(|name| harness.query_by_role_and_label(Role::Image, name));
-            assert_eq!(seen.map(|node| node.is_some()), shown, "{index}");
+            let seen = names.map(|name| {
+                let mut symbols = harness.query_all_by_role_and_label(Role::Image, name);
+                symbols.next().is_some()
+            });
+            assert_eq!(seen, shown, "{index}");
             assert_eq!(place(&harness), before, "{index} {shown:?}");
         }
         connect_headphones(&mut harness.state_mut().devices[0], true, true);
         harness.state_mut().devices[0].state.main.power = Some(false);
         harness.run_steps(SETTLE_FRAMES);
         for name in names {
-            assert!(harness.query_by_label(name).is_none(), "{index} {name}");
+            let mut symbols = harness.query_all_by_label(name);
+            assert!(symbols.next().is_none(), "{index} {name}");
         }
     }
 }
