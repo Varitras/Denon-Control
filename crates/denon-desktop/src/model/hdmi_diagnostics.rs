@@ -102,9 +102,10 @@ impl HdmiDiagnostics {
             Err(Error::HdmiTestRefused(refusal)) => Err(Some(refusal)),
             Err(_) => Err(None),
         };
+        // The source may have changed between the click and the start.
+        let source = attempt.as_ref().map_or(source, |run| run.source);
         if let Ok(run) = &attempt
             && let Some(versions) = &run.television_hdcp
-            && !versions.is_empty()
         {
             self.television_hdcp.clone_from(versions);
         }
@@ -626,14 +627,20 @@ impl Diagnosis<'_> {
                 Toned::new(Tone::Warning, self.word(no_result_text(reason)))
             }
         };
-        if !run.is_ended {
-            let not_ended = self.word(Text::HdmiTestNotEnded);
-            result.text = format!("{}. {not_ended}", result.text);
-            if result.tone == Tone::Good {
-                result.tone = Tone::Warning;
-            }
-        }
+        self.add_end_note(run, &mut result);
         result
+    }
+
+    /// Says so when the receiver did not take the end of the test, which is no plain success.
+    fn add_end_note(&self, run: &HdmiTestRun, result: &mut Toned) {
+        if run.is_ended {
+            return;
+        }
+        let not_ended = self.word(Text::HdmiTestNotEnded);
+        result.text = format!("{}. {not_ended}", result.text);
+        if result.tone == Tone::Good {
+            result.tone = Tone::Warning;
+        }
     }
 
     fn fault_text(&self, fault: HdmiFault) -> String {
@@ -808,7 +815,9 @@ impl Diagnosis<'_> {
                             joined_or_unknown([input.resolution.clone(), depth])
                         },
                     );
-                    return Toned::new(Tone::Good, text);
+                    let mut result = Toned::new(Tone::Good, text);
+                    self.add_end_note(run, &mut result);
+                    return result;
                 }
                 HdmiTestResult::Failed(_) => {
                     return Toned::new(Tone::Bad, self.word(Text::HdmiInputFailed));
