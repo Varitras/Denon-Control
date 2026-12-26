@@ -23,7 +23,7 @@ use std::path::PathBuf;
 use denon_core::{InputDefaults, KnownSource, LibrarySection, SetupValueKind};
 use eframe::egui::{Context, Key, KeyboardShortcut, Modifiers, Popup, Theme, Ui};
 
-use crate::appearance::{ThemeChoice, clamped_zoom, percent_of};
+use crate::appearance::{Rgb, ThemeChoice, clamped_zoom, percent_of};
 use crate::model::action::{Action, Origin, Question, Request, UndoRequest};
 use crate::model::auto_columns::spread_if;
 use crate::model::customisation::{
@@ -38,7 +38,8 @@ use crate::model::history::{DecidedValues, UndoPlan, UndoRead};
 use crate::model::inputs::InputWindow;
 use crate::model::layout::{TabLayout, catalogue, dashboard_layout};
 use crate::model::library::LibraryQuestion;
-use crate::model::order::{back_into_card, move_part, place_part, to_other_column};
+use crate::model::order::{ShownTab, back_into_card, move_part, place_part, to_other_column};
+use crate::model::player_header::{CoverAccents, HeaderStrip};
 use crate::model::remote::{self as remote_model, RemoteAvailability};
 use crate::model::setup_overview::OverviewScope;
 use crate::model::sources::SourcesRead;
@@ -190,6 +191,10 @@ pub struct Dashboard {
     showing_remote: bool,
     /// The remote window was clicked last and takes the menu keys from the keyboard.
     remote_has_keyboard: bool,
+    /// The accent of each receiver's cover.
+    cover_accents: CoverAccents,
+    /// The cover's accent the style was last applied with.
+    applied_accent: Option<Rgb>,
     theme_applied: bool,
     /// The zoom egui reported last frame; a change not made here came from Ctrl + Plus/Minus.
     seen_zoom: f32,
@@ -272,7 +277,7 @@ const UNDO_SHORTCUT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND
 fn wide_tab<'a>(
     layout: &'a [TabLayout],
     customisation: &'a Customisation,
-    shown: DashboardTab,
+    shown: ShownTab,
 ) -> WideTab<'a> {
     WideTab {
         layout,
@@ -378,6 +383,8 @@ impl Dashboard {
             dialog_requested: None,
             showing_remote: false,
             remote_has_keyboard: false,
+            cover_accents: CoverAccents::default(),
+            applied_accent: None,
             theme_applied: false,
             seen_zoom: DEFAULT_ZOOM_FACTOR,
         };
@@ -388,14 +395,20 @@ impl Dashboard {
     /// Draws one frame and returns what the user asked of which device, by device name.
     /// The app's fonts must be installed before the first frame: the theme names them.
     pub fn show(&mut self, ui: &mut Ui, devices: &[DeviceModel]) -> Vec<Request> {
-        self.apply_appearance(ui.ctx());
         self.selected = self.selected.min(devices.len().saturating_sub(1));
+        self.cover_accents.follow(devices);
+        self.apply_looks(ui.ctx(), self.cover_accent(devices));
         self.stop_adding_on_escape(ui.ctx());
         let panel_width = layout::panel_width(ui);
         let header_buttons = self.customise_buttons(devices, panel_width);
         if let Some(request) = header::show(ui, devices, self.selected, &self.view, header_buttons)
         {
             self.handle(request, devices);
+        }
+        // A receiver switched to above has its own accent; the row above is still in the old one.
+        if self.apply_looks(ui.ctx(), self.cover_accent(devices)) {
+            ui.set_style(ui.ctx().global_style());
+            ui.ctx().request_repaint();
         }
         ui.separator();
         let remote_top = ui.cursor().top();
@@ -426,6 +439,7 @@ impl Dashboard {
         let requests = edit.requests;
         let spread = edit.spread;
         let three_columns = edit.three_columns;
+        let strip = edit.strip;
         if edit.stop_adding {
             self.stop_adding(ui.ctx());
         }
@@ -433,7 +447,8 @@ impl Dashboard {
             self.pick_tab(tab);
         }
         if let Some(key) = &model_key {
-            let changed = self.apply_customisation(model, key, requests, spread, three_columns);
+            let changed =
+                self.apply_customisation(model, key, requests, spread, three_columns, strip);
             // While customising, the tab being edited stays on screen.
             let settles = (changed && !self.customising) || self.settle_pending;
             if settles {
@@ -564,9 +579,23 @@ impl Dashboard {
         self.dialog_requested.take()
     }
 
-    /// Applies the chosen appearance; with `ThemeChoice::System` the tokens follow the OS light or dark
-    /// mode, as egui keeps a style per OS theme.
+    /// The accent the shown receiver's cover gives, if the settings want it.
+    fn cover_accent(&self, devices: &[DeviceModel]) -> Option<Rgb> {
+        let model = devices.get(self.selected)?;
+        let accent = self.cover_accents.of(model);
+        accent.filter(|_| self.view.appearance.shows_cover_accent())
+    }
+
+    /// Applies the chosen appearance as the screens without a receiver show it: no cover sets the
+    /// accent there.
     pub fn apply_appearance(&mut self, ctx: &Context) {
+        self.apply_looks(ctx, None);
+    }
+
+    /// Applies the chosen appearance with the accent of a cover; whether anything had changed.
+    /// With `ThemeChoice::System` the tokens follow the OS light or dark mode, as egui keeps a
+    /// style per OS theme.
+    fn apply_looks(&mut self, ctx: &Context, cover: Option<Rgb>) -> bool {
         let dark = match self.view.appearance.theme {
             ThemeChoice::Dark => true,
             ThemeChoice::Light => false,
@@ -574,13 +603,16 @@ impl Dashboard {
                 .system_theme()
                 .map_or(self.view.dark, |theme| theme == Theme::Dark),
         };
-        let unchanged = self.theme_applied && dark == self.view.dark;
+        let unchanged =
+            self.theme_applied && dark == self.view.dark && cover == self.applied_accent;
         if unchanged {
-            return;
+            return false;
         }
-        theme::apply(ctx, dark, &self.view.appearance);
+        theme::apply_with_cover(ctx, dark, &self.view.appearance, cover);
         self.view.dark = dark;
+        self.applied_accent = cover;
         self.theme_applied = true;
+        true
     }
 
     fn handle(&mut self, request: HeaderRequest, devices: &[DeviceModel]) {
@@ -755,8 +787,10 @@ impl Dashboard {
         requests: Vec<CustomRequest>,
         spread: bool,
         three_columns: bool,
+        strip: HeaderStrip,
     ) -> bool {
         let layout = dashboard_layout(model);
+        let below_strip = |tab: DashboardTab| ShownTab { tab, strip };
         let mut changed = false;
         let mut uncollected = false;
         for request in requests {
@@ -775,15 +809,18 @@ impl Dashboard {
                 CustomRequest::Move {
                     key, step, shown, ..
                 } if three_columns => {
-                    let moved = wide_tab(&layout, customisation, shown).moved(model, &key, step);
+                    let moved = wide_tab(&layout, customisation, below_strip(shown))
+                        .moved(model, &key, step);
                     adopt(customisation, moved)
                 }
                 CustomRequest::ToOtherColumn { key, shown, .. } if three_columns => {
-                    let moved = wide_tab(&layout, customisation, shown).in_other_column(&key);
+                    let moved =
+                        wide_tab(&layout, customisation, below_strip(shown)).in_other_column(&key);
                     adopt(customisation, moved)
                 }
                 CustomRequest::BackIntoCard { key, shown } if three_columns => {
-                    let moved = wide_tab(&layout, customisation, shown).back_in_card(&key);
+                    let moved =
+                        wide_tab(&layout, customisation, below_strip(shown)).back_in_card(&key);
                     adopt(customisation, moved)
                 }
                 CustomRequest::Move {
@@ -800,7 +837,7 @@ impl Dashboard {
                         customisation,
                         model,
                         &move_layout,
-                        shown,
+                        below_strip(shown),
                         &key,
                         step,
                         skip_hidden,
@@ -811,7 +848,13 @@ impl Dashboard {
                         shown_layout(layout.clone(), Some(customisation), true),
                         spread,
                     );
-                    place_part(customisation, &move_layout, shown, &key, &target)
+                    place_part(
+                        customisation,
+                        &move_layout,
+                        below_strip(shown),
+                        &key,
+                        &target,
+                    )
                 }
                 CustomRequest::ToOtherColumn {
                     key,
@@ -822,7 +865,13 @@ impl Dashboard {
                         shown_layout(layout.clone(), Some(customisation), true),
                         spread,
                     );
-                    to_other_column(customisation, &move_layout, shown, &key, skip_hidden)
+                    to_other_column(
+                        customisation,
+                        &move_layout,
+                        below_strip(shown),
+                        &key,
+                        skip_hidden,
+                    )
                 }
                 CustomRequest::AddToTab { key, tab } => customisation.add_to_tab(tab, &key),
                 // The catalogue holds every part, so added parts not offered now go too.

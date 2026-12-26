@@ -1,5 +1,7 @@
 #!/usr/bin/env pwsh
-# Definition of done: every gate must pass before a task counts as finished.
+# Definition of done: every gate must pass before a task counts as finished. -Part runs one half of
+# them, so that GitHub can run both at the same time.
+param([ValidateSet('all', 'lint', 'test')] [string] $Part = 'all')
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
@@ -14,6 +16,23 @@ function Assert-CrateAbsent([string] $crate) {
     $global:LASTEXITCODE = if ($absent) { 0 } else { 1 }
 }
 
+# Many tests hardly compute but wait for the real clock, so more run at once than GitHub has cores.
+$testThreads = [Math]::Max(16, [Environment]::ProcessorCount)
+# These wait as well, but also draw windows; run that way they are now and then too late.
+$sensitiveTest = 'app'
+
+function Invoke-Tests {
+    $metadata = cargo metadata --no-deps --locked --format-version 1 | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0) { return }
+    $files = ($metadata.packages.targets | Where-Object { $_.kind -contains 'test' }).name | Sort-Object -Unique
+    $others = $files | Where-Object { $_ -ne $sensitiveTest } | ForEach-Object { '--test'; $_ }
+    cargo test --workspace --locked --all-features --lib --bins $others -- --test-threads $testThreads
+    if ($LASTEXITCODE -ne 0) { return }
+    cargo test --workspace --locked --all-features --test $sensitiveTest
+    if ($LASTEXITCODE -ne 0) { return }
+    cargo test --workspace --locked --all-features --doc
+}
+
 # The scan tool runs on the PowerShell that comes with Windows as well.
 function Invoke-ScanToolTests {
     pwsh -NoProfile -File tools/denon_scan.tests.ps1
@@ -22,16 +41,16 @@ function Invoke-ScanToolTests {
 }
 
 $gates = @(
-    @{ Name = 'fmt'; Command = { cargo fmt --all --check } },
-    @{ Name = 'no aws-lc'; Command = { Assert-CrateAbsent 'aws-lc-sys' } },
-    @{ Name = 'clippy'; Command = { cargo clippy --workspace --all-targets --locked -- -D warnings } },
-    @{ Name = 'test'; Command = { cargo test --workspace --locked --all-features } },
-    @{ Name = 'audit'; Command = { cargo audit } },
-    @{ Name = 'scan tool'; Command = { Invoke-ScanToolTests } },
-    @{ Name = 'licences'; Command = { cargo about generate --fail --workspace about.hbs -o (Join-Path ([IO.Path]::GetTempPath()) 'denon-licences.txt') } }
+    @{ Part = 'lint'; Name = 'fmt'; Command = { cargo fmt --all --check } },
+    @{ Part = 'lint'; Name = 'no aws-lc'; Command = { Assert-CrateAbsent 'aws-lc-sys' } },
+    @{ Part = 'lint'; Name = 'clippy'; Command = { cargo clippy --workspace --all-targets --locked -- -D warnings } },
+    @{ Part = 'test'; Name = 'test'; Command = { Invoke-Tests } },
+    @{ Part = 'lint'; Name = 'audit'; Command = { cargo audit } },
+    @{ Part = 'lint'; Name = 'scan tool'; Command = { Invoke-ScanToolTests } },
+    @{ Part = 'lint'; Name = 'licences'; Command = { cargo about generate --fail --workspace about.hbs -o (Join-Path ([IO.Path]::GetTempPath()) 'denon-licences.txt') } }
 )
 
-foreach ($gate in $gates) {
+foreach ($gate in $gates | Where-Object { $Part -in 'all', $_.Part }) {
     Write-Host "== gate: $($gate.Name)" -ForegroundColor Cyan
     & $gate.Command
     if ($LASTEXITCODE -ne 0) {

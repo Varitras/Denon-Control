@@ -8,10 +8,30 @@ use crate::model::layout::{
     ItemId, LEFT_COLUMN, Section, SectionId, TabLayout, own_rows, spans_columns,
 };
 
+/// Below this width a tab's columns are stacked, and the player header puts the volume under the
+/// title.
+pub const STACK_BELOW_WIDTH: f32 = 900.0;
 /// A wide window shows a tab in this many columns.
 pub const WIDE_COLUMNS: usize = 3;
-/// With a column shorter than this part of the tallest, three columns look emptier than two.
-const SHORTEST_COLUMN_DIVISOR: usize = 3;
+
+/// When three columns look better than two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColumnLimits {
+    /// With a column shorter than this part of the tallest, three columns look emptier than two.
+    shortest_divisor: usize,
+}
+
+impl ColumnLimits {
+    /// Cards with frames.
+    pub const CLASSIC: Self = Self {
+        shortest_divisor: 3,
+    };
+    /// Cards without frames: a short column shows no empty space, and without the player's rows
+    /// most columns are short beside the queue.
+    pub const PLAYER_HEADER: Self = Self {
+        shortest_divisor: 5,
+    };
+}
 
 /// Every tab of `layout` spread over two columns where `spread_tab` does, if `spread`.
 pub fn spread_if(layout: Vec<TabLayout>, spread: bool) -> Vec<TabLayout> {
@@ -53,14 +73,14 @@ pub fn spread_tab(mut tab: TabLayout) -> TabLayout {
 /// first, then the right one. Unchanged where that leaves a column empty or much shorter than
 /// the others. Cards spanning the columns (the signal line) go to the left column and do not
 /// count.
-pub fn widen_tab(tab: TabLayout) -> TabLayout {
+pub fn widen_tab(tab: TabLayout, limits: ColumnLimits) -> TabLayout {
     let (mut spanning, cards): (Vec<Section>, Vec<Section>) = tab
         .columns
         .iter()
         .flatten()
         .cloned()
         .partition(|section| spans_columns(section.id));
-    let Some(mut columns) = three_columns(cards) else {
+    let Some(mut columns) = three_columns(cards, limits) else {
         return tab;
     };
     spanning.append(&mut columns[LEFT_COLUMN]);
@@ -71,14 +91,17 @@ pub fn widen_tab(tab: TabLayout) -> TabLayout {
     }
 }
 
-fn three_columns(cards: Vec<Section>) -> Option<[Vec<Section>; WIDE_COLUMNS]> {
+fn three_columns(
+    cards: Vec<Section>,
+    limits: ColumnLimits,
+) -> Option<[Vec<Section>; WIDE_COLUMNS]> {
     let mut left = in_pieces(cards);
     let heights: Vec<usize> = left.iter().map(drawn_height).collect();
     let (first, second) = two_cuts(&heights)?;
     let column_heights = thirds(&heights, first, second);
     let tallest = column_heights.into_iter().max()?;
     let shortest = column_heights.into_iter().min()?;
-    if shortest * SHORTEST_COLUMN_DIVISOR < tallest {
+    if shortest * limits.shortest_divisor < tallest {
         return None;
     }
     let right = left.split_off(second);
@@ -206,6 +229,25 @@ fn drawn_rows(item: &ItemId) -> usize {
 mod tests {
     use super::*;
     use crate::model::dashboard::DashboardTab;
+
+    fn widen_tab(tab: TabLayout) -> TabLayout {
+        super::widen_tab(tab, ColumnLimits::CLASSIC)
+    }
+
+    /// Without the player's rows Listen is a few rows beside the queue.
+    #[test]
+    fn the_header_layout_opens_a_shorter_third_column() {
+        let listen = tab(vec![
+            vec![
+                card(SectionId::MainZone, 5),
+                card(SectionId::ListenSound, 2),
+            ],
+            vec![with_queue(card(SectionId::Queue, 0))],
+        ]);
+        assert_eq!(widen_tab(listen.clone()), listen);
+        let wide = super::widen_tab(listen, ColumnLimits::PLAYER_HEADER);
+        assert_eq!(wide.columns.len(), WIDE_COLUMNS);
+    }
 
     fn card(id: SectionId, rows: usize) -> Section {
         Section {

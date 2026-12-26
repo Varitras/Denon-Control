@@ -22,6 +22,7 @@ use crate::model::device::{
     sound_mode_text,
 };
 use crate::model::layout::{ChannelKey, CustomKey, ItemId};
+use crate::model::player_header::music_service;
 use crate::model::sound_details::{
     SoundDetailRow, SoundDetailText, label as detail_label, sound_detail_rows as detail_rows,
     sound_detail_text,
@@ -623,7 +624,7 @@ fn header_text(ui: &Ui, media: &NowPlaying, item: &ItemId) -> Option<RichText> {
         ItemId::Artist => RichText::new(media.artist.as_deref()?),
         ItemId::Album => RichText::new(media.album.as_deref()?).color(tokens.text_dim),
         ItemId::Station => RichText::new(media.station.as_deref()?).color(tokens.text_dim),
-        ItemId::MusicSource => RichText::new(music_source(media)?)
+        ItemId::MusicSource => RichText::new(music_service(media)?)
             .small()
             .color(tokens.text_dim),
         _ => return None,
@@ -663,18 +664,10 @@ pub(crate) fn playback_part(
 }
 
 pub(crate) fn music_source_row(ui: &mut Ui, model: &DeviceModel, language: Language) {
-    let Some(source) = model.state.media.as_ref().and_then(music_source) else {
+    let Some(source) = model.state.media.as_ref().and_then(music_service) else {
         return;
     };
     value_row(ui, RowLabel::of(language, Text::MusicSource), &source);
-}
-
-/// The music service's name, or its number while HEOS has not named it.
-fn music_source(media: &NowPlaying) -> Option<String> {
-    media
-        .source_name
-        .clone()
-        .or_else(|| media.source_id.map(|identifier| identifier.to_string()))
 }
 
 /// The library opens also off the HEOS source.
@@ -684,7 +677,6 @@ pub(crate) fn library_row(
     language: Language,
     actions: &mut Vec<Action>,
 ) {
-    let empty = NowPlaying::default();
-    let media = model.state.media.as_ref().unwrap_or(&empty);
-    playback::library_row(ui, model, media, language, actions);
+    let media = model.state.media.as_ref();
+    ui.horizontal(|ui| playback::library_buttons(ui, model, media, language, actions));
 }

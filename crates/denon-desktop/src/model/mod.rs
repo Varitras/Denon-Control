@@ -21,6 +21,7 @@ pub mod names;
 pub mod order;
 pub mod overview_cards;
 pub mod pending;
+pub mod player_header;
 pub mod progress;
 pub mod queue;
 pub mod remote;

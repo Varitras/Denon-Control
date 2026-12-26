@@ -578,13 +578,15 @@ dashboard_tab = \"sound\"
 
     #[test]
     fn the_appearance_round_trips() {
-        use crate::appearance::{LabelStyle, Rgb, ThemeChoice, VolumeScale};
+        use crate::appearance::{DashboardLayout, LabelStyle, Rgb, ThemeChoice, VolumeScale};
         let folder = tempfile::tempdir().expect("temporary folder");
         let state = DesktopState {
             appearance: Appearance {
+                layout: DashboardLayout::PlayerHeader,
                 theme: ThemeChoice::Dark,
                 zoom_percent: 130,
                 accent: Some(Rgb([0xff, 0xd4, 0x00])),
+                accent_from_cover: Some(true),
                 auto_columns: false,
                 third_column: true,
                 colours: Default::default(),
@@ -598,6 +600,8 @@ dashboard_tab = \"sound\"
         assert_eq!(load_state(folder.path()), state);
         let stored = fs::read_to_string(folder.path().join(STATE_FILE)).expect("read");
         assert!(stored.contains("accent = \"#ffd400\""), "{stored}");
+        assert!(stored.contains("layout = \"player_header\""), "{stored}");
+        assert!(stored.contains("accent_from_cover = true"), "{stored}");
         assert!(stored.contains("labels = \"text\""), "{stored}");
         assert!(stored.contains("volume_scale = \"absolute\""), "{stored}");
         assert!(stored.contains("show_unavailable = true"), "{stored}");
@@ -674,6 +678,54 @@ zoom_percent = 120
             crate::appearance::LabelStyle::SymbolsAndText
         );
         assert_eq!(state.appearance.zoom_percent, 120);
+    }
+
+    /// A layout of a newer version opens as the usual one, and an unreadable switch as undecided.
+    #[test]
+    fn an_unknown_layout_opens_as_the_usual_one_and_keeps_the_rest() {
+        use crate::appearance::DashboardLayout;
+        let folder = tempfile::tempdir().expect("temporary folder");
+        fs::write(
+            folder.path().join(STATE_FILE),
+            "[appearance]
+layout = \"future\"
+accent_from_cover = \"sometimes\"
+zoom_percent = 120
+",
+        )
+        .expect("write");
+        let looks = load_state(folder.path()).appearance;
+        assert_eq!(looks.layout, DashboardLayout::PlayerHeader);
+        assert_eq!(looks.accent_from_cover, None);
+        assert_eq!(looks.zoom_percent, 120);
+    }
+
+    /// The first start and settings from before there were layouts; only a choice stays.
+    #[test]
+    fn the_player_header_is_the_usual_layout() {
+        use crate::appearance::DashboardLayout;
+        for (stored, expected) in [
+            ("", DashboardLayout::PlayerHeader),
+            (
+                "[appearance]\nzoom_percent = 120\n",
+                DashboardLayout::PlayerHeader,
+            ),
+            (
+                "[appearance]\nlayout = \"classic\"\n",
+                DashboardLayout::Classic,
+            ),
+        ] {
+            let folder = tempfile::tempdir().expect("temporary folder");
+            fs::write(folder.path().join(STATE_FILE), stored).expect("write");
+            assert_eq!(
+                load_state(folder.path()).appearance.layout,
+                expected,
+                "{stored}"
+            );
+        }
+        let empty = tempfile::tempdir().expect("temporary folder");
+        let first_start = load_state(empty.path()).appearance.layout;
+        assert_eq!(first_start, DashboardLayout::PlayerHeader);
     }
 
     /// `appearance` written as text instead of a table must not cost the rest of the file.
@@ -761,6 +813,7 @@ hidden = [\"item.lfe\"]
         let folder = tempfile::tempdir().expect("temporary folder");
         let mut chosen = DesktopState::default();
         chosen.appearance.accent = Some(Rgb([1, 2, 3]));
+        chosen.appearance.accent_from_cover = Some(true);
         chosen
             .appearance
             .colours

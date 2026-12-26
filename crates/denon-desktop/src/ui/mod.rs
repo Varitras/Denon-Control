@@ -24,6 +24,7 @@ pub mod layout;
 pub mod library;
 mod overview_cards;
 pub mod playback;
+mod player_header;
 pub mod player_icons;
 pub mod problem;
 pub mod queue;

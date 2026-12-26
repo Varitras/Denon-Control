@@ -2,13 +2,13 @@
 //! every window size.
 
 use denon_desktop::appearance::{
-    Appearance, BaseColour, LabelStyle, Rgb, ThemeChoice, VolumeScale,
+    Appearance, BaseColour, DashboardLayout, LabelStyle, Rgb, ThemeChoice, VolumeScale,
 };
 use denon_desktop::model::dashboard::DashboardTab;
 use denon_desktop::settings::StartTab;
 use denon_desktop::text::{Language, Text, tr};
 use denon_desktop::ui::header::HeaderRequest;
-use denon_desktop::ui::theme::Tokens;
+use denon_desktop::ui::theme::{self, Tokens};
 use denon_desktop::ui::{ViewState, settings, testing};
 use eframe::egui::accesskit::Toggled;
 use eframe::egui::{Color32, Rect, Role, Shape, Vec2};
@@ -90,8 +90,16 @@ fn disabled(harness: &Harness<'_, Dialog>, text: Text) -> bool {
         .is_disabled()
 }
 
+/// The classic layout, where every choice can be used.
+fn classic() -> Appearance {
+    Appearance {
+        layout: DashboardLayout::Classic,
+        ..Appearance::default()
+    }
+}
+
 fn changed(change: impl FnOnce(&mut Appearance)) -> Appearance {
-    let mut appearance = Appearance::default();
+    let mut appearance = classic();
     change(&mut appearance);
     appearance
 }
@@ -134,6 +142,12 @@ fn every_choice_and_switch_asks_for_its_change() {
         (
             Text::Appearance,
             Role::Button,
+            Text::LayoutPlayerHeader,
+            looks(|looks| looks.layout = DashboardLayout::PlayerHeader),
+        ),
+        (
+            Text::Appearance,
+            Role::Button,
             Text::LabelsText,
             looks(|looks| looks.labels = LabelStyle::Text),
         ),
@@ -151,7 +165,7 @@ fn every_choice_and_switch_asks_for_its_change() {
         ),
     ];
     for (tab, role, control, expected) in cases {
-        let mut harness = dialog(Appearance::default());
+        let mut harness = dialog(classic());
         click(&mut harness, Role::Tab, tab);
         click(&mut harness, role, control);
         assert_eq!(harness.state().requests, [expected], "{control:?}");
@@ -160,7 +174,7 @@ fn every_choice_and_switch_asks_for_its_change() {
 
 #[test]
 fn the_start_tab_is_picked_from_a_drop_down() {
-    let mut harness = dialog(Appearance::default());
+    let mut harness = dialog(classic());
     click(&mut harness, Role::ComboBox, Text::OpenAtStart);
     click(&mut harness, Role::Button, Text::TabDevice);
     let expected = HeaderRequest::StartTab(StartTab::Tab(DashboardTab::Device));
@@ -170,14 +184,14 @@ fn the_start_tab_is_picked_from_a_drop_down() {
 /// The choices not chosen looked like plain text until they were hovered.
 #[test]
 fn choices_stand_in_one_frame_and_tell_which_is_chosen() {
-    let mut harness = dialog(Appearance::default());
+    let mut harness = dialog(classic());
     click(&mut harness, Role::Tab, Text::Appearance);
     assert!(
         harness
             .query_by_role_and_label(Role::RadioGroup, english(Text::Theme))
             .is_some()
     );
-    let tokens = Tokens::dark();
+    let tokens = Tokens::built_in(DashboardLayout::default(), true);
     let frames = framed(&harness, tokens.field_border, tokens.field);
     for (text, chosen) in [
         (Text::ThemeSystem, Toggled::True),
@@ -279,14 +293,17 @@ fn a_colour_not_changed_cannot_be_reset() {
 
 #[test]
 fn the_reset_of_the_looks_keeps_the_general_settings() {
-    let general = changed(|looks| {
-        looks.volume_scale = VolumeScale::Absolute;
-        looks.show_unavailable = true;
-    });
+    let general = Appearance {
+        volume_scale: VolumeScale::Absolute,
+        show_unavailable: true,
+        ..Appearance::default()
+    };
     let mut own = with_own_colours();
     own.volume_scale = general.volume_scale;
     own.show_unavailable = general.show_unavailable;
     own.third_column = true;
+    own.layout = DashboardLayout::Classic;
+    own.accent_from_cover = Some(false);
     for tab in [Text::Appearance, Text::Colours] {
         let mut harness = dialog(own);
         assert!(
@@ -301,13 +318,147 @@ fn the_reset_of_the_looks_keeps_the_general_settings() {
     }
 }
 
+fn switch_state(harness: &Harness<'_, Dialog>, text: Text) -> (Option<Toggled>, bool) {
+    let switch = harness.get_by_role_and_label(Role::Switch, english(text));
+    let node = switch.accesskit_node();
+    (node.toggled(), node.is_disabled())
+}
+
+fn with_header(change: impl FnOnce(&mut Appearance)) -> Appearance {
+    changed(|looks| {
+        looks.layout = DashboardLayout::PlayerHeader;
+        change(looks);
+    })
+}
+
+/// With the player header the switch for two columns decides about three as well.
+#[test]
+fn the_third_column_is_locked_with_its_reason_in_the_header_layout() {
+    let note = english(Text::ThirdColumnWithHeader);
+    for (looks, locked) in [
+        (classic(), false),
+        (with_header(|looks| looks.third_column = true), true),
+    ] {
+        let mut harness = dialog(looks);
+        click(&mut harness, Role::Tab, Text::Appearance);
+        let (on, disabled) = switch_state(&harness, Text::ThirdColumn);
+        assert_eq!(disabled, locked);
+        assert_eq!(on == Some(Toggled::True), looks.third_column);
+        assert_eq!(harness.query_by_label(note).is_some(), locked);
+    }
+}
+
+/// The switch shows what applies, also where the user never touched it.
+#[test]
+fn the_switch_for_the_covers_colour_shows_what_applies() {
+    let own = |looks: &mut Appearance| looks.accent = Some(ACCENT);
+    for (looks, on) in [
+        (with_header(|_| {}), true),
+        (with_header(own), false),
+        (
+            with_header(|looks| looks.accent_from_cover = Some(false)),
+            false,
+        ),
+        (changed(|_| {}), true),
+        (changed(own), false),
+    ] {
+        let is_classic = looks.layout == DashboardLayout::Classic;
+        // The picker stands beside the list, or above it in the smallest window.
+        for size in [README_WINDOW, SMALLEST_WINDOW_ZOOMED] {
+            let mut harness = dialog_in(size, view(Language::English, looks));
+            click(&mut harness, Role::Tab, Text::Colours);
+            let wanted = if on { Toggled::True } else { Toggled::False };
+            let state = switch_state(&harness, Text::AccentFromCover);
+            assert_eq!(state, (Some(wanted), is_classic), "{looks:?}");
+            let reason = harness.query_by_label(english(Text::AccentFromCoverNeedsHeader));
+            assert_eq!(reason.is_some(), is_classic, "{looks:?}");
+            let switch =
+                harness.get_by_role_and_label(Role::Switch, english(Text::AccentFromCover));
+            switch.scroll_to_me();
+            harness.run_steps(SETTLE_FRAMES);
+            click(&mut harness, Role::Switch, Text::AccentFromCover);
+            let mut expected = looks;
+            if !is_classic {
+                expected.accent_from_cover = Some(!on);
+            }
+            assert_eq!(harness.state().view.appearance, expected, "{size}");
+        }
+    }
+}
+
+/// The picked colour jumped back to the cover's: the pick looked ignored.
+#[test]
+fn a_picked_accent_replaces_the_covers_colour() {
+    let on = with_header(|looks| looks.accent_from_cover = Some(true));
+    let mut harness = dialog(on);
+    click(&mut harness, Role::Tab, Text::Colours);
+    let wheel = wheel(&harness);
+    let beside_the_centre = wheel.center() + Vec2::new(40.0, 10.0);
+    harness.hover_at(beside_the_centre);
+    harness.run_steps(2);
+    harness.drag_at(beside_the_centre);
+    harness.run_steps(2);
+    harness.drop_at(beside_the_centre);
+    harness.run_steps(SETTLE_FRAMES);
+    let picked = harness.state().view.appearance;
+    assert!(picked.accent.is_some());
+    assert_eq!(picked.accent_from_cover, None);
+    let off = (Some(Toggled::False), false);
+    assert_eq!(switch_state(&harness, Text::AccentFromCover), off);
+    click(&mut harness, Role::Button, Text::ResetColour);
+    let on = (Some(Toggled::True), false);
+    assert_eq!(switch_state(&harness, Text::AccentFromCover), on);
+}
+
+/// The accent of the settings stands on the swatch and in the code, not the cover's: the picker
+/// would change with every title.
+#[test]
+fn the_picker_shows_the_accent_of_the_settings() {
+    const COVER: Rgb = Rgb([255, 60, 60]);
+    let own = with_header(|looks| {
+        looks.accent = Some(ACCENT);
+        looks.accent_from_cover = Some(true);
+    });
+    for (looks, code) in [(own, "#040506"), (with_header(|_| {}), "#378ef0")] {
+        let mut harness = dialog(looks);
+        click(&mut harness, Role::Tab, Text::Colours);
+        theme::apply_with_cover(&harness.ctx, true, &looks, Some(COVER));
+        harness.run_steps(SETTLE_FRAMES);
+        assert_ne!(Tokens::get(&harness.ctx).accent, Tokens::dark().accent);
+        let wheel = harness.get_by_role_and_label(Role::ColorWell, english(Text::AccentWheel));
+        assert_eq!(wheel.accesskit_node().value().as_deref(), Some(code));
+    }
+}
+
+/// The colours tab showed the classic layout's greys as the built-in ones.
+#[test]
+fn the_swatches_show_the_greys_of_the_layout() {
+    let looks = with_header(|_| {});
+    let mut harness = dialog(looks);
+    click(&mut harness, Role::Tab, Text::Colours);
+    let name = format!(
+        "{} ({})",
+        english(Text::ColourCanvas),
+        english(Text::ThemeDark)
+    );
+    let swatch = harness.get_by_role_and_label(Role::ColorWell, &name).rect();
+    let fills: Vec<Color32> = harness
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            Shape::Rect(shape) if shape.rect == swatch => Some(shape.fill),
+            _ => None,
+        })
+        .collect();
+    let canvas = Tokens::built_in(DashboardLayout::PlayerHeader, true).canvas;
+    assert_eq!(fills, [canvas]);
+}
+
 /// Reached with Tab, a colour did not show that it has the keyboard.
 #[test]
 fn a_focused_colour_shows_the_focus_ring() {
-    let mut harness = dialog_in(
-        README_WINDOW,
-        view(Language::English, Appearance::default()),
-    );
+    let mut harness = dialog_in(README_WINDOW, view(Language::English, classic()));
     click(&mut harness, Role::Tab, Text::Colours);
     let frames = |harness: &Harness<'_, Dialog>, around: Rect| {
         harness
@@ -366,7 +517,7 @@ fn scroll_to_last_swatch(harness: &mut Harness<'_, Dialog>) {
 #[test]
 fn the_picker_stays_in_view_while_the_list_scrolls() {
     for size in [README_WINDOW, SMALLEST_WINDOW] {
-        let mut harness = dialog_in(size, view(Language::English, Appearance::default()));
+        let mut harness = dialog_in(size, view(Language::English, classic()));
         click(&mut harness, Role::Tab, Text::Colours);
         let before = (wheel(&harness), last_swatch(&harness));
         scroll_to_last_swatch(&mut harness);
@@ -378,10 +529,7 @@ fn the_picker_stays_in_view_while_the_list_scrolls() {
 /// With no height for the whole picker it scrolls with the list, so each end can be reached.
 #[test]
 fn in_a_low_window_the_picker_scrolls_with_the_list() {
-    let mut harness = dialog_in(
-        SMALLEST_WINDOW_ZOOMED,
-        view(Language::English, Appearance::default()),
-    );
+    let mut harness = dialog_in(SMALLEST_WINDOW_ZOOMED, view(Language::English, classic()));
     click(&mut harness, Role::Tab, Text::Colours);
     let before = wheel(&harness).top();
     scroll_to_last_swatch(&mut harness);
@@ -396,7 +544,7 @@ fn in_a_low_window_the_picker_scrolls_with_the_list() {
 fn the_dialog_fits_every_window_and_keeps_its_size() {
     for size in [README_WINDOW, SMALLEST_WINDOW, SMALLEST_WINDOW_ZOOMED] {
         for language in Language::ALL {
-            let mut harness = dialog_in(size, view(language, Appearance::default()));
+            let mut harness = dialog_in(size, view(language, classic()));
             let mut places = Vec::new();
             for tab in TABS {
                 click(&mut harness, Role::Tab, tab);
@@ -425,9 +573,13 @@ fn the_dialog_fits_every_window_and_keeps_its_size() {
 fn no_setting_name_runs_into_its_control() {
     const CONTROLS: [Role; 4] = [Role::Button, Role::Switch, Role::ComboBox, Role::ColorWell];
     for size in [README_WINDOW, SMALLEST_WINDOW, SMALLEST_WINDOW_ZOOMED] {
-        for language in Language::ALL {
+        for (language, looks) in [
+            (Language::English, classic()),
+            (Language::German, classic()),
+            (Language::German, with_header(|_| {})),
+        ] {
             for tab in TABS {
-                let mut harness = dialog_in(size, view(language, Appearance::default()));
+                let mut harness = dialog_in(size, view(language, looks));
                 click(&mut harness, Role::Tab, tab);
                 let controls: Vec<Rect> = CONTROLS
                     .into_iter()
@@ -461,7 +613,7 @@ fn the_version_stands_under_about() {
     )
     .join("../../VERSION");
     let version = std::fs::read_to_string(&version_file).expect("VERSION in the repository root");
-    let mut harness = dialog(Appearance::default());
+    let mut harness = dialog(classic());
     click(&mut harness, Role::Tab, Text::SettingsAbout);
     assert!(harness.query_by_label(version.trim()).is_some());
     let reset = harness.query_by_label(english(Text::ResetAppearance));
@@ -470,7 +622,7 @@ fn the_version_stands_under_about() {
 
 #[test]
 fn close_ends_the_dialog() {
-    let mut harness = dialog(Appearance::default());
+    let mut harness = dialog(classic());
     click(&mut harness, Role::Button, Text::Close);
     assert!(harness.state().closed);
 }

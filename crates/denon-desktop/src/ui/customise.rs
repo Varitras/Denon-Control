@@ -21,9 +21,10 @@ use crate::model::layout::{
     CustomKey, ItemId, PartName, SectionId, TabLayout, parent_card, part_name,
 };
 use crate::model::order::{
-    Container, Placement, Step, accepts, accepts_column, can_change_column, can_move, container_of,
-    is_detached, slot_of, spans_on,
+    Container, Placement, ShownTab, Step, accepts, accepts_column, can_change_column, can_move,
+    container_of, is_detached, slot_of, spans_on,
 };
+use crate::model::player_header::HeaderStrip;
 use crate::model::wide_moves::WideTab;
 use crate::text::{Language, Text, tr};
 
@@ -100,6 +101,8 @@ pub struct Edit<'a> {
     pub model: Option<&'a DeviceModel>,
     /// The tab drawn now; a collected card moves in Home's order or in its own tab's.
     pub shown: DashboardTab,
+    /// The strip above the tabs: its parts are on none of them.
+    pub strip: HeaderStrip,
     /// The ordered layout with Home and nothing hidden, which moves work on.
     pub move_layout: Vec<TabLayout>,
     /// Whether one-column tabs are spread over two this frame (the setting and room for it), so
@@ -179,6 +182,7 @@ impl<'a> Edit<'a> {
             collected_part: None,
             model: None,
             shown: DashboardTab::default(),
+            strip: HeaderStrip::default(),
             move_layout: Vec::new(),
             unavailable: Vec::new(),
             spread: false,
@@ -346,7 +350,7 @@ impl<'a> Edit<'a> {
             return;
         };
         let hovered = ui.rect_contains_pointer(response.rect);
-        let takes = accepts_column(&self.move_layout, self.shown, &dragged.key);
+        let takes = accepts_column(&self.move_layout, self.shown_tab(), &dragged.key);
         if !hovered || !takes || self.drop_target.is_some() {
             return;
         }
@@ -371,11 +375,18 @@ impl<'a> Edit<'a> {
         !self.editing
     }
 
+    fn shown_tab(&self) -> ShownTab {
+        ShownTab {
+            tab: self.shown,
+            strip: self.strip,
+        }
+    }
+
     fn wide_tab(&self) -> Option<WideTab<'_>> {
         self.three_columns.then_some(WideTab {
             layout: &self.layout,
             customisation: self.customisation,
-            shown: self.shown,
+            shown: self.shown_tab(),
         })
     }
 
@@ -392,7 +403,7 @@ impl<'a> Edit<'a> {
                 self.customisation,
                 model,
                 &self.move_layout,
-                self.shown,
+                self.shown_tab(),
                 key,
                 step,
                 skip_hidden,
@@ -436,7 +447,7 @@ impl<'a> Edit<'a> {
         can_change_column(
             self.customisation,
             &self.move_layout,
-            self.shown,
+            self.shown_tab(),
             key,
             self.skips_hidden(),
         )

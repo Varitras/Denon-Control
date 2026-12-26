@@ -94,9 +94,14 @@ pub fn card<R>(
     add_contents: impl FnOnce(&mut Ui) -> R,
 ) -> InnerResponse<R> {
     let tokens = Tokens::get(ui.ctx());
+    let (fill, border) = if tokens.flat_cards {
+        (egui::Color32::TRANSPARENT, Stroke::NONE)
+    } else {
+        (tokens.card, Stroke::new(1.0, tokens.card_border))
+    };
     Frame::new()
-        .fill(tokens.card)
-        .stroke(Stroke::new(1.0, tokens.card_border))
+        .fill(fill)
+        .stroke(border)
         .corner_radius(RADIUS_WINDOW)
         .inner_margin(Margin::same(CARD_MARGIN))
         .show(ui, |ui| {
@@ -864,7 +869,7 @@ fn painted_icon_sized(ui: &mut Ui, icon: char, colour: egui::Color32, height: f3
 /// A slider whose rail shows the whole range, not only the part up to the handle: egui paints
 /// the rail in the resting widget fill, which is the card's.
 pub fn slider(ui: &mut Ui, slider: egui::Slider<'_>) -> Response {
-    let rail = Tokens::get(ui.ctx()).field;
+    let rail = Tokens::get(ui.ctx()).rail();
     ui.scope(|ui| {
         ui.visuals_mut().widgets.inactive.bg_fill = rail;
         ui.add(slider)
@@ -886,10 +891,14 @@ pub fn row_control_width(row_width: f32) -> f32 {
     COMBO_WIDTH.min(row_width / 2.0)
 }
 
+/// The room [`pending_slot`] takes with the gap beside it.
+pub(super) fn pending_slot_width(ui: &Ui) -> f32 {
+    text_width(ui, RichText::new(PENDING_MARKER)) + ui.spacing().item_spacing.x
+}
+
 /// The width left for a row's control once the label and the pending marker have theirs.
 pub fn control_room(ui: &Ui) -> f32 {
-    let marker = text_width(ui, RichText::new(PENDING_MARKER)) + ui.spacing().item_spacing.x;
-    (ui.available_width() - marker).max(0.0)
+    (ui.available_width() - pending_slot_width(ui)).max(0.0)
 }
 
 /// Space above a notice inside a dialog.
@@ -948,7 +957,7 @@ mod tests {
         ctx.run_ui(RawInput::default(), |_| {})
             .textures_delta
             .clear();
-        apply(&ctx, dark, &crate::appearance::Appearance::default());
+        apply(&ctx, dark, &crate::appearance::Appearance::classic());
         let mut output = ctx.run_ui(RawInput::default(), draw);
         output.textures_delta.clear();
         let mut fills = Vec::new();
@@ -986,7 +995,7 @@ mod tests {
         ctx.run_ui(RawInput::default(), |_| {})
             .textures_delta
             .clear();
-        apply(&ctx, true, &crate::appearance::Appearance::default());
+        apply(&ctx, true, &crate::appearance::Appearance::classic());
         let mut output = ctx.run_ui(RawInput::default(), |ui| {
             row_label(ui, RowLabel::dashboard(None, "Upscaler"));
         });
@@ -1010,6 +1019,11 @@ mod tests {
             assert!(fills.contains(&tokens.card), "card fill, dark={dark}");
             assert!(fills.contains(&tokens.success), "dot fill, dark={dark}");
         }
+    }
+
+    /// The colours a harness draws with: those of the first start.
+    fn harness_tokens() -> Tokens {
+        Tokens::built_in(crate::appearance::DashboardLayout::default(), true)
     }
 
     /// A harness with fonts and theme ready, accessibility check on.
@@ -1058,7 +1072,7 @@ mod tests {
         ctx.run_ui(RawInput::default(), |_| {})
             .textures_delta
             .clear();
-        apply(&ctx, dark, &crate::appearance::Appearance::default());
+        apply(&ctx, dark, &crate::appearance::Appearance::classic());
         let mut output = ctx.run_ui(RawInput::default(), draw);
         output.textures_delta.clear();
         let mut sizes = Vec::new();
@@ -1138,7 +1152,7 @@ mod tests {
 
     #[test]
     fn hovered_enabled_toggle_draws_the_hover_colour() {
-        let tokens = Tokens::dark();
+        let tokens = harness_tokens();
         let mut harness = toggle_harness(false, true);
         assert!(!painted_fills(&harness).contains(&tokens.hover));
         harness.get_by_role(Role::Switch).hover();
@@ -1148,7 +1162,7 @@ mod tests {
 
     #[test]
     fn hovered_on_toggle_draws_the_hover_accent() {
-        let tokens = Tokens::dark();
+        let tokens = harness_tokens();
         let mut harness = toggle_harness(true, true);
         assert!(painted_fills(&harness).contains(&tokens.accent));
         harness.get_by_role(Role::Switch).hover();
@@ -1158,7 +1172,7 @@ mod tests {
 
     #[test]
     fn hovered_disabled_toggle_draws_no_hover_colour() {
-        let tokens = Tokens::dark();
+        let tokens = harness_tokens();
         for on in [false, true] {
             let mut harness = toggle_harness(on, false);
             harness.get_by_role(Role::Switch).hover();
@@ -1171,7 +1185,7 @@ mod tests {
 
     #[test]
     fn focused_toggle_draws_the_focus_ring() {
-        let tokens = Tokens::dark();
+        let tokens = harness_tokens();
         let mut harness = toggle_harness(false, true);
         assert!(!painted_ring_colours(&harness).contains(&tokens.accent));
         harness.get_by_role(Role::Switch).focus();
@@ -1260,7 +1274,7 @@ mod tests {
     /// An unticked checkbox on a card had no visible box.
     #[test]
     fn an_unticked_checkbox_shows_its_box() {
-        let tokens = Tokens::dark();
+        let tokens = harness_tokens();
         let harness = harness_with_state(
             |ui, checked: &mut bool| {
                 check_box(ui, egui::Checkbox::new(checked, "Show"));
@@ -1319,7 +1333,7 @@ mod tests {
             .clear();
         let appearance = Appearance {
             accent: Some(Rgb([0xff, 0xd4, 0x00])),
-            ..Appearance::default()
+            ..Appearance::classic()
         };
         apply(&ctx, true, &appearance);
         let mut text = String::new();
@@ -1383,7 +1397,7 @@ mod tests {
     /// could not be seen.
     #[test]
     fn a_slider_rail_shows_the_whole_range() {
-        let tokens = Tokens::dark();
+        let tokens = harness_tokens();
         let mut harness = harness_with_state(
             |ui, value: &mut f32| {
                 let named = egui::Slider::new(value, 0.0..=1.0).text("Brightness");
@@ -1394,9 +1408,9 @@ mod tests {
         harness.run();
         let fills = painted_fills(&harness);
         assert!(
-            fills.contains(&tokens.field),
+            fills.contains(&tokens.rail()),
             "{fills:?} {:?}",
-            tokens.field
+            tokens.rail()
         );
     }
 

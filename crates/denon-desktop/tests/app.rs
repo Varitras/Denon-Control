@@ -47,13 +47,14 @@ const WAIT_SLICE: Duration = Duration::from_millis(50);
 const QUIET: Duration = Duration::from_secs(1);
 /// `MV45` is -35 dB.
 const INJECTED_VOLUME_LINE: &str = "MV45";
-const INJECTED_VOLUME_TEXT: &str = "-35.0 dB";
+const INJECTED_VOLUME_TEXT: &str = "-35.0";
 /// `MV80` is 0 dB, the loudest the main zone may go without "Allow loud".
 const ZERO_DECIBEL_LINE: &str = "MV80";
 /// A step goes out as a relative command, not as the value it would reach (the
 /// test once looked for `MV805`, which a step never sends).
 const STEP_UP_LINE: &str = "MVUP";
-const STEP_UP_LABEL: &str = "+";
+const STEP_UP_LABEL: &str = "Main zone: louder";
+const MUTE_LABEL: &str = "Main zone: Mute";
 /// Positions computed from the same row agree to within this.
 const SAME_LINE: f32 = 1.0;
 
@@ -1756,7 +1757,7 @@ async fn ctrl_z_during_an_unanswered_change_says_that_it_waits() {
     running.simulator.set_answering(false);
     running
         .harness
-        .get_all_by_label(english(Text::Mute))
+        .get_all_by_label(MUTE_LABEL)
         .next()
         .expect("the mute button")
         .click();
@@ -2043,7 +2044,7 @@ async fn undo_anyway_of_a_speaker_distance_changed_elsewhere_writes_it_back() {
     let row = running.harness.get_by_label(ROW).rect();
     running
         .harness
-        .get_all_by_label(STEP_UP_LABEL)
+        .get_all_by_label("+")
         .find(|node| (node.rect().center().y - row.center().y).abs() < SAME_LINE)
         .expect("the distance's step up")
         .click();

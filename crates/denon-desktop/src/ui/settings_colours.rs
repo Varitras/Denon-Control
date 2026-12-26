@@ -7,6 +7,7 @@ use eframe::egui::{
     Sense, Shape, Slider, Stroke, StrokeKind, TextEdit, TextStyle, Ui, Vec2, WidgetInfo, vec2,
 };
 
+use super::settings::{setting_note, switch_row};
 use super::theme::{Tokens, colour_of};
 use super::widgets::{SECTION_GAP, focus_ring, section_label, slider, text_field};
 use crate::appearance::{Appearance, BaseColour, Rgb, StatusColour};
@@ -91,14 +92,13 @@ impl ColourSlot {
         }
     }
 
-    /// The colour shown for it now: chosen, or the built-in one of its theme.
+    /// The colour the settings have for it now: chosen, or the built-in one of its theme. The
+    /// accent of a cover is not one of them: the picker would jump at the next title.
     fn shown(self, current: &Appearance, tokens: &Tokens) -> Color32 {
         match self {
-            Self::Accent => tokens.accent,
+            Self::Accent => Tokens::of_settings(current, tokens.dark).accent,
             Self::Status(colour) => tokens.status(colour),
-            Self::Base { dark, colour } => Tokens::for_mode(dark)
-                .with_colours(&current.colours)
-                .base(colour),
+            Self::Base { dark, colour } => Tokens::of_settings(current, dark).base(colour),
         }
     }
 
@@ -115,7 +115,7 @@ impl ColourSlot {
     fn set(self, appearance: &mut Appearance, chosen: Option<Rgb>) {
         let colours = &mut appearance.colours;
         match self {
-            Self::Accent => appearance.accent = chosen,
+            Self::Accent => appearance.choose_accent(chosen),
             Self::Status(colour) => colours.status.set(colour, chosen),
             Self::Base { dark: true, colour } => colours.dark.set(colour, chosen),
             Self::Base {
@@ -155,23 +155,26 @@ pub(super) fn show(
             .show(ui, |ui| {
                 let picked = picker_side(ui, language, current);
                 ui.add_space(SECTION_GAP);
-                colour_list(ui, language, current);
-                picked
+                picked.or(colour_list(ui, language, current))
             })
             .inner;
     }
     ui.horizontal_top(|ui| {
         let gaps = PICKER_GAP + 2.0 * ui.spacing().item_spacing.x;
         let list = vec2(ui.available_width() - PICKER_WIDTH - gaps, height);
-        ui.allocate_ui_with_layout(list, Layout::top_down(Align::Min), |ui| {
-            ScrollArea::vertical()
-                .id_salt(LIST_SCROLL_ID)
-                .auto_shrink([false, false])
-                .max_height(height)
-                .show(ui, |ui| colour_list(ui, language, current));
-        });
+        let switched = ui
+            .allocate_ui_with_layout(list, Layout::top_down(Align::Min), |ui| {
+                ScrollArea::vertical()
+                    .id_salt(LIST_SCROLL_ID)
+                    .auto_shrink([false, false])
+                    .max_height(height)
+                    .show(ui, |ui| colour_list(ui, language, current))
+                    .inner
+            })
+            .inner;
         ui.add_space(PICKER_GAP);
-        ui.vertical(|ui| picker_side(ui, language, current)).inner
+        let picked = ui.vertical(|ui| picker_side(ui, language, current)).inner;
+        picked.or(switched)
     })
     .inner
 }
@@ -184,17 +187,34 @@ fn picker_height(ui: &Ui) -> f32 {
 }
 
 /// The accent, the status colours and the base colours of both themes, each on a swatch that
-/// selects it.
-fn colour_list(ui: &mut Ui, language: Language, current: &Appearance) {
+/// selects it. The changed appearance, if the switch under the accent was used.
+fn colour_list(ui: &mut Ui, language: Language, current: &Appearance) -> Option<Appearance> {
     let tokens = Tokens::get(ui.ctx());
     section_label(ui, tr(language, Text::AccentAndStatus));
     colour_row(ui, ColourSlot::Accent, language, current, &tokens);
+    let switched = cover_switch(ui, language, current);
     for colour in StatusColour::ALL {
         colour_row(ui, ColourSlot::Status(colour), language, current, &tokens);
     }
     ui.add_space(SECTION_GAP);
     section_label(ui, tr(language, Text::BaseColours));
     base_colours(ui, language, current, &tokens);
+    switched
+}
+
+/// Whether the cover sets the accent. The classic layout shows what would apply, locked.
+fn cover_switch(ui: &mut Ui, language: Language, current: &Appearance) -> Option<Appearance> {
+    let has_header = current.has_player_header();
+    let name = tr(language, Text::AccentFromCover);
+    let on = current.takes_accent_from_cover();
+    let switched = switch_row(ui, name, on, has_header).map(|on| Appearance {
+        accent_from_cover: Some(on),
+        ..*current
+    });
+    if !has_header {
+        setting_note(ui, tr(language, Text::AccentFromCoverNeedsHeader));
+    }
+    switched
 }
 
 /// The picker of the selected colour and the button that brings its built-in value back.
