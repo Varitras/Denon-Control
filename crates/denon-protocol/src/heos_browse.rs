@@ -76,7 +76,7 @@ fn music_source(source: &Value) -> Option<MusicSource> {
         name: listed_name(text(source, "name")?),
         available: text(source, "available") == Some("true"),
         kind,
-        image_url: None,
+        image_url: picture(source),
     })
 }
 
@@ -414,8 +414,13 @@ fn entry(value: &Value, source_id: i64, parent: Option<&str>) -> Option<BrowseEn
         },
         playable,
         container,
-        image_url: None,
+        image_url: picture(value),
     })
+}
+
+/// As sent, not unescaped like a name: the address can hold escaped characters of its own.
+fn picture(value: &Value) -> Option<String> {
+    text(value, "image_url").map(str::to_owned)
 }
 
 fn entry_kind(kind: &str) -> BrowseEntryKind {

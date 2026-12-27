@@ -306,6 +306,6 @@ fn item(
             media_id: text("mid").map(str::to_owned),
             preset,
         },
-        image_url: None,
+        image_url: text("image_url").map(str::to_owned),
     })
 }
