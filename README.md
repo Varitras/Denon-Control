@@ -189,11 +189,13 @@ and the volume is grey; you can still change it.
   page cannot be read, the window says which area is incomplete.
 - **Library…** (beside the title in the strip at the top; in the classic layout or a very low window
   under Now playing on the Listen tab): your HEOS favourites, recently played stations
-  and tracks, playlists, and the music sources, with a search where the source offers one. The
-  receiver must be signed in to a HEOS account (in the HEOS app).
+  and tracks, playlists, and the music sources, with a search where the source offers one. Its
+  window floats over the app: move it by its title, drag its lower edge, and go on using the rest
+  beside it. The receiver must be signed in to a HEOS account (in the HEOS app).
 
-Covers of what is playing may be loaded from the internet services the receiver names. They are
-kept in memory only.
+Covers of what is playing and the small pictures in the library may be loaded from the internet
+services the receiver names, in the library also for stations you never played. They are kept in
+memory only.
 
 The [wiki](https://github.com/Varitras/Denon-Control/wiki) describes every part of the app.
 
