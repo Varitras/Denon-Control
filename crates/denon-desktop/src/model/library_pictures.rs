@@ -22,19 +22,71 @@ pub struct LibraryPictures {
 }
 
 impl LibraryPictures {
-    pub fn show(&mut self, _addresses: Vec<String>) {}
+    /// The rows drawn last; what left the screen is not started any more.
+    pub fn show(&mut self, addresses: Vec<String>) {
+        self.on_screen = addresses;
+    }
 
+    /// The next picture to load, marked as loading; `None` while enough are on their way or
+    /// nothing on screen is missing. A picture that failed is not asked for again.
     pub fn next_download(&mut self) -> Option<String> {
-        None
+        let running = self
+            .entries
+            .iter()
+            .filter(|(_, state)| matches!(state, CoverState::Loading))
+            .count();
+        if running >= PARALLEL_DOWNLOADS {
+            return None;
+        }
+        let missing = |url: &&String| is_web_address(url) && self.state(url).is_none();
+        let url = self.on_screen.iter().find(missing)?.clone();
+        self.entries.push((url.clone(), CoverState::Loading));
+        self.drop_oldest();
+        Some(url)
     }
 
-    pub fn receive(&mut self, _url: &str, _result: Result<CoverImage, String>) {}
-
-    pub fn state(&self, _url: &str) -> Option<&CoverState> {
-        None
+    /// Takes the answer to a download started here.
+    pub fn receive(&mut self, url: &str, result: Result<CoverImage, String>) {
+        let Some((_, state)) = self.entries.iter_mut().find(|(known, _)| known == url) else {
+            return;
+        };
+        *state = match result {
+            Ok(image) => CoverState::Ready(Arc::new(image)),
+            Err(reason) => {
+                // Without the address: it can carry a signed query. Many stations name a dead
+                // picture, so it is no warning.
+                debug!(reason, "a library picture could not be loaded");
+                CoverState::Failed
+            }
+        };
     }
 
-    pub fn forget_failures(&mut self) {}
+    pub fn state(&self, url: &str) -> Option<&CoverState> {
+        self.entries
+            .iter()
+            .find(|(known, _)| known == url)
+            .map(|(_, state)| state)
+    }
+
+    /// Lets the pictures that failed be asked for again.
+    pub fn forget_failures(&mut self) {
+        self.entries
+            .retain(|(_, state)| !matches!(state, CoverState::Failed));
+    }
+
+    /// Never one on screen or on its way: it would be loaded again at once.
+    fn drop_oldest(&mut self) {
+        let mut excess = self.entries.len().saturating_sub(PICTURES_KEPT);
+        let on_screen = &self.on_screen;
+        self.entries.retain(|(url, state)| {
+            let needed = matches!(state, CoverState::Loading) || on_screen.contains(url);
+            if excess == 0 || needed {
+                return true;
+            }
+            excess -= 1;
+            false
+        });
+    }
 }
 
 #[cfg(test)]

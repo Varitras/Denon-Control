@@ -65,10 +65,14 @@ fn standing_out(rgba: &[u8]) -> Option<Rgb> {
     stands_out.then(|| Rgb(sums[strongest].map(|sum| (sum / weight).round() as u8)))
 }
 
-/// Decodes a PNG or JPEG (format guessed from the bytes), cuts the largest centred square out of
-/// it so it fills the square box, and shrinks that to [`COVER_PIXELS`]; a small cover is not
-/// enlarged.
 pub fn decode_cover(bytes: &[u8]) -> Result<CoverImage, String> {
+    decode_square(bytes, COVER_PIXELS)
+}
+
+/// Decodes a PNG or JPEG (format guessed from the bytes), cuts the largest centred square out of
+/// it so it fills the square box, and shrinks that to `pixels`; a smaller picture is not
+/// enlarged.
+fn decode_square(bytes: &[u8], pixels: u32) -> Result<CoverImage, String> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|error| error.to_string())?;
@@ -84,10 +88,10 @@ pub fn decode_cover(bytes: &[u8]) -> Result<CoverImage, String> {
     let left = (decoded.width() - side) / 2;
     let top = (decoded.height() - side) / 2;
     let square = decoded.crop_imm(left, top, side, side);
-    let scaled = if side <= COVER_PIXELS {
+    let scaled = if side <= pixels {
         square
     } else {
-        square.resize_exact(COVER_PIXELS, COVER_PIXELS, FilterType::Triangle)
+        square.resize_exact(pixels, pixels, FilterType::Triangle)
     };
     let rgba = scaled.to_rgba8();
     Ok(CoverImage {
@@ -102,7 +106,7 @@ pub const LIBRARY_PICTURE_PIXELS: u32 = 64;
 
 /// As [`decode_cover`], for a picture beside a library entry.
 pub fn decode_library_picture(bytes: &[u8]) -> Result<CoverImage, String> {
-    decode_cover(bytes)
+    decode_square(bytes, LIBRARY_PICTURE_PIXELS)
 }
 
 #[cfg(test)]

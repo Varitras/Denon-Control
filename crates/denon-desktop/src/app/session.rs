@@ -221,6 +221,7 @@ impl Session {
         self.read_due_curves();
         self.read_due_hdmi_lists();
         self.request_covers();
+        self.request_library_pictures();
     }
 
     /// Asks for each cover a device names that is not known yet. A cover the bridge cannot
@@ -253,6 +254,15 @@ impl Session {
             } => {
                 if let Some(model) = model_named(&mut self.models, &device) {
                     model.covers.receive(&url, result);
+                }
+            }
+            BridgeMessage::LibraryPicture {
+                device,
+                url,
+                result,
+            } => {
+                if let Some(model) = model_named(&mut self.models, &device) {
+                    model.library_pictures.receive(&url, result);
                 }
             }
             BridgeMessage::Event { device, event } => {
@@ -753,13 +763,31 @@ impl Session {
     }
 
     /// Loads the pictures of the library rows on screen, `addresses` from top to bottom.
-    pub fn show_library_pictures(&mut self, _device: &str, _addresses: Vec<String>) {}
+    pub fn show_library_pictures(&mut self, device: &str, addresses: Vec<String>) {
+        if let Some(model) = model_named(&mut self.models, device) {
+            model.library_pictures.show(addresses);
+        }
+        self.request_library_pictures();
+    }
+
+    fn request_library_pictures(&mut self) {
+        for model in &mut self.models {
+            while let Some(url) = model.library_pictures.next_download() {
+                let asked = self.bridge.fetch_library_picture(&model.name, url.clone());
+                if let Err(error) = asked {
+                    let reason = format!("{error:?}");
+                    model.library_pictures.receive(&url, Err(reason));
+                }
+            }
+        }
+    }
 
     /// Starts a read of one library section; the model shows it as reading meanwhile.
     pub fn read_library(&mut self, device: &str, section: LibrarySection) {
         let Some(model) = model_named(&mut self.models, device) else {
             return;
         };
+        model.library_pictures.forget_failures();
         // The dialog shows the tab whose view is kept; the Sources tab gives way.
         model.sources = None;
         model.library = Some(LibraryView::Reading(section));
@@ -774,6 +802,7 @@ impl Session {
         let Some(model) = model_named(&mut self.models, device) else {
             return;
         };
+        model.library_pictures.forget_failures();
         model.library = None;
         sources::begin_read(&mut model.sources, &read);
         if let Err(error) = self.bridge.read_sources(device, read.clone()) {
@@ -789,6 +818,7 @@ impl Session {
         if let Some(model) = model_named(&mut self.models, device) {
             model.library = None;
             model.sources = None;
+            model.library_pictures.show(Vec::new());
         }
     }
 
