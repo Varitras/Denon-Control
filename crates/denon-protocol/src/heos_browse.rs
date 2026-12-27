@@ -18,7 +18,7 @@ use crate::heos_library::{
 
 pub const SEARCH_COMMAND: &str = "browse/search";
 pub const GET_SEARCH_CRITERIA_COMMAND: &str = "browse/get_search_criteria";
-/// The library dialog shows these, so they are left out of the sources.
+/// The library window shows these, so they are left out of the sources.
 const LIBRARY_SOURCE_NAMES: [&str; 3] = ["Favorites", "History", "Playlists"];
 const RANGE_KEY: &str = "range";
 const YES: &str = "yes";
