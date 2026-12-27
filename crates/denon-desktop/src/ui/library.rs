@@ -7,11 +7,12 @@ use denon_core::{
 };
 use eframe::egui::{
     Align, Align2, Context, Frame, Id, Label, Layout, Panel, Rect, RichText, ScrollArea, Stroke,
-    Ui, Window,
+    Ui, UiBuilder, Window,
 };
 
 use super::header::{Answer, Question, confirm as ask};
 use super::icons;
+use super::library_keys;
 use super::library_rows::{Lead, ROW_GAP, ROW_HEIGHT, Shelf, row, symbol_button};
 use super::theme::Tokens;
 use super::widgets::{dialog_notice, joined_choice, notice_line, tab};
@@ -20,7 +21,7 @@ use crate::model::device::DeviceModel;
 use crate::model::library::{
     LibraryClick, LibraryFailure, LibraryQuestion, LibraryView, station_name_and_genre,
 };
-use crate::model::sources::SourcesRead;
+use crate::model::sources::{SourcesRead, SourcesView};
 use crate::text::{Language, Text, tr};
 
 /// One id in every language, so a language switch keeps the window open and in place.
@@ -86,9 +87,9 @@ pub fn show(
     let screen = ctx.content_rect();
     let frame = Frame::window(&ctx.global_style());
     let margin = frame.total_margin().sum();
-    let room = screen.size() - eframe::egui::Vec2::splat(2.0 * LIBRARY_EDGE_GAP) - margin;
-    let width = (LIBRARY_WINDOW_WIDTH - margin.x).min(room.x);
-    let below = screen.bottom() - corner.y - LIBRARY_EDGE_GAP - margin.y;
+    let room = screen.size() - eframe::egui::Vec2::splat(2.0 * LIBRARY_EDGE_GAP);
+    let width = LIBRARY_WINDOW_WIDTH.min(room.x) - margin.x;
+    let below = screen.bottom() - corner.y - LIBRARY_EDGE_GAP;
     let lowest = WINDOW_MINIMUM_HEIGHT.min(room.y);
     let shown = Window::new(tr(language, Text::LibraryPart))
         .id(Id::unique(WINDOW_ID))
@@ -100,7 +101,7 @@ pub fn show(
         .pivot(Align2::RIGHT_TOP)
         .default_pos(corner)
         .min_height(lowest)
-        .default_height(below.min(WINDOW_HEIGHT - margin.y).max(lowest))
+        .default_height(below.min(WINDOW_HEIGHT).max(lowest))
         .max_height(room.y)
         .show(ctx, |ui| {
             ui.set_width(width);
@@ -108,8 +109,22 @@ pub fn show(
             ui.set_min_height(ui.available_height());
             contents(ui, model, language, &mut response);
         });
-    response.area = shown.map(|shown| shown.response.rect);
+    if let Some(shown) = shown {
+        response.area = Some(shown.response.rect);
+        library_keys::keep_arrows_inside(ctx, shown.response.layer_id);
+    }
+    if let Some(read) = &response.sources {
+        let shown = model.sources.as_ref().map(library_keys::list_shown);
+        library_keys::list_asked_for(ctx, shown, first_new_entry(model, read));
+    }
     response
+}
+
+/// The place in the list where the entries `read` brings begin.
+fn first_new_entry(model: &DeviceModel, read: &SourcesRead) -> usize {
+    let shown = model.sources.as_ref();
+    let continues = shown.is_some_and(|shown| shown.more().as_ref() == Some(read));
+    shown.filter(|_| continues).map_or(0, SourcesView::count)
 }
 
 fn contents(ui: &mut Ui, model: &DeviceModel, language: Language, response: &mut LibraryResponse) {
@@ -202,9 +217,13 @@ pub fn confirm(ctx: &Context, language: Language, question: &LibraryQuestion) ->
                 confirm: Text::SwitchAndPlay,
             }
         }
-        LibraryQuestion::Remove(_) => Question {
+        LibraryQuestion::Remove(item) => Question {
             id: REMOVE_CONFIRMATION_ID,
-            text: tr(language, Text::RemoveFavouriteQuestion).to_owned(),
+            text: format!(
+                "{}\n{}",
+                item.name,
+                tr(language, Text::RemoveFavouriteQuestion)
+            ),
             confirm: Text::RemoveFavouriteConfirm,
         },
     };
@@ -285,18 +304,34 @@ fn content(
     }
 }
 
-/// The scrolling rows `0..count` down to the window's lower edge; only those on screen are
-/// built. A list of its own per `place`, so another one starts at its top.
-pub(super) fn rows(ui: &mut Ui, place: &str, count: usize, mut draw: impl FnMut(&mut Ui, usize)) {
+/// The scrolling rows `0..count` down to the window's lower edge; only those on screen and one
+/// more on each side are built, for the keyboard to go on to. A list of its own per `place`, so
+/// another one starts at its top.
+pub(super) fn rows(
+    ui: &mut Ui,
+    place: impl std::hash::Hash + std::fmt::Debug,
+    count: usize,
+    mut draw: impl FnMut(&mut Ui, usize),
+) {
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = ROW_GAP;
         ScrollArea::vertical()
             .id_salt((LIST_ID, place))
             .auto_shrink([false, false])
-            .show_rows(ui, ROW_HEIGHT, count, |ui, shown| {
-                for index in shown {
-                    ui.push_id(index, |ui| draw(ui, index));
-                }
+            .show_viewport(ui, |ui, viewport| {
+                let step = ROW_HEIGHT + ROW_GAP;
+                ui.set_height((count as f32 * step - ROW_GAP).max(0.0));
+                let first = ((viewport.top() / step).floor().max(1.0) as usize - 1).min(count);
+                let end = ((viewport.bottom() / step).ceil() as usize + 1).min(count);
+                let mut place = ui.max_rect();
+                place.min.y += first as f32 * step;
+                ui.scope_builder(UiBuilder::new().max_rect(place), |ui| {
+                    // The rows keep their ids while the list scrolls.
+                    ui.skip_ahead_auto_ids(first);
+                    for index in first..end {
+                        ui.push_id(index, |ui| draw(ui, index));
+                    }
+                });
             });
     });
 }
@@ -333,15 +368,21 @@ fn list(
     let count = page.items.len() + usize::from(more > 0);
     let mut clicked = LibraryResponse::default();
     locked(ui, pending, |ui| {
-        rows(ui, &format!("{section:?}"), count, |ui, index| {
-            let Some(item) = page.items.get(index) else {
-                more_row(ui, more, None, language);
-                return;
-            };
-            // HEOS removes a favourite by its media id.
-            let removable = section == LibrarySection::Favourites && item.ids.media_id.is_some();
-            item_row(ui, item, removable, on_heos, shelf, language, &mut clicked);
-        });
+        rows(
+            ui,
+            (&model.name, format!("{section:?}")),
+            count,
+            |ui, index| {
+                let Some(item) = page.items.get(index) else {
+                    more_row(ui, more, None, language);
+                    return;
+                };
+                // HEOS removes a favourite by its media id.
+                let removable =
+                    section == LibrarySection::Favourites && item.ids.media_id.is_some();
+                item_row(ui, item, removable, on_heos, shelf, language, &mut clicked);
+            },
+        );
     });
     if !pending {
         response.actions.append(&mut clicked.actions);

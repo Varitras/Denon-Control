@@ -57,7 +57,9 @@ use denon_desktop::model::layout::{CustomKey, ItemId, SectionId, SignalValue};
 use denon_desktop::model::library::{LibraryFailure, LibraryView};
 use denon_desktop::model::pending::{PENDING_TIMEOUT_SECONDS, RequestId};
 use denon_desktop::model::setup_overview::{OverviewRead, OverviewScope, OverviewSection};
-use denon_desktop::model::sources::{ReadState, SourcesFailure, SourcesRead, SourcesView};
+use denon_desktop::model::sources::{
+    ReadState, SourcesFailure, SourcesRead, SourcesView, begin_read,
+};
 use denon_desktop::model::window_reads::WindowRead;
 use denon_desktop::settings::{KeptCableTest, StartTab, load_state};
 use denon_desktop::text::{Language, Text, tr};
@@ -2330,7 +2332,181 @@ fn the_library_shows_rows_in_every_window_size() {
         assert!(screen.contains_rect(area), "{size}: {area}");
         let row = harness.get_by_label("Station 1").rect();
         assert!(area.contains_rect(row), "{size}: {row} in {area}");
+
+        // The path and the search leave the rows less room.
+        let stations =
+            ["Station 0", "Station 1"].map(|name| browse_entry(name, BrowseEntryKind::Station));
+        let fixture = harness.state_mut();
+        fixture.devices[0].library = None;
+        fixture.devices[0].sources = Some(read_level(tunein(), stations.to_vec(), 2));
+        harness.run_steps(SETTLE_FRAMES);
+        let area = library_area(&harness);
+        let row = harness.get_by_label("Station 0").rect();
+        assert!(area.contains_rect(row), "{size}, a source: {row} in {area}");
     }
+}
+
+#[test]
+fn the_library_opens_as_high_as_meant() {
+    let mut model = living_room();
+    model.library = Some(many_favourites());
+    let mut harness = harness(vec![model], Vec2::new(1400.0, 900.0));
+    harness.get_by_label(english(Text::Library)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let height = library_area(&harness).height();
+    assert!((height - 520.0).abs() <= 1.0, "{height}");
+}
+
+/// The arrow keys went on to a button of the dashboard hidden under the window, and Enter
+/// pressed it.
+#[test]
+fn the_arrow_keys_stay_in_the_library() {
+    let mut model = player();
+    model.library = Some(many_favourites());
+    let mut harness = header_harness(vec![model], FIRST_WINDOW);
+    harness.get_by_label(english(Text::Library)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label("Station 0").focus();
+    harness.run_steps(SETTLE_FRAMES);
+    let mut press = |key: Key, focused: &str| {
+        harness.key_press(key);
+        harness.run_steps(SCROLL_FRAMES);
+        let widget = harness.get_by_label(focused);
+        assert!(widget.is_focused(), "{key:?} to {focused}");
+        assert!(
+            library_area(&harness).contains_rect(widget.rect()),
+            "{focused}"
+        );
+    };
+    for place in 1..14 {
+        press(Key::ArrowDown, &format!("Station {place}"));
+    }
+    let bin = |name: &str| for_entry(Text::RemoveFavourite, name);
+    press(Key::ArrowRight, &bin("Station 13"));
+    press(Key::ArrowRight, &bin("Station 13"));
+    press(Key::ArrowUp, &bin("Station 12"));
+    press(Key::ArrowLeft, "Station 12");
+    for place in (0..12).rev() {
+        press(Key::ArrowUp, &format!("Station {place}"));
+    }
+}
+
+/// The bins above the rows on screen are scrolled to like the rows.
+#[test]
+fn shift_tab_walks_back_through_a_scrolled_library() {
+    let mut harness = library_harness(playing_state(), many_favourites());
+    harness.get_by_label("Station 0").focus();
+    harness.run_steps(SETTLE_FRAMES);
+    for _ in 0..26 {
+        harness.key_press(Key::Tab);
+        harness.run_steps(SCROLL_FRAMES);
+    }
+    for place in (0..13).rev() {
+        let bin = for_entry(Text::RemoveFavourite, &format!("Station {place}"));
+        for name in [bin, format!("Station {place}")] {
+            harness.key_press_modifiers(eframe::egui::Modifiers::SHIFT, Key::Tab);
+            harness.run_steps(SCROLL_FRAMES);
+            let widget = harness.get_by_label(&name);
+            assert!(widget.is_focused(), "{name}");
+            assert!(
+                library_area(&harness).contains_rect(widget.rect()),
+                "{name}"
+            );
+        }
+    }
+}
+
+/// The entry pressed is gone once the next list shows, and Tab began at the app's first button.
+#[test]
+fn the_keyboard_goes_on_in_the_list_it_opened() {
+    let folder = BrowseEntry {
+        container: true,
+        playable: false,
+        ..browse_entry("Trending", BrowseEntryKind::Container)
+    };
+    let mut harness = sources_harness(playing_state(), read_level(tunein(), vec![folder], 1));
+    harness.get_by_label("Trending").focus();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.key_press(Key::Enter);
+    harness.run_steps(SETTLE_FRAMES);
+    let read = take_sources_read(&mut harness).expect("the folder opens");
+    harness.state_mut().devices[0].sources = Some(SourcesView::reading(&read));
+    harness.run_steps(SETTLE_FRAMES);
+    let station =
+        |place: usize| browse_entry(&format!("Station {place}"), BrowseEntryKind::Station);
+    let first_page: Vec<_> = (0..3).map(station).collect();
+    harness.state_mut().devices[0].sources = Some(read_level(trending(), first_page, 6));
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness.get_by_label("Station 0").is_focused(),
+        "the folder's first entry"
+    );
+
+    harness.get_by_label(english(Text::SourcesLoadMore)).focus();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.key_press(Key::Enter);
+    harness.run_steps(SETTLE_FRAMES);
+    let more = take_sources_read(&mut harness).expect("the next page is read");
+    begin_read(&mut harness.state_mut().devices[0].sources, &more);
+    harness.run_steps(SETTLE_FRAMES);
+    let all: Vec<_> = (0..6).map(station).collect();
+    harness.state_mut().devices[0].sources = Some(read_level(trending(), all, 6));
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness.get_by_label("Station 3").is_focused(),
+        "the first new entry"
+    );
+}
+
+/// Only the keyboard's place moves on: after a click nothing is marked.
+#[test]
+fn a_clicked_folder_marks_no_entry() {
+    let folder = BrowseEntry {
+        container: true,
+        playable: false,
+        ..browse_entry("Trending", BrowseEntryKind::Container)
+    };
+    let mut harness = sources_harness(playing_state(), read_level(tunein(), vec![folder], 1));
+    harness.get_by_label("Trending").click();
+    harness.run_steps(SETTLE_FRAMES);
+    let stations = vec![browse_entry("Station 0", BrowseEntryKind::Station)];
+    harness.state_mut().devices[0].sources = Some(read_level(trending(), stations, 1));
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(!harness.get_by_label("Station 0").is_focused());
+}
+
+/// The bins stand close together, and a favourite removed by mistake is gone.
+#[test]
+fn the_question_before_removing_names_the_favourite() {
+    let mut harness = library_harness(playing_state(), read_favourites(&["Morning", "Evening"]));
+    let remove = for_entry(Text::RemoveFavourite, "Evening");
+    harness.get_by_label(&remove).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let question = format!("Evening\n{}", english(Text::RemoveFavouriteQuestion));
+    assert!(harness.query_by_label(&question).is_some());
+}
+
+/// The other receiver's list opened where the first one was scrolled to.
+#[test]
+fn another_receivers_library_starts_at_its_top() {
+    let models = [LIVING_ROOM, STUDIO].map(|name| {
+        let mut model = device(name, 2, true, playing_state());
+        model.library = Some(many_favourites());
+        model
+    });
+    let mut harness = harness(models.to_vec(), WIDE);
+    harness.get_by_label(english(Text::Library)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label("Station 0").focus();
+    harness.run_steps(SETTLE_FRAMES);
+    for _ in 0..26 {
+        harness.key_press(Key::Tab);
+        harness.run_steps(SCROLL_FRAMES);
+    }
+    assert!(harness.query_by_label("Station 0").is_none(), "scrolled");
+    harness.get_by_label(STUDIO).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label("Station 0").is_some());
 }
 
 /// The same sentence above the tabs and in the Dirac details.
@@ -4242,7 +4418,7 @@ fn remove_asks_before_sending() {
     assert!(harness.state().actions.is_empty());
     assert!(
         harness
-            .query_by_label(english(Text::RemoveFavouriteQuestion))
+            .query_by_label_contains(english(Text::RemoveFavouriteQuestion))
             .is_some()
     );
     harness
@@ -4273,7 +4449,7 @@ fn an_entry_waiting_for_its_reply_is_locked() {
     harness.get_by_label(&remove).click();
     harness.run_steps(SETTLE_FRAMES);
     assert!(harness.state().actions.is_empty());
-    let question = harness.query_by_label(english(Text::RemoveFavouriteQuestion));
+    let question = harness.query_by_label_contains(english(Text::RemoveFavouriteQuestion));
     assert!(question.is_none());
 }
 
@@ -4449,6 +4625,31 @@ fn a_failed_library_is_read_again_once_the_receiver_is_back() {
     assert_eq!(
         read,
         Some((LIVING_ROOM.to_owned(), LibrarySection::Playlists))
+    );
+}
+
+/// The failure of a read begun without the receiver stayed when it came after the return.
+#[test]
+fn a_library_that_fails_after_the_receiver_is_back_is_read_once_more() {
+    let reading = LibraryView::Reading(LibrarySection::Playlists);
+    let failed = LibraryView::Failed(LibrarySection::Playlists, LibraryFailure::Other);
+    let mut harness = library_harness(playing_state(), reading.clone());
+    let mut request_after = |state: ConnectionState, view: &LibraryView| {
+        harness.state_mut().dashboard.take_library_request();
+        harness.state_mut().devices[0].connection = state;
+        harness.state_mut().devices[0].library = Some(view.clone());
+        harness.run_steps(SETTLE_FRAMES);
+        harness.state_mut().dashboard.take_library_request()
+    };
+    assert_eq!(request_after(ConnectionState::Disconnected, &reading), None);
+    assert_eq!(request_after(ConnectionState::Online, &reading), None);
+    let again = Some((LIVING_ROOM.to_owned(), LibrarySection::Playlists));
+    assert_eq!(request_after(ConnectionState::Online, &failed), again);
+    assert_eq!(request_after(ConnectionState::Online, &reading), None);
+    assert_eq!(
+        request_after(ConnectionState::Online, &failed),
+        None,
+        "once"
     );
 }
 
@@ -5273,8 +5474,8 @@ fn a_long_path_is_shortened_at_the_front() {
         })
     });
     let harness = sources_harness(playing_state(), read_level(deep, Vec::new(), 0));
-    // The two innermost names fit; TuneIn and the outer levels give way to "…".
-    let shortened = "… › A rather long level name 7 › A rather long level name 8";
+    // Two names are wider than the window, which would cut off the innermost one.
+    let shortened = "… › A rather long level name 8";
     assert!(harness.query_by_label(shortened).is_some());
 }
 
@@ -15250,7 +15451,7 @@ fn speaker_setup_controls_are_greyed_and_explained_while_unreachable() {
     let reasons = harness
         .get_all_by_label(english(Text::Reconnecting))
         .count();
-    assert_eq!(reasons, 2, "behind the dialog and in it");
+    assert_eq!(reasons, 2, "on the dashboard and in the window");
 }
 
 /// A speaker setup change during a preset switch was dropped by `decide` without a word.
@@ -15284,7 +15485,7 @@ fn library_controls_are_greyed_and_explained_while_unreachable() {
     let reasons = harness
         .get_all_by_label(english(Text::Reconnecting))
         .count();
-    assert_eq!(reasons, 2, "behind the dialog and in it");
+    assert_eq!(reasons, 2, "on the dashboard and in the window");
 }
 
 #[test]

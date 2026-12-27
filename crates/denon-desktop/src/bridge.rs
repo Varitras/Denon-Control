@@ -874,14 +874,31 @@ async fn load_picture(
     url: &str,
     decode: fn(&[u8]) -> Result<CoverImage, String>,
 ) -> Result<CoverImage, String> {
-    let bytes = denon_core::fetch_cover(url)
-        .await
-        .map_err(|error| error.to_string())?;
-    // The bridge runtime is single-threaded and carries every receiver connection, so a large
-    // picture must not be decoded on it.
-    tokio::task::spawn_blocking(move || decode(&bytes))
-        .await
-        .map_err(|error| error.to_string())?
+    let url = url.to_owned();
+    beside_the_receivers(async move {
+        let bytes = denon_core::fetch_cover(&url)
+            .await
+            .map_err(|error| error.to_string())?;
+        decode(&bytes)
+    })
+    .await
+}
+
+/// Runs `work` on a thread of its own. The bridge runtime is single-threaded and carries every
+/// receiver connection: decoding a large picture blocks it, and so does Windows checking a
+/// picture server's certificate, for seconds where the check cannot get through.
+async fn beside_the_receivers<T: Send + 'static>(
+    work: impl Future<Output = Result<T, String>> + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| error.to_string())?
+            .block_on(work)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 async fn change_library(handle: &ReceiverHandle, change: LibraryChange) -> Result<(), Error> {
@@ -931,5 +948,30 @@ async fn read_sources(handle: &ReceiverHandle, read: &SourcesRead) -> Result<Sou
                 .await?;
             Ok(SourcesAnswer::Page(page))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::beside_the_receivers;
+
+    #[test]
+    fn a_blocking_picture_download_does_not_hold_up_the_receivers() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        runtime.block_on(async {
+            let (release, blocked) = std::sync::mpsc::channel();
+            let download = tokio::spawn(beside_the_receivers(async move {
+                let released = blocked.recv_timeout(Duration::from_secs(10));
+                released.map_err(|_| "held up the receivers".to_owned())
+            }));
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            release.send(()).expect("the download still runs");
+            assert_eq!(download.await.expect("no panic"), Ok(()));
+        });
     }
 }

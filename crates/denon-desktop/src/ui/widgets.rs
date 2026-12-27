@@ -904,8 +904,8 @@ pub fn control_room(ui: &Ui) -> f32 {
 /// Space above a notice inside a dialog.
 const DIALOG_NOTICE_GAP: f32 = 12.0;
 
-/// A dialog's dimmed backdrop hides the dashboard's notice line, so a dialog that sends
-/// commands shows the device's notice itself.
+/// A dialog's dimmed backdrop hides the dashboard's notice line, and in a floating window it is
+/// missed: what sends commands shows the device's notice itself.
 pub fn dialog_notice(ui: &mut Ui, language: Language, notice: Option<Text>) {
     let Some(notice) = notice else {
         return;
