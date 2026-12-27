@@ -121,6 +121,7 @@ mod tests {
                 media_id: Some("s1".to_owned()),
                 preset: Some(1),
             },
+            image_url: None,
         }
     }
 

@@ -474,6 +474,7 @@ mod tests {
             },
             playable,
             container,
+            image_url: None,
         }
     }
 

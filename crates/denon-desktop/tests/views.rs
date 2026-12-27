@@ -4032,6 +4032,7 @@ fn favourite_item(name: &str, place: usize) -> LibraryItem {
             media_id: Some(format!("s{place}")),
             preset: Some(place),
         },
+        image_url: None,
     }
 }
 
@@ -4589,6 +4590,7 @@ fn browse_entry(name: &str, kind: BrowseEntryKind) -> BrowseEntry {
         },
         playable: true,
         container: false,
+        image_url: None,
     }
 }
 
@@ -4598,6 +4600,7 @@ fn music_source(id: i64, name: &str, kind: MusicSourceKind) -> MusicSource {
         name: name.to_owned(),
         available: true,
         kind,
+        image_url: None,
     }
 }
 

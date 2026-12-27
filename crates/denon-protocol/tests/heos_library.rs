@@ -48,6 +48,17 @@ fn favourites_are_stations_numbered_by_their_place() {
     assert_eq!(items[0].ids.media_id.as_deref(), Some("s100001"));
 }
 
+/// The library shows them beside the names; an empty address is none.
+#[test]
+fn items_keep_the_picture_heos_names() {
+    let favourites = page("heos_library_favourites.json", LibrarySection::Favourites);
+    let picture = favourites[0].image_url.as_deref();
+    assert_eq!(picture, Some("http://images.example/station-one.png"));
+    let stations = LibrarySection::History(HistoryKind::Stations);
+    let heard = page("heos_library_history_stations.json", stations);
+    assert_eq!(heard[0].image_url, None);
+}
+
 #[test]
 fn history_stations_come_from_their_container() {
     let items = page(
@@ -195,6 +206,7 @@ fn a_station_name_with_a_line_break_stays_one_heos_command() {
             media_id: Some("s1".to_owned()),
             preset: None,
         },
+        image_url: None,
     };
     let request = LibraryRequest::Play(item).request(OWN_PLAYER);
     assert!(!request.chars().any(char::is_control), "{request:?}");

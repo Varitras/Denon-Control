@@ -41,6 +41,8 @@ pub struct MusicSource {
     /// HEOS listed every streaming service `false` although TuneIn browsed and played.
     pub available: bool,
     pub kind: MusicSourceKind,
+    /// The picture HEOS names for it, as sent; `None` when it names none.
+    pub image_url: Option<String>,
 }
 
 impl MusicSource {
@@ -74,6 +76,7 @@ fn music_source(source: &Value) -> Option<MusicSource> {
         name: listed_name(text(source, "name")?),
         available: text(source, "available") == Some("true"),
         kind,
+        image_url: None,
     })
 }
 
@@ -177,6 +180,8 @@ pub struct BrowseEntry {
     pub ids: LibraryIds,
     pub playable: bool,
     pub container: bool,
+    /// The picture HEOS names for it, as sent; `None` when it names none.
+    pub image_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -409,6 +414,7 @@ fn entry(value: &Value, source_id: i64, parent: Option<&str>) -> Option<BrowseEn
         },
         playable,
         container,
+        image_url: None,
     })
 }
 

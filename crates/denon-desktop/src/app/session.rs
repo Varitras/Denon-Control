@@ -1816,6 +1816,7 @@ mod tests {
             },
             playable: true,
             container: false,
+            image_url: None,
         };
         let action = Action::PlayBrowseEntry {
             entry: song,
