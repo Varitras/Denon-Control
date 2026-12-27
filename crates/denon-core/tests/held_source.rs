@@ -44,6 +44,14 @@ async fn send_in_background(handle: &ReceiverHandle, command: Command) -> Sent {
     sent
 }
 
+/// Leaves a value read before the set no time to arrive.
+async fn send_soon(handle: &ReceiverHandle, command: Command) -> Sent {
+    let handle = handle.clone();
+    let sent = tokio::spawn(async move { handle.send(command).await });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    sent
+}
+
 /// A step up sent while a recall runs is refused without loud permission; the ordering tests
 /// give it.
 async fn send_loud_in_background(handle: &ReceiverHandle, command: Command) -> Sent {
@@ -187,6 +195,74 @@ async fn switching_off_supersedes_a_source_still_reading_its_value() {
         tokio::time::sleep(SOURCE_SETTLE).await;
         assert_eq!(position(&receiver, source_line), None, "{zone:?} {off:?}");
     }
+}
+
+/// The quick select asked for before the power-off went out after it.
+#[tokio::test(start_paused = true)]
+async fn switching_a_zone_off_drops_a_quick_select_queued_before() {
+    for (zone, off, recall_line) in [
+        (Zone::Main, power(Zone::Main, false), "MSQUICK1"),
+        (Zone::Main, Command::SystemPower { on: false }, "MSQUICK1"),
+        (Zone::Zone2, power(Zone::Zone2, false), "Z2QUICK1"),
+    ] {
+        let (receiver, handle) = start().await;
+        handle.send(power(Zone::Zone2, true)).await.expect("on");
+        hold_source(&handle, zone).await;
+        let recall = Command::QuickSelectRecall { zone, slot: 1 };
+        let queued = send_in_background(&handle, recall).await;
+        handle.send(off.clone()).await.expect("off");
+        let answer = queued.await.expect("task");
+        assert_eq!(answer, Err(Error::Superseded), "{zone:?} {off:?}");
+        tokio::time::sleep(SOURCE_SETTLE).await;
+        assert_eq!(position(&receiver, recall_line), None, "{zone:?} {off:?}");
+    }
+}
+
+/// The sound mode chosen for a source still read its value when switching off dropped that
+/// source, and went out alone.
+#[tokio::test(start_paused = true)]
+async fn switching_off_drops_a_sound_mode_still_reading_its_value_with_its_source() {
+    for source_is_known in [false, true] {
+        let (receiver, handle) = start_without_sources().await;
+        receiver.set_unanswered(&["SI?", "Z2?", "MS?"]);
+        if source_is_known {
+            receiver.inject_line("SIBD");
+            tokio::time::sleep(IN_FLIGHT).await;
+        }
+        let recall = Command::QuickSelectRecall {
+            zone: Zone::Main,
+            slot: SLOT,
+        };
+        let handle_of_recall = handle.clone();
+        tokio::spawn(async move { handle_of_recall.send(recall).await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let held = send_soon(&handle, source(Zone::Main, KnownSource::Tuner)).await;
+        let mode = Command::SelectSoundMode(SoundMode::Known(KnownSoundMode::Direct));
+        let reading = send_soon(&handle, mode).await;
+        handle.send(power(Zone::Main, false)).await.expect("off");
+        for sent in [held, reading] {
+            let answer = sent.await.expect("task");
+            assert_eq!(answer, Err(Error::Superseded), "{source_is_known}");
+        }
+        tokio::time::sleep(SOURCE_SETTLE).await;
+        assert_eq!(position(&receiver, "MSDIRECT"), None, "{source_is_known}");
+    }
+}
+
+/// Without a source dropped before it, the sound mode is still meant.
+#[tokio::test(start_paused = true)]
+async fn switching_off_keeps_a_sound_mode_still_reading_its_value_without_a_source() {
+    let (receiver, handle) = start_without_sources().await;
+    receiver.set_unanswered(&["SI?", "Z2?", "MS?"]);
+    let earlier = send_in_background(&handle, source(Zone::Main, KnownSource::Tuner)).await;
+    handle.send(power(Zone::Main, false)).await.expect("off");
+    assert_eq!(earlier.await.expect("task"), Err(Error::Superseded));
+    handle.send(power(Zone::Main, true)).await.expect("on");
+    let mode = Command::SelectSoundMode(SoundMode::Known(KnownSoundMode::Direct));
+    let reading = send_soon(&handle, mode).await;
+    handle.send(power(Zone::Main, false)).await.expect("off");
+    assert_ne!(reading.await.expect("task"), Err(Error::Superseded));
+    assert!(position(&receiver, "MSDIRECT").is_some());
 }
 
 /// Chosen after the power-off, the source is meant.

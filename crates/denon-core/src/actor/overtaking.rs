@@ -649,7 +649,11 @@ mod tests {
             }
             for command in switching_off(held) {
                 assert!(is_dropped_by(&select(held), &command), "{command:?}");
-                assert!(!is_dropped_by(&recall(held), &command), "{command:?}");
+                assert!(is_dropped_by(&recall(held), &command), "{command:?}");
+                assert!(
+                    !is_dropped_by(&recall(other), &command)
+                        || command == Command::SystemPower { on: false }
+                );
             }
             let source_moves_volume = held == Zone::Zone2;
             for command in volumes_of(held) {
@@ -664,7 +668,8 @@ mod tests {
         }
     }
 
-    /// Queued in the order source, what belongs to it, recall, what belongs to the recall's source.
+    /// Queued in the order source, what belongs to it, recall, what belongs to the recall's source:
+    /// switching off makes the recall as pointless as the source.
     #[test]
     fn switching_off_drops_what_belongs_to_a_dropped_source_only() {
         for off in switching_off(Zone::Main) {
@@ -673,11 +678,11 @@ mod tests {
                 assert!(!dropping.drops(&command), "{command:?} without a source");
                 assert!(dropping.drops(&select(Zone::Main)));
                 assert!(dropping.drops(&command), "{command:?}");
-                assert!(!dropping.drops(&Command::QuickSelectRecall {
+                assert!(dropping.drops(&Command::QuickSelectRecall {
                     zone: Zone::Main,
                     slot: 1
                 }));
-                assert!(!dropping.drops(&command), "{command:?} after a recall");
+                assert!(dropping.drops(&command), "{command:?} after a recall");
             }
             let mut dropping = Dropping::by(&off);
             assert!(dropping.drops(&select(Zone::Main)));

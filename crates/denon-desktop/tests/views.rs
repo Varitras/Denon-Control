@@ -1239,10 +1239,10 @@ fn zone2_shows_its_source_and_quick_select() {
     );
 }
 
-/// A source switches zone 2 on, so it waits until zone 2 is known to be on; the other controls of
-/// a zone whose power is unknown stay usable.
+/// A source switches zone 2 on, and a quick select chooses one, so both wait until zone 2 is known
+/// to be on; the other controls of a zone whose power is unknown stay usable.
 #[test]
-fn the_zone2_source_is_greyed_while_its_power_is_unknown() {
+fn what_chooses_zone2s_source_is_greyed_while_its_power_is_unknown() {
     for (power, is_greyed) in [(Some(true), false), (None, true)] {
         let mut state = playing_state();
         state.zone2.power = power;
@@ -1257,6 +1257,9 @@ fn the_zone2_source_is_greyed_while_its_power_is_unknown() {
             })
             .expect("source drop-down");
         assert_eq!(source.is_disabled(), is_greyed, "{power:?}");
+        let slot = harness.get_by_role_and_label(Role::Button, "3");
+        let slot = slot.accesskit_node().is_disabled();
+        assert_eq!(slot, is_greyed, "quick select, {power:?}");
         assert!(!mute_button(&harness).accesskit_node().is_disabled());
     }
 }
