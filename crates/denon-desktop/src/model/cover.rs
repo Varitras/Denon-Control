@@ -27,7 +27,7 @@ pub enum CoverColour {
     Known(Option<Rgb>),
 }
 
-fn is_web_address(url: &str) -> bool {
+pub(super) fn is_web_address(url: &str) -> bool {
     url.starts_with("http://") || url.starts_with("https://")
 }
 

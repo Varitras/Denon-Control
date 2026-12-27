@@ -752,6 +752,9 @@ impl Session {
         }
     }
 
+    /// Loads the pictures of the library rows on screen, `addresses` from top to bottom.
+    pub fn show_library_pictures(&mut self, _device: &str, _addresses: Vec<String>) {}
+
     /// Starts a read of one library section; the model shows it as reading meanwhile.
     pub fn read_library(&mut self, device: &str, section: LibrarySection) {
         let Some(model) = model_named(&mut self.models, device) else {
@@ -1952,6 +1955,37 @@ Connection: close
         }
         assert!(is_ready(&fixture.session));
         assert_eq!(requests.load(Ordering::SeqCst), 1);
+    }
+
+    /// The playing cover has a store of its own: a list must not push it out.
+    #[tokio::test]
+    async fn library_pictures_on_screen_are_loaded_beside_the_cover() {
+        let (cover, _) = serve_cover();
+        let (picture, requests) = serve_cover();
+        let mut fixture = Fixture::online().await;
+        fixture.simulator.set_heos_image_url(&cover);
+        fixture.simulator.inject_line("SINET");
+        let has_cover = |session: &Session| {
+            let state = session.models()[0].covers.state(&cover);
+            matches!(state, Some(CoverState::Ready(_)))
+        };
+        fixture.receive_until(has_cover).await;
+
+        let addresses: Vec<String> = (0..12).map(|row| format!("{picture}?row={row}")).collect();
+        let is_ready = |session: &Session, address: &String| {
+            let state = session.models()[0].library_pictures.state(address);
+            matches!(state, Some(CoverState::Ready(_)))
+        };
+        for _ in 0..2 {
+            fixture
+                .session
+                .show_library_pictures(DEVICE, addresses.clone());
+        }
+        fixture
+            .receive_until(|session| addresses.iter().all(|address| is_ready(session, address)))
+            .await;
+        assert_eq!(requests.load(Ordering::SeqCst), addresses.len());
+        assert!(has_cover(&fixture.session));
     }
 
     #[test]

@@ -97,6 +97,14 @@ pub fn decode_cover(bytes: &[u8]) -> Result<CoverImage, String> {
     })
 }
 
+/// The side kept of a picture beside a library entry: drawn 30 pt square, sharp at 200 % scale.
+pub const LIBRARY_PICTURE_PIXELS: u32 = 64;
+
+/// As [`decode_cover`], for a picture beside a library entry.
+pub fn decode_library_picture(bytes: &[u8]) -> Result<CoverImage, String> {
+    decode_cover(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -134,6 +142,15 @@ mod tests {
         let cover = decode_cover(&jpeg_bytes(1000, 500)).unwrap();
         assert_eq!(cover.size, [224, 224]);
         assert_eq!(cover.rgba.len(), 224 * 224 * 4);
+    }
+
+    /// A list keeps many of them.
+    #[test]
+    fn a_library_picture_is_kept_small() {
+        let picture = decode_library_picture(&png_bytes(300, 400)).unwrap();
+        let side = LIBRARY_PICTURE_PIXELS as usize;
+        assert_eq!(picture.size, [side, side]);
+        assert_eq!(picture.rgba.len(), side * side * BYTES_PER_PIXEL);
     }
 
     /// The cover fills its square box: a portrait picture is cropped to a square first.
