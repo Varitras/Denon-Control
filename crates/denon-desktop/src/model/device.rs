@@ -384,9 +384,9 @@ pub struct DeviceModel {
     pub hdmi_diagnostics: HdmiDiagnostics,
     /// The overview window's reads; nothing is read while it is closed.
     pub setup_overview: SetupOverview,
-    /// Read on demand only; `None` while the library dialog is closed.
+    /// Read on demand only; `None` while the library window is closed.
     pub library: Option<LibraryView>,
-    /// The library dialog's Sources tab; `None` while it is not shown.
+    /// The library window's Sources tab; `None` while it is not shown.
     pub sources: Option<SourcesView>,
     /// The pending request that changes the favourites; its success re-reads a shown list.
     favourites_change: Option<RequestId>,

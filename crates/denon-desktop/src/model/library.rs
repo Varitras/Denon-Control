@@ -1,4 +1,4 @@
-//! The HEOS library as the library dialog shows it: read when asked, since HEOS sends no
+//! The HEOS library as the library window shows it: read when asked, since HEOS sends no
 //! reliable event when it changes.
 
 use denon_core::{BrowseEntry, Error, LibraryItem, LibraryPage, LibrarySection, QueueMode};
@@ -42,7 +42,10 @@ pub fn station_name_and_genre(name: &str) -> (&str, Option<&str>) {
     let parts = name
         .strip_suffix(')')
         .and_then(|rest| rest.rsplit_once(" ("))
-        .filter(|(station, genre)| !station.trim().is_empty() && !genre.trim().is_empty());
+        // Brackets within the brackets: no telling where the genre starts.
+        .filter(|(station, genre)| {
+            !station.trim().is_empty() && !genre.trim().is_empty() && !genre.contains(')')
+        });
     match parts {
         Some((station, genre)) => (station, Some(genre)),
         None => (name, None),
@@ -50,7 +53,7 @@ pub fn station_name_and_genre(name: &str) -> (&str, Option<&str>) {
 }
 
 /// Asked before the request goes out: switching the source and removing a favourite change
-/// more than the dialog shows.
+/// more than the window shows.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LibraryQuestion {
     SwitchAndPlay(LibraryItem),

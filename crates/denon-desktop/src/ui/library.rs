@@ -40,6 +40,8 @@ pub const LIBRARY_EDGE_GAP: f32 = 12.0;
 const TAB_PADDING: f32 = 3.0;
 const HEAD_GAP: f32 = 4.0;
 const LIST_GAP: f32 = 8.0;
+/// How faint the entries are while HEOS still answers the last click.
+const LOCKED_OPACITY: f32 = 0.5;
 
 const MAIN_TABS: [(char, Text, LibrarySection); 3] = [
     (
@@ -128,7 +130,9 @@ fn contents(ui: &mut Ui, model: &DeviceModel, language: Language, response: &mut
     ui.add_enabled_ui(model.can_control(), |ui| {
         tabs(ui, shown, sources.is_some(), language, response);
         ui.add_space(LIST_GAP);
-        notices(ui, model, language);
+    });
+    notices(ui, model, language);
+    ui.add_enabled_ui(model.can_control(), |ui| {
         let mut shelf = Shelf::new(ui, &model.library_pictures);
         if let Some(view) = sources {
             super::sources::content(ui, model, view, &mut shelf, language, response);
@@ -327,7 +331,8 @@ fn list(
     let pending = model.pending().is_pending(ControlId::Library);
     let more = page.total.saturating_sub(page.items.len());
     let count = page.items.len() + usize::from(more > 0);
-    ui.add_enabled_ui(!pending, |ui| {
+    let mut clicked = LibraryResponse::default();
+    locked(ui, pending, |ui| {
         rows(ui, &format!("{section:?}"), count, |ui, index| {
             let Some(item) = page.items.get(index) else {
                 more_row(ui, more, None, language);
@@ -335,8 +340,24 @@ fn list(
             };
             // HEOS removes a favourite by its media id.
             let removable = section == LibrarySection::Favourites && item.ids.media_id.is_some();
-            item_row(ui, item, removable, on_heos, shelf, language, response);
+            item_row(ui, item, removable, on_heos, shelf, language, &mut clicked);
         });
+    });
+    if !pending {
+        response.actions.append(&mut clicked.actions);
+        response.question = clicked.question;
+    }
+}
+
+/// Draws `contents` greyed while `is_locked`, but not disabled: egui takes the focus from a
+/// disabled widget, and Tab would go on from the app's first button instead of the next entry.
+/// The caller drops the clicks.
+pub(super) fn locked(ui: &mut Ui, is_locked: bool, contents: impl FnOnce(&mut Ui)) {
+    ui.scope(|ui| {
+        if is_locked {
+            ui.multiply_opacity(LOCKED_OPACITY);
+        }
+        contents(ui);
     });
 }
 

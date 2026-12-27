@@ -77,6 +77,8 @@ pub struct RemoteView {
     pub keyboard: bool,
     /// Just below the header: where the window opens.
     pub top: f32,
+    /// Its right edge when it opens; `None` for the app window's.
+    pub right: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -178,7 +180,8 @@ pub fn show(ctx: &Context, language: Language, view: RemoteView) -> RemoteRespon
     if view.keyboard {
         frame = frame.stroke(Stroke::new(FOCUS_STROKE, tokens.accent_foreground()));
     }
-    let right = ctx.content_rect().right() - REMOTE_EDGE_GAP;
+    let edge = ctx.content_rect().right() - REMOTE_EDGE_GAP;
+    let right = view.right.unwrap_or(edge);
     let mut response = RemoteResponse::default();
     let shown = Window::new(tr(language, Text::RemoteTitle))
         .id(Id::unique(REMOTE_WINDOW_ID))

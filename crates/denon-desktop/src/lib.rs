@@ -605,10 +605,19 @@ impl Dashboard {
         let screen = ctx.content_rect();
         let beside_remote = self
             .remote_area
+            .filter(|_| self.showing_remote)
             .map(|remote| remote.left() - LIBRARY_EDGE_GAP)
             .filter(|right| right - LIBRARY_WINDOW_WIDTH >= screen.left() + LIBRARY_EDGE_GAP);
         let right = beside_remote.unwrap_or(screen.right() - LIBRARY_EDGE_GAP);
         pos2(right, below_tabs)
+    }
+
+    /// The right edge for the remote where the library window leaves it room at its left; the
+    /// same way round as [`Self::library_corner`].
+    fn beside_library(&self, ctx: &Context) -> Option<f32> {
+        let right = self.library_area()?.left() - LIBRARY_EDGE_GAP;
+        let has_room = right - LIBRARY_WINDOW_WIDTH >= ctx.content_rect().left();
+        has_room.then_some(right)
     }
 
     /// Draws the library window over the shown receiver's dashboard and follows it to another
@@ -1579,6 +1588,7 @@ impl Dashboard {
             menu_open: remote_model::menu_shown_open(model),
             keyboard: self.remote_listening(ctx, model),
             top,
+            right: self.beside_library(ctx),
         };
         let response = remote::show(ctx, self.view.language, view);
         let click = ctx.input(|input| {

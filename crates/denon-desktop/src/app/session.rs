@@ -324,7 +324,7 @@ impl Session {
                 let Some(model) = model_named(&mut self.models, &device) else {
                     return;
                 };
-                // An answer for a tab left meanwhile, or a closed dialog, shows nothing.
+                // An answer for a tab left meanwhile, or a closed window, shows nothing.
                 let shown = model.library.as_ref().map(LibraryView::section);
                 if shown != Some(section) {
                     return;
@@ -788,7 +788,7 @@ impl Session {
             return;
         };
         model.library_pictures.forget_failures();
-        // The dialog shows the tab whose view is kept; the Sources tab gives way.
+        // The window shows the tab whose view is kept; the Sources tab gives way.
         model.sources = None;
         model.library = Some(LibraryView::Reading(section));
         if let Err(error) = self.bridge.read_library(device, section) {
@@ -813,7 +813,7 @@ impl Session {
         }
     }
 
-    /// The dialog closed: a late answer is dropped and the favourites are not read again.
+    /// The library is no longer shown: a late answer is dropped and the favourites are not read again.
     pub fn close_library(&mut self, device: &str) {
         if let Some(model) = model_named(&mut self.models, device) {
             model.library = None;
@@ -1815,7 +1815,7 @@ mod tests {
         assert_eq!(criteria.len(), 1, "the source's search criteria");
     }
 
-    /// The dialog draws the Sources tab only while no library section is kept, and back.
+    /// The window draws the Sources tab only while no library section is kept, and back.
     #[tokio::test]
     async fn only_the_tab_last_asked_for_is_kept() {
         let mut fixture = Fixture::online().await;

@@ -146,7 +146,7 @@ pub(super) fn row(
         pos2(place.right() + TEXT_GAP, rect.top()),
         pos2(rect.right() - END_ROOM, rect.bottom()),
     );
-    paint_name(ui, words, title, details);
+    let is_cut = paint_name(ui, words, title, details);
     let slot = Rect::from_center_size(
         pos2(rect.right() - END_ROOM / 2.0, rect.center().y),
         Vec2::splat(BUTTON_SIDE),
@@ -155,12 +155,15 @@ pub(super) fn row(
     if response.has_focus() {
         focus_ring(ui, rect.shrink(ROW_GAP), f32::from(RADIUS_SMALL));
     }
+    if is_cut {
+        return response.on_hover_text(full_name);
+    }
     response
 }
 
 /// The name, or the name over its genre, centred in the row. Painted, not labels: the row carries
-/// the name for a screen reader, which would say it twice.
-fn paint_name(ui: &Ui, rect: Rect, title: &str, details: Option<&str>) {
+/// the name for a screen reader, which would say it twice. Returns whether any of it is cut off.
+fn paint_name(ui: &Ui, rect: Rect, title: &str, details: Option<&str>) -> bool {
     let tokens = Tokens::get(ui.ctx());
     let line = |text: &str, style: TextStyle, colour: Color32| {
         WidgetText::from(RichText::new(text).color(colour)).into_galley(
@@ -175,6 +178,7 @@ fn paint_name(ui: &Ui, rect: Rect, title: &str, details: Option<&str>) {
     let lines: Vec<_> = std::iter::once(title).chain(details).collect();
     let gaps = (lines.len() - 1) as f32 * LINE_GAP;
     let height = lines.iter().map(|line| line.size().y).sum::<f32>() + gaps;
+    let is_cut = lines.iter().any(|line| line.elided);
     let mut top = rect.center().y - height / 2.0;
     for line in lines {
         let below = top + line.size().y + LINE_GAP;
@@ -182,6 +186,7 @@ fn paint_name(ui: &Ui, rect: Rect, title: &str, details: Option<&str>) {
             .galley(pos2(rect.left(), top), line, tokens.text);
         top = below;
     }
+    is_cut
 }
 
 /// The mark of a row that opens something instead of playing it.

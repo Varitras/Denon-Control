@@ -8,7 +8,7 @@ use denon_core::{
 use eframe::egui::{Align, ComboBox, Id, Key, Layout, Popup, TextEdit, Ui, vec2};
 
 use super::icons;
-use super::library::{LibraryResponse, foot, more_row, rows};
+use super::library::{LibraryResponse, foot, locked, more_row, rows};
 use super::library_rows::{Lead, Shelf, opens_mark, row, symbol_button};
 use super::widgets::text_field;
 use crate::model::action::ControlId;
@@ -194,9 +194,17 @@ fn entries(
             }
             return;
         };
-        ui.add_enabled_ui(!pending, |ui| {
-            entry_row(ui, entry, location, on_heos, shelf, language, response);
+        let mut clicked = LibraryResponse::default();
+        locked(ui, pending, |ui| {
+            entry_row(ui, entry, location, on_heos, shelf, language, &mut clicked);
         });
+        // A folder can be opened meanwhile.
+        let was_clicked = clicked.sources.is_some() || !pending;
+        if was_clicked {
+            response.actions.append(&mut clicked.actions);
+            response.sources = clicked.sources.or(response.sources.take());
+            response.question = clicked.question.or(response.question.take());
+        }
     });
 }
 
