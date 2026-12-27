@@ -5,10 +5,14 @@ use denon_core::{
     BrowseEntry, BrowseEntryKind, BrowseLocation, MusicSource, QueueMode, SearchCriterion,
     is_heos_source,
 };
-use eframe::egui::{Align, ComboBox, Id, Key, Layout, Popup, TextEdit, Ui, vec2};
+use eframe::egui::{
+    Align, ComboBox, Id, Key, Label, Layout, Popup, TextEdit, TextStyle, TextWrapMode, Ui,
+    WidgetText, vec2,
+};
 
 use super::icons;
 use super::library::{LibraryResponse, foot, locked, more_row, rows};
+use super::library_keys;
 use super::library_rows::{Lead, Shelf, opens_mark, row, symbol_button};
 use super::widgets::text_field;
 use crate::model::action::ControlId;
@@ -24,6 +28,7 @@ const SEARCH_CRITERION_ID: &str = "heos-sources-search-criterion";
 const CRITERION_WIDTH: f32 = 96.0;
 const STATE_ID: &str = "heos-sources-state";
 const PART_GAP: f32 = 6.0;
+const PATH_SEPARATOR: &str = " › ";
 const QUEUE_MODES: [(Text, QueueMode); 3] = [
     (Text::PlayNext, QueueMode::PlayNext),
     (Text::AddToQueue, QueueMode::AddToEnd),
@@ -44,14 +49,16 @@ pub(super) fn content(
             if symbol_button(ui, icons::CHEVRON_LEFT, name, name).clicked() {
                 response.sources = Some(back);
             }
-            ui.add(eframe::egui::Label::new(view.path()).truncate());
+            path_line(ui, &view.path());
         });
     }
+    let list = library_keys::list_shown(view);
     match view {
         SourcesView::Sources { sources, .. } => {
             state_line(ui, view, language);
             ui.add_enabled_ui(view.state() == ReadState::Read, |ui| {
-                rows(ui, "sources", sources.len(), |ui, index| {
+                rows(ui, (&model.name, "sources"), sources.len(), |ui, index| {
+                    shelf.focus_next = library_keys::goes_on_at(ui, list, index);
                     source_row(ui, &sources[index], shelf, response);
                 });
             });
@@ -69,6 +76,31 @@ pub(super) fn content(
             state_line(ui, view, language);
             entries(ui, model, view, location, shelf, language, response);
         }
+    }
+}
+
+/// The names joined; those at the front give way where the line is too narrow, as the innermost
+/// level is the one the user looks at.
+fn path_line(ui: &mut Ui, names: &[String]) {
+    let whole = names.join(PATH_SEPARATOR);
+    let shortened = (1..names.len())
+        .map(|first| format!("…{PATH_SEPARATOR}{}", names[first..].join(PATH_SEPARATOR)));
+    let fits = |line: &String| {
+        let galley = WidgetText::from(line.as_str()).into_galley(
+            ui,
+            Some(TextWrapMode::Extend),
+            f32::INFINITY,
+            TextStyle::Body,
+        );
+        galley.size().x <= ui.available_width()
+    };
+    let lines: Vec<String> = std::iter::once(whole.clone()).chain(shortened).collect();
+    let shown = lines.iter().find(|line| fits(line)).or(lines.last());
+    let shown = shown.unwrap_or(&whole).as_str();
+    let is_shortened = shown != whole || !fits(&whole);
+    let line = ui.add(Label::new(shown).truncate().show_tooltip_when_elided(false));
+    if is_shortened {
+        line.on_hover_text(whole);
     }
 }
 
@@ -185,7 +217,10 @@ fn entries(
     let pending = model.pending().is_pending(ControlId::Library);
     let next = view.more();
     let count = entries.len() + usize::from(*remaining > 0);
-    rows(ui, &view.path(), count, |ui, index| {
+    let place = (&model.name, view.path());
+    let is_read = view.state() == ReadState::Read;
+    let list = library_keys::list_shown(view);
+    rows(ui, place, count, |ui, index| {
         let Some(entry) = entries.get(index) else {
             let load = tr(language, Text::SourcesLoadMore);
             let button = next.as_ref().map(|_| load);
@@ -194,6 +229,9 @@ fn entries(
             }
             return;
         };
+        if is_read {
+            shelf.focus_next = library_keys::goes_on_at(ui, list, index);
+        }
         let mut clicked = LibraryResponse::default();
         locked(ui, pending, |ui| {
             entry_row(ui, entry, location, on_heos, shelf, language, &mut clicked);

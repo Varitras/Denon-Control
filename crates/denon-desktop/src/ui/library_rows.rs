@@ -11,6 +11,7 @@ use eframe::egui::{
 };
 
 use super::icons;
+use super::library_keys;
 use super::theme::{FAMILY_MEDIUM, RADIUS_SMALL, Tokens};
 use super::widgets::focus_ring;
 use crate::cover_image::CoverImage;
@@ -61,6 +62,8 @@ pub(super) struct Shelf<'a> {
     pictures: &'a LibraryPictures,
     textures: Textures,
     drawn: Vec<String>,
+    /// The next row drawn takes the keyboard focus.
+    pub(super) focus_next: bool,
 }
 
 impl<'a> Shelf<'a> {
@@ -70,6 +73,7 @@ impl<'a> Shelf<'a> {
             pictures,
             textures: textures.unwrap_or_default(),
             drawn: Vec::new(),
+            focus_next: false,
         }
     }
 
@@ -115,12 +119,13 @@ pub(super) fn row(
     let size = vec2(ui.available_width(), ROW_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, full_name));
-    if response.gained_focus() {
+    if std::mem::take(&mut shelf.focus_next) {
+        response.request_focus();
+    }
+    if response.gained_focus() || library_keys::arrived_at(ui, response.id) {
         response.scroll_to_me(None);
     }
-    if !ui.is_rect_visible(rect) {
-        return response;
-    }
+    let is_visible = ui.is_rect_visible(rect);
     if response.hovered() && enabled {
         ui.painter().rect_filled(rect, RADIUS_SMALL, tokens.hover);
     }
@@ -133,7 +138,9 @@ pub(super) fn row(
     match lead {
         Lead::Symbol(icon) => symbol(ui, place, icon, SYMBOL_SIZE, tokens.text_dim),
         Lead::Picture(url) => {
-            let texture = url.and_then(|url| shelf.texture(ui, url));
+            let texture = url
+                .filter(|_| is_visible)
+                .and_then(|url| shelf.texture(ui, url));
             match texture {
                 Some(texture) => Image::new((texture.id(), place.size()))
                     .corner_radius(PICTURE_RADIUS)
@@ -202,6 +209,9 @@ pub(super) fn symbol_button(ui: &mut Ui, icon: char, name: &str, tooltip: &str) 
     let enabled = ui.is_enabled();
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(BUTTON_SIDE), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
+    if response.gained_focus() || library_keys::arrived_at(ui, response.id) {
+        response.scroll_to_me(None);
+    }
     let pointed_at = response.hovered() && enabled;
     if pointed_at {
         ui.painter().rect_filled(rect, RADIUS_SMALL, tokens.pressed);

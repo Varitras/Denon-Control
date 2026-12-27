@@ -8,11 +8,6 @@ use denon_core::{
 use super::action::Action;
 use super::library::LibraryQuestion;
 
-/// Longer paths lose their outer names: the innermost level is the one the user looks at.
-const PATH_MAXIMUM_CHARACTERS: usize = 60;
-const PATH_SEPARATOR: &str = " › ";
-const PATH_SHORTENED: &str = "…";
-
 /// One read the tab asks for; its answer only shows while the tab still shows that read.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SourcesRead {
@@ -241,16 +236,23 @@ impl SourcesView {
         Some(self.again().starting_at(next))
     }
 
-    /// The path line: source and levels, and a search's text.
-    pub fn path(&self) -> String {
+    /// The names from the source to the level shown, then a search's text.
+    pub fn path(&self) -> Vec<String> {
         let (location, search) = match self {
-            Self::Sources { .. } => return String::new(),
+            Self::Sources { .. } => return Vec::new(),
             Self::Level { location, .. } => (location, None),
             Self::Search { location, text, .. } => (location, Some(format!("\"{text}\""))),
         };
-        let mut names: Vec<&str> = location.names();
-        names.extend(search.as_deref());
-        path_line(&names)
+        let names = location.names().into_iter().map(str::to_owned);
+        names.chain(search).collect()
+    }
+
+    /// The entries shown, without what HEOS has after them.
+    pub fn count(&self) -> usize {
+        match self {
+            Self::Sources { sources, .. } => sources.len(),
+            Self::Level { entries, .. } | Self::Search { entries, .. } => entries.len(),
+        }
     }
 
     /// The criteria of the source shown, for a level or search started from here.
@@ -322,29 +324,6 @@ impl SourcesView {
             *remaining = remaining_after;
         }
     }
-}
-
-/// The names joined; a path too long for the window drops names at the front.
-pub fn path_line(names: &[&str]) -> String {
-    let whole = names.join(PATH_SEPARATOR);
-    if whole.chars().count() <= PATH_MAXIMUM_CHARACTERS {
-        return whole;
-    }
-    let mut kept = names;
-    while kept.len() > 1 {
-        kept = &kept[1..];
-        let shortened = format!(
-            "{PATH_SHORTENED}{PATH_SEPARATOR}{}",
-            kept.join(PATH_SEPARATOR)
-        );
-        if shortened.chars().count() <= PATH_MAXIMUM_CHARACTERS {
-            return shortened;
-        }
-    }
-    format!(
-        "{PATH_SHORTENED}{PATH_SEPARATOR}{}",
-        kept.join(PATH_SEPARATOR)
-    )
 }
 
 /// A station always plays at once; anything else playable also offers the queue modes.

@@ -42,7 +42,7 @@ use crate::model::order::{ShownTab, back_into_card, move_part, place_part, to_ot
 use crate::model::player_header::{CoverAccents, HeaderStrip};
 use crate::model::remote::{self as remote_model, RemoteAvailability};
 use crate::model::setup_overview::OverviewScope;
-use crate::model::sources::SourcesRead;
+use crate::model::sources::{ReadState, SourcesRead};
 use crate::model::wide_moves::WideTab;
 use crate::settings::{
     DesktopState, RECEIVER_NAMES_BY_DEFAULT, SavedWindow, StartTab, load_state, store_changes,
@@ -178,8 +178,9 @@ pub struct Dashboard {
     app_dialog_open: bool,
     /// The device the open library window shows: always the shown receiver.
     showing_library: Option<String>,
-    /// The library window's device could be controlled in the last frame.
-    library_reachable: bool,
+    /// The receiver was away since the library was last read; a failed read is then repeated
+    /// once it is back.
+    library_missed_receiver: bool,
     /// A library section to read; the app answers it.
     library_request: Option<(String, LibrarySection)>,
     /// The devices the library window no longer shows.
@@ -390,7 +391,7 @@ impl Dashboard {
             undo_reads: Vec::new(),
             app_dialog_open: false,
             showing_library: None,
-            library_reachable: false,
+            library_missed_receiver: false,
             library_request: None,
             library_closed: Vec::new(),
             library_area: None,
@@ -574,7 +575,7 @@ impl Dashboard {
 
     fn open_library(&mut self, model: &DeviceModel) {
         self.showing_library = Some(model.name.clone());
-        self.library_reachable = model.can_control();
+        self.library_missed_receiver = !model.can_control();
         self.library_request = Some((model.name.clone(), LibrarySection::Favourites));
     }
 
@@ -655,21 +656,29 @@ impl Dashboard {
             .collect()
     }
 
-    /// The model was replaced under the open window, or the receiver is back after a read that
-    /// failed without it.
+    /// The model was replaced under the open window, or the receiver is back and a read begun
+    /// without it has failed, before its return or after.
     fn read_missing_library(&mut self, model: &DeviceModel) {
-        let is_back = model.can_control() && !self.library_reachable;
-        self.library_reachable = model.can_control();
+        if !model.can_control() {
+            self.library_missed_receiver = true;
+        }
         let name = model.name.clone();
         match (&model.library, &model.sources) {
             (None, None) if self.library_request.is_none() => {
                 self.library_request = Some((name, LibrarySection::Favourites));
             }
-            (Some(LibraryView::Failed(section, _)), _) if is_back => {
+            _ if !model.can_control() || !self.library_missed_receiver => {}
+            (Some(LibraryView::Failed(section, _)), _) => {
                 self.library_request = Some((name, *section));
+                self.library_missed_receiver = false;
             }
-            (None, Some(sources)) if is_back && sources.has_failed() => {
+            (Some(LibraryView::Read(..)), _) => self.library_missed_receiver = false,
+            (None, Some(sources)) if sources.has_failed() => {
                 self.sources_request = Some((name, sources.again()));
+                self.library_missed_receiver = false;
+            }
+            (None, Some(sources)) if sources.state() == ReadState::Read => {
+                self.library_missed_receiver = false;
             }
             _ => {}
         }

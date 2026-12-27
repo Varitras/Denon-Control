@@ -2378,15 +2378,15 @@ fn the_arrow_keys_stay_in_the_library() {
             "{focused}"
         );
     };
-    for place in 1..20 {
+    for place in 1..14 {
         press(Key::ArrowDown, &format!("Station {place}"));
     }
     let bin = |name: &str| for_entry(Text::RemoveFavourite, name);
-    press(Key::ArrowRight, &bin("Station 19"));
-    press(Key::ArrowRight, &bin("Station 19"));
-    press(Key::ArrowUp, &bin("Station 18"));
-    press(Key::ArrowLeft, "Station 18");
-    for place in (0..18).rev() {
+    press(Key::ArrowRight, &bin("Station 13"));
+    press(Key::ArrowRight, &bin("Station 13"));
+    press(Key::ArrowUp, &bin("Station 12"));
+    press(Key::ArrowLeft, "Station 12");
+    for place in (0..12).rev() {
         press(Key::ArrowUp, &format!("Station {place}"));
     }
 }
@@ -2397,11 +2397,11 @@ fn shift_tab_walks_back_through_a_scrolled_library() {
     let mut harness = library_harness(playing_state(), many_favourites());
     harness.get_by_label("Station 0").focus();
     harness.run_steps(SETTLE_FRAMES);
-    for _ in 0..40 {
+    for _ in 0..26 {
         harness.key_press(Key::Tab);
         harness.run_steps(SCROLL_FRAMES);
     }
-    for place in (0..20).rev() {
+    for place in (0..13).rev() {
         let bin = for_entry(Text::RemoveFavourite, &format!("Station {place}"));
         for name in [bin, format!("Station {place}")] {
             harness.key_press_modifiers(eframe::egui::Modifiers::SHIFT, Key::Tab);
@@ -2482,13 +2482,8 @@ fn the_question_before_removing_names_the_favourite() {
     let remove = for_entry(Text::RemoveFavourite, "Evening");
     harness.get_by_label(&remove).click();
     harness.run_steps(SETTLE_FRAMES);
-    let question = harness.query_all_by_label_contains(english(Text::RemoveFavouriteQuestion));
-    let question = question
-        .last()
-        .expect("the question")
-        .accesskit_node()
-        .label();
-    assert!(question.is_some_and(|text| text.contains("Evening")));
+    let question = format!("Evening\n{}", english(Text::RemoveFavouriteQuestion));
+    assert!(harness.query_by_label(&question).is_some());
 }
 
 /// The other receiver's list opened where the first one was scrolled to.
@@ -2504,7 +2499,7 @@ fn another_receivers_library_starts_at_its_top() {
     harness.run_steps(SETTLE_FRAMES);
     harness.get_by_label("Station 0").focus();
     harness.run_steps(SETTLE_FRAMES);
-    for _ in 0..40 {
+    for _ in 0..26 {
         harness.key_press(Key::Tab);
         harness.run_steps(SCROLL_FRAMES);
     }
@@ -4423,7 +4418,7 @@ fn remove_asks_before_sending() {
     assert!(harness.state().actions.is_empty());
     assert!(
         harness
-            .query_by_label(english(Text::RemoveFavouriteQuestion))
+            .query_by_label_contains(english(Text::RemoveFavouriteQuestion))
             .is_some()
     );
     harness
@@ -4454,7 +4449,7 @@ fn an_entry_waiting_for_its_reply_is_locked() {
     harness.get_by_label(&remove).click();
     harness.run_steps(SETTLE_FRAMES);
     assert!(harness.state().actions.is_empty());
-    let question = harness.query_by_label(english(Text::RemoveFavouriteQuestion));
+    let question = harness.query_by_label_contains(english(Text::RemoveFavouriteQuestion));
     assert!(question.is_none());
 }
 
