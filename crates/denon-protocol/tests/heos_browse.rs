@@ -49,6 +49,30 @@ fn music_sources_list_every_reported_source() {
     assert_eq!(local.kind, MusicSourceKind::Server);
 }
 
+/// The address stays as sent: a decoded one with a title in its path would no longer be found.
+#[test]
+fn sources_and_entries_keep_their_picture() {
+    let picture = "http://images.example/a%20title%2Fb.png?v=1";
+    let listed = |fields: &str| format!(r#"[{{{fields}, "image_url": "{picture}"}}]"#);
+    let sources = reply(&format!(
+        r#"{{"heos": {{"command": "browse/get_music_sources", "result": "success", "message": ""}}, "payload": {}}}"#,
+        listed(r#""name": "TuneIn", "type": "music_service", "sid": 3"#)
+    ));
+    let sources = heos_music_source_list(&sources).unwrap();
+    assert_eq!(sources[0].image_url.as_deref(), Some(picture));
+    let level = reply(&format!(
+        r#"{{"heos": {{"command": "browse/browse", "result": "success", "message": "sid=3&returned=1&count=1"}}, "payload": {}}}"#,
+        listed(r#""name": "Station", "type": "station", "playable": "yes", "mid": "s1""#)
+    ));
+    let level = heos_browse_page(&level, &top(3, "TuneIn")).unwrap();
+    assert_eq!(level.entries[0].image_url.as_deref(), Some(picture));
+    let trending = heos_browse_page(
+        &fixture("heos_browse_tunein_trending.json"),
+        &top(3, "TuneIn"),
+    );
+    assert_eq!(trending.unwrap().entries[0].image_url, None);
+}
+
 #[test]
 fn library_sources_and_inputs_are_not_browsable() {
     let sources = heos_music_source_list(&fixture("heos_get_music_sources.json")).expect("sources");

@@ -17,6 +17,7 @@ pub mod history_values;
 pub mod inputs;
 pub mod layout;
 pub mod library;
+pub mod library_pictures;
 pub mod names;
 pub mod order;
 pub mod overview_cards;

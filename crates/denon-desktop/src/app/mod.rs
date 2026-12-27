@@ -366,13 +366,18 @@ impl DenonApp {
                 if let Some((device, defaults)) = dashboard.take_input_defaults_request() {
                     session.set_input_defaults(&device, defaults, now, &clock);
                 }
-                match dashboard.take_library_request() {
-                    Some((device, Some(section))) => session.read_library(&device, section),
-                    Some((device, None)) => session.close_library(&device),
-                    None => {}
+                // First: with another receiver shown, its library is read in the same frame.
+                for device in dashboard.take_library_closes() {
+                    session.close_library(&device);
+                }
+                if let Some((device, section)) = dashboard.take_library_request() {
+                    session.read_library(&device, section);
                 }
                 if let Some((device, read)) = dashboard.take_sources_request() {
                     session.read_sources(&device, read);
+                }
+                if let Some((device, addresses)) = dashboard.take_library_pictures() {
+                    session.show_library_pictures(&device, addresses);
                 }
                 request_repaint_at_deadline(ui.ctx(), session, now);
             }

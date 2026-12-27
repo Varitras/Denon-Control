@@ -1159,6 +1159,7 @@ mod tests {
             name: "Station".to_owned(),
             kind: LibraryItemKind::Station,
             ids: ids(),
+            image_url: None,
         }
     }
 
@@ -1169,6 +1170,7 @@ mod tests {
             ids: ids(),
             playable: true,
             container: false,
+            image_url: None,
         }
     }
 

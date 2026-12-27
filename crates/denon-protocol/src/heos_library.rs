@@ -70,6 +70,8 @@ pub struct LibraryItem {
     pub name: String,
     pub kind: LibraryItemKind,
     pub ids: LibraryIds,
+    /// The picture HEOS names for it, as sent; `None` when it names none.
+    pub image_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -304,5 +306,6 @@ fn item(
             media_id: text("mid").map(str::to_owned),
             preset,
         },
+        image_url: text("image_url").map(str::to_owned),
     })
 }

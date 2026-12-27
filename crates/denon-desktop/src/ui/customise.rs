@@ -112,6 +112,8 @@ pub struct Edit<'a> {
     pub adding: AddPlace,
     /// Close was clicked in the chooser.
     pub stop_adding: bool,
+    /// The lower edge of the tab row, set while drawing.
+    pub below_tabs: f32,
     /// The shown tab is drawn in three columns: only moves that show there are offered.
     pub three_columns: bool,
     /// Parts drawn although they do not apply right now (the setting to show them greyed out).
@@ -188,6 +190,7 @@ impl<'a> Edit<'a> {
             spread: false,
             adding: AddPlace::default(),
             stop_adding: false,
+            below_tabs: 0.0,
             three_columns: false,
             drop_target: None,
             copy_cards: BTreeSet::new(),

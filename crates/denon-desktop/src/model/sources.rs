@@ -1,4 +1,4 @@
-//! The Sources tab of the library dialog: HEOS music sources browsed and searched on demand.
+//! The Sources tab of the library window: HEOS music sources browsed and searched on demand.
 
 use denon_core::{
     BrowseEntry, BrowseEntryKind, BrowseLocation, BrowsePage, Error, MusicSource, QueueMode,
@@ -171,6 +171,10 @@ impl SourcesView {
         }
     }
 
+    pub fn has_failed(&self) -> bool {
+        matches!(self.state(), ReadState::Failed(_))
+    }
+
     pub fn fail(&mut self, failure: SourcesFailure) {
         *self.state_mut() = ReadState::Failed(failure);
     }
@@ -320,7 +324,7 @@ impl SourcesView {
     }
 }
 
-/// The names joined; a path too long for the dialog drops names at the front.
+/// The names joined; a path too long for the window drops names at the front.
 pub fn path_line(names: &[&str]) -> String {
     let whole = names.join(PATH_SEPARATOR);
     if whole.chars().count() <= PATH_MAXIMUM_CHARACTERS {
@@ -474,6 +478,7 @@ mod tests {
             },
             playable,
             container,
+            image_url: None,
         }
     }
 

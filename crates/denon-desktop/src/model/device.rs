@@ -36,6 +36,7 @@ use super::history_values::{
 };
 use super::inputs::{FieldKey, InputValue, field_list, moved_by_write, source_row};
 use super::library::LibraryView;
+use super::library_pictures::LibraryPictures;
 use super::overview_cards::Card;
 use super::pending::{
     HELD_SOURCE_PENDING_TIMEOUT_SECONDS, PENDING_TIMEOUT_SECONDS, PendingRequests, RequestId,
@@ -383,9 +384,9 @@ pub struct DeviceModel {
     pub hdmi_diagnostics: HdmiDiagnostics,
     /// The overview window's reads; nothing is read while it is closed.
     pub setup_overview: SetupOverview,
-    /// Read on demand only; `None` while the library dialog is closed.
+    /// Read on demand only; `None` while the library window is closed.
     pub library: Option<LibraryView>,
-    /// The library dialog's Sources tab; `None` while it is not shown.
+    /// The library window's Sources tab; `None` while it is not shown.
     pub sources: Option<SourcesView>,
     /// The pending request that changes the favourites; its success re-reads a shown list.
     favourites_change: Option<RequestId>,
@@ -405,6 +406,8 @@ pub struct DeviceModel {
     library_reread: bool,
     /// The covers of the titles shown, by URL.
     pub covers: CoverCache,
+    /// The pictures beside the library entries.
+    pub library_pictures: LibraryPictures,
     pub connection: ConnectionState,
     /// Always the receiver's own report; a control shows this, never what was clicked, except
     /// the volume slider, which shows `volume_intent` while a volume is on its way.
@@ -488,6 +491,7 @@ impl DeviceModel {
             queue_request_sessions: BTreeMap::new(),
             library_reread: false,
             covers: CoverCache::default(),
+            library_pictures: LibraryPictures::default(),
             connection: ConnectionState::Disconnected,
             state: ReceiverState::default(),
             capabilities: None,
@@ -3467,6 +3471,7 @@ mod tests {
                 media_id: Some("s1".to_owned()),
                 preset: Some(1),
             },
+            image_url: None,
         }
     }
 

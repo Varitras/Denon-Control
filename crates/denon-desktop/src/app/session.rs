@@ -221,6 +221,7 @@ impl Session {
         self.read_due_curves();
         self.read_due_hdmi_lists();
         self.request_covers();
+        self.request_library_pictures();
     }
 
     /// Asks for each cover a device names that is not known yet. A cover the bridge cannot
@@ -253,6 +254,15 @@ impl Session {
             } => {
                 if let Some(model) = model_named(&mut self.models, &device) {
                     model.covers.receive(&url, result);
+                }
+            }
+            BridgeMessage::LibraryPicture {
+                device,
+                url,
+                result,
+            } => {
+                if let Some(model) = model_named(&mut self.models, &device) {
+                    model.library_pictures.receive(&url, result);
                 }
             }
             BridgeMessage::Event { device, event } => {
@@ -314,7 +324,7 @@ impl Session {
                 let Some(model) = model_named(&mut self.models, &device) else {
                     return;
                 };
-                // An answer for a tab left meanwhile, or a closed dialog, shows nothing.
+                // An answer for a tab left meanwhile, or a closed window, shows nothing.
                 let shown = model.library.as_ref().map(LibraryView::section);
                 if shown != Some(section) {
                     return;
@@ -752,12 +762,33 @@ impl Session {
         }
     }
 
+    /// Loads the pictures of the library rows on screen, `addresses` from top to bottom.
+    pub fn show_library_pictures(&mut self, device: &str, addresses: Vec<String>) {
+        if let Some(model) = model_named(&mut self.models, device) {
+            model.library_pictures.show(addresses);
+        }
+        self.request_library_pictures();
+    }
+
+    fn request_library_pictures(&mut self) {
+        for model in &mut self.models {
+            while let Some(url) = model.library_pictures.next_download() {
+                let asked = self.bridge.fetch_library_picture(&model.name, url.clone());
+                if let Err(error) = asked {
+                    let reason = format!("{error:?}");
+                    model.library_pictures.receive(&url, Err(reason));
+                }
+            }
+        }
+    }
+
     /// Starts a read of one library section; the model shows it as reading meanwhile.
     pub fn read_library(&mut self, device: &str, section: LibrarySection) {
         let Some(model) = model_named(&mut self.models, device) else {
             return;
         };
-        // The dialog shows the tab whose view is kept; the Sources tab gives way.
+        model.library_pictures.forget_failures();
+        // The window shows the tab whose view is kept; the Sources tab gives way.
         model.sources = None;
         model.library = Some(LibraryView::Reading(section));
         if let Err(error) = self.bridge.read_library(device, section) {
@@ -771,6 +802,7 @@ impl Session {
         let Some(model) = model_named(&mut self.models, device) else {
             return;
         };
+        model.library_pictures.forget_failures();
         model.library = None;
         sources::begin_read(&mut model.sources, &read);
         if let Err(error) = self.bridge.read_sources(device, read.clone()) {
@@ -781,11 +813,12 @@ impl Session {
         }
     }
 
-    /// The dialog closed: a late answer is dropped and the favourites are not read again.
+    /// The library is no longer shown: a late answer is dropped and the favourites are not read again.
     pub fn close_library(&mut self, device: &str) {
         if let Some(model) = model_named(&mut self.models, device) {
             model.library = None;
             model.sources = None;
+            model.library_pictures.show(Vec::new());
         }
     }
 
@@ -1782,7 +1815,7 @@ mod tests {
         assert_eq!(criteria.len(), 1, "the source's search criteria");
     }
 
-    /// The dialog draws the Sources tab only while no library section is kept, and back.
+    /// The window draws the Sources tab only while no library section is kept, and back.
     #[tokio::test]
     async fn only_the_tab_last_asked_for_is_kept() {
         let mut fixture = Fixture::online().await;
@@ -1816,6 +1849,7 @@ mod tests {
             },
             playable: true,
             container: false,
+            image_url: None,
         };
         let action = Action::PlayBrowseEntry {
             entry: song,
@@ -1951,6 +1985,37 @@ Connection: close
         }
         assert!(is_ready(&fixture.session));
         assert_eq!(requests.load(Ordering::SeqCst), 1);
+    }
+
+    /// The playing cover has a store of its own: a list must not push it out.
+    #[tokio::test]
+    async fn library_pictures_on_screen_are_loaded_beside_the_cover() {
+        let (cover, _) = serve_cover();
+        let (picture, requests) = serve_cover();
+        let mut fixture = Fixture::online().await;
+        fixture.simulator.set_heos_image_url(&cover);
+        fixture.simulator.inject_line("SINET");
+        let has_cover = |session: &Session| {
+            let state = session.models()[0].covers.state(&cover);
+            matches!(state, Some(CoverState::Ready(_)))
+        };
+        fixture.receive_until(has_cover).await;
+
+        let addresses: Vec<String> = (0..12).map(|row| format!("{picture}?row={row}")).collect();
+        let is_ready = |session: &Session, address: &String| {
+            let state = session.models()[0].library_pictures.state(address);
+            matches!(state, Some(CoverState::Ready(_)))
+        };
+        for _ in 0..2 {
+            fixture
+                .session
+                .show_library_pictures(DEVICE, addresses.clone());
+        }
+        fixture
+            .receive_until(|session| addresses.iter().all(|address| is_ready(session, address)))
+            .await;
+        assert_eq!(requests.load(Ordering::SeqCst), addresses.len());
+        assert!(has_cover(&fixture.session));
     }
 
     #[test]

@@ -129,7 +129,7 @@ pub enum Action {
     /// Controls the HEOS source; the core sends it over HEOS, never as a Telnet command.
     Playback(PlaybackCommand),
     /// Plays a library entry; with `switch_to_net` the main zone switches to NET first, which
-    /// the dialog asks the user about.
+    /// the window asks the user about.
     PlayLibraryItem {
         item: LibraryItem,
         switch_to_net: bool,
@@ -143,7 +143,7 @@ pub enum Action {
     /// Saves the station playing now as a HEOS favourite.
     AddFavourite,
     RemoveFavourite(LibraryItem),
-    /// Opens the library dialog; the dashboard takes it, it never reaches a device.
+    /// Opens the library window, or closes it; the dashboard takes it, it never reaches a device.
     OpenLibrary,
     /// Edits the HEOS queue; done once the snapshot shows the queue the edit produced.
     Queue(QueueCommand),
@@ -232,7 +232,7 @@ pub enum ControlId {
     TriggerEntry(TriggerEntry),
     /// The whole playback row: one HEOS command at a time.
     Playback,
-    /// The library dialog and the save-as-favourite button: one library request at a time.
+    /// The library window and the save-as-favourite button: one library request at a time.
     Library,
     /// The queue card: every qid may change with an edit, so one edit at a time.
     Queue,

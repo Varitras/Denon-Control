@@ -22,6 +22,7 @@ pub mod inputs;
 pub mod items;
 pub mod layout;
 pub mod library;
+mod library_rows;
 mod overview_cards;
 pub mod playback;
 mod player_header;
