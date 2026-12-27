@@ -33,6 +33,8 @@ pub(crate) struct QueuedCommand {
     pub command: Command,
     /// Lets the actor match a coalesced-away item to the caller waiting for it.
     pub ticket: u64,
+    /// Its place in the order the callers asked in; 0 for the actor's own queries.
+    pub asked_at: u64,
     /// The caller allowed volumes above the quiet limit.
     pub loud: bool,
 }
@@ -179,6 +181,7 @@ mod tests {
         QueuedCommand {
             command,
             ticket,
+            asked_at: ticket,
             loud: false,
         }
     }

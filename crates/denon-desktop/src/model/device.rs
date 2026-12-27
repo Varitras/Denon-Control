@@ -2019,7 +2019,8 @@ impl DeviceModel {
                 if self.may_know_old_curves(curves.target))
             || (matches!(action, Action::Dirac(_)) && self.dirac_waits())
             || (matches!(action, Action::SoundModeEntry { .. }) && self.sound_mode_menu_waits())
-            || (matches!(action, Action::Zone2Source(_)) && self.zone2_source_waits());
+            || (matches!(action, Action::Zone2Source(_)) && self.zone2_source_waits())
+            || (matches!(action, Action::Zone2QuickSelect(_)) && !self.takes_zone2_source());
         if !self.can_control()
             || waiting
             || menu_unavailable
@@ -2157,8 +2158,8 @@ impl DeviceModel {
         PENDING_TIMEOUT_SECONDS
     }
 
-    /// Whether a source may be sent to zone 2, chosen or put back by an undo: `Z2<source>`
-    /// switches zone 2 on, so only one known to be on takes it.
+    /// Whether a source may be sent to zone 2, chosen, put back by an undo or through a quick
+    /// select: `Z2<source>` switches zone 2 on, so only one known to be on takes it.
     pub fn takes_zone2_source(&self) -> bool {
         self.zone_is_on(Zone::Zone2) == Some(true)
     }
@@ -4994,6 +4995,7 @@ mod tests {
             let case = format!("{zone:?}, {recall:?}");
             let set = |decibels| Action::SetVolume { zone, decibels };
             let mut model = online_model();
+            model.state.zone2.power = Some(true);
             zone_mut(&mut model.state, zone).volume = Some(volume(-30.0));
             let first = send(&mut model, &set(-40.0), 1.0);
             let held = model.submit(&set(-39.0), Origin::Click, 1.01, CLOCK, false);
@@ -5527,6 +5529,7 @@ mod tests {
     #[test]
     fn a_zone2_quick_select_row_names_its_slot() {
         let mut model = online_model();
+        model.state.zone2.power = Some(true);
         confirm(&mut model, &Action::Zone2QuickSelect(3), 1.0);
         assert_eq!(
             first_row(&model, Language::English).label,
@@ -6531,7 +6534,7 @@ mod tests {
 
     /// The same for a choice from the list: it would switch zone 2 on.
     #[test]
-    fn a_zone2_source_is_sent_only_while_zone2_is_known_to_be_on() {
+    fn what_chooses_zone2s_source_is_sent_only_while_zone2_is_known_to_be_on() {
         let choice = Action::Zone2Source("CD".to_owned());
         for (power, is_sent) in [(Some(true), true), (Some(false), false), (None, false)] {
             let mut model = online_model();
@@ -6540,6 +6543,14 @@ mod tests {
             assert_eq!(outcome.request().is_some(), is_sent, "{power:?}");
             let refused = (!is_sent).then_some(Text::HistoryReasonZone2Off);
             assert_eq!(model.notice().map(Notice::text), refused, "{power:?}");
+
+            let recall = Action::Zone2QuickSelect(1);
+            let outcome = model.submit(&recall, Origin::Click, 2.0, CLOCK, false);
+            assert_eq!(
+                outcome.request().is_some(),
+                is_sent,
+                "quick select, {power:?}"
+            );
         }
     }
 

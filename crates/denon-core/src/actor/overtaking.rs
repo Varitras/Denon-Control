@@ -170,11 +170,12 @@ pub fn waits_behind_source(command: &Command, zone: Zone) -> bool {
 }
 
 /// Goes through the queued commands in order and says which of them switching off makes
-/// pointless: the source requests of the zones switched off, and what was queued after such a
-/// request because it belongs to that source. Sent alone it would land on another source.
+/// pointless: the source requests and quick selects of the zones switched off, and what was
+/// queued after such a request because it belongs to its source. Sent alone it would land on
+/// another source.
 pub(super) struct Dropping {
     switched_off: &'static [Zone],
-    /// The zones whose last source request so far was dropped.
+    /// The zones a source request was dropped for.
     dropped_sources: Vec<Zone>,
 }
 
@@ -193,30 +194,26 @@ impl Dropping {
     }
 
     pub fn drops(&mut self, earlier: &Command) -> bool {
-        match earlier {
-            Command::SelectSource { zone, .. } if self.switched_off.contains(zone) => {
-                self.dropped_sources.push(*zone);
+        let (zones, order) = place(earlier);
+        let in_one_of = |chosen: &[Zone]| zones.iter().any(|zone| chosen.contains(zone));
+        match order {
+            Order::Source if in_one_of(self.switched_off) => {
+                self.dropped_sources.extend(zones);
                 true
             }
-            // What follows a recall belongs to the source the recall picks.
-            Command::QuickSelectRecall { zone, .. } => {
-                self.dropped_sources.retain(|dropped| dropped != zone);
-                false
-            }
-            _ => {
-                let (zones, order) = place(earlier);
-                let source_dropped = zones.iter().any(|zone| self.dropped_sources.contains(zone));
-                order == Order::PerSource && source_dropped
-            }
+            Order::PerSource => in_one_of(&self.dropped_sources),
+            _ => false,
         }
     }
 }
 
-/// When each zone was last switched off, as the place of that command in the order the callers
-/// asked in. A source still reading its value then reaches the actor only after the power-off.
+/// When each zone was last switched off, and the last source request that dropped, as the places
+/// of these commands in the order the callers asked in. A command still reading its value then
+/// reaches the actor only after the power-off.
 #[derive(Debug, Default)]
 pub(super) struct SwitchedOff {
     asked_at: BTreeMap<Zone, u64>,
+    dropped_sources: BTreeMap<Zone, u64>,
 }
 
 impl SwitchedOff {
@@ -228,15 +225,34 @@ impl SwitchedOff {
         for zone in zones {
             let latest = self.asked_at.entry(*zone).or_default();
             *latest = asked_at.max(*latest);
+            self.dropped_sources.remove(zone);
         }
     }
 
-    /// Whether `command` is a source request asked for before its zone was switched off.
+    /// Remembers a command the power-off dropped, for what belongs to its source and comes later.
+    pub fn note_dropped(&mut self, command: &Command, asked_at: u64) {
+        let (zones, order) = place(command);
+        if order != Order::Source {
+            return;
+        }
+        for zone in zones {
+            let latest = self.dropped_sources.entry(*zone).or_default();
+            *latest = asked_at.max(*latest);
+        }
+    }
+
+    /// Whether `command`, asked for before its zone was switched off, chooses a source or belongs
+    /// to one that was dropped.
     pub fn supersedes(&self, command: &Command, asked_at: u64) -> bool {
-        let Command::SelectSource { zone, .. } = command else {
-            return false;
-        };
-        self.asked_at.get(zone).is_some_and(|off| asked_at < *off)
+        let (zones, order) = place(command);
+        zones.iter().any(|zone| {
+            let is_before_off = self.asked_at.get(zone).is_some_and(|off| asked_at < *off);
+            let source = self.dropped_sources.get(zone);
+            let source_dropped = source.is_some_and(|source| *source < asked_at);
+            let is_pointless =
+                order == Order::Source || (order == Order::PerSource && source_dropped);
+            is_before_off && is_pointless
+        })
     }
 }
 

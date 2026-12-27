@@ -2631,26 +2631,28 @@ impl Actor {
             return answer(vec![reply], &Err(error));
         }
         if self.switched_off.supersedes(&command, asked_at) {
+            self.switched_off.note_dropped(&command, asked_at);
             return answer(vec![reply], &Err(Error::Superseded));
         }
         self.switched_off.note(&command, asked_at);
         self.drop_pointless(&command);
-        self.enqueue_as_permitted(command, Priority::Application, vec![reply], loud);
+        self.enqueue_as_permitted(command, Priority::Application, vec![reply], asked_at, loud);
     }
 
-    /// The source requests of a zone about to be switched off and what waited for them; their
-    /// callers are answered.
+    /// The source requests and quick selects of a zone about to be switched off and what waited
+    /// for them; their callers are answered.
     fn drop_pointless(&mut self, later: &Command) {
         let mut dropping = Dropping::by(later);
         let dropped = self.queue.drop_commands(|earlier| dropping.drops(earlier));
         for item in dropped {
+            self.switched_off.note_dropped(&item.command, item.asked_at);
             let replies = self.queued_replies.remove(&item.ticket).unwrap_or_default();
             answer(replies, &Err(Error::Superseded));
         }
     }
 
     fn enqueue(&mut self, command: Command, priority: Priority, replies: Vec<Reply>) -> u64 {
-        self.enqueue_as_permitted(command, priority, replies, false)
+        self.enqueue_as_permitted(command, priority, replies, 0, false)
     }
 
     fn enqueue_as_permitted(
@@ -2658,6 +2660,7 @@ impl Actor {
         command: Command,
         priority: Priority,
         mut replies: Vec<Reply>,
+        asked_at: u64,
         loud: bool,
     ) -> u64 {
         let ticket = self.next_ticket;
@@ -2665,6 +2668,7 @@ impl Actor {
         let item = QueuedCommand {
             command,
             ticket,
+            asked_at,
             loud,
         };
         if let Some(replaced) = self.queue.push(item, priority) {
