@@ -4050,7 +4050,12 @@ fn on_net(mut state: ReceiverState) -> ReceiverState {
     state
 }
 
-/// The dashboard with the library dialog open on `view`.
+/// The name of a button at the end of the row of `entry`.
+fn for_entry(button: Text, entry: &str) -> String {
+    format!("{}: {entry}", english(button))
+}
+
+/// The dashboard with the library window open on `view`.
 fn library_harness(state: ReceiverState, view: LibraryView) -> Harness<'static, Fixture> {
     let mut model = device(LIVING_ROOM, 2, true, state);
     model.library = Some(view);
@@ -4074,7 +4079,7 @@ fn library_button_shows_without_net() {
     harness.run_steps(SETTLE_FRAMES);
     assert_eq!(
         harness.state_mut().dashboard.take_library_request(),
-        Some((LIVING_ROOM.to_owned(), Some(LibrarySection::Favourites)))
+        Some((LIVING_ROOM.to_owned(), LibrarySection::Favourites))
     );
     assert!(
         harness
@@ -4137,7 +4142,7 @@ fn dialog_tabs_read_their_section() {
         harness.run_steps(SETTLE_FRAMES);
         assert_eq!(
             harness.state_mut().dashboard.take_library_request(),
-            Some((LIVING_ROOM.to_owned(), Some(section))),
+            Some((LIVING_ROOM.to_owned(), section)),
             "{tab:?}"
         );
     }
@@ -4152,7 +4157,7 @@ fn dialog_tabs_read_their_section() {
         harness.state_mut().dashboard.take_library_request(),
         Some((
             LIVING_ROOM.to_owned(),
-            Some(LibrarySection::History(HistoryKind::Tracks))
+            LibrarySection::History(HistoryKind::Tracks)
         ))
     );
     harness.get_by_label(english(Text::LibraryRefresh)).click();
@@ -4161,14 +4166,14 @@ fn dialog_tabs_read_their_section() {
         harness.state_mut().dashboard.take_library_request(),
         Some((
             LIVING_ROOM.to_owned(),
-            Some(LibrarySection::History(HistoryKind::Stations))
+            LibrarySection::History(HistoryKind::Stations)
         ))
     );
     harness.get_by_label(english(Text::Close)).click();
     harness.run_steps(SETTLE_FRAMES);
     assert_eq!(
-        harness.state_mut().dashboard.take_library_request(),
-        Some((LIVING_ROOM.to_owned(), None))
+        harness.state_mut().dashboard.take_library_closes(),
+        [LIVING_ROOM]
     );
 }
 
@@ -4213,11 +4218,8 @@ fn clicking_an_entry_on_net_plays_it() {
 #[test]
 fn remove_asks_before_sending() {
     let mut harness = library_harness(playing_state(), read_favourites(&["Morning", "Evening"]));
-    harness
-        .get_all_by_label(english(Text::RemoveFavourite))
-        .nth(1)
-        .expect("second remove button")
-        .click();
+    let remove = for_entry(Text::RemoveFavourite, "Evening");
+    harness.get_by_label(&remove).click();
     harness.run_steps(SETTLE_FRAMES);
     assert!(harness.state().actions.is_empty());
     assert!(
@@ -4295,7 +4297,210 @@ fn library_texts_exist_in_german() {
     }
 }
 
-/// A failed play, save or remove showed its notice only behind the dimmed dialog.
+fn library_is_open(harness: &Harness<'_, Fixture>) -> bool {
+    harness
+        .query_by_label(english(Text::LibraryPlaylists))
+        .is_some()
+}
+
+/// The window lies beside the work: stations are tried one after the other at a volume set
+/// meanwhile.
+#[test]
+fn the_dashboard_stays_usable_beside_the_library() {
+    let mut model = player();
+    model.library = Some(read_favourites(&["Morning"]));
+    let mut harness = header_harness(vec![model], FIRST_WINDOW);
+    harness.get_by_label(english(Text::Library)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label("Morning").click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(library_is_open(&harness), "after a click on a station");
+    harness.state_mut().actions.clear();
+    harness.get_by_label(&strip_name(Text::Mute)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let actions = &harness.state().actions;
+    assert!(
+        matches!(actions[..], [(_, Action::Mute { .. })]),
+        "{actions:?}"
+    );
+    assert!(library_is_open(&harness), "after a click beside it");
+}
+
+#[test]
+fn the_library_button_closes_the_window_again() {
+    let mut harness = library_harness(playing_state(), read_favourites(&["Morning"]));
+    harness.get_by_label(english(Text::Library)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(!library_is_open(&harness));
+    let closes = harness.state_mut().dashboard.take_library_closes();
+    assert_eq!(closes, [LIVING_ROOM]);
+}
+
+/// Escape goes to the innermost: the question, the open menu, the text field, then the window.
+#[test]
+fn escape_closes_the_library_last() {
+    let song = browse_entry("Song 1", BrowseEntryKind::Track);
+    let view = || read_level(tunein(), vec![song.clone()], 1);
+    let escape = |harness: &mut Harness<'_, Fixture>| {
+        harness.key_press(Key::Escape);
+        harness.run_steps(SETTLE_FRAMES);
+        library_is_open(harness)
+    };
+    let opened = |open: &dyn Fn(&mut Harness<'_, Fixture>)| {
+        let mut harness = sources_harness(playing_state(), view());
+        open(&mut harness);
+        harness.run_steps(SETTLE_FRAMES);
+        harness
+    };
+    let mut question = opened(&|harness| harness.get_by_label("Song 1").click());
+    let mut menu = opened(&|harness| {
+        let menu = for_entry(Text::QueueEntryActions, "Song 1");
+        harness.get_by_label(&menu).click();
+    });
+    let mut typing = opened(&|harness| harness.get_by_role(Role::TextInput).click());
+    for (name, harness) in [
+        ("question", &mut question),
+        ("menu", &mut menu),
+        ("typing", &mut typing),
+    ] {
+        assert!(escape(harness), "{name}: the first Escape");
+        assert!(!escape(harness), "{name}: the second");
+    }
+}
+
+/// Its list would go on showing another receiver's favourites.
+#[test]
+fn the_library_follows_the_shown_receiver() {
+    let mut first = device(LIVING_ROOM, 2, true, playing_state());
+    first.library = Some(read_favourites(&["Morning"]));
+    let second = device(STUDIO, 2, true, playing_state());
+    let mut harness = harness(vec![first, second], WIDE);
+    harness.get_by_label(english(Text::Library)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.state_mut().dashboard.take_library_request();
+    assert!(harness.query_by_label("Morning").is_some());
+
+    harness.get_by_label(STUDIO).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let dashboard = &mut harness.state_mut().dashboard;
+    assert_eq!(dashboard.take_library_closes(), [LIVING_ROOM]);
+    let read = dashboard.take_library_request();
+    assert_eq!(read, Some((STUDIO.to_owned(), LibrarySection::Favourites)));
+    assert!(harness.query_by_label("Morning").is_none());
+    assert!(library_is_open(&harness));
+}
+
+/// "Reading the list…" stood there for good once the models were built anew.
+#[test]
+fn a_library_without_a_list_is_read() {
+    let mut harness = library_harness(playing_state(), read_favourites(&["Morning"]));
+    harness.state_mut().dashboard.take_library_request();
+    harness.state_mut().devices[0].library = None;
+    harness.run_steps(SETTLE_FRAMES);
+    let read = harness.state_mut().dashboard.take_library_request();
+    assert_eq!(
+        read,
+        Some((LIVING_ROOM.to_owned(), LibrarySection::Favourites))
+    );
+}
+
+#[test]
+fn a_failed_library_is_read_again_once_the_receiver_is_back() {
+    let view = LibraryView::Failed(LibrarySection::Playlists, LibraryFailure::Other);
+    let mut harness = library_harness(playing_state(), view);
+    let mut request_after = |state: ConnectionState| {
+        harness.state_mut().dashboard.take_library_request();
+        harness.state_mut().devices[0].connection = state;
+        harness.run_steps(SETTLE_FRAMES);
+        harness.state_mut().dashboard.take_library_request()
+    };
+    assert_eq!(request_after(ConnectionState::Online), None, "nothing new");
+    assert_eq!(request_after(ConnectionState::Disconnected), None);
+    let read = request_after(ConnectionState::Online);
+    assert_eq!(
+        read,
+        Some((LIVING_ROOM.to_owned(), LibrarySection::Playlists))
+    );
+}
+
+/// The volume and what plays are what the window is meant to leave free.
+#[test]
+fn the_library_opens_below_the_tabs_and_beside_the_remote() {
+    let names: Vec<String> = (0..40).map(|place| format!("Station {place}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    for remote in [false, true] {
+        let mut model = player();
+        model.library = Some(read_favourites(&names));
+        let mut harness = header_harness(vec![model], FIRST_WINDOW);
+        if remote {
+            harness.get_by_label(english(Text::RemoteTitle)).click();
+            harness.run_steps(SETTLE_FRAMES);
+        }
+        harness.get_by_label(english(Text::Library)).click();
+        harness.run_steps(SETTLE_FRAMES);
+        let tabs = harness.get_by_label(english(Text::TabListen)).rect();
+        let row = harness.get_by_label("Station 0").rect();
+        assert!(row.top() > tabs.bottom(), "{row} below {tabs}");
+        assert!(
+            harness.query_by_label("Station 39").is_none(),
+            "only rows on screen"
+        );
+        if remote {
+            let key = harness.get_by_label(english(Text::RemoteBack)).rect();
+            assert!(row.right() < key.left(), "{row} beside {key}");
+        }
+    }
+}
+
+/// HEOS writes the genre into the station's name; a track's brackets belong to its title.
+#[test]
+fn only_a_stations_brackets_are_set_apart() {
+    let entries = vec![
+        browse_entry("Night (Jazz)", BrowseEntryKind::Station),
+        browse_entry("Song (Remastered)", BrowseEntryKind::Track),
+    ];
+    let harness = sources_harness(playing_state(), read_level(tunein(), entries, 2));
+    let texts = painted_texts(&harness);
+    assert!(texts.contains("NightJazz"), "one above the other: {texts}");
+    assert!(texts.contains("Song (Remastered)"), "{texts}");
+    let whole = harness.query_by_label("Night (Jazz)");
+    assert!(whole.is_some(), "what a screen reader says");
+}
+
+/// The rows on screen name their pictures; one that arrives moves nothing.
+#[test]
+fn library_rows_show_their_pictures_without_moving() {
+    let url = "http://pictures.test/morning.png";
+    let mut page = favourites_page(&["Morning", "Evening"], 2);
+    page.items[0].image_url = Some(url.to_owned());
+    let view = LibraryView::Read(LibrarySection::Favourites, page);
+    let mut harness = library_harness(playing_state(), view);
+    let asked = harness.state_mut().dashboard.take_library_pictures();
+    assert_eq!(asked, Some((LIVING_ROOM.to_owned(), vec![url.to_owned()])));
+    let places = |harness: &Harness<'_, Fixture>| {
+        ["Morning", "Evening"].map(|name| harness.get_by_label(name).rect())
+    };
+    let before = places(&harness);
+    let pictures = &mut harness.state_mut().devices[0].library_pictures;
+    pictures.show(vec![url.to_owned()]);
+    assert_eq!(pictures.next_download().as_deref(), Some(url));
+    let picture = CoverImage {
+        size: [2, 2],
+        rgba: vec![u8::MAX; 16],
+        accent: None,
+    };
+    pictures.receive(url, Ok(picture));
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(places(&harness), before);
+    let is_drawn = harness.output().shapes.iter().any(|clipped| {
+        let mesh = clipped.shape.texture_id();
+        mesh != eframe::egui::TextureId::default()
+    });
+    assert!(is_drawn, "the picture replaced the letters");
+}
+
+/// A failed play, save or remove showed its notice only on the dashboard, away from the window
+/// clicked in.
 #[test]
 fn a_failed_library_command_is_shown_in_the_dialog() {
     let mut harness = library_harness(on_net(playing_state()), read_favourites(&["Morning"]));
@@ -4354,7 +4559,7 @@ fn a_favourite_without_media_id_offers_no_removal() {
     assert!(harness.query_by_label("Morning").is_some());
     assert!(
         harness
-            .query_by_label(english(Text::RemoveFavourite))
+            .query_by_label(&for_entry(Text::RemoveFavourite, "Morning"))
             .is_none()
     );
 }
@@ -4771,7 +4976,8 @@ fn the_more_menu_offers_the_queue_modes() {
     let song = browse_entry("Song 1", BrowseEntryKind::Track);
     let view = read_level(trending(), vec![song.clone()], 1);
     let mut harness = sources_harness(on_net(playing_state()), view);
-    harness.get_by_label(english(Text::MoreActions)).click();
+    let menu = for_entry(Text::QueueEntryActions, "Song 1");
+    harness.get_by_label(&menu).click();
     harness.run_steps(SETTLE_FRAMES);
     assert!(harness.query_by_label(english(Text::PlayNext)).is_some());
     assert!(
@@ -4801,7 +5007,8 @@ fn a_station_has_no_more_menu() {
     );
     let harness = sources_harness(on_net(playing_state()), view);
     assert!(harness.query_by_label("CNBC").is_some());
-    assert!(harness.query_by_label(english(Text::MoreActions)).is_none());
+    let menu = for_entry(Text::QueueEntryActions, "CNBC");
+    assert!(harness.query_by_label(&menu).is_none());
 }
 
 #[test]
@@ -12056,7 +12263,7 @@ fn history_ctrl_z_is_ignored_while_typing_or_asking() {
     };
     let with_library = || {
         let mut model = with_two_changes();
-        model.library = Some(read_favourites(&["Morning"]));
+        model.sources = Some(read_level(tunein(), Vec::new(), 0));
         model
     };
     let with_inputs_and_change = || {
@@ -12130,8 +12337,10 @@ fn history_ctrl_z_is_ignored_while_typing_or_asking() {
             harness.state_mut().dashboard.set_app_dialog_open(true);
             harness.run_steps(SETTLE_FRAMES);
         }),
-        ("library dialog", with_library, |harness| {
+        ("the library's search field", with_library, |harness| {
             harness.get_by_label(english(Text::Library)).click();
+            harness.run_steps(SETTLE_FRAMES);
+            harness.get_by_role(Role::TextInput).click();
             harness.run_steps(SETTLE_FRAMES);
         }),
         ("inputs window", with_inputs_and_change, |harness| {
@@ -12151,10 +12360,16 @@ fn history_ctrl_z_is_ignored_while_typing_or_asking() {
         press_ctrl_z(&mut harness);
         assert!(sent_undos(&harness).is_empty(), "{case}");
     }
-    // The same key with nothing open does take back.
-    let mut harness = harness(vec![with_two_changes()], WIDE);
-    press_ctrl_z(&mut harness);
-    assert_eq!(sent_undos(&harness).len(), 1);
+    // The same key with nothing open does take back, and beside the library window.
+    for library in [false, true] {
+        let mut harness = harness(vec![with_library()], WIDE);
+        if library {
+            harness.get_by_label(english(Text::Library)).click();
+            harness.run_steps(SETTLE_FRAMES);
+        }
+        press_ctrl_z(&mut harness);
+        assert_eq!(sent_undos(&harness).len(), 1, "library open: {library}");
+    }
 }
 
 #[test]
@@ -17425,7 +17640,7 @@ fn every_control_of_the_player_header_sends_what_its_row_sends() {
     let library = harness.state_mut().dashboard.take_library_request();
     assert_eq!(
         library,
-        Some((LIVING_ROOM.to_owned(), Some(LibrarySection::Favourites)))
+        Some((LIVING_ROOM.to_owned(), LibrarySection::Favourites))
     );
 }
 

@@ -177,8 +177,10 @@ pub struct Dashboard {
     app_dialog_open: bool,
     /// The device whose library dialog is open.
     showing_library: Option<String>,
-    /// A library section to read, or `None` once the dialog closed; the app answers it.
-    library_request: Option<(String, Option<LibrarySection>)>,
+    /// A library section to read; the app answers it.
+    library_request: Option<(String, LibrarySection)>,
+    /// The devices the library no longer shows.
+    library_closed: Vec<String>,
     /// A read for the library dialog's Sources tab; the app answers it.
     sources_request: Option<(String, SourcesRead)>,
     /// A library request held back until the user answers, with its device.
@@ -377,6 +379,7 @@ impl Dashboard {
             app_dialog_open: false,
             showing_library: None,
             library_request: None,
+            library_closed: Vec::new(),
             sources_request: None,
             confirming_library: None,
             search_requested: false,
@@ -461,7 +464,7 @@ impl Dashboard {
         self.follow_keyboard_zoom(ui.ctx());
         if actions.contains(&Action::OpenLibrary) {
             self.showing_library = Some(model.name.clone());
-            self.library_request = Some((model.name.clone(), Some(LibrarySection::Favourites)));
+            self.library_request = Some((model.name.clone(), LibrarySection::Favourites));
         }
         actions.retain(|action| *action != Action::OpenLibrary);
         if actions.contains(&Action::OpenGraphicEq) {
@@ -520,10 +523,20 @@ impl Dashboard {
         requests
     }
 
-    /// The library section to read for which device since the last call; `None` as the
-    /// section once the dialog closed.
-    pub fn take_library_request(&mut self) -> Option<(String, Option<LibrarySection>)> {
+    /// The library section to read for which device since the last call.
+    pub fn take_library_request(&mut self) -> Option<(String, LibrarySection)> {
         self.library_request.take()
+    }
+
+    /// The devices whose library is no longer shown since the last call; to be ended before a
+    /// new read starts.
+    pub fn take_library_closes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.library_closed)
+    }
+
+    /// The addresses of the pictures of the library rows on screen, top to bottom.
+    pub fn take_library_pictures(&mut self) -> Option<(String, Vec<String>)> {
+        None
     }
 
     /// The Sources tab's read for which device since the last call.
@@ -543,7 +556,7 @@ impl Dashboard {
         let name = model.name.clone();
         let response = ui::library::show(ctx, self.view.language, model);
         if let Some(section) = response.read {
-            self.library_request = Some((name.clone(), Some(section)));
+            self.library_request = Some((name.clone(), section));
         }
         if let Some(read) = response.sources {
             self.sources_request = Some((name.clone(), read));
@@ -553,7 +566,7 @@ impl Dashboard {
         }
         if response.closed {
             self.showing_library = None;
-            self.library_request = Some((name.clone(), None));
+            self.library_closed.push(name.clone());
         }
         response
             .actions
