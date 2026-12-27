@@ -1,0 +1,6 @@
+[advisories]
+# zbus 5, on Linux only, through eframe's screen reader support (accesskit_unix): another program on
+# the same computer can cut the app off from the screen reader. Fixed in zbus 6.9, which
+# accesskit_unix does not take yet (https://github.com/AccessKit/accesskit/issues/881). Remove this
+# with the eframe update that brings zbus 6.
+ignore = ["RUSTSEC-2026-0724"]
