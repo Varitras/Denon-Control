@@ -376,6 +376,9 @@ impl DenonApp {
                 if let Some((device, read)) = dashboard.take_sources_request() {
                     session.read_sources(&device, read);
                 }
+                if let Some((device, addresses)) = dashboard.take_library_pictures() {
+                    session.show_library_pictures(&device, addresses);
+                }
                 request_repaint_at_deadline(ui.ctx(), session, now);
             }
             Content::Setup(search) => {

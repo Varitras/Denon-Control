@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use denon_core::{InputDefaults, KnownSource, LibrarySection, SetupValueKind};
-use eframe::egui::{Context, Key, KeyboardShortcut, Modifiers, Popup, Theme, Ui};
+use eframe::egui::{Context, Key, KeyboardShortcut, Modifiers, Popup, Pos2, Rect, Theme, Ui, pos2};
 
 use crate::appearance::{Rgb, ThemeChoice, clamped_zoom, percent_of};
 use crate::model::action::{Action, Origin, Question, Request, UndoRequest};
@@ -37,7 +37,7 @@ use crate::model::hdmi_diagnostics::{HdmiDiagnosticsWindow, keep_question};
 use crate::model::history::{DecidedValues, UndoPlan, UndoRead};
 use crate::model::inputs::InputWindow;
 use crate::model::layout::{TabLayout, catalogue, dashboard_layout};
-use crate::model::library::LibraryQuestion;
+use crate::model::library::{LibraryQuestion, LibraryView};
 use crate::model::order::{ShownTab, back_into_card, move_part, place_part, to_other_column};
 use crate::model::player_header::{CoverAccents, HeaderStrip};
 use crate::model::remote::{self as remote_model, RemoteAvailability};
@@ -53,6 +53,7 @@ use crate::ui::customise::{CustomRequest, Edit};
 use crate::ui::device_dialog::DialogKind;
 use crate::ui::header::{self, AddButton, Answer, CustomiseButtons, HeaderRequest};
 use crate::ui::history::HistoryAnswer;
+use crate::ui::library::{LIBRARY_EDGE_GAP, LIBRARY_WINDOW_WIDTH};
 use crate::ui::remote::{self, RemoteView};
 use crate::ui::setup_overview::OverviewWindow;
 use crate::ui::{ViewState, layout, theme};
@@ -175,13 +176,19 @@ pub struct Dashboard {
     undos_to_plan_again: Vec<(String, u64)>,
     /// The app shows a dialog of its own over the dashboard: rename, remove or the search.
     app_dialog_open: bool,
-    /// The device whose library dialog is open.
+    /// The device the open library window shows: always the shown receiver.
     showing_library: Option<String>,
+    /// The library window's device could be controlled in the last frame.
+    library_reachable: bool,
     /// A library section to read; the app answers it.
     library_request: Option<(String, LibrarySection)>,
-    /// The devices the library no longer shows.
+    /// The devices the library window no longer shows.
     library_closed: Vec<String>,
-    /// A read for the library dialog's Sources tab; the app answers it.
+    /// Where the library window was drawn last.
+    library_area: Option<Rect>,
+    /// The pictures of the library rows drawn last, for the app to load.
+    library_pictures: Option<(String, Vec<String>)>,
+    /// A read for the library window's Sources tab; the app answers it.
     sources_request: Option<(String, SourcesRead)>,
     /// A library request held back until the user answers, with its device.
     confirming_library: Option<(String, LibraryQuestion)>,
@@ -193,6 +200,11 @@ pub struct Dashboard {
     showing_remote: bool,
     /// The remote window was clicked last and takes the menu keys from the keyboard.
     remote_has_keyboard: bool,
+    /// Where the remote window was drawn last.
+    remote_area: Option<Rect>,
+    /// A text field had the keyboard at the end of the last frame: egui takes the focus away on
+    /// Escape before anything is drawn.
+    was_typing: bool,
     /// The accent of each receiver's cover.
     cover_accents: CoverAccents,
     /// The cover's accent the style was last applied with.
@@ -378,14 +390,19 @@ impl Dashboard {
             undo_reads: Vec::new(),
             app_dialog_open: false,
             showing_library: None,
+            library_reachable: false,
             library_request: None,
             library_closed: Vec::new(),
+            library_area: None,
+            library_pictures: None,
             sources_request: None,
             confirming_library: None,
             search_requested: false,
             dialog_requested: None,
             showing_remote: false,
             remote_has_keyboard: false,
+            remote_area: None,
+            was_typing: false,
             cover_accents: CoverAccents::default(),
             applied_accent: None,
             theme_applied: false,
@@ -402,6 +419,7 @@ impl Dashboard {
         self.cover_accents.follow(devices);
         self.apply_looks(ui.ctx(), self.cover_accent(devices));
         self.stop_adding_on_escape(ui.ctx());
+        self.close_library_on_escape(ui.ctx());
         let panel_width = layout::panel_width(ui);
         let header_buttons = self.customise_buttons(devices, panel_width);
         if let Some(request) = header::show(ui, devices, self.selected, &self.view, header_buttons)
@@ -443,6 +461,7 @@ impl Dashboard {
         let spread = edit.spread;
         let three_columns = edit.three_columns;
         let strip = edit.strip;
+        let below_tabs = edit.below_tabs;
         if edit.stop_adding {
             self.stop_adding(ui.ctx());
         }
@@ -463,8 +482,11 @@ impl Dashboard {
         self.settings_dialog(ui.ctx(), devices);
         self.follow_keyboard_zoom(ui.ctx());
         if actions.contains(&Action::OpenLibrary) {
-            self.showing_library = Some(model.name.clone());
-            self.library_request = Some((model.name.clone(), LibrarySection::Favourites));
+            if self.showing_library.is_some() {
+                self.close_library();
+            } else {
+                self.open_library(model);
+            }
         }
         actions.retain(|action| *action != Action::OpenLibrary);
         if actions.contains(&Action::OpenGraphicEq) {
@@ -513,13 +535,14 @@ impl Dashboard {
         requests.extend(self.hdmi_diagnostics(ui.ctx(), devices));
         requests.extend(self.keep_hdmi_question(ui.ctx(), devices));
         requests.extend(self.inputs(ui.ctx(), devices));
-        requests.extend(self.library(ui.ctx(), devices));
+        requests.extend(self.library(ui.ctx(), model, below_tabs));
         requests.extend(self.library_confirmation(ui.ctx()));
         let remote_actions =
             remote_actions
                 .into_iter()
                 .chain(self.remote_window(ui.ctx(), model, remote_top));
         requests.extend(remote_actions.map(|action| Request::click(&model.name, action)));
+        self.was_typing = ui.ctx().text_edit_focused();
         requests
     }
 
@@ -534,27 +557,75 @@ impl Dashboard {
         std::mem::take(&mut self.library_closed)
     }
 
-    /// The addresses of the pictures of the library rows on screen, top to bottom.
-    pub fn take_library_pictures(&mut self) -> Option<(String, Vec<String>)> {
-        None
-    }
-
     /// The Sources tab's read for which device since the last call.
     pub fn take_sources_request(&mut self) -> Option<(String, SourcesRead)> {
         self.sources_request.take()
     }
 
-    /// The dialog's requests go to its device, whichever tab is shown.
-    fn library(&mut self, ctx: &Context, devices: &[DeviceModel]) -> Vec<Request> {
-        let Some(name) = &self.showing_library else {
+    /// The addresses of the pictures of the library rows on screen, top to bottom.
+    pub fn take_library_pictures(&mut self) -> Option<(String, Vec<String>)> {
+        self.library_pictures.take()
+    }
+
+    /// Where the library window stands, while it is open.
+    pub fn library_area(&self) -> Option<Rect> {
+        self.library_area.filter(|_| self.showing_library.is_some())
+    }
+
+    fn open_library(&mut self, model: &DeviceModel) {
+        self.showing_library = Some(model.name.clone());
+        self.library_reachable = model.can_control();
+        self.library_request = Some((model.name.clone(), LibrarySection::Favourites));
+    }
+
+    /// Also drops what was asked for in this frame: it would bring the ended view back.
+    fn close_library(&mut self) {
+        self.library_closed.extend(self.showing_library.take());
+        self.library_request = None;
+        self.sources_request = None;
+        self.library_pictures = None;
+    }
+
+    /// Before anything is drawn. A question, a menu and a text field each take Escape for
+    /// themselves first.
+    fn close_library_on_escape(&mut self, ctx: &Context) {
+        let covered =
+            Popup::is_any_open(ctx) || ctx.memory(|memory| memory.top_modal_layer().is_some());
+        if self.showing_library.is_none() || covered || self.was_typing {
+            return;
+        }
+        if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.close_library();
+        }
+    }
+
+    /// Where the library window opens: below the tab row at the right edge, or left of the
+    /// remote where there is room.
+    fn library_corner(&self, ctx: &Context, below_tabs: f32) -> Pos2 {
+        let screen = ctx.content_rect();
+        let beside_remote = self
+            .remote_area
+            .map(|remote| remote.left() - LIBRARY_EDGE_GAP)
+            .filter(|right| right - LIBRARY_WINDOW_WIDTH >= screen.left() + LIBRARY_EDGE_GAP);
+        let right = beside_remote.unwrap_or(screen.right() - LIBRARY_EDGE_GAP);
+        pos2(right, below_tabs)
+    }
+
+    /// Draws the library window over the shown receiver's dashboard and follows it to another
+    /// receiver.
+    fn library(&mut self, ctx: &Context, model: &DeviceModel, below_tabs: f32) -> Vec<Request> {
+        let Some(shown) = &self.showing_library else {
             return Vec::new();
         };
-        let Some(model) = devices.iter().find(|model| &model.name == name) else {
-            self.showing_library = None;
-            return Vec::new();
-        };
+        if *shown != model.name {
+            self.close_library();
+            self.open_library(model);
+        }
+        self.read_missing_library(model);
+        let corner = self.library_corner(ctx, below_tabs);
+        let response = ui::library::show(ctx, self.view.language, model, corner);
+        self.library_area = response.area;
         let name = model.name.clone();
-        let response = ui::library::show(ctx, self.view.language, model);
         if let Some(section) = response.read {
             self.library_request = Some((name.clone(), section));
         }
@@ -564,15 +635,35 @@ impl Dashboard {
         if let Some(question) = response.question {
             self.confirming_library = Some((name.clone(), question));
         }
+        self.library_pictures = Some((name.clone(), response.pictures));
         if response.closed {
-            self.showing_library = None;
-            self.library_closed.push(name.clone());
+            self.close_library();
         }
         response
             .actions
             .into_iter()
             .map(|action| Request::click(&name, action))
             .collect()
+    }
+
+    /// The model was replaced under the open window, or the receiver is back after a read that
+    /// failed without it.
+    fn read_missing_library(&mut self, model: &DeviceModel) {
+        let is_back = model.can_control() && !self.library_reachable;
+        self.library_reachable = model.can_control();
+        let name = model.name.clone();
+        match (&model.library, &model.sources) {
+            (None, None) if self.library_request.is_none() => {
+                self.library_request = Some((name, LibrarySection::Favourites));
+            }
+            (Some(LibraryView::Failed(section, _)), _) if is_back => {
+                self.library_request = Some((name, *section));
+            }
+            (None, Some(sources)) if is_back && sources.has_failed() => {
+                self.sources_request = Some((name, sources.again()));
+            }
+            _ => {}
+        }
     }
 
     fn library_confirmation(&mut self, ctx: &Context) -> Option<Request> {
@@ -1378,7 +1469,6 @@ impl Dashboard {
             || self.confirming_default.is_some()
             || self.showing_settings
             || self.app_dialog_open
-            || self.showing_library.is_some()
             || self.showing_graphic_eq.is_some()
             || self.showing_hdmi_diagnostics.is_some()
             || self.asks_to_keep_hdmi
@@ -1496,12 +1586,15 @@ impl Dashboard {
             clicked.then(|| input.pointer.interact_pos()).flatten()
         });
         if let (Some(place), Some(area)) = (click, response.area) {
-            self.remote_has_keyboard = area.contains(place);
+            // Another window can lie over it.
+            let on_top = ctx.layer_id_at(place) == response.layer;
+            self.remote_has_keyboard = area.contains(place) && on_top;
         }
         if response.closed {
             self.showing_remote = false;
             self.remote_has_keyboard = false;
         }
+        self.remote_area = response.area.filter(|_| self.showing_remote);
         response.pressed.map(|key| remote_model::action(key, model))
     }
 

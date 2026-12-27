@@ -74,8 +74,19 @@ pub const CHEVRON_RIGHT: char = '\u{EA61}';
 pub const REMOTE: char = '\u{F792}';
 pub const OVERVIEW: char = '\u{EF40}';
 
+/// The library window's tabs, rows and buttons.
+pub const FAVOURITES: char = '\u{EB2E}';
+pub const PLAYLIST: char = '\u{EB6B}';
+pub const SERVICES: char = '\u{EBB6}';
+pub const FOLDER: char = '\u{EAAD}';
+pub const REMOVE: char = '\u{EB41}';
+pub const REFRESH: char = '\u{EB13}';
+pub const CLOSE: char = '\u{EB55}';
+pub const SEARCH: char = '\u{FDAA}';
+pub const MORE: char = '\u{EA95}';
+
 /// Every symbol above, for the subset font and its test.
-pub const ALL: [char; 60] = [
+pub const ALL: [char; 69] = [
     DEVICE_MENU,
     CUSTOMISE,
     SETTINGS,
@@ -136,6 +147,15 @@ pub const ALL: [char; 60] = [
     CHEVRON_RIGHT,
     REMOTE,
     OVERVIEW,
+    FAVOURITES,
+    PLAYLIST,
+    SERVICES,
+    FOLDER,
+    REMOVE,
+    REFRESH,
+    CLOSE,
+    SEARCH,
+    MORE,
 ];
 
 /// `text` without the symbols in it, for what a screen reader reads: the symbols are

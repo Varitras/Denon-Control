@@ -170,6 +170,7 @@ pub fn show<'a>(
     } else {
         centred(ui, centred_columns, ui.available_width(), above_the_cards)
     };
+    edit.below_tabs = ui.cursor().top();
     edit.on_home = shown == DashboardTab::Home;
     ui.add_space(CARD_GAP);
     let Some(tab_layout) = layout.into_iter().find(|tab| tab.tab == shown) else {

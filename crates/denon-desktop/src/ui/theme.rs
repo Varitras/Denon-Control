@@ -410,7 +410,7 @@ fn darker(hsv: Hsv, share: f32) -> Hsv {
     }
 }
 
-fn contrast_between(first: Color32, second: Color32) -> f32 {
+pub(super) fn contrast_between(first: Color32, second: Color32) -> f32 {
     contrast(relative_luminance(first), relative_luminance(second))
 }
 

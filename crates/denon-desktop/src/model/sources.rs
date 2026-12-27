@@ -171,6 +171,10 @@ impl SourcesView {
         }
     }
 
+    pub fn has_failed(&self) -> bool {
+        matches!(self.state(), ReadState::Failed(_))
+    }
+
     pub fn fail(&mut self, failure: SourcesFailure) {
         *self.state_mut() = ReadState::Failed(failure);
     }

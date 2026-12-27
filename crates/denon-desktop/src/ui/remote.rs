@@ -3,8 +3,8 @@
 //! decides what is sent and whether the window holds the keyboard.
 
 use eframe::egui::{
-    Align2, Color32, Context, FontFamily, FontId, Frame, Id, Key, Rect, Response, Role, Sense,
-    Stroke, StrokeKind, TextStyle, Ui, WidgetInfo, Window, pos2, vec2,
+    Align2, Color32, Context, FontFamily, FontId, Frame, Id, Key, LayerId, Rect, Response, Role,
+    Sense, Stroke, StrokeKind, TextStyle, Ui, WidgetInfo, Window, pos2, vec2,
 };
 
 use super::icons;
@@ -86,6 +86,8 @@ pub struct RemoteResponse {
     pub closed: bool,
     /// Where the window is, for the click that gives it the keyboard.
     pub area: Option<Rect>,
+    /// Where the window was drawn, to tell whether another window lies over it.
+    pub layer: Option<LayerId>,
 }
 
 /// The arrows keep their symbols in every label style: a word per arrow would not fit a key.
@@ -197,7 +199,9 @@ pub fn show(ctx: &Context, language: Language, view: RemoteView) -> RemoteRespon
                 .inner;
             hints(ui, language, width, view);
         });
-    response.area = shown.map(|shown| shown.response.rect);
+    let shown = shown.map(|shown| shown.response);
+    response.area = shown.as_ref().map(|shown| shown.rect);
+    response.layer = shown.map(|shown| shown.layer_id);
     response
 }
 

@@ -4467,6 +4467,45 @@ fn only_a_stations_brackets_are_set_apart() {
     assert!(whole.is_some(), "what a screen reader says");
 }
 
+/// A drag on the title's word selected its text instead.
+#[test]
+fn the_library_moves_by_its_title() {
+    let mut harness = library_harness(playing_state(), read_favourites(&["Morning"]));
+    let area = |harness: &Harness<'_, Fixture>| {
+        let area = harness.state().dashboard.library_area();
+        area.expect("the window is open")
+    };
+    let before = area(&harness);
+    let title = english(Text::LibraryPart);
+    let title = harness.get_by_role_and_label(Role::Label, title).rect();
+    let way = eframe::egui::vec2(-300.0, 60.0);
+    drag(&mut harness, title.center(), title.center() + way);
+    let moved = area(&harness).min - before.min;
+    assert!((moved - way).length() < 10.0, "{moved}");
+}
+
+/// One sentence instead of a list drew the window together, and its tabs moved with the next one.
+#[test]
+fn the_library_keeps_its_height_whatever_it_shows() {
+    let mut harness = library_harness(playing_state(), read_favourites(&["Morning"]));
+    let floor = |harness: &mut Harness<'_, Fixture>| {
+        harness.run_steps(SETTLE_FRAMES);
+        let area = harness.state().dashboard.library_area();
+        area.expect("the window is open")
+    };
+    let with_a_row = floor(&mut harness);
+    let names: Vec<String> = (0..40).map(|place| format!("Station {place}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    for view in [
+        LibraryView::Reading(LibrarySection::Playlists),
+        LibraryView::Failed(LibrarySection::Playlists, LibraryFailure::SignedOut),
+        read_favourites(&names),
+    ] {
+        harness.state_mut().devices[0].library = Some(view.clone());
+        assert_eq!(floor(&mut harness), with_a_row, "{view:?}");
+    }
+}
+
 /// The rows on screen name their pictures; one that arrives moves nothing.
 #[test]
 fn library_rows_show_their_pictures_without_moving() {
