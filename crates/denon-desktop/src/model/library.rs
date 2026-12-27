@@ -139,6 +139,20 @@ mod tests {
     }
 
     #[test]
+    fn a_stations_genre_is_what_its_last_brackets_hold() {
+        for (name, parts) in [
+            ("Radio One (Jazz)", ("Radio One", Some("Jazz"))),
+            ("One (HD) (Jazz)", ("One (HD)", Some("Jazz"))),
+            ("Radio One", ("Radio One", None)),
+            ("(Jazz)", ("(Jazz)", None)),
+            ("One ( )", ("One ( )", None)),
+            ("One (A (B))", ("One (A (B))", None)),
+        ] {
+            assert_eq!(station_name_and_genre(name), parts, "{name}");
+        }
+    }
+
+    #[test]
     fn an_entry_off_net_asks_before_playing() {
         assert_eq!(
             LibraryClick::of(&morning(), false),

@@ -2315,6 +2315,24 @@ fn library_fits_the_smallest_window() {
     close_button_is_inside(&harness, "sources");
 }
 
+#[test]
+fn the_library_shows_rows_in_every_window_size() {
+    for size in [FIRST_WINDOW, SMALLEST_WINDOW, SMALLEST_WINDOW_ZOOMED] {
+        let mut model = living_room();
+        model.library = Some(many_favourites());
+        let mut harness = harness(vec![model], size);
+        harness.get_by_label(english(Text::Library)).scroll_to_me();
+        harness.run_steps(SCROLL_FRAMES);
+        harness.get_by_label(english(Text::Library)).click();
+        harness.run_steps(SETTLE_FRAMES);
+        let area = library_area(&harness);
+        let screen = harness.ctx.content_rect();
+        assert!(screen.contains_rect(area), "{size}: {area}");
+        let row = harness.get_by_label("Station 1").rect();
+        assert!(area.contains_rect(row), "{size}: {row} in {area}");
+    }
+}
+
 /// The same sentence above the tabs and in the Dirac details.
 #[test]
 fn filters_at_risk_are_named_on_the_dashboard_and_in_the_dirac_details() {
@@ -4122,7 +4140,7 @@ fn star_shows_only_while_heos_plays() {
 }
 
 #[test]
-fn dialog_tabs_read_their_section() {
+fn library_tabs_read_their_section() {
     let mut harness = library_harness(playing_state(), read_favourites(&["Morning"]));
     harness.state_mut().dashboard.take_library_request();
     for (tab, section) in [
@@ -4243,9 +4261,20 @@ fn remove_asks_before_sending() {
 #[test]
 fn an_entry_waiting_for_its_reply_is_locked() {
     let mut harness = library_harness(on_net(playing_state()), read_favourites(&["Morning"]));
+    harness.get_by_label("Morning").focus();
+    harness.run_steps(SETTLE_FRAMES);
     harness.state_mut().devices[0].submit(&Action::AddFavourite, Origin::Click, 0.0, CLOCK, false);
     harness.run_steps(SETTLE_FRAMES);
-    assert!(button_disabled(&harness, "Morning"));
+    // A disabled row lost the focus, and Tab went on from the app's first button.
+    assert!(harness.get_by_label("Morning").is_focused());
+    harness.get_by_label("Morning").click();
+    let remove = for_entry(Text::RemoveFavourite, "Morning");
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(&remove).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.state().actions.is_empty());
+    let question = harness.query_by_label(english(Text::RemoveFavouriteQuestion));
+    assert!(question.is_none());
 }
 
 #[test]
@@ -4452,6 +4481,30 @@ fn the_library_opens_below_the_tabs_and_beside_the_remote() {
     }
 }
 
+/// Greyed like the lists, the reason was hardest to read when it mattered.
+#[test]
+fn the_librarys_notice_is_not_dimmed() {
+    let mut harness = library_harness(playing_state(), read_favourites(&["Morning"]));
+    harness.state_mut().devices[0].connection = ConnectionState::Disconnected;
+    harness.run_steps(SETTLE_FRAMES);
+    let reason = english(Text::Reconnecting);
+    let colours: Vec<_> = harness
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            eframe::egui::Shape::Text(text) if text.galley.text() == reason => {
+                let rows = text.galley.rows.iter();
+                let vertices = rows.flat_map(|row| &row.row.visuals.mesh.vertices);
+                Some(vertices.map(|vertex| vertex.color).collect::<Vec<_>>())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(colours.len(), 2, "on the dashboard and in the window");
+    assert_eq!(colours[0], colours[1]);
+}
+
 /// HEOS writes the genre into the station's name; a track's brackets belong to its title.
 #[test]
 fn only_a_stations_brackets_are_set_apart() {
@@ -4465,6 +4518,128 @@ fn only_a_stations_brackets_are_set_apart() {
     assert!(texts.contains("Song (Remastered)"), "{texts}");
     let whole = harness.query_by_label("Night (Jazz)");
     assert!(whole.is_some(), "what a screen reader says");
+}
+
+fn many_favourites() -> LibraryView {
+    let names: Vec<String> = (0..40).map(|place| format!("Station {place}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    read_favourites(&names)
+}
+
+fn library_area(harness: &Harness<'_, Fixture>) -> eframe::egui::Rect {
+    let area = harness.state().dashboard.library_area();
+    area.expect("the window is open")
+}
+
+#[test]
+fn a_name_too_long_for_its_row_is_whole_in_the_tooltip() {
+    let long = "A very long symphony title that goes on and on, movement 4: Allegro con brio";
+    let mut harness = library_harness(playing_state(), read_favourites(&[long, "Morning"]));
+    for (name, shown) in [(long, 1), ("Morning", 0)] {
+        harness.get_by_label(name).hover();
+        harness.run_steps(SCROLL_FRAMES);
+        let tooltips = harness.query_all_by_role_and_label(Role::Label, name);
+        assert_eq!(tooltips.count(), shown, "{name}");
+    }
+}
+
+/// Whichever opens second leaves the other one's buttons free.
+#[test]
+fn the_remote_opens_beside_the_library() {
+    let mut model = player();
+    model.library = Some(read_favourites(&["Morning"]));
+    let mut harness = header_harness(vec![model], FIRST_WINDOW);
+    for button in [Text::Library, Text::RemoteTitle] {
+        harness.get_by_label(english(button)).click();
+        harness.run_steps(SETTLE_FRAMES);
+    }
+    let key = harness.get_by_label(english(Text::RemoteOptions)).rect();
+    let library = library_area(&harness);
+    assert!(key.right() < library.left(), "{key} beside {library}");
+}
+
+/// The place beside a remote that is no longer there.
+#[test]
+fn a_closed_remote_does_not_push_the_library_aside() {
+    let mut model = player();
+    model.library = Some(read_favourites(&["Morning"]));
+    let mut harness = header_harness(vec![model], FIRST_WINDOW);
+    for button in [Text::RemoteTitle, Text::RemoteTitle, Text::Library] {
+        let button = harness.get_all_by_label(english(button)).next();
+        button.expect("a header button").click();
+        harness.run_steps(SETTLE_FRAMES);
+    }
+    let right = library_area(&harness).right();
+    assert!(right > FIRST_WINDOW.x - 20.0, "{right}");
+}
+
+/// A click on the library where it lies over the remote gave the remote the arrow keys.
+#[test]
+fn a_click_on_the_library_over_the_remote_leaves_it_the_keyboard() {
+    let mut model = player();
+    model.library = Some(many_favourites());
+    let mut harness = header_harness(vec![model], FIRST_WINDOW);
+    for button in [Text::RemoteTitle, Text::Library] {
+        harness.get_by_label(english(button)).click();
+        harness.run_steps(SETTLE_FRAMES);
+    }
+    let options = harness.get_by_label(english(Text::RemoteOptions)).rect();
+    let title = english(Text::LibraryPart);
+    let title = harness.get_by_role_and_label(Role::Label, title).rect();
+    let over_the_remote = options.center() - eframe::egui::vec2(300.0, 60.0);
+    drag(&mut harness, title.center(), over_the_remote);
+    let row = harness.get_by_label("Station 1").rect();
+    let on_both = Pos2::new(options.center().x, row.center().y);
+    assert!(
+        library_area(&harness).contains(on_both),
+        "the row lies there"
+    );
+    harness.state_mut().actions.clear();
+    harness.hover_at(on_both);
+    harness.run_steps(2);
+    harness.drag_at(on_both);
+    harness.run_steps(2);
+    harness.drop_at(on_both);
+    harness.run_steps(SETTLE_FRAMES);
+    harness.state_mut().actions.clear();
+    harness.key_press(Key::ArrowDown);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness.state().actions.is_empty(),
+        "{:?}",
+        harness.state().actions
+    );
+}
+
+#[test]
+fn the_library_gets_higher_by_its_lower_edge() {
+    let mut harness = library_harness(playing_state(), many_favourites());
+    let before = library_area(&harness);
+    let edge = Pos2::new(before.center().x, before.bottom());
+    drag(&mut harness, edge, edge + eframe::egui::vec2(0.0, 120.0));
+    let after = library_area(&harness);
+    assert_eq!(after.width(), before.width());
+    let grown = after.height() - before.height();
+    assert!((grown - 120.0).abs() < 10.0, "{grown}");
+}
+
+/// Only the rows on screen exist: Tab has to bring up the next ones.
+#[test]
+fn tab_walks_on_through_a_scrolled_library() {
+    let mut harness = library_harness(playing_state(), many_favourites());
+    harness.get_by_label("Station 0").focus();
+    harness.run_steps(2);
+    for place in 1..25 {
+        // The row's bin, then the next row.
+        for _ in 0..2 {
+            harness.key_press(Key::Tab);
+            harness.run_steps(SCROLL_FRAMES);
+        }
+        let name = format!("Station {place}");
+        let row = harness.get_by_label(&name);
+        assert!(row.is_focused(), "Station {place}");
+        assert!(library_area(&harness).contains_rect(row.rect()));
+    }
 }
 
 /// A drag on the title's word selected its text instead.
@@ -4541,7 +4716,7 @@ fn library_rows_show_their_pictures_without_moving() {
 /// A failed play, save or remove showed its notice only on the dashboard, away from the window
 /// clicked in.
 #[test]
-fn a_failed_library_command_is_shown_in_the_dialog() {
+fn a_failed_library_command_is_shown_in_the_window() {
     let mut harness = library_harness(on_net(playing_state()), read_favourites(&["Morning"]));
     let model = &mut harness.state_mut().devices[0];
     let outcome = model.submit(&Action::AddFavourite, Origin::Click, 0.0, CLOCK, false);
@@ -4558,7 +4733,7 @@ fn a_failed_library_command_is_shown_in_the_dialog() {
     let shown = harness
         .get_all_by_label(english(Text::ReceiverDidNotConfirm))
         .count();
-    assert_eq!(shown, 2, "behind the dialog and in it");
+    assert_eq!(shown, 2, "on the dashboard and in the window");
 }
 
 /// A refused or unconfirmed speaker setup change showed its notice only behind the dimmed
@@ -4867,7 +5042,7 @@ fn read_level(location: BrowseLocation, entries: Vec<BrowseEntry>, total: usize)
     }
 }
 
-/// The dashboard with the library dialog open on its Sources tab showing `view`.
+/// The dashboard with the library window open on its Sources tab showing `view`.
 fn sources_harness(state: ReceiverState, view: SourcesView) -> Harness<'static, Fixture> {
     let mut model = device(LIVING_ROOM, 2, true, state);
     model.sources = Some(view);
