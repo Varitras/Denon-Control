@@ -44,8 +44,10 @@ import io.github.varitras.denoncontrol.core.SleepView
 import io.github.varitras.denoncontrol.core.ZoneId
 import io.github.varitras.denoncontrol.core.ZoneView
 import io.github.varitras.denoncontrol.tiles.HomeSheet
+import io.github.varitras.denoncontrol.tiles.ValueSheet
 import io.github.varitras.denoncontrol.ui.parts.FittingText
 import io.github.varitras.denoncontrol.ui.parts.Sheet
+import io.github.varitras.denoncontrol.ui.parts.SheetTitle
 import io.github.varitras.denoncontrol.ui.parts.categoryName
 import io.github.varitras.denoncontrol.ui.parts.diracNames
 import io.github.varitras.denoncontrol.ui.parts.readAs
@@ -62,8 +64,7 @@ private const val DISABLED_ALPHA = 0.5f
 
 /** What a tile opened; [close] is called by itself after a choice. */
 @Composable
-fun HomeSheets(sheet: HomeSheet?, content: HomeContent, close: () -> Unit) {
-    if (sheet == null) return
+fun HomeSheets(sheet: ValueSheet, content: HomeContent, close: () -> Unit) {
     Sheet(close) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = Spacing.page)) {
             when (sheet) {
@@ -76,13 +77,6 @@ fun HomeSheets(sheet: HomeSheet?, content: HomeContent, close: () -> Unit) {
         }
     }
 }
-
-@Composable
-private fun SheetTitle(text: String) = Text(
-    text,
-    Modifier.padding(horizontal = Spacing.section, vertical = Spacing.gap).semantics { heading() },
-    style = MaterialTheme.typography.titleLarge
-)
 
 @Composable
 private fun OptionRow(

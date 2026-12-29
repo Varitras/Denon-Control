@@ -45,8 +45,11 @@ import io.github.varitras.denoncontrol.receiver.AppState
 import io.github.varitras.denoncontrol.receiver.ConnectionModel
 import io.github.varitras.denoncontrol.receiver.ConnectionState
 import io.github.varitras.denoncontrol.receiver.Notice
+import io.github.varitras.denoncontrol.receiver.ReceiverControls
 import io.github.varitras.denoncontrol.tiles.HomeModel
+import io.github.varitras.denoncontrol.tiles.HomeSheet
 import io.github.varitras.denoncontrol.tiles.HomeState
+import io.github.varitras.denoncontrol.tiles.ValueSheet
 import io.github.varitras.denoncontrol.ui.home.ArrangeBar
 import io.github.varitras.denoncontrol.ui.home.HomeContent
 import io.github.varitras.denoncontrol.ui.home.HomeNavigation
@@ -68,6 +71,9 @@ import io.github.varitras.denoncontrol.ui.parts.Centred
 import io.github.varitras.denoncontrol.ui.parts.PageTitle
 import io.github.varitras.denoncontrol.ui.parts.ScrollingPage
 import io.github.varitras.denoncontrol.ui.player.PlayerPage
+import io.github.varitras.denoncontrol.ui.remote.Remote
+import io.github.varitras.denoncontrol.ui.remote.RemoteBlock
+import io.github.varitras.denoncontrol.ui.remote.RemoteSheet
 import io.github.varitras.denoncontrol.ui.signal.SignalValues
 import io.github.varitras.denoncontrol.ui.sound.SoundControls
 import io.github.varitras.denoncontrol.ui.theme.Spacing
@@ -123,7 +129,19 @@ fun Pages(
     Box(motion) {
         PageOrPlayer(scope, showsPlayer)
     }
-    content?.let { HomeSheets(home.sheet, it, homeModel::closeSheet) }
+    when (val sheet = home.sheet) {
+        null -> Unit
+
+        is ValueSheet -> content?.let { HomeSheets(sheet, it, homeModel::closeSheet) }
+
+        HomeSheet.Remote -> RemoteSheet(
+            remoteOf(state, model),
+            state.volume,
+            volumeActions(model),
+            model::allowLoud,
+            homeModel::closeSheet
+        )
+    }
 }
 
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -244,11 +262,12 @@ private fun PagesScope.StartPage(shape: FrameShape) = Column {
     // The tiles can be arranged although the receiver is off.
     val showsTiles = content != null && (!isStandby || home.isArranging)
     val isLow = shape == FrameShape.Low
+    val openRemote = { homeModel.openSheet(HomeSheet.Remote) }
     Centred {
         when {
             home.isArranging -> ArrangeBar(home, homeModel)
-            isLow && showsTiles -> TopBar(state, model) { PageSwitcher(home, homeModel, it) }
-            else -> TopBar(state, model)
+            isLow && showsTiles -> TopBar(state, model, openRemote) { PageSwitcher(home, homeModel, it) }
+            else -> TopBar(state, model, openRemote)
         }
     }
     if (content == null || !showsTiles) return@Column Instead()
@@ -335,6 +354,12 @@ private fun PagesScope.More() {
     if (isChoosing) Receivers(state, model) { isChoosing = false }
 }
 
+private fun remoteOf(state: AppState, controls: ReceiverControls): Remote {
+    val view = state.view
+    val isConnected = state.connection == ConnectionState.Connected
+    return Remote(RemoteBlock.of(isConnected, view?.main?.power), view?.menuOpen == true, controls)
+}
+
 @Composable
 private fun homeContent(
     state: AppState,
@@ -369,6 +394,7 @@ private fun homeContent(
             knowsSource = knowsSource,
             takesSource = takesSource,
             controls = model,
+            remote = remoteOf(state, model),
             navigation = leadsTo,
             open = homeModel::openSheet
         )

@@ -6,7 +6,6 @@ import io.github.varitras.denoncontrol.tiles.Cover
 import io.github.varitras.denoncontrol.tiles.HomeSheet
 import io.github.varitras.denoncontrol.tiles.TileKind
 import io.github.varitras.denoncontrol.ui.remote.Remote
-import io.github.varitras.denoncontrol.ui.remote.RemoteBlock
 
 /** The pages a tile leads to. */
 class HomeNavigation(val openSignal: () -> Unit, val openPlayer: () -> Unit)
@@ -32,9 +31,9 @@ class HomeContent(
     /** The main zone takes another source. */
     val takesSource: Boolean,
     val controls: ReceiverControls,
+    val remote: Remote,
     val navigation: HomeNavigation,
     val open: (HomeSheet) -> Unit
 ) {
-    val remote get() = Remote(RemoteBlock.of(isCurrent, view.main.power), view.menuOpen == true, controls)
     val isPlayingCurrent get() = isCurrent && !isPlayingOld
 }

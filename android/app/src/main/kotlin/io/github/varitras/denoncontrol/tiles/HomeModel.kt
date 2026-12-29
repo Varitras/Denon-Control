@@ -25,18 +25,23 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/** What a tile opens above the page. */
+/** What opens above a start page. */
 sealed interface HomeSheet {
-    data class Sources(val zone: ZoneId) : HomeSheet
+    data class Sources(val zone: ZoneId) : ValueSheet
 
-    data object SoundModes : HomeSheet
+    data object SoundModes : ValueSheet
 
-    data object DiracSlots : HomeSheet
+    data object DiracSlots : ValueSheet
 
-    data object Zone2 : HomeSheet
+    data object Zone2 : ValueSheet
 
-    data object Sleep : HomeSheet
+    data object Sleep : ValueSheet
+
+    data object Remote : HomeSheet
 }
+
+/** One of values the receiver told, so there is none before it did. */
+sealed interface ValueSheet : HomeSheet
 
 data class HomeState(
     /** `null` until read. */
@@ -182,7 +187,8 @@ class HomeModel(
             is HomeSheet.Sources, HomeSheet.SoundModes, HomeSheet.DiracSlots, HomeSheet.Sleep ->
                 if (current.value.sheet != HomeSheet.Sources(ZoneId.ZONE2)) closeSheet()
 
-            HomeSheet.Zone2, null -> Unit
+            // The remote control says itself why it does nothing.
+            HomeSheet.Zone2, HomeSheet.Remote, null -> Unit
         }
     }
 

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,9 +52,14 @@ internal fun Receivers(state: AppState, model: ConnectionModel, close: () -> Uni
     ReceiversSheet(state.devices, state.receiver, actions, close)
 }
 
-/** [switcher] stands between name and power where there is no height for a line of its own. */
+/** [switcher] stands between the name and the buttons where there is no height for a line of its own. */
 @Composable
-internal fun TopBar(state: AppState, model: ConnectionModel, switcher: (@Composable (Modifier) -> Unit)? = null) {
+internal fun TopBar(
+    state: AppState,
+    model: ConnectionModel,
+    openRemote: () -> Unit,
+    switcher: (@Composable (Modifier) -> Unit)? = null
+) {
     var isChoosing by rememberSaveable { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(Spacing.gap), verticalAlignment = Alignment.CenterVertically) {
         BoxWithConstraints(Modifier.weight(1f)) {
@@ -67,6 +73,7 @@ internal fun TopBar(state: AppState, model: ConnectionModel, switcher: (@Composa
             }
         }
         switcher?.invoke(Modifier.weight(SWITCHER_SHARE))
+        IconButton(openRemote) { Icon(Icons.Rounded.SettingsRemote, stringResource(R.string.remote)) }
         PowerButton(state, model::setPower)
     }
     if (isChoosing) Receivers(state, model) { isChoosing = false }
@@ -87,7 +94,7 @@ private fun ReceiverName(name: String, open: () -> Unit) = Row(
 }
 
 /** Of the room the name of the receiver has. */
-private const val SWITCHER_SHARE = 1.6f
+private const val SWITCHER_SHARE = 1.9f
 private val NAME_STYLE @Composable get() = MaterialTheme.typography.titleLarge
 private val PROGRESS_STYLE @Composable get() = MaterialTheme.typography.bodyMedium
 

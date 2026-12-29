@@ -4,9 +4,9 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cable
+import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -23,7 +23,7 @@ import io.github.varitras.denoncontrol.R
 import kotlinx.coroutines.launch
 
 enum class Page(val icon: ImageVector, val label: Int) {
-    Start(Icons.Rounded.SettingsRemote, R.string.nav_start),
+    Start(Icons.Rounded.Dashboard, R.string.nav_start),
     Signal(Icons.Rounded.Cable, R.string.signal),
     Sound(Icons.Rounded.GraphicEq, R.string.nav_sound),
     More(Icons.Rounded.Menu, R.string.nav_more)

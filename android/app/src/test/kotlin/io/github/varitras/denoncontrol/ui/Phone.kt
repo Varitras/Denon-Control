@@ -18,6 +18,8 @@ import io.github.varitras.denoncontrol.tiles.HomeSheet
 import io.github.varitras.denoncontrol.tiles.offeredTiles
 import io.github.varitras.denoncontrol.ui.home.HomeContent
 import io.github.varitras.denoncontrol.ui.home.HomeNavigation
+import io.github.varitras.denoncontrol.ui.remote.Remote
+import io.github.varitras.denoncontrol.ui.remote.RemoteBlock
 import io.github.varitras.denoncontrol.ui.theme.DenonControlTheme
 import java.lang.reflect.Proxy
 import java.util.Locale
@@ -69,6 +71,7 @@ fun contentOf(
     knowsSource = knowsSource,
     takesSource = takesSource,
     controls = notingControls(tapped),
+    remote = Remote(RemoteBlock.of(isCurrent, view.main.power), view.menuOpen == true, notingControls(tapped)),
     navigation = HomeNavigation(openSignal = { tapped("signal") }, openPlayer = { tapped("player") }),
     open = { sheet: HomeSheet -> tapped("sheet $sheet") }
 )

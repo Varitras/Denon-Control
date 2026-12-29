@@ -101,7 +101,9 @@ val REMOTE_ROWS = ALL_KEYS.size
 
 /** The receiver's line carries some eight commands a second, those of other apps included. */
 private const val REPEAT_MILLISECONDS = 250L
-private val EDGE = 4.dp
+
+/** Between the outermost keys and the edge of their place. */
+val KEYS_EDGE = 4.dp
 
 /** On each side of a key; a finger finds it there, too. */
 private val KEY_MARGIN = 2.dp
@@ -110,7 +112,7 @@ private val SYMBOL_SIZE = 32.dp
 /** The keys of the receiver's remote control, as large as the place they get; not all of them unless [isWhole]. */
 @Composable
 fun RemoteKeys(remote: Remote, isWhole: Boolean, modifier: Modifier = Modifier) =
-    Column(modifier.fillMaxSize().padding(EDGE).semantics { isTraversalGroup = true }) {
+    Column(modifier.fillMaxSize().padding(KEYS_EDGE).semantics { isTraversalGroup = true }) {
         val rows = if (isWhole) ALL_KEYS else PAD
         rows.forEach { row ->
             Row(Modifier.weight(1f)) {
