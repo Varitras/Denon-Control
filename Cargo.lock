@@ -1001,8 +1001,10 @@ name = "denon-mobile"
 version = "0.0.0"
 dependencies = [
  "denon-core",
+ "denon-mobile",
  "jni",
  "rustls-platform-verifier",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

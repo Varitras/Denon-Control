@@ -1,11 +1,36 @@
 //! The receiver core for the Android app: a small interface that hands Kotlin finished values and
 //! takes tasks. Rust knows the receiver and what a value means, Kotlin knows texts and looks; no
 //! word of the receiver's protocol has to be understood over there.
+//!
+//! `Session` is the way in: `open` connects to a saved receiver and reports every change to a
+//! `ReceiverListener` as a whole `ReceiverView`; the other calls give tasks.
 
 #[cfg(target_os = "android")]
 mod android;
+mod channels;
+mod commands;
+mod devices;
+mod history;
+mod network;
+mod outcome;
+mod progress;
+mod reports;
+mod session;
 mod source;
+#[cfg(test)]
+mod test_bench;
+mod types;
+mod view;
+mod volume;
 
+pub use commands::{LevelControl, PlaybackTask, absolute_volume, minimum_volume, quiet_limit};
+pub use devices::{Device, DeviceError, FoundDevice, FoundStatus};
+#[cfg(feature = "test-support")]
+pub use network::SimulatedNetwork;
+pub use outcome::{CommandOutcome, RefusalReason};
+pub use reports::ReceiverListener;
+pub use session::Session;
 pub use source::{SourceKind, is_sound_only, source_kind};
+pub use types::*;
 
 uniffi::setup_scaffolding!();

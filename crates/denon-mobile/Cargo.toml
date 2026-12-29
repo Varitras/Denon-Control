@@ -29,3 +29,8 @@ uniffi.workspace = true
 [target.'cfg(target_os = "android")'.dependencies]
 jni.workspace = true
 rustls-platform-verifier.workspace = true
+
+[dev-dependencies]
+denon-mobile = { path = ".", features = ["test-support"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
