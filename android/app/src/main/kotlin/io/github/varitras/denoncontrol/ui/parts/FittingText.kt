@@ -7,6 +7,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -20,6 +21,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import io.github.varitras.denoncontrol.R
 
 /** Whatever text size the phone is set to, nothing gets smaller than small print. */
 private val SMALLEST_TEXT = 11.dp
@@ -85,6 +87,14 @@ private fun TextMeasurer.fit(
 /** For a text with a box of its own around it, as [FittingText] has: the heading is what it says. */
 fun Modifier.asHeading() = semantics(mergeDescendants = true) { heading() }
 
+/** Has a screen reader say [spoken] in place of [shown], and never a mere dash. */
+@Composable
+fun Modifier.readAs(shown: String, spoken: String = shown): Modifier {
+    val isUnknown = spoken == stringResource(R.string.value_unknown)
+    val words = if (isUnknown) stringResource(R.string.value_unknown_spoken) else spoken
+    return if (words == shown) this else semantics { contentDescription = words }
+}
+
 /**
  * Shows the first of [texts] that fits, the longest comes first. It gets smaller before a shorter one
  * takes its place. Only when not even the last one fits in small print does it end in dots; a screen
@@ -107,7 +117,7 @@ fun FittingText(
     }
     Text(
         fitted.text,
-        if (fitted.text == spoken) Modifier else Modifier.semantics { contentDescription = spoken },
+        Modifier.readAs(fitted.text, spoken),
         style = fitted.style,
         color = colour,
         textAlign = textAlign,

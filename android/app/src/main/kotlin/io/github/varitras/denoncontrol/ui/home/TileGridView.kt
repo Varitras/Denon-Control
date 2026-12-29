@@ -217,7 +217,7 @@ fun TileGridView(
                         actions,
                         places = placed.size,
                         index = placed.indexOf(place)
-                    ) { content(place.tile, Modifier.fillMaxSize()) }
+                    ) { content(place.tile, it.fillMaxSize()) }
                 }
             }
         }
@@ -318,7 +318,7 @@ private fun ArrangedTile(
     actions: ArrangeActions,
     places: Int,
     index: Int,
-    content: @Composable () -> Unit
+    content: @Composable (Modifier) -> Unit
 ) {
     val tile = place.tile
     val move = tween<Dp>(MOVE_MILLISECONDS)
@@ -346,12 +346,10 @@ private fun ArrangedTile(
             actions.start()
             true
         }
-        val semantics = if (isArranging) {
-            Modifier.arrangeSemantics(tile, places, index, actions)
-        } else {
-            Modifier.semantics { customActions = listOf(start) }
+        Box(if (isArranging) Modifier.arrangeSemantics(tile, places, index, actions) else Modifier) {
+            // On the tile itself, since a screen reader stops nowhere else.
+            content(Modifier.semantics { customActions = listOf(start) })
         }
-        Box(semantics) { content() }
         if (isArranging) {
             // Takes every touch, so that nothing on the tile reacts to it.
             Box(Modifier.matchParentSize().pointerInput(Unit) {})

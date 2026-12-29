@@ -35,6 +35,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -52,7 +53,6 @@ import io.github.varitras.denoncontrol.ui.home.sourceChoices
 import io.github.varitras.denoncontrol.ui.parts.ChoiceStrip
 import io.github.varitras.denoncontrol.ui.parts.FittingText
 import io.github.varitras.denoncontrol.ui.parts.Shown
-import io.github.varitras.denoncontrol.ui.parts.asHeading
 import io.github.varitras.denoncontrol.ui.parts.formatNames
 import io.github.varitras.denoncontrol.ui.parts.readingText
 import io.github.varitras.denoncontrol.ui.parts.roomCorrectionNames
@@ -226,13 +226,18 @@ private fun StationName(name: String, about: String?, isOpen: Boolean, toggle: (
             .semantics { stateDescription = state }
     }
     Row(
-        Modifier.fillMaxWidth().clip(Shapes.button).then(button ?: Modifier).heightIn(min = Sizes.touch),
+        Modifier
+            .fillMaxWidth()
+            .clip(Shapes.button)
+            .then(button ?: Modifier)
+            .semantics(mergeDescendants = true) { heading() }
+            .heightIn(min = Sizes.touch),
         Arrangement.spacedBy(Spacing.gap),
         Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
             val style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp)
-            FittingText(name, style, Modifier.asHeading())
+            FittingText(name, style)
             about?.let { FittingText(it, MaterialTheme.typography.bodyMedium, colour = colours.onSurfaceVariant) }
         }
         if (toggle == null) return@Row

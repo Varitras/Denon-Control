@@ -18,7 +18,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -211,7 +210,7 @@ private fun InAndOutLine(signal: SignalView) = Row(
         (stringResource(R.string.signal_picture) to shownPicture(signal)).takeIf { signal.hasPicture != false }
     ).forEach { (name, value) ->
         val colours = MaterialTheme.colorScheme
-        Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
+        Column(Modifier.weight(1f)) {
             FittingText(name, TileType.narrowName, colour = colours.onSurfaceVariant)
             FittingText(
                 value.texts,
@@ -268,16 +267,12 @@ private fun HistoryLine(entry: HistoryEntry, isWide: Boolean, what: TextStyle, t
     val format = rememberTimeFormat()
     val at = format.format(Instant.ofEpochMilli(entry.atUnixMs.toLong()).atZone(ZoneId.systemDefault()))
     if (!isWide) {
-        return Column(Modifier.semantics(mergeDescendants = true) {}) {
+        return Column {
             FittingText(signalNames(entry), what)
             FittingText(at, time, colour = quiet)
         }
     }
-    Row(
-        Modifier.semantics(mergeDescendants = true) {},
-        Arrangement.spacedBy(Spacing.page),
-        Alignment.CenterVertically
-    ) {
+    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.page), verticalAlignment = Alignment.CenterVertically) {
         val measurer = rememberMeasurer()
         val density = LocalDensity.current
         // As wide as any time, so that what comes after it stands in line.

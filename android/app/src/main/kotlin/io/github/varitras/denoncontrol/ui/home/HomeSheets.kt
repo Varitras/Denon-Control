@@ -32,8 +32,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.core.DiracActive
@@ -46,8 +48,10 @@ import io.github.varitras.denoncontrol.ui.parts.FittingText
 import io.github.varitras.denoncontrol.ui.parts.Sheet
 import io.github.varitras.denoncontrol.ui.parts.categoryName
 import io.github.varitras.denoncontrol.ui.parts.diracNames
+import io.github.varitras.denoncontrol.ui.parts.readAs
 import io.github.varitras.denoncontrol.ui.parts.sourceIcon
 import io.github.varitras.denoncontrol.ui.parts.sourceName
+import io.github.varitras.denoncontrol.ui.parts.unspoken
 import io.github.varitras.denoncontrol.ui.theme.Sizes
 import io.github.varitras.denoncontrol.ui.theme.Spacing
 import io.github.varitras.denoncontrol.ui.theme.withTabularDigits
@@ -184,7 +188,7 @@ private fun SleepList(content: HomeContent, close: () -> Unit) {
     val sleep = content.view.main.sleep
     SheetTitle(stringResource(R.string.sleep_timer))
     // A running timer stands between the times that can be set.
-    if (sleep is SleepView.Minutes) {
+    if (sleep is SleepView.Minutes && sleep.minutes.toInt() !in SLEEP_MINUTES) {
         Text(
             stringResource(R.string.minutes, sleep.minutes.toInt()),
             Modifier.padding(horizontal = Spacing.section),
@@ -208,17 +212,18 @@ private fun SleepList(content: HomeContent, close: () -> Unit) {
 }
 
 @Composable
-private fun SwitchRow(text: String, isOn: Boolean, isEnabled: Boolean, set: (Boolean) -> Unit) = Row(
-    Modifier
-        .fillMaxWidth()
-        .heightIn(min = Sizes.option)
-        .toggleable(isOn, isEnabled, Role.Switch, onValueChange = set)
-        .padding(horizontal = Spacing.section),
-    verticalAlignment = Alignment.CenterVertically
-) {
-    Text(text, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-    Switch(isOn, onCheckedChange = null, enabled = isEnabled)
-}
+private fun SwitchRow(text: String, isOn: Boolean, isEnabled: Boolean, spoken: String = text, set: (Boolean) -> Unit) =
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = Sizes.option)
+            .toggleable(isOn, isEnabled, Role.Switch, onValueChange = set)
+            .padding(horizontal = Spacing.section),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(text, Modifier.weight(1f).readAs(text, spoken), style = MaterialTheme.typography.titleMedium)
+        Switch(isOn, onCheckedChange = null, enabled = isEnabled)
+    }
 
 private fun ZoneView?.canBeSet(content: HomeContent) = content.isCurrent && this?.takesCommands == true
 
@@ -228,7 +233,8 @@ private fun Zone2Controls(zone: ZoneView, content: HomeContent) {
     val isOn = zone.power == true
     val canSet = zone.canBeSet(content)
     SheetTitle(stringResource(R.string.tile_zone2))
-    SwitchRow(stringResource(if (isOn) R.string.on else R.string.off), isOn, canSet) {
+    val state = stringResource(if (isOn) R.string.on else R.string.off)
+    SwitchRow(state, isOn, canSet, spoken = stringResource(R.string.tile_zone2)) {
         controls.setPower(it, ZoneId.ZONE2)
     }
     if (!isOn) return
@@ -267,14 +273,22 @@ private fun Zone2Volume(zone: ZoneView, content: HomeContent) = Row(
 ) {
     val volume = zone.volume
     val written = volume?.let { volumeText(it, content.minimumVolume, zone.step, content.view.volumeScale) }
-    Text(stringResource(R.string.volume), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+    val shown = written?.main ?: stringResource(R.string.value_unknown)
+    val name = stringResource(R.string.volume)
+    val value = written?.main ?: stringResource(R.string.value_unknown_spoken)
+    Text(
+        name,
+        Modifier.weight(1f).readAs(name, "$name, $value").semantics { liveRegion = LiveRegionMode.Polite },
+        style = MaterialTheme.typography.titleMedium
+    )
     val canStep = zone.canBeSet(content) && volume != null
     FilledTonalIconButton(
         { content.controls.stepVolume(false, ZoneId.ZONE2) },
         enabled = canStep && volume > content.minimumVolume
     ) { Icon(Icons.AutoMirrored.Rounded.VolumeDown, stringResource(R.string.softer)) }
     Text(
-        written?.main ?: stringResource(R.string.value_unknown),
+        shown,
+        Modifier.unspoken(),
         style = MaterialTheme.typography.titleLarge.withTabularDigits
     )
     FilledTonalIconButton(

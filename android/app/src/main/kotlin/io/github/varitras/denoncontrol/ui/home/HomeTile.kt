@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.varitras.denoncontrol.R
@@ -144,6 +145,17 @@ private fun isRunning(kind: TileKind, content: HomeContent) = when (kind) {
     else -> false
 }
 
+/** Whether the tile is nothing but buttons, which say what they choose but not of what. */
+private fun hasOwnButtons(tile: Tile, content: HomeContent): Boolean {
+    if (tile.size.width != 4 && tile.kind != TileKind.QuickSelect) return false
+    val room = content.view.sound.room
+    return when (tile.kind) {
+        TileKind.Sources, TileKind.SoundMode, TileKind.QuickSelect -> true
+        TileKind.RoomCorrection -> room is RoomCorrection.Dirac && room.slots.isNotEmpty()
+        else -> false
+    }
+}
+
 /** Only the source can be chosen before everything was read. */
 private fun isCurrent(kind: TileKind, content: HomeContent) =
     content.isCurrent || (kind == TileKind.Sources && content.takesSource)
@@ -159,13 +171,15 @@ fun HomeTile(tile: Tile, content: HomeContent, isArranging: Boolean, modifier: M
         isCurrent(tile.kind, content) -> 1f
         else -> OUTDATED_ALPHA
     }
+    val name = tileName(tile.kind).takeIf { isOffered && hasOwnButtons(tile, content) }
     val behind = if (isRunning(tile.kind, content)) colours.secondaryContainer else colours.surfaceContainer
     Box(
         modifier
             .clip(Shapes.tile)
             .background(behind)
             .then(if (tap == null) Modifier else Modifier.clickable(role = Role.Button, onClick = tap))
-            .semantics(mergeDescendants = tap != null) {}
+            // One sentence for the whole tile; buttons on it stay on their own.
+            .semantics(mergeDescendants = true) { name?.let { contentDescription = it } }
     ) {
         // With this on the tile itself Android 16 no longer drew the background once the alpha was 1 again.
         Box(Modifier.fillMaxSize().alpha(alpha)) {

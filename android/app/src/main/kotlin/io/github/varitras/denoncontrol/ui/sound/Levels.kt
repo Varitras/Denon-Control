@@ -37,6 +37,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.core.LevelView
+import io.github.varitras.denoncontrol.ui.parts.readAs
+import io.github.varitras.denoncontrol.ui.parts.unspoken
 import io.github.varitras.denoncontrol.ui.theme.Shapes
 import io.github.varitras.denoncontrol.ui.theme.Sizes
 import io.github.varitras.denoncontrol.ui.theme.Spacing
@@ -57,14 +59,19 @@ private fun levelText(value: Float?, step: Float): String {
 }
 
 @Composable
-private fun LevelName(name: String, value: String, isEnabled: Boolean) = Row(
-    Modifier.fillMaxWidth().greyedUnless(isEnabled),
+private fun LevelName(name: String, value: String, isEnabled: Boolean, modifier: Modifier) = Row(
+    modifier.fillMaxWidth().greyedUnless(isEnabled),
     Arrangement.spacedBy(Spacing.gap),
     Alignment.CenterVertically
 ) {
     Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
     val colours = MaterialTheme.colorScheme
-    Text(value, color = colours.primary, style = MaterialTheme.typography.titleMedium.withTabularDigits)
+    Text(
+        value,
+        Modifier.readAs(value),
+        color = colours.primary,
+        style = MaterialTheme.typography.titleMedium.withTabularDigits
+    )
 }
 
 /** A level on a slider; [set] is told of the value the finger lets go. */
@@ -86,7 +93,8 @@ internal fun LevelRow(name: String, level: LevelView, isCurrent: Boolean, modifi
     val shown = wanted ?: level.value
     val text = levelText(shown, level.step)
     Column(modifier.padding(horizontal = Spacing.page, vertical = 10.dp)) {
-        LevelName(name, text, isEnabled)
+        // The slider says both.
+        LevelName(name, text, isEnabled, Modifier.unspoken())
         Reason(level.block)
         val slider = rememberSliderState(shown ?: 0f, 0, level.minimum..level.maximum)
         SideEffect { slider.value = shown ?: 0f }
@@ -121,7 +129,7 @@ internal fun StepRow(name: String, level: LevelView, isCurrent: Boolean, modifie
         Arrangement.spacedBy(Spacing.gap)
     ) {
         Column {
-            LevelName(name, levelText(value, level.step), isEnabled)
+            LevelName(name, levelText(value, level.step), isEnabled, Modifier.semantics(mergeDescendants = true) {})
             Reason(level.block)
             if (isEnabled && value == null) Quiet(stringResource(R.string.level_told_after_step))
         }

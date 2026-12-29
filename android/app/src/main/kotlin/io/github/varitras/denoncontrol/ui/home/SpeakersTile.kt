@@ -37,10 +37,7 @@ fun SpeakersTile(view: ReceiverView, isLarge: Boolean) {
         return SingleValue(stringResource(R.string.tile_speakers), unknown, isNarrow = false)
     }
     val name = stringResource(R.string.tile_speakers)
-    val playing = stringResource(
-        R.string.speakers_playing,
-        present.filter { it.plays }.joinToString { it.label }
-    )
+    val playing = stringResource(R.string.speakers_count, present.count { it.plays }, present.size)
     val unplaced = view.signal.skippedSpeakers.toInt() + present.size - placed.size
     Column(Modifier.fillMaxSize().padding(8.dp)) {
         RoomPlan(

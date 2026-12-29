@@ -17,7 +17,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -29,8 +28,11 @@ import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.ui.parts.FittingText
 import io.github.varitras.denoncontrol.ui.parts.ValueRow
 import io.github.varitras.denoncontrol.ui.parts.largestFitting
+import io.github.varitras.denoncontrol.ui.parts.readAs
 import io.github.varitras.denoncontrol.ui.parts.rememberMeasurer
 import io.github.varitras.denoncontrol.ui.parts.smallest
+import io.github.varitras.denoncontrol.ui.parts.spokenValue
+import io.github.varitras.denoncontrol.ui.parts.unspoken
 import io.github.varitras.denoncontrol.ui.theme.Spacing
 import io.github.varitras.denoncontrol.ui.theme.TileType
 
@@ -85,14 +87,14 @@ fun ValueRows(rows: List<ValueRow>, modifier: Modifier = Modifier) = BoxWithCons
     Column(Modifier.fillMaxSize(), Arrangement.SpaceEvenly) {
         rows.take(layout.count).forEach { row ->
             Row(
-                Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+                Modifier.fillMaxWidth(),
                 Arrangement.spacedBy(Spacing.gap),
                 Alignment.CenterVertically
             ) {
                 Text(row.name, color = quiet, maxLines = 1, style = nameStyle.sizedAs(layout.style))
                 Text(
                     row.value,
-                    Modifier.weight(1f),
+                    Modifier.weight(1f).readAs(row.value),
                     textAlign = TextAlign.End,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -114,8 +116,8 @@ fun ValueTable(title: String, rows: List<ValueRow>, modifier: Modifier = Modifie
     val quiet = colours.onSurfaceVariant
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.gap)) {
         FittingText(title, MaterialTheme.typography.titleMedium, Modifier.weight(1f))
-        FittingText(stringResource(R.string.signal_in), TileType.name, Modifier.weight(1f), quiet)
-        FittingText(stringResource(R.string.signal_out), TileType.name, Modifier.weight(1f), quiet)
+        FittingText(stringResource(R.string.signal_in), TileType.name, Modifier.weight(1f).unspoken(), quiet)
+        FittingText(stringResource(R.string.signal_out), TileType.name, Modifier.weight(1f).unspoken(), quiet)
     }
     BoxWithConstraints(Modifier.weight(1f)) {
         val measurer = rememberMeasurer()
@@ -145,7 +147,7 @@ private const val DIVIDER_ALPHA = 0.5f
 
 @Composable
 private fun TableRow(row: ValueRow, column: Dp, nameStyle: TextStyle, style: TextStyle, modifier: Modifier) = Row(
-    modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+    modifier.fillMaxWidth(),
     Arrangement.spacedBy(Spacing.gap),
     Alignment.CenterVertically
 ) {
@@ -154,14 +156,15 @@ private fun TableRow(row: ValueRow, column: Dp, nameStyle: TextStyle, style: Tex
     if (row.output == null) {
         Cell(row.value, style, colours.onSurface, Modifier.weight(1f))
     } else {
-        Cell(row.value, style, colours.onSurface, Modifier.width(column))
-        Cell(row.output, style, if (row.isConverted) colours.tertiary else colours.onSurface, Modifier.width(column))
+        Cell(row.value, style, colours.onSurface, Modifier.width(column), spoken = spokenValue(row))
+        val colour = if (row.isConverted) colours.tertiary else colours.onSurface
+        Cell(row.output, style, colour, Modifier.width(column).unspoken())
     }
 }
 
 @Composable
-private fun Cell(text: String, style: TextStyle, colour: Color, modifier: Modifier) =
-    Text(text, modifier, colour, maxLines = 1, overflow = TextOverflow.Ellipsis, style = style)
+private fun Cell(text: String, style: TextStyle, colour: Color, modifier: Modifier, spoken: String = text) =
+    Text(text, modifier.readAs(text, spoken), colour, maxLines = 1, overflow = TextOverflow.Ellipsis, style = style)
 
 /** Names go along with the size of their values, but are never larger than usual. */
 private fun TextStyle.sizedAs(value: TextStyle): TextStyle {

@@ -75,6 +75,7 @@
     <string name="picture_colour_depth">Colour depth</string>
     <string name="picture_colour_space">Colour space</string>
     <string name="value_unknown" translatable="false">–</string>
+    <string name="value_unknown_spoken">unknown</string>
     <string name="value_no_signal">No signal</string>
     <string name="value_converted" translatable="false">%1$s → %2$s</string>
     <string name="value_converted_spoken">%1$s in, %2$s out</string>
@@ -190,7 +191,6 @@
     <string name="softer">Softer</string>
     <string name="headphones_plugged_in">Headphones plugged in</string>
     <string name="headphones_bluetooth">Bluetooth headphones</string>
-    <string name="speakers_playing">Playing: %1$s</string>
     <string name="speakers_unplaced">Unassigned: %1$d</string>
     <string name="play">Play</string>
     <string name="pause">Pause</string>

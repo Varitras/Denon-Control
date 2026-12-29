@@ -430,13 +430,14 @@ private fun ReceiverName(name: String, open: () -> Unit) = Row(
     Modifier
         .clip(Shapes.button)
         .clickable(onClickLabel = stringResource(R.string.receivers_switch), role = Role.Button, onClick = open)
+        .semantics { heading() }
         .heightIn(min = Sizes.touch)
         .padding(horizontal = Spacing.gap),
     verticalAlignment = Alignment.CenterVertically
 ) {
     Text(
         name,
-        Modifier.weight(1f, fill = false).semantics { heading() },
+        Modifier.weight(1f, fill = false),
         style = MaterialTheme.typography.titleLarge,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis

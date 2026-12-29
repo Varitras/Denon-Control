@@ -1,6 +1,5 @@
 package io.github.varitras.denoncontrol.ui.parts
 
-import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -104,6 +103,7 @@ fun DetailRow(
 ) = Row(
     modifier
         .then(if (open == null) Modifier else Modifier.clickable(role = Role.Button, onClick = open))
+        .semantics(mergeDescendants = true) {}
         .heightIn(min = Sizes.control)
         .padding(Spacing.page, Spacing.gap),
     Arrangement.spacedBy(Spacing.page),

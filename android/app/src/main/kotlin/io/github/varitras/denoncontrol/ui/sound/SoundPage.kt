@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.core.BlockReason
@@ -51,6 +52,7 @@ import io.github.varitras.denoncontrol.ui.parts.FittingText
 import io.github.varitras.denoncontrol.ui.parts.RowGroup
 import io.github.varitras.denoncontrol.ui.parts.SectionHeading
 import io.github.varitras.denoncontrol.ui.parts.categoryName
+import io.github.varitras.denoncontrol.ui.parts.readAs
 import io.github.varitras.denoncontrol.ui.parts.roomCorrectionNames
 import io.github.varitras.denoncontrol.ui.theme.Shapes
 import io.github.varitras.denoncontrol.ui.theme.Sizes
@@ -148,13 +150,13 @@ private fun RoomCorrectionChoice(room: RoomCorrection, content: HomeContent) {
 /** A value nobody can change here; it goes below its name where there is no room beside it. */
 @Composable
 private fun ShownRow(name: String, value: String, reason: BlockReason?, modifier: Modifier) = Column(
-    modifier.heightIn(min = Sizes.control).padding(Spacing.page, Spacing.gap),
+    modifier.semantics(mergeDescendants = true) {}.heightIn(min = Sizes.control).padding(Spacing.page, Spacing.gap),
     Arrangement.Center
 ) {
     val style = MaterialTheme.typography.titleMedium
     FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
         Text(name, Modifier.padding(end = Spacing.page), style = style)
-        Text(value, color = MaterialTheme.colorScheme.onSurfaceVariant, style = style)
+        Text(value, Modifier.readAs(value), color = MaterialTheme.colorScheme.onSurfaceVariant, style = style)
     }
     Reason(reason)
 }

@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.varitras.denoncontrol.R
@@ -22,6 +23,21 @@ import io.github.varitras.denoncontrol.ui.theme.TileType
 
 /** A name with its value; [output] only where a second column has something to say. */
 class ValueRow(val name: String, val value: String, val output: String? = null, val isConverted: Boolean = false)
+
+/** Which side a value belongs to is only seen, so it is said where the two differ. */
+@Composable
+internal fun spokenValue(row: ValueRow): String = if (row.output == null || row.output == row.value) {
+    row.value
+} else {
+    stringResource(R.string.value_converted_spoken, spoken(row.value), spoken(row.output))
+}
+
+@Composable
+private fun spoken(value: String): String =
+    if (value == stringResource(R.string.value_unknown)) stringResource(R.string.value_unknown_spoken) else value
+
+/** For what the words beside it say already. */
+internal fun Modifier.unspoken(): Modifier = semantics(mergeDescendants = true) { hideFromAccessibility() }
 
 private val ROW_HEIGHT = 38.dp
 private const val DIVIDER_ALPHA = 0.5f
@@ -45,8 +61,9 @@ fun Table(title: String, rows: List<ValueRow>, modifier: Modifier = Modifier) = 
         FittingText(title, MaterialTheme.typography.titleMedium, Modifier.weight(1f).then(BeforeNext).asHeading())
         if (hasOutputs) {
             val quiet = colours.onSurfaceVariant
-            FittingText(stringResource(R.string.signal_in), TileType.name, Modifier.weight(1f).then(BeforeNext), quiet)
-            FittingText(stringResource(R.string.signal_out), TileType.name, Modifier.weight(1f).then(BeforeNext), quiet)
+            val side = Modifier.weight(1f).then(BeforeNext).unspoken()
+            FittingText(stringResource(R.string.signal_in), TileType.name, side, quiet)
+            FittingText(stringResource(R.string.signal_out), TileType.name, side, quiet)
         }
     }
     rows.forEachIndexed { index, row ->
@@ -68,9 +85,15 @@ private fun TableRow(row: ValueRow) = Row(
     val style = TileType.table
     FittingText(row.name, TileType.name, Modifier.weight(1f).then(BeforeNext), colours.onSurfaceVariant, maxLines = 2)
     val values = if (row.output == null) 2f else 1f
-    FittingText(row.value, style, Modifier.weight(values).then(BeforeNext), maxLines = VALUE_LINES)
+    FittingText(
+        listOf(row.value),
+        style,
+        Modifier.weight(values).then(BeforeNext),
+        maxLines = VALUE_LINES,
+        spoken = spokenValue(row)
+    )
     row.output?.let {
         val colour = if (row.isConverted) colours.tertiary else colours.onSurface
-        FittingText(it, style, Modifier.weight(1f).then(BeforeNext), colour, VALUE_LINES)
+        FittingText(it, style, Modifier.weight(1f).then(BeforeNext).unspoken(), colour, VALUE_LINES)
     }
 }

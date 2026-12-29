@@ -73,6 +73,7 @@
     <string name="picture_hdr">HDR</string>
     <string name="picture_colour_depth">Farbtiefe</string>
     <string name="picture_colour_space">Farbraum</string>
+    <string name="value_unknown_spoken">unbekannt</string>
     <string name="value_no_signal">Kein Signal</string>
     <string name="value_converted_spoken">%1$s am Eingang, %2$s am Ausgang</string>
 
@@ -179,7 +180,6 @@
     <string name="softer">Leiser</string>
     <string name="headphones_plugged_in">Kopfhörer eingesteckt</string>
     <string name="headphones_bluetooth">Bluetooth-Kopfhörer</string>
-    <string name="speakers_playing">Es spielen: %1$s</string>
     <string name="speakers_unplaced">Nicht zugeordnet: %1$d</string>
     <string name="play">Wiedergabe</string>
     <string name="pause">Pause</string>

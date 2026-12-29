@@ -69,6 +69,9 @@ import io.github.varitras.denoncontrol.ui.theme.withTabularDigits
 
 /** The whole width of the bar in decibels, 0 to 98 on the receiver's display. */
 private const val SCALE_LENGTH = 98f
+
+/** So that a screen reader goes by one decibel at a time. */
+private const val STEPS_BETWEEN = 97
 private const val GLIDE_MILLISECONDS = 200
 private const val UNAVAILABLE_ALPHA = 0.5f
 
@@ -212,7 +215,7 @@ private fun Modifier.volumeSemantics(volume: VolumeState, set: (Float) -> Unit):
     return clearAndSetSemantics {
         contentDescription = name
         stateDescription = value
-        volume.decibels?.let { progressBarRangeInfo = ProgressBarRangeInfo(it, range) }
+        volume.decibels?.let { progressBarRangeInfo = ProgressBarRangeInfo(it, range, STEPS_BETWEEN) }
         if (volume.canSet) {
             setProgress {
                 set(it)

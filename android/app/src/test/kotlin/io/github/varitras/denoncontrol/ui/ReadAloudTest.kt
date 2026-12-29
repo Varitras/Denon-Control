@@ -1,0 +1,132 @@
+package io.github.varitras.denoncontrol.ui
+
+import androidx.compose.ui.test.SemanticsNodeInteractionCollection
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.performClick
+import io.github.varitras.denoncontrol.core.Headphones
+import io.github.varitras.denoncontrol.core.ReceiverView
+import io.github.varitras.denoncontrol.core.ZoneId
+import io.github.varitras.denoncontrol.receiver.FakeReceiverLink
+import io.github.varitras.denoncontrol.receiver.Scenes
+import io.github.varitras.denoncontrol.tiles.HomeSheet
+import io.github.varitras.denoncontrol.tiles.PageId
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** High enough that whole pages are laid out. */
+private const val GERMAN = "de-w411dp-h2600dp-xhdpi"
+
+/** The scrim behind a sheet and the handle on it. */
+private val PARTS_OF_MATERIAL = setOf("Tabelle schließen", "Ziehpunkt")
+
+/** The app as a screen reader tells it. */
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = GERMAN)
+class ReadAloudTest : AppScreen() {
+    private val link = FakeReceiverLink(LIVING_ROOM)
+
+    private fun start(view: ReceiverView) {
+        show(link)
+        tell(view)
+    }
+
+    private fun tell(view: ReceiverView) {
+        screen.runOnIdle { link.report(view) }
+        screen.waitForIdle()
+    }
+
+    private fun turnTo(page: String) {
+        screen.onNode(hasText(page) and isSelectable()).performClick()
+        screen.waitForIdle()
+    }
+
+    private val roots: SemanticsNodeInteractionCollection get() = screen.onAllNodes(isRoot(), useUnmergedTree = true)
+
+    private fun listen(name: String): List<String> = stops()
+        .filterNot { it.words in PARTS_OF_MATERIAL }
+        .flatMap { it.problems(screen.density) }
+        .map { "$name: $it" }
+
+    @Test
+    fun `every control has a name, a role and room for a finger`() {
+        start(Scenes.film)
+        val problems = mutableListOf<String>()
+        for (page in PageId.entries) {
+            screen.runOnIdle { home.turnTo(page) }
+            problems += listen("$page")
+        }
+        tell(Scenes.music)
+        screen.runOnIdle { home.turnTo(PageId.Music) }
+        problems += listen("music")
+        tell(Scenes.film)
+        for (page in listOf("Signal", "Klang", "Mehr")) {
+            turnTo(page)
+            problems += listen(page)
+        }
+        for (part in listOf("Aussehen", "Über die App")) {
+            turnTo("Mehr")
+            tap(part)
+            problems += listen(part)
+        }
+        turnTo("Start")
+        for (sheet in listOf(
+            HomeSheet.Sources(ZoneId.MAIN),
+            HomeSheet.SoundModes,
+            HomeSheet.DiracSlots,
+            HomeSheet.Zone2,
+            HomeSheet.Sleep
+        )) {
+            screen.runOnIdle { home.openSheet(sheet) }
+            problems += listen("$sheet")
+            screen.runOnIdle { home.closeSheet() }
+        }
+        screen.runOnIdle { home.startArranging() }
+        problems += listen("arranging")
+        assertEquals(problems.joinToString("\n"), 0, problems.size)
+    }
+
+    private fun stops(): List<Stop> {
+        screen.waitForIdle()
+        return roots.fetchSemanticsNodes().flatMap { Stop.allOf(it) }
+    }
+
+    @Test
+    fun `a tile is one sentence, with its arranging as an action`() {
+        start(Scenes.game)
+        screen.runOnIdle { home.turnTo(PageId.Engineering) }
+        val words = stops().map { it.words }
+        assertTrue(
+            words.toString(),
+            words.any {
+                it.startsWith("Signal, Kanäle, 7.1, Auflösung, 1080p60 am Eingang, 4K60 am Ausgang, HDR, unbekannt")
+            }
+        )
+        screen.runOnIdle { home.turnTo(PageId.Cinema) }
+        val tiles = stops().filter { it.actions == listOf("Startseite einrichten") }.map { it.words }
+        assertEquals(home.state.value.page.tiles.size, tiles.size)
+        assertTrue("$tiles", tiles.containsAll(listOf("Klangart, Spiel", "Quellen", "Schnellwahl")))
+        assertTrue("$tiles", "Bild, 4K60, Rein, 1080p60, HDR, unbekannt, Tiefe, 8 Bit, Farbe, 4:4:4" in tiles)
+    }
+
+    @Test
+    fun `the tables and the plan of the signal page speak for themselves`() {
+        start(Scenes.game.copy(headphones = Headphones.NONE))
+        turnTo("Signal")
+        val stops = stops().map { "$it" }
+        for (stop in listOf(
+            "Game, Zuspieler [Eingeklappt, Button, heading]",
+            "Fernseher, HDMI-Ausgang 1 [heading]",
+            "Farbraum, RGB am Eingang, YCbCr 4:4:4 am Ausgang []",
+            "Auflösung bis, unbekannt []",
+            "Top Front links, TFL [Spielt nicht, not selected, Button]"
+        )) {
+            assertTrue("$stop in ${stops.joinToString("\n")}", stop in stops)
+        }
+    }
+}
