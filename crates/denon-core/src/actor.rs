@@ -1401,6 +1401,7 @@ impl Actor {
         self.publish_connection();
         self.synchronisation = Some(SynchronisationPhase::ReadingDeviceInfo);
         self.start_device_info_read();
+        self.ask_for_the_volume_first();
     }
 
     /// Push-only values (channel volumes) would otherwise stay stale forever, old capabilities
@@ -1426,6 +1427,13 @@ impl Actor {
             snapshot.hdmi_read = HdmiRead::default();
         });
         self.publish(Event::StateReset);
+    }
+
+    /// A remote control needs these at once, and they need no device info, which can take a second
+    /// or more over HTTP. The round asks again and counts on its own answers.
+    fn ask_for_the_volume_first(&mut self) {
+        self.read_unpushed(QueryTarget::MainZonePower);
+        self.read_unpushed(QueryTarget::MainVolume);
     }
 
     fn start_device_info_read(&mut self) {
