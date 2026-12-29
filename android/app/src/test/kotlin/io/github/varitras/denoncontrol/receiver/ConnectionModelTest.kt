@@ -249,6 +249,24 @@ class ConnectionModelTest {
     }
 
     @Test
+    fun `an address still being checked when the setup closes adds no receiver`() {
+        val bench = bench(LIVING_ROOM)
+        bench.link.inNetwork = listOf(FoundDevice(CINEMA, "AVR-X3600H", "192.0.2.9", null, FoundStatus.New))
+        bench.link.checkTime = 3_000
+        bench.enterOnline()
+        bench.model.openSetup()
+        bench.model.checkAddress("192.0.2.9")
+        bench.pass(1_000)
+        assertTrue(bench.state.setup.isChecking)
+        bench.model.closeSetup()
+        bench.pass(5_000)
+        assertEquals(listOf(LIVING_ROOM), bench.link.saved.map { it.name })
+        assertEquals(LIVING_ROOM, bench.state.receiver)
+        bench.model.openSetup()
+        assertFalse(bench.state.setup.isChecking)
+    }
+
+    @Test
     fun `an address without a receiver is named, one with is added`() {
         val bench = bench()
         bench.link.inNetwork = listOf(FoundDevice(CINEMA, "AVR-X3600H", "192.0.2.9", null, FoundStatus.New))

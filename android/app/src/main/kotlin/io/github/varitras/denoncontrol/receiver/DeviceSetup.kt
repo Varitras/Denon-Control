@@ -35,6 +35,7 @@ class DeviceSetup(
         }
 
     private var searching: Job? = null
+    private var checking: Job? = null
 
     fun search() {
         if (state.isSearching) return
@@ -50,7 +51,7 @@ class DeviceSetup(
         val host = address.trim()
         if (host.isEmpty() || state.isChecking) return
         state = state.copy(isChecking = true, problem = null)
-        scope.launch {
+        checking = scope.launch {
             val found = link.checkAddress(host)
             state = state.copy(isChecking = false, problem = SetupProblem.NoReceiverAt(host).takeIf { found == null })
             found?.let(::add)
@@ -67,9 +68,10 @@ class DeviceSetup(
         }
     }
 
-    /** Begins anew the next time. */
+    /** Begins anew the next time. An address still being checked adds no receiver any more. */
     fun clear() {
         searching?.cancel()
+        checking?.cancel()
         state = SetupState()
     }
 }

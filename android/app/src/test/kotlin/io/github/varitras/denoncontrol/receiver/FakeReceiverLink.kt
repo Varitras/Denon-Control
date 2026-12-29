@@ -33,6 +33,9 @@ class FakeReceiverLink(vararg names: String) :
     var inNetwork = emptyList<FoundDevice>()
     var searches = 0
 
+    /** Milliseconds until an address answers. */
+    var checkTime = 0L
+
     /** `open Living room`, `disconnect`, `volume -40.0` and so on, in order. */
     val calls = mutableListOf<String>()
     val listeners = mutableListOf<ReceiverListener>()
@@ -100,7 +103,10 @@ class FakeReceiverLink(vararg names: String) :
         return inNetwork
     }
 
-    override suspend fun checkAddress(host: String): FoundDevice? = inNetwork.find { it.host == host }
+    override suspend fun checkAddress(host: String): FoundDevice? {
+        delay(checkTime)
+        return inNetwork.find { it.host == host }
+    }
 
     override suspend fun setVolumeDragging(zone: ZoneId, decibels: Float): CommandOutcome {
         calls += "volume $decibels"
