@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.SpeakerGroup
 import androidx.compose.material.icons.rounded.SurroundSound
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -156,6 +157,10 @@ private fun hasOwnButtons(tile: Tile, content: HomeContent): Boolean {
     }
 }
 
+/** Text on the background of what runs. */
+private fun ColorScheme.onItsBackground() =
+    copy(onSurface = onSecondaryContainer, onSurfaceVariant = onSecondaryContainer)
+
 /** Only the source can be chosen before everything was read. */
 private fun isCurrent(kind: TileKind, content: HomeContent) =
     content.isCurrent || (kind == TileKind.Sources && content.takesSource)
@@ -172,7 +177,8 @@ fun HomeTile(tile: Tile, content: HomeContent, isArranging: Boolean, modifier: M
         else -> OUTDATED_ALPHA
     }
     val name = tileName(tile.kind).takeIf { isOffered && hasOwnButtons(tile, content) }
-    val behind = if (isRunning(tile.kind, content)) colours.secondaryContainer else colours.surfaceContainer
+    val isRunning = isRunning(tile.kind, content)
+    val behind = if (isRunning) colours.secondaryContainer else colours.surfaceContainer
     Box(
         modifier
             .clip(Shapes.tile)
@@ -183,7 +189,9 @@ fun HomeTile(tile: Tile, content: HomeContent, isArranging: Boolean, modifier: M
     ) {
         // With this on the tile itself Android 16 no longer drew the background once the alpha was 1 again.
         Box(Modifier.fillMaxSize().alpha(alpha)) {
-            if (isOffered) TileContent(tile, content) else NotOffered(tile)
+            MaterialTheme(if (isRunning) colours.onItsBackground() else colours) {
+                if (isOffered) TileContent(tile, content) else NotOffered(tile)
+            }
         }
     }
 }

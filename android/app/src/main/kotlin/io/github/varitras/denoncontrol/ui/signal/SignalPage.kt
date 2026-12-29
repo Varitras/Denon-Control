@@ -63,6 +63,7 @@ import io.github.varitras.denoncontrol.ui.parts.toldSampleRate
 import io.github.varitras.denoncontrol.ui.theme.Shapes
 import io.github.varitras.denoncontrol.ui.theme.Sizes
 import io.github.varitras.denoncontrol.ui.theme.Spacing
+import io.github.varitras.denoncontrol.ui.theme.convertedBackground
 import io.github.varitras.denoncontrol.ui.theme.withTabularDigits
 
 /** One value of a station, under its name. */
@@ -251,13 +252,11 @@ private fun StationName(name: String, about: String?, isOpen: Boolean, toggle: (
     }
 }
 
-private const val CONVERTED_BACKGROUND = 0.16f
-
 @Composable
 private fun ValueChip(shown: StationValue) {
     val colours = MaterialTheme.colorScheme
     val isConverted = shown.value.isConverted
-    val behind = if (isConverted) colours.tertiary.copy(alpha = CONVERTED_BACKGROUND) else colours.surfaceContainer
+    val behind = if (isConverted) colours.convertedBackground else colours.surfaceContainer
     Column(
         Modifier
             .clip(Shapes.value)

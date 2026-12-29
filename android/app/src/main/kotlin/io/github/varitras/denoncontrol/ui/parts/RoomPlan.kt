@@ -103,6 +103,7 @@ internal fun placedSpeakers(speakers: List<SpeakerView>): List<Pair<SpeakerView,
 class SpeakerChoice(val chosen: String?, val choose: (String) -> Unit)
 
 private val CHOSEN_BORDER = 3.dp
+private val SILENT_BORDER = 1.5.dp
 
 /** Square stands on the floor, round hangs above. With a [choice] every speaker is a button. */
 @Composable
@@ -142,12 +143,18 @@ private fun Speaker(speaker: SpeakerView, cell: Dp, isLarge: Boolean, modifier: 
                 stateDescription = state
             }
     }
+    // A silent speaker is hollow, so that colour alone does not tell the two apart.
+    val edge = when {
+        isChosen -> Modifier.border(CHOSEN_BORDER, colours.tertiary, shape)
+        speaker.plays -> Modifier
+        else -> Modifier.border(SILENT_BORDER, colours.outline, shape)
+    }
     Box(
         modifier
             .size(cell)
             .clip(shape)
-            .background(if (speaker.plays) colours.primary else colours.surfaceContainerHighest)
-            .then(if (isChosen) Modifier.border(CHOSEN_BORDER, colours.tertiary, shape) else Modifier)
+            .then(if (speaker.plays) Modifier.background(colours.primary) else Modifier)
+            .then(edge)
             .then(button ?: Modifier),
         Alignment.Center
     ) {

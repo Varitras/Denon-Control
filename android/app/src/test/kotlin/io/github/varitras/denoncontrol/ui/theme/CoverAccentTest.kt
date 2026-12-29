@@ -5,7 +5,6 @@ import androidx.core.graphics.ColorUtils
 import io.github.varitras.denoncontrol.tiles.dominantHue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -34,23 +33,22 @@ class CoverAccentTest {
     }
 
     @Test
-    fun `every hue gives an accent that can be read`() {
+    fun `everything can be read in light and dark, in blue and in every colour of a cover`() {
         for (isDark in listOf(true, false)) {
-            for (hue in 0 until 360 step 5) {
-                val accent = accentOf(hue.toFloat(), isDark)
-                assertNotNull("$hue $isDark", accent)
-                assertTrue(contrast(accent!!.primary, colourScheme(isDark).surfaceContainer) >= TEXT_CONTRAST)
-            }
+            val problems = colourScheme(isDark).hardToRead().map { "${it.name}: ${it.contrast}" }
+            assertEquals("dark: $isDark\n${problems.joinToString("\n")}", 0, problems.size)
+            // One that could not be read would be none.
+            val without = (0 until 360 step 5).filter { accentOf(it.toFloat(), isDark) == null }
+            assertEquals("dark: $isDark, hues without an accent", emptyList<Int>(), without)
         }
     }
 
     @Test
     fun `an accent hard to read is refused`() {
         val good = accentOf(20f, isDark = true)!!
-        val colours = colourScheme(isDark = true)
-        assertTrue(good.isLegible(colours))
-        assertFalse(good.copy(primary = Color(0xFF5A3A40)).isLegible(colours))
-        assertFalse(good.copy(onPrimary = Color(0xFFB08890)).isLegible(colours))
-        assertFalse(good.copy(onSecondaryContainer = good.secondaryContainer).isLegible(colours))
+        assertTrue(good.isLegible(isDark = true))
+        assertFalse(good.copy(primary = Color(0xFF5A3A40)).isLegible(isDark = true))
+        assertFalse(good.copy(onPrimary = Color(0xFFB08890)).isLegible(isDark = true))
+        assertFalse(good.copy(onSecondaryContainer = good.secondaryContainer).isLegible(isDark = true))
     }
 }

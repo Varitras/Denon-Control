@@ -10,6 +10,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -111,7 +112,7 @@ private fun lightColours(accent: Accent) = lightColorScheme(
     onError = Color(0xFFFFFFFF),
     errorContainer = Color(0xFFF9DEDC),
     onErrorContainer = Color(0xFF410E0B),
-    outline = Color(0xFF6F7B88),
+    outline = Color(0xFF65707D),
     outlineVariant = Color(0xFFC6CFD9),
     surfaceBright = Color(0xFFF6F8FB),
     surfaceDim = Color(0xFFD6DEE8),
@@ -121,6 +122,14 @@ private fun lightColours(accent: Accent) = lightColorScheme(
     surfaceContainerHigh = Color(0xFFE4E9F0),
     surfaceContainerHighest = Color(0xFFD6DEE8)
 )
+
+/** Behind white words on a picture, which may itself be white. */
+val PictureShade = Color.Black.copy(alpha = 0.6f)
+
+private const val CONVERTED_TINT = 0.16f
+
+/** Behind a value the receiver changed. */
+val ColorScheme.convertedBackground: Color get() = tertiary.copy(alpha = CONVERTED_TINT).compositeOver(surface)
 
 object Spacing {
     /** Between the edge of the screen and everything on it. */

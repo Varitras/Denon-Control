@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -63,6 +64,7 @@ import io.github.varitras.denoncontrol.ui.parts.readingText
 import io.github.varitras.denoncontrol.ui.parts.shownPicture
 import io.github.varitras.denoncontrol.ui.parts.sourceIcon
 import io.github.varitras.denoncontrol.ui.parts.sourceName
+import io.github.varitras.denoncontrol.ui.theme.PictureShade
 import io.github.varitras.denoncontrol.ui.theme.Shapes
 import io.github.varitras.denoncontrol.ui.theme.Sizes
 import io.github.varitras.denoncontrol.ui.theme.Spacing
@@ -155,15 +157,29 @@ private fun LargeCover(content: HomeContent, playing: PlayingView, heading: Stri
 }
 
 @Composable
-private fun CoverWithTitle(content: HomeContent, playing: PlayingView, heading: String) = Box(Modifier.fillMaxSize()) {
+private fun CoverWithTitle(content: HomeContent, playing: PlayingView, heading: String) {
     CoverPicture(content, Modifier.fillMaxSize(), icon = 56.dp)
+    Column(Modifier.fillMaxSize(), Arrangement.Bottom) { WordsOnCover(content, playing, heading) }
+}
+
+/** Above the words the picture darkens over this height. */
+private val SHADE_FADES = 36.dp
+
+@Composable
+private fun ColumnScope.WordsOnCover(content: HomeContent, playing: PlayingView, heading: String) {
     val hasCover = content.cover != null
     val colours = MaterialTheme.colorScheme
     // The same in light and dark: the shade behind the words belongs to the picture.
-    val shade = Brush.verticalGradient(0.3f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.85f))
+    val fade = Brush.verticalGradient(listOf(Color.Transparent, PictureShade))
+    Spacer(
+        Modifier.weight(1f, fill = false).fillMaxWidth().height(SHADE_FADES)
+            .then(if (hasCover) Modifier.background(fade) else Modifier)
+    )
     Column(
-        Modifier.fillMaxSize().then(if (hasCover) Modifier.background(shade) else Modifier).padding(14.dp),
-        Arrangement.Bottom
+        Modifier
+            .fillMaxWidth()
+            .then(if (hasCover) Modifier.background(PictureShade) else Modifier)
+            .padding(start = 14.dp, end = 14.dp, bottom = 14.dp)
     ) {
         val style = MaterialTheme.typography
         FittingText(
