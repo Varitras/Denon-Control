@@ -167,6 +167,7 @@
     <string name="dirac_slot" translatable="false">Dirac %1$d</string>
     <string name="dirac_slot_named" translatable="false">Dirac %1$d: %2$s</string>
     <string name="dirac_slot_empty">empty</string>
+    <string name="dirac_slot_without">%1$s: empty</string>
     <string name="audyssey" translatable="false">Audyssey</string>
     <string name="audyssey_bypass" translatable="false">Bypass L/R</string>
     <string name="audyssey_flat">Flat</string>
@@ -195,4 +196,118 @@
     <string name="pause">Pause</string>
     <string name="next">Next</string>
     <string name="previous">Previous</string>
+
+    <string name="switch_on_again">On again</string>
+    <string name="switched_off">Switched off</string>
+    <string name="collapse">Show less</string>
+    <string name="expand">Show more</string>
+    <string name="collapsed">Collapsed</string>
+    <string name="expanded">Expanded</string>
+
+    <string name="station_player">Player</string>
+    <string name="station_receiver" translatable="false">Receiver</string>
+    <string name="station_receiver_about">turns it into</string>
+    <string name="station_television">TV</string>
+    <string name="hdmi_output">HDMI output %1$d</string>
+    <string name="television_supports">TV on HDMI %1$d supports</string>
+    <string name="resolution_up_to">Resolution up to</string>
+    <string name="data_rate_up_to">Data rate up to</string>
+    <string name="gigabits" translatable="false">%1$s Gbit/s</string>
+    <string name="receiver_model">Model</string>
+    <string name="volume_both" translatable="false">%1$s (%2$s)</string>
+    <string name="speakers_count">%1$d of %2$d playing</string>
+    <string name="speakers_shapes">Square ones stand on the floor, round ones are overhead.</string>
+    <string name="channels_without_speaker">Channels without a speaker: %1$s</string>
+    <string name="speaker_plays">Playing</string>
+    <string name="speaker_silent">Silent</string>
+    <string name="speaker_in_signal">channel is in the signal</string>
+    <string name="speaker_not_in_signal">channel is not in the signal</string>
+    <string name="speaker_left">%1$s left</string>
+    <string name="speaker_right">%1$s right</string>
+    <string name="speaker_center" translatable="false">Center</string>
+    <string name="speaker_subwoofer" translatable="false">Subwoofer</string>
+    <string name="speaker_front" translatable="false">Front</string>
+    <string name="speaker_front_wide">Front wide</string>
+    <string name="speaker_surround" translatable="false">Surround</string>
+    <string name="speaker_surround_back">Surround back</string>
+    <string name="speaker_front_height">Front height</string>
+    <string name="speaker_top_front">Top front</string>
+    <string name="speaker_front_dolby" translatable="false">Front Dolby</string>
+    <string name="speaker_surround_height">Surround height</string>
+    <string name="speaker_top_middle">Top middle</string>
+    <string name="speaker_surround_dolby" translatable="false">Surround Dolby</string>
+    <string name="speaker_rear_height">Rear height</string>
+    <string name="speaker_top_rear">Top rear</string>
+    <string name="speaker_back_dolby" translatable="false">Back Dolby</string>
+    <string name="speaker_center_height">Center height</string>
+    <string name="speaker_top_surround">Top surround</string>
+
+    <string name="nav_sound">Sound</string>
+    <string name="audyssey_multeq" translatable="false">Audyssey MultEQ</string>
+    <string name="dirac" translatable="false">Dirac Live</string>
+    <string name="tone">Bass and treble</string>
+    <string name="tone_control">Tone control</string>
+    <string name="bass" translatable="false">Bass</string>
+    <string name="treble">Treble</string>
+    <string name="levels">Levels</string>
+    <string name="subwoofer_number" translatable="false">Subwoofer %1$d</string>
+    <string name="level_lower">Lower %1$s</string>
+    <string name="level_raise">Raise %1$s</string>
+    <string name="level_told_after_step">The receiver tells the level only after a change.</string>
+    <string name="speech_and_loudness">Speech and loudness</string>
+    <string name="dialogue_enhancer">Dialogue Enhancer</string>
+    <string name="enhancer_low">Low</string>
+    <string name="enhancer_medium">Medium</string>
+    <string name="enhancer_high">High</string>
+    <string name="dynamic_volume" translatable="false">Dynamic Volume</string>
+    <string name="volume_light">Light</string>
+    <string name="volume_medium">Medium</string>
+    <string name="volume_heavy">Heavy</string>
+
+    <string name="player_close">Close the player</string>
+    <string name="position_of">%1$s of %2$s</string>
+    <string name="shuffle">Shuffle</string>
+    <string name="repeat">Repeat</string>
+    <string name="repeat_all">All</string>
+    <string name="repeat_one">This title</string>
+    <string name="queue">Queue</string>
+    <string name="queue_count">Titles: %1$d</string>
+    <string name="queue_part">%1$d of %2$d titles read</string>
+    <string name="queue_stale">The queue may be out of date.</string>
+    <string name="queue_read_again">Read again</string>
+    <string name="queue_more">Read more titles</string>
+
+    <string name="nav_more">More</string>
+    <string name="arrange_home_about">Order tiles, rename and hide pages</string>
+    <string name="page_hidden">hidden</string>
+    <string name="receivers_about">Switch, add, rename</string>
+    <string name="appearance">Appearance</string>
+    <string name="appearance_about">Light or dark, colours, language</string>
+    <string name="brightness">Light or dark</string>
+    <string name="brightness_system">Like the phone</string>
+    <string name="brightness_light">Light</string>
+    <string name="brightness_dark">Dark</string>
+    <string name="accent">Accent colour</string>
+    <string name="accent_blue">Blue</string>
+    <string name="accent_wallpaper">From the wallpaper</string>
+    <string name="cover_colour">Colour from the cover</string>
+    <string name="cover_colour_about">On the page Music and in the player</string>
+    <string name="follow_source">Page follows the source</string>
+    <string name="follow_source_about">Shows Music for sound only, else Cinema</string>
+    <string name="language">Language</string>
+    <string name="language_about">In Android’s settings</string>
+    <string name="about">About the app</string>
+    <string name="about_about">Version and licences</string>
+    <string name="app_name" translatable="false">Denon Control</string>
+    <string name="version">Version %1$s, MIT licence</string>
+    <string name="project_page">Project page</string>
+    <string name="project_page_about">Source code and help on GitHub</string>
+    <string name="not_affiliated">This is an independent project. It is not affiliated with or endorsed by Denon or Marantz. Denon, Marantz and other product names are trademarks of their respective owners.</string>
+    <string name="licences_kotlin">Licences: Android parts</string>
+    <string name="licences_kotlin_about">Libraries of the user interface</string>
+    <string name="licences_rust">Licences: Rust parts</string>
+    <string name="licences_rust_about">Libraries of the receiver connection, with full texts</string>
+    <string name="licence_among_rust">In the list of the Rust parts</string>
+    <string name="uniffi">UniFFI source code</string>
+    <string name="uniffi_about">Used unchanged under the Mozilla Public License 2.0</string>
 </resources>

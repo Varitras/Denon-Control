@@ -1,12 +1,15 @@
 package io.github.varitras.denoncontrol.receiver
 
+import io.github.varitras.denoncontrol.core.BlockReason
 import io.github.varitras.denoncontrol.core.DiracActive
 import io.github.varitras.denoncontrol.core.DiracChoice
 import io.github.varitras.denoncontrol.core.Headphones
 import io.github.varitras.denoncontrol.core.HistoryEntry
+import io.github.varitras.denoncontrol.core.QueueItem
 import io.github.varitras.denoncontrol.core.QuickSelectView
 import io.github.varitras.denoncontrol.core.Reading
 import io.github.varitras.denoncontrol.core.ReceiverView
+import io.github.varitras.denoncontrol.core.RepeatMode
 import io.github.varitras.denoncontrol.core.RoomCorrection
 import io.github.varitras.denoncontrol.core.SleepView
 import io.github.varitras.denoncontrol.core.SoundCategory
@@ -14,6 +17,7 @@ import io.github.varitras.denoncontrol.core.SoundModeChoice
 import io.github.varitras.denoncontrol.core.SourceKind
 import io.github.varitras.denoncontrol.core.SourceView
 import io.github.varitras.denoncontrol.core.SpeakerView
+import io.github.varitras.denoncontrol.core.TelevisionView
 import io.github.varitras.denoncontrol.core.VideoValue
 
 private val none = VideoValue(Reading.NoSignal, Reading.NoSignal, isConverted = false)
@@ -51,6 +55,9 @@ private val inputs = listOf(
 
 private fun ReceiverView.playedBy(source: SourceView) = copy(main = main.copy(source = source))
 
+fun queueItem(number: Int, isCurrent: Boolean = false) =
+    QueueItem(number.toLong(), "Title $number", "Nora Vale", "North Window", isCurrent)
+
 /** The scenes of the simulator, with every part of the receiver there. */
 object Scenes {
     val film: ReceiverView = receiverView().run {
@@ -70,7 +77,13 @@ object Scenes {
                     SoundModeChoice(SoundCategory.MOVIE, "Dolby Atmos", active = true),
                     SoundModeChoice(SoundCategory.MUSIC, "Stereo", active = false)
                 ),
-                room = dirac("Sofa", "Whole room", null)
+                room = dirac("Sofa", "Whole room", null),
+                toneControl = true,
+                bass = level(2f),
+                treble = level(-1f),
+                center = level(null, BlockReason.DIRAC_ON, step = 0.5f, stepsOnly = true),
+                subwoofers = listOf(level(-3.5f, step = 0.5f), level(0f, step = 0.5f)),
+                dialogueEnhancer = choice(1)
             ),
             signal = signal.copy(
                 format = value("Dolby Atmos - TrueHD"),
@@ -83,7 +96,11 @@ object Scenes {
                 "Dolby Audio - DD+" to "1080p60",
                 "DTS-HD" to "4K24"
             ),
-            quickSelects = (1..4).map { QuickSelectView(it.toUByte(), name = null) }
+            quickSelects = (1..4).map { QuickSelectView(it.toUByte(), name = null) },
+            televisions = listOf(
+                TelevisionView(1u, "4K120", listOf("HDR10", "HLG", "Dolby Vision", "HDR10+"), "40Gbps"),
+                TelevisionView(2u, null, emptyList(), null)
+            )
         )
     }
 
@@ -110,7 +127,16 @@ object Scenes {
         copy(
             zone2 = zone2?.copy(power = false),
             main = main.copy(sleep = SleepView.Off),
-            sound = sound.copy(room = RoomCorrection.Audyssey("AUDYSSEY", calibrated = false)),
+            sound = sound.copy(
+                room = RoomCorrection.Audyssey("AUDYSSEY", calibrated = false),
+                toneControl = false,
+                bass = level(2f, BlockReason.TONE_CONTROL_OFF),
+                treble = level(-1f, BlockReason.TONE_CONTROL_OFF),
+                center = level(null, step = 0.5f, stepsOnly = true),
+                subwoofers = listOf(level(-3.5f, step = 0.5f)),
+                dialogueEnhancer = choice(0, BlockReason.NOT_FOR_THIS_SIGNAL),
+                dynamicVolume = choice(2, BlockReason.NOT_CALIBRATED)
+            ),
             signal = signal.copy(
                 format = value("Dolby Audio - DD+"),
                 hasPicture = false,
@@ -139,10 +165,23 @@ object Scenes {
                 artist = "Nora Vale",
                 album = "North Window",
                 positionMs = 60_000u,
-                durationMs = 180_000u
+                durationMs = 180_000u,
+                service = "Example Music",
+                repeat = RepeatMode.OFF,
+                shuffle = false,
+                queue = (1..8).map { queueItem(it, isCurrent = it == 2) },
+                queueTotal = 20u,
+                queueComplete = false
             )
         )
     }
+
+    /** A station has no album, no end and nothing to skip. */
+    val station: ReceiverView = music.copy(
+        playing = song(
+            "The Evening Programme"
+        ).copy(station = "Radio North", service = "Example Radio", canSkip = false)
+    )
 
     /** Read not one value yet. */
     val nothing: ReceiverView = receiverView().run {

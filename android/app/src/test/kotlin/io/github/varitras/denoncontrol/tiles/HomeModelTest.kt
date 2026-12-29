@@ -13,11 +13,15 @@ import io.github.varitras.denoncontrol.receiver.isSoundOnlyInTests
 import io.github.varitras.denoncontrol.receiver.receiverView
 import io.github.varitras.denoncontrol.receiver.song
 import io.github.varitras.denoncontrol.receiver.source
+import io.github.varitras.denoncontrol.settings.Brightness
 import io.github.varitras.denoncontrol.settings.SettingsStore
 import java.io.ByteArrayOutputStream
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -67,7 +71,7 @@ class HomeModelTest {
         source = source
     )
 
-    private fun model(): HomeModel {
+    private fun model(disk: CoroutineDispatcher = dispatcher): HomeModel {
         val covers = Covers(dispatcher) { url ->
             loaded += url
             pictures[url]
@@ -79,7 +83,7 @@ class HomeModelTest {
             ::isSoundOnlyInTests,
             tell = { notices += it },
             afterwards = CoroutineScope(dispatcher),
-            disk = dispatcher,
+            disk = disk,
             clock = { dispatcher.scheduler.currentTime }
         ).also { settle() }
     }
@@ -152,6 +156,18 @@ class HomeModelTest {
     }
 
     @Test
+    fun `a page arranged from elsewhere stays for a moment, like one turned to`() {
+        val model = model()
+        report(app(film))
+        model.arrangePage(PageId.Music)
+        assertTrue(model.state.value.isArranging)
+        model.endArranging()
+        report(app(turntable))
+        report(app(film))
+        assertEquals(PageId.Music, model.page.id)
+    }
+
+    @Test
     fun `a hidden page gives way and comes back on the screen`() {
         val model = model()
         model.hidePage()
@@ -203,6 +219,34 @@ class HomeModelTest {
         report(playing)
         assertEquals(cover, model.state.value.cover)
         assertEquals(listOf(COVER, COVER), loaded)
+    }
+
+    /** A disk whose threads are never as quick as one another: the newest work is done first. */
+    private inner class HastyDisk : CoroutineDispatcher() {
+        private val waiting = ArrayDeque<Runnable>()
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            waiting.addLast(block)
+        }
+
+        fun workOff() {
+            do {
+                waiting.removeLastOrNull()?.run()
+                settle()
+            } while (waiting.isNotEmpty())
+        }
+    }
+
+    @Test
+    fun `the last change is the one saved, however the disk orders its work`() {
+        val disk = HastyDisk()
+        val model = model(disk)
+        disk.workOff()
+        model.setBrightness(Brightness.Dark)
+        model.setBrightness(Brightness.Light)
+        settle()
+        disk.workOff()
+        assertEquals(Brightness.Light, SettingsStore(folder.root).home.brightness)
     }
 
     @Test

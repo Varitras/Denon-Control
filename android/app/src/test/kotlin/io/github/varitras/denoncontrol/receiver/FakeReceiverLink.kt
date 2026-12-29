@@ -5,6 +5,7 @@ import io.github.varitras.denoncontrol.core.Connection
 import io.github.varitras.denoncontrol.core.Device
 import io.github.varitras.denoncontrol.core.DeviceException
 import io.github.varitras.denoncontrol.core.FoundDevice
+import io.github.varitras.denoncontrol.core.LevelControl
 import io.github.varitras.denoncontrol.core.PlaybackTask
 import io.github.varitras.denoncontrol.core.ReceiverListener
 import io.github.varitras.denoncontrol.core.ReceiverView
@@ -40,6 +41,7 @@ class FakeReceiverLink(vararg names: String) :
     /** While not `null`, every volume waits for its own answer here. */
     var volumeAnswers: MutableList<CompletableDeferred<CommandOutcome>>? = null
     var isLoud = false
+    var showsHdmiValues = false
 
     /** Reports every volume it takes, as a receiver does. */
     var tellsVolume = false
@@ -128,7 +130,17 @@ class FakeReceiverLink(vararg names: String) :
 
     override suspend fun setSleep(zone: ZoneId, minutes: UShort?) = note("sleep $minutes", zone)
 
+    override suspend fun setToneControl(on: Boolean) = note("tone control $on")
+
+    override suspend fun setLevel(control: LevelControl, decibels: Float) = note("$control $decibels")
+
+    override suspend fun stepLevel(control: LevelControl, up: Boolean) = note("$control ${if (up) "up" else "down"}")
+
+    override suspend fun setDialogueEnhancer(value: UByte) = note("dialogue $value")
+
     override suspend fun playback(task: PlaybackTask) = note("playback $task")
+
+    override suspend fun loadMoreQueue() = note("more queue")
 
     private fun note(call: String, zone: ZoneId = ZoneId.MAIN): CommandOutcome {
         calls += if (zone == ZoneId.MAIN) call else "$call in zone 2"
@@ -139,7 +151,9 @@ class FakeReceiverLink(vararg names: String) :
         isLoud = allowed
     }
 
-    override fun showHdmiValues(visible: Boolean) = Unit
+    override fun showHdmiValues(visible: Boolean) {
+        showsHdmiValues = visible
+    }
 
     companion object {
         const val SEARCH_TIME = 2_000L

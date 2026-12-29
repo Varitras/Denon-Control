@@ -29,6 +29,12 @@ private val lockedLevel = LevelView(
 )
 private val lockedChoice = ChoiceView(value = null, choices = 4u, block = BlockReason.NOT_OFFERED)
 
+/** One that can be changed, unless [block] says why not. */
+fun level(value: Float?, block: BlockReason? = null, step: Float = 1f, stepsOnly: Boolean = false) =
+    LevelView(value, minimum = -6f, maximum = 6f, step, stepsOnly, block)
+
+fun choice(value: Int?, block: BlockReason? = null) = ChoiceView(value?.toUByte(), choices = 4u, block)
+
 fun value(text: String) = Reading.Value(text)
 
 fun unchanged(text: String) = VideoValue(value(text), value(text), isConverted = false)

@@ -40,7 +40,9 @@ class SettingsStoreTest {
             .settled(),
         page = PageId.Music,
         followsSource = false,
-        takesCoverColour = false
+        takesCoverColour = false,
+        brightness = Brightness.Dark,
+        accent = AccentSource.Wallpaper
     )
 
     @Test

@@ -11,21 +11,38 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
-/** How the user set up the start pages. */
+/** [key] is the name in the settings. */
+enum class Brightness(val key: String) {
+    System("system"),
+    Light("light"),
+    Dark("dark")
+}
+
+/** Where the accent colour comes from; [key] is the name in the settings. */
+enum class AccentSource(val key: String) {
+    Blue("blue"),
+    Wallpaper("wallpaper")
+}
+
+/** How the user set up the start pages and the look of the app. */
 data class HomeSettings(
     val pages: HomePages = HomePages(),
     /** The page shown last. */
     val page: PageId = PageId.Cinema,
     /** Turns to the page that suits a new source. */
     val followsSource: Boolean = true,
-    /** The music page takes its accent colour from the cover. */
-    val takesCoverColour: Boolean = true
+    /** The music page and the player take their accent colour from the cover. */
+    val takesCoverColour: Boolean = true,
+    val brightness: Brightness = Brightness.System,
+    val accent: AccentSource = AccentSource.Blue
 )
 
 private const val PAGES = "pages"
 private const val PAGE = "page"
 private const val FOLLOWS_SOURCE = "followsSource"
 private const val TAKES_COVER_COLOUR = "takesCoverColour"
+private const val BRIGHTNESS = "brightness"
+private const val ACCENT = "accent"
 private const val ID = "id"
 private const val NAME = "name"
 private const val IS_HIDDEN = "hidden"
@@ -50,7 +67,9 @@ internal fun homeSettingsOf(saved: JSONObject): HomeSettings {
         pages = HomePages(reachable),
         page = PageId.entries.find { it.key == saved.optString(PAGE) } ?: usual.page,
         followsSource = saved.optBoolean(FOLLOWS_SOURCE, usual.followsSource),
-        takesCoverColour = saved.optBoolean(TAKES_COVER_COLOUR, usual.takesCoverColour)
+        takesCoverColour = saved.optBoolean(TAKES_COVER_COLOUR, usual.takesCoverColour),
+        brightness = Brightness.entries.find { it.key == saved.optString(BRIGHTNESS) } ?: usual.brightness,
+        accent = AccentSource.entries.find { it.key == saved.optString(ACCENT) } ?: usual.accent
     )
 }
 
@@ -81,6 +100,8 @@ internal fun HomeSettings.writeTo(saved: JSONObject) {
     saved.put(PAGE, page.key)
     saved.put(FOLLOWS_SOURCE, followsSource)
     saved.put(TAKES_COVER_COLOUR, takesCoverColour)
+    saved.put(BRIGHTNESS, brightness.key)
+    saved.put(ACCENT, accent.key)
 }
 
 private fun tilesOf(page: HomePage): JSONArray {

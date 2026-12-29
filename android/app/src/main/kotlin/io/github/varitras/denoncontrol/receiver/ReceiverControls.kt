@@ -1,5 +1,6 @@
 package io.github.varitras.denoncontrol.receiver
 
+import io.github.varitras.denoncontrol.core.LevelControl
 import io.github.varitras.denoncontrol.core.PlaybackTask
 import io.github.varitras.denoncontrol.core.SoundCategory
 import io.github.varitras.denoncontrol.core.SoundModeChoice
@@ -25,8 +26,21 @@ interface ReceiverControls {
     /** `null` switches Dirac off. */
     fun selectDiracSlot(slot: UByte?)
 
+    /** Whether bass and treble count at all. */
+    fun setToneControl(isOn: Boolean)
+
+    fun setLevel(control: LevelControl, decibels: Float)
+
+    fun stepLevel(control: LevelControl, isUp: Boolean)
+
+    /** [value] as the receiver library counts it, from 0 for off. */
+    fun setDialogueEnhancer(value: UByte)
+
     /** `null` ends the timer. */
     fun setSleep(minutes: Int?)
 
     fun playback(task: PlaybackTask)
+
+    /** Reads on where the known part of the queue ends. */
+    fun loadMoreQueue()
 }

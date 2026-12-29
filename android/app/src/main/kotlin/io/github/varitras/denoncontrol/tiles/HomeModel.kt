@@ -7,6 +7,8 @@ import io.github.varitras.denoncontrol.core.SourceKind
 import io.github.varitras.denoncontrol.core.ZoneId
 import io.github.varitras.denoncontrol.receiver.AppState
 import io.github.varitras.denoncontrol.receiver.Notice
+import io.github.varitras.denoncontrol.settings.AccentSource
+import io.github.varitras.denoncontrol.settings.Brightness
 import io.github.varitras.denoncontrol.settings.HomeSettings
 import io.github.varitras.denoncontrol.settings.SettingsStore
 import java.io.IOException
@@ -131,6 +133,21 @@ class HomeModel(
         arrange { show(id) }
         show(id)
     }
+
+    /** Turns to the page and arranges it, one that was hidden, too. */
+    fun arrangePage(id: PageId) {
+        showPage(id)
+        jump.turned()
+        startArranging()
+    }
+
+    fun setFollowsSource(isWanted: Boolean) = change { it.copy(followsSource = isWanted) }
+
+    fun setTakesCoverColour(isWanted: Boolean) = change { it.copy(takesCoverColour = isWanted) }
+
+    fun setBrightness(brightness: Brightness) = change { it.copy(brightness = brightness) }
+
+    fun setAccent(accent: AccentSource) = change { it.copy(accent = accent) }
 
     fun undo() = change { it.copy(pages = it.pages.undo()) }
 

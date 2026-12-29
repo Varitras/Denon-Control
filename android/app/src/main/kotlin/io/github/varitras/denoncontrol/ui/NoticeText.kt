@@ -11,6 +11,7 @@ import io.github.varitras.denoncontrol.receiver.Notice
 /** `null` for what needs no words. */
 fun noticeText(resources: Resources, notice: Notice): String? = when (notice) {
     is Notice.Command -> outcomeText(resources, notice.outcome)
+    Notice.SwitchedOff -> resources.getString(R.string.switched_off)
     is Notice.Devices -> deviceProblemText(resources, notice.problem)
     Notice.SettingsReset -> resources.getString(R.string.settings_reset)
     Notice.SettingsNotSaved -> resources.getString(R.string.settings_not_saved)

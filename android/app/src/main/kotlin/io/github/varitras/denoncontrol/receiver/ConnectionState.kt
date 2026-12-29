@@ -38,6 +38,9 @@ sealed interface ConnectionState {
 sealed interface Notice {
     data class Command(val outcome: CommandOutcome) : Notice
 
+    /** The main zone went off by the user's hand, and can come back at once. */
+    data object SwitchedOff : Notice
+
     data class Devices(val problem: DeviceException) : Notice
 
     /** The saved settings were damaged and were put aside. */

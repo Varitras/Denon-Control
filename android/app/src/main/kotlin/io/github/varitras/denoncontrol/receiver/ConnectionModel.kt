@@ -8,6 +8,7 @@ import io.github.varitras.denoncontrol.core.Connection
 import io.github.varitras.denoncontrol.core.Device
 import io.github.varitras.denoncontrol.core.DeviceException
 import io.github.varitras.denoncontrol.core.FoundDevice
+import io.github.varitras.denoncontrol.core.LevelControl
 import io.github.varitras.denoncontrol.core.PlaybackTask
 import io.github.varitras.denoncontrol.core.ReceiverListener
 import io.github.varitras.denoncontrol.core.ReceiverView
@@ -184,7 +185,15 @@ class ConnectionModel(
         }
     }
 
-    override fun setPower(isOn: Boolean, zone: ZoneId) = command { link.setPower(zone, isOn) }
+    override fun setPower(isOn: Boolean, zone: ZoneId) {
+        val isMain = zone == ZoneId.MAIN
+        if (isMain && notice == Notice.SwitchedOff) noticeShown(Notice.SwitchedOff)
+        command {
+            val outcome = link.setPower(zone, isOn)
+            if (isMain && !isOn && outcome == CommandOutcome.Confirmed) tell(Notice.SwitchedOff)
+            outcome
+        }
+    }
 
     override fun setMuted(isMuted: Boolean, zone: ZoneId) = command { link.setMuted(zone, isMuted) }
 
@@ -202,9 +211,19 @@ class ConnectionModel(
 
     override fun selectDiracSlot(slot: UByte?) = command { link.selectDiracSlot(slot) }
 
+    override fun setToneControl(isOn: Boolean) = command { link.setToneControl(isOn) }
+
+    override fun setLevel(control: LevelControl, decibels: Float) = command { link.setLevel(control, decibels) }
+
+    override fun stepLevel(control: LevelControl, isUp: Boolean) = command { link.stepLevel(control, isUp) }
+
+    override fun setDialogueEnhancer(value: UByte) = command { link.setDialogueEnhancer(value) }
+
     override fun setSleep(minutes: Int?) = command { link.setSleep(ZoneId.MAIN, minutes?.toUShort()) }
 
     override fun playback(task: PlaybackTask) = command { link.playback(task) }
+
+    override fun loadMoreQueue() = command { link.loadMoreQueue() }
 
     fun startVolumeDrag() = volume.startDrag()
 
