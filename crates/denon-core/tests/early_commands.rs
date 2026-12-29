@@ -300,3 +300,20 @@ async fn a_new_connection_reads_the_zone_before_it_takes_commands() {
     .await;
     assert!(!handle.snapshot().takes_basic_commands(Zone::Main));
 }
+
+/// The device info comes over HTTP and can take a second or more; nothing about the volume needs it.
+#[tokio::test(start_paused = true)]
+async fn the_volume_is_asked_before_the_device_info_is_read() {
+    let (receiver, handle) = connect().await;
+    wait_until_online(&handle).await;
+    let lines: Vec<String> = receiver
+        .sent_lines()
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect();
+    let first_of_the_round = lines.iter().position(|line| line == "SSINFFRM ?");
+    for query in ["ZM?", "MV?"] {
+        let asked = lines.iter().position(|line| line == query);
+        assert!(asked.is_some() && asked < first_of_the_round, "{lines:?}");
+    }
+}
