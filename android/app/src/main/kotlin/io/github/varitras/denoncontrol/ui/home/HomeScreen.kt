@@ -19,7 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -38,6 +38,8 @@ import io.github.varitras.denoncontrol.tiles.HomeModel
 import io.github.varitras.denoncontrol.tiles.HomePage
 import io.github.varitras.denoncontrol.tiles.HomeState
 import io.github.varitras.denoncontrol.tiles.PageId
+import io.github.varitras.denoncontrol.ui.parts.FittingText
+import io.github.varitras.denoncontrol.ui.parts.shown
 import io.github.varitras.denoncontrol.ui.theme.Shapes
 import io.github.varitras.denoncontrol.ui.theme.Sizes
 import io.github.varitras.denoncontrol.ui.theme.Spacing
@@ -59,61 +61,51 @@ fun usualPageName(id: PageId): String = stringResource(
 
 /** The start pages beside one another, [header] above the tiles of each. */
 @Composable
-fun HomeScreen(
-    state: HomeState,
-    model: HomeModel,
-    content: HomeContent,
-    showHdmiValues: (Boolean) -> Unit,
-    header: @Composable () -> Unit
-) = Column(Modifier.fillMaxSize()) {
-    val pages = state.pages.shown
-    val current = pages.indexOfFirst { it.id == state.page.id }
-    val pager = rememberPagerState(current) { pages.size }
-    val shown by rememberUpdatedState(state)
-    LaunchedEffect(current, pages.size) {
-        if (pager.settledPage != current || pager.targetPage != current) {
-            pager.animateScrollToPage(current, animationSpec = tween(TURN_MILLISECONDS))
+fun HomeScreen(state: HomeState, model: HomeModel, content: HomeContent, header: @Composable () -> Unit) =
+    Column(Modifier.fillMaxSize()) {
+        val pages = state.pages.shown
+        val current = pages.indexOfFirst { it.id == state.page.id }
+        val pager = rememberPagerState(current) { pages.size }
+        val shown by rememberUpdatedState(state)
+        LaunchedEffect(current, pages.size) {
+            if (pager.settledPage != current || pager.targetPage != current) {
+                pager.animateScrollToPage(current, animationSpec = tween(TURN_MILLISECONDS))
+            }
         }
-    }
-    LaunchedEffect(pager) {
-        snapshotFlow { pager.settledPage }.drop(1).collect { settled ->
-            // While a page is arranged nobody swipes; the pager moves when one is hidden or shown.
-            if (shown.isArranging) return@collect
-            val page = shown.pages.shown.getOrNull(settled)
-            if (page != null && page.id != shown.page.id) model.turnTo(page.id)
+        LaunchedEffect(pager) {
+            snapshotFlow { pager.settledPage }.drop(1).collect { settled ->
+                // While a page is arranged nobody swipes; the pager moves when one is hidden or shown.
+                if (shown.isArranging) return@collect
+                val page = shown.pages.shown.getOrNull(settled)
+                if (page != null && page.id != shown.page.id) model.turnTo(page.id)
+            }
         }
-    }
-    if (state.page.tiles.any { it.kind.showsHdmiValues }) HdmiValuesOnScreen(showHdmiValues)
-
-    if (!state.isArranging && pages.size > 1) {
-        val names = pages.map { pageName(it) }
-        PageSwitcher(names, current, Modifier.padding(horizontal = Spacing.page)) { model.turnTo(pages[it].id) }
-    }
-    val actions = remember(model) {
-        ArrangeActions(model::startArranging, model::remove, model::resize, model::move)
-    }
-    HorizontalPager(
-        pager,
-        Modifier.weight(1f).padding(top = Spacing.gap),
-        userScrollEnabled = !state.isArranging
-    ) { index ->
-        val page = pages.getOrNull(index) ?: return@HorizontalPager
-        if (page.tiles.isEmpty()) {
-            EmptyPage(state.isArranging, model::startArranging, header)
-        } else {
-            TileGridView(page, state.isArranging, actions, header = header) { tile, modifier ->
-                HomeTile(tile, content, state.isArranging, modifier)
+        if (!state.isArranging && pages.size > 1) {
+            val names = pages.map { pageName(it) }
+            PageSwitcher(names, current, Modifier.padding(horizontal = Spacing.page)) { model.turnTo(pages[it].id) }
+        }
+        val actions = remember(model) {
+            ArrangeActions(model::startArranging, model::remove, model::resize, model::move)
+        }
+        HorizontalPager(
+            pager,
+            Modifier.weight(1f).padding(top = Spacing.gap),
+            userScrollEnabled = !state.isArranging
+        ) { index ->
+            val page = pages.getOrNull(index) ?: return@HorizontalPager
+            // While two pages are to be seen, only the cover of one can lead to the player.
+            val motion = LocalCoverMotion.current.takeIf { page.id == state.page.id } ?: { Modifier }
+            CompositionLocalProvider(LocalCoverMotion provides motion) {
+                if (page.tiles.isEmpty()) {
+                    EmptyPage(state.isArranging, model::startArranging, header)
+                } else {
+                    TileGridView(page, state.isArranging, actions, header = header) { tile, modifier ->
+                        HomeTile(tile, content, state.isArranging, modifier)
+                    }
+                }
             }
         }
     }
-}
-
-/** The receiver tells these only when asked, which is worth it only while they can be seen. */
-@Composable
-private fun HdmiValuesOnScreen(show: (Boolean) -> Unit) = DisposableEffect(show) {
-    show(true)
-    onDispose { show(false) }
-}
 
 @Composable
 private fun EmptyPage(isArranging: Boolean, arrange: () -> Unit, header: @Composable () -> Unit) = Column(

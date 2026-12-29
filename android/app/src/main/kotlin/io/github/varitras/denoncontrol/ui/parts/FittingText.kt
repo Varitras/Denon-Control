@@ -1,4 +1,4 @@
-package io.github.varitras.denoncontrol.ui.home
+package io.github.varitras.denoncontrol.ui.parts
 
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.material3.Text
@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
@@ -80,6 +81,9 @@ private fun TextMeasurer.fit(
     val comfortable = with(density) { maxOf(smallest, style.fontSize.toPx() * COMFORTABLE) }
     return fitting(comfortable) ?: fitting(smallest) ?: FittedText(texts.last(), density.smallest(style))
 }
+
+/** For a text with a box of its own around it, as [FittingText] has: the heading is what it says. */
+fun Modifier.asHeading() = semantics(mergeDescendants = true) { heading() }
 
 /**
  * Shows the first of [texts] that fits, the longest comes first. It gets smaller before a shorter one

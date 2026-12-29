@@ -30,6 +30,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -54,6 +56,13 @@ import io.github.varitras.denoncontrol.core.PlayingView
 import io.github.varitras.denoncontrol.core.Reading
 import io.github.varitras.denoncontrol.core.SourceKind
 import io.github.varitras.denoncontrol.tiles.TileSize
+import io.github.varitras.denoncontrol.ui.parts.FittingText
+import io.github.varitras.denoncontrol.ui.parts.Shown
+import io.github.varitras.denoncontrol.ui.parts.formatNames
+import io.github.varitras.denoncontrol.ui.parts.readingText
+import io.github.varitras.denoncontrol.ui.parts.shownPicture
+import io.github.varitras.denoncontrol.ui.parts.sourceIcon
+import io.github.varitras.denoncontrol.ui.parts.sourceName
 import io.github.varitras.denoncontrol.ui.theme.Shapes
 import io.github.varitras.denoncontrol.ui.theme.Sizes
 import io.github.varitras.denoncontrol.ui.theme.Spacing
@@ -83,8 +92,9 @@ fun NowPlayingTile(content: HomeContent, size: TileSize) {
     }
 }
 
+/** Who and from what, in full and in short. */
 @Composable
-private fun byLine(content: HomeContent, playing: PlayingView): List<String> {
+fun byLine(content: HomeContent, playing: PlayingView): List<String> {
     val source = content.view.main.source?.let { sourceName(it) }
     val station = playing.station.takeIf { playing.title != null }
     val full = listOfNotNull(playing.artist, playing.album ?: station)
@@ -94,7 +104,7 @@ private fun byLine(content: HomeContent, playing: PlayingView): List<String> {
 
 /** Format and sample rate, as far as told. */
 @Composable
-private fun soundLine(content: HomeContent): List<String> {
+fun soundLine(content: HomeContent): List<String> {
     val signal = content.view.signal
     val formats = if (signal.format is Reading.Value) formatNames(signal.format) else emptyList()
     val rate = (signal.sampleRate as? Reading.Value)?.let { readingText(it) }
@@ -102,19 +112,23 @@ private fun soundLine(content: HomeContent): List<String> {
     return (full + listOfNotNull(rate)).ifEmpty { listOf("") }
 }
 
+/** Gives the cover its way from the tile to the player and back. */
+val LocalCoverMotion = compositionLocalOf<@Composable () -> Modifier> { { Modifier } }
+
 /** The cover, or the picture of the source where there is none. */
 @Composable
-private fun CoverPicture(content: HomeContent, modifier: Modifier, icon: Dp) {
+fun CoverPicture(content: HomeContent, modifier: Modifier, icon: Dp) {
+    val place = LocalCoverMotion.current().then(modifier)
     val colours = MaterialTheme.colorScheme
     val cover = content.cover
     if (cover == null) {
-        Box(modifier.background(colours.surfaceContainerHighest), Alignment.Center) {
+        Box(place.background(colours.surfaceContainerHighest), Alignment.Center) {
             Icon(sourceIcon(content.view.main.source?.kind), null, Modifier.size(icon), tint = colours.primary)
         }
         return
     }
     val picture = remember(cover) { cover.picture.asImageBitmap() }
-    Image(picture, null, modifier, contentScale = ContentScale.Crop)
+    Image(picture, null, place, contentScale = ContentScale.Crop)
 }
 
 @Composable
@@ -222,13 +236,13 @@ private const val TITLE_SHARE = 1.4f
 @Composable
 private fun Progress(content: HomeContent, playing: PlayingView) {
     val duration = playing.durationMs?.toLong()?.takeIf { it > 0 } ?: return
-    val position by produceState(positionNow(content, playing), content.viewAt, playing.state) {
-        value = positionNow(content, playing)
-        while (playing.state == PlayingState.PLAYING && content.isCurrent) {
-            delay(PROGRESS_MILLISECONDS)
-            value = positionNow(content, playing)
-        }
-    }
+    val position by playbackPosition(content, playing)
+    PlaybackProgress { position.toFloat() / duration }
+}
+
+/** A thin line, filled as far as [part] from 0 to 1. */
+@Composable
+fun PlaybackProgress(part: () -> Float) {
     val colours = MaterialTheme.colorScheme
     Box(
         Modifier
@@ -237,11 +251,21 @@ private fun Progress(content: HomeContent, playing: PlayingView) {
             .clip(CircleShape)
             .background(colours.surfaceContainerHighest)
             .drawBehind {
-                val part = (position.toFloat() / duration).coerceIn(0f, 1f)
-                drawRect(colours.primary, size = Size(size.width * part, size.height))
+                drawRect(colours.primary, size = Size(size.width * part().coerceIn(0f, 1f), size.height))
             }
     )
 }
+
+/** Where the title stands, in milliseconds, counted on while it plays. */
+@Composable
+fun playbackPosition(content: HomeContent, playing: PlayingView): State<Long> =
+    produceState(positionNow(content, playing), content.viewAt, playing.state, content.isCurrent) {
+        value = positionNow(content, playing)
+        while (playing.state == PlayingState.PLAYING && content.isCurrent) {
+            delay(PROGRESS_MILLISECONDS)
+            value = positionNow(content, playing)
+        }
+    }
 
 /** Milliseconds. The receiver tells a position now and then, and in between it goes on by itself. */
 private fun positionNow(content: HomeContent, playing: PlayingView): Long {
@@ -250,7 +274,8 @@ private fun positionNow(content: HomeContent, playing: PlayingView): Long {
     return if (isRunning) told + SystemClock.elapsedRealtime() - content.viewAt else told
 }
 
-private fun playOrPause(playing: PlayingView): Triple<ImageVector, Int, PlaybackTask> =
+/** Picture, name and task of the button in the middle. */
+fun playOrPause(playing: PlayingView): Triple<ImageVector, Int, PlaybackTask> =
     if (playing.state == PlayingState.PLAYING) {
         Triple(Icons.Rounded.Pause, R.string.pause, PlaybackTask.Pause)
     } else {

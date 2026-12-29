@@ -1,4 +1,4 @@
-package io.github.varitras.denoncontrol.ui.home
+package io.github.varitras.denoncontrol.ui.parts
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalConfiguration
@@ -94,6 +94,10 @@ fun shownPicture(signal: SignalView): Shown = when (signal.hasPicture) {
     false -> Shown(stringResource(R.string.no_picture))
     else -> shown(signal.resolution)
 }
+
+/** An analogue source has no sample rate, which does not mean that no signal arrives. */
+val SignalView.toldSampleRate: Reading
+    get() = if (sampleRate == Reading.NoSignal && format is Reading.Value) Reading.Unknown else sampleRate
 
 /** The name set at the receiver, which has none for its streaming module. */
 @Composable

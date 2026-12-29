@@ -1,10 +1,15 @@
 package io.github.varitras.denoncontrol.ui
 
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import io.github.varitras.denoncontrol.receiver.ConnectionModel
 import io.github.varitras.denoncontrol.receiver.FakeNetwork
 import io.github.varitras.denoncontrol.receiver.FakeReceiverLink
@@ -14,7 +19,6 @@ import io.github.varitras.denoncontrol.receiver.isSoundOnlyInTests
 import io.github.varitras.denoncontrol.settings.SettingsStore
 import io.github.varitras.denoncontrol.tiles.Covers
 import io.github.varitras.denoncontrol.tiles.HomeModel
-import io.github.varitras.denoncontrol.ui.theme.DenonControlTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Rule
@@ -35,7 +39,9 @@ abstract class AppScreen {
     protected val system = SystemActions(
         askForLocalNetwork = { asked += "permission" },
         openAppSettings = { asked += "app settings" },
-        openWifiSettings = { asked += "wifi settings" }
+        openWifiSettings = { asked += "wifi settings" },
+        openLanguageSettings = { asked += "language settings" },
+        openLink = { asked += it }
     )
 
     protected fun show(
@@ -62,15 +68,27 @@ abstract class AppScreen {
             disk = Dispatchers.Unconfined
         )
         screen.setContent {
+            backPresses = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
             val state by model.state.collectAsState()
             val pages by home.state.collectAsState()
-            DenonControlTheme { App(state, model, pages, home, system) }
+            App(state, model, pages, home, system)
         }
         screen.runOnIdle { model.enter(access) }
         return model
     }
 
-    protected fun tap(text: String) {
+    private var backPresses: OnBackPressedDispatcher? = null
+
+    protected fun goBack() {
+        screen.runOnIdle { checkNotNull(backPresses).onBackPressed() }
+        screen.waitForIdle()
+    }
+
+    protected fun tap(text: String, isFirst: Boolean = false) {
+        if (isFirst) {
+            screen.onAllNodesWithText(text).onFirst().performScrollTo().performClick()
+            return screen.waitForIdle()
+        }
         screen.onNodeWithText(text).performClick()
         screen.waitForIdle()
     }

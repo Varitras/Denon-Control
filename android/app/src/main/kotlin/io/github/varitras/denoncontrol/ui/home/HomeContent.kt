@@ -6,10 +6,10 @@ import io.github.varitras.denoncontrol.tiles.Cover
 import io.github.varitras.denoncontrol.tiles.HomeSheet
 import io.github.varitras.denoncontrol.tiles.TileKind
 
-/** The pages a tile leads to; `null` for one that cannot be opened. */
-class HomeNavigation(val openSignal: (() -> Unit)? = null, val openPlayer: (() -> Unit)? = null)
+/** The pages a tile leads to. */
+class HomeNavigation(val openSignal: () -> Unit, val openPlayer: () -> Unit)
 
-/** All the tiles show, and whom they tell what was tapped. */
+/** All that tiles and pages show, and whom they tell what was tapped. */
 class HomeContent(
     val view: ReceiverView,
     /** When [view] was told, on the phone's running time. */

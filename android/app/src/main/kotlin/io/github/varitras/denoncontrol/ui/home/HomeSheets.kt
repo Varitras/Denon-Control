@@ -43,6 +43,11 @@ import io.github.varitras.denoncontrol.core.ZoneId
 import io.github.varitras.denoncontrol.core.ZoneView
 import io.github.varitras.denoncontrol.tiles.HomeSheet
 import io.github.varitras.denoncontrol.ui.VolumeKeysReachActivity
+import io.github.varitras.denoncontrol.ui.parts.FittingText
+import io.github.varitras.denoncontrol.ui.parts.categoryName
+import io.github.varitras.denoncontrol.ui.parts.diracNames
+import io.github.varitras.denoncontrol.ui.parts.sourceIcon
+import io.github.varitras.denoncontrol.ui.parts.sourceName
 import io.github.varitras.denoncontrol.ui.theme.Sizes
 import io.github.varitras.denoncontrol.ui.theme.Spacing
 import io.github.varitras.denoncontrol.ui.theme.withTabularDigits

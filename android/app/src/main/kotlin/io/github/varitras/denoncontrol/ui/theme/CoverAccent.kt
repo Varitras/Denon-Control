@@ -1,8 +1,13 @@
 package io.github.varitras.denoncontrol.ui.theme
 
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.core.graphics.ColorUtils
 
 /** What text needs against what is behind it. */
@@ -31,6 +36,17 @@ fun accentOf(hue: Float, isDark: Boolean): Accent? {
         )
     }
     return accent.takeIf { it.isLegible(colourScheme(isDark)) }
+}
+
+/** The accent of the phone's wallpaper; `null` if it were hard to read. */
+@Composable
+fun wallpaperAccent(isDark: Boolean): Accent? {
+    val context = LocalContext.current
+    return remember(context, isDark) {
+        val colours = if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        Accent(colours.primary, colours.onPrimary, colours.secondaryContainer, colours.onSecondaryContainer)
+            .takeIf { it.isLegible(colourScheme(isDark)) }
+    }
 }
 
 /** Whether every pair of text and background with this accent has enough contrast on [colours]. */

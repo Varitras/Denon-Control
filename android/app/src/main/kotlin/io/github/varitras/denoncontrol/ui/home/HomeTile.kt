@@ -5,7 +5,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Input
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
@@ -41,7 +44,14 @@ import io.github.varitras.denoncontrol.core.ZoneId
 import io.github.varitras.denoncontrol.tiles.HomeSheet
 import io.github.varitras.denoncontrol.tiles.Tile
 import io.github.varitras.denoncontrol.tiles.TileKind
+import io.github.varitras.denoncontrol.ui.parts.FittingText
+import io.github.varitras.denoncontrol.ui.parts.Shown
+import io.github.varitras.denoncontrol.ui.parts.readingText
+import io.github.varitras.denoncontrol.ui.parts.shown
+import io.github.varitras.denoncontrol.ui.parts.shownPicture
+import io.github.varitras.denoncontrol.ui.parts.toldSampleRate
 import io.github.varitras.denoncontrol.ui.theme.Shapes
+import io.github.varitras.denoncontrol.ui.theme.Spacing
 import io.github.varitras.denoncontrol.ui.theme.TileType
 
 /** For values that may be those of an earlier connection. */
@@ -217,7 +227,7 @@ private fun TileContent(tile: Tile, content: HomeContent) {
 
         TileKind.SampleRate -> SingleValue(
             listOf(tileName(tile.kind), stringResource(R.string.sample_rate_short)),
-            Shown(readingText(signal.sampleRate)),
+            Shown(readingText(signal.toldSampleRate)),
             isNarrow
         )
 
@@ -230,3 +240,14 @@ private fun TileContent(tile: Tile, content: HomeContent) {
 
 /** One column has room for one side only; its arrow says that there is another. */
 private fun Shown.inTile(isNarrow: Boolean) = if (isNarrow) Shown(texts.takeLast(1), isConverted, spoken) else this
+
+private val ZONE_TILE_HEIGHT = 84.dp
+
+/** Zone 2 plays on by itself while the main zone is off. */
+@Composable
+fun RunningZone2(content: HomeContent) = HomeTile(
+    Tile(TileKind.Zone2),
+    content,
+    isArranging = false,
+    Modifier.widthIn(max = Spacing.pageWidth / 2).fillMaxWidth().height(ZONE_TILE_HEIGHT)
+)

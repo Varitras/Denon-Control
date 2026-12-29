@@ -28,6 +28,16 @@ import io.github.varitras.denoncontrol.core.Reading
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.SignalView
 import io.github.varitras.denoncontrol.core.VideoValue
+import io.github.varitras.denoncontrol.ui.parts.FittingText
+import io.github.varitras.denoncontrol.ui.parts.Shown
+import io.github.varitras.denoncontrol.ui.parts.ValueRow
+import io.github.varitras.denoncontrol.ui.parts.formatNames
+import io.github.varitras.denoncontrol.ui.parts.readingText
+import io.github.varitras.denoncontrol.ui.parts.rememberMeasurer
+import io.github.varitras.denoncontrol.ui.parts.roomCorrectionNames
+import io.github.varitras.denoncontrol.ui.parts.shown
+import io.github.varitras.denoncontrol.ui.parts.shownPicture
+import io.github.varitras.denoncontrol.ui.parts.toldSampleRate
 import io.github.varitras.denoncontrol.ui.theme.Spacing
 import io.github.varitras.denoncontrol.ui.theme.TileType
 import java.time.Instant
@@ -96,7 +106,7 @@ fun SoundTile(view: ReceiverView, isLow: Boolean) {
         listOf(
             ValueRow(stringResource(R.string.signal_in_short), readingText(signal.channelsIn)),
             ValueRow(stringResource(R.string.signal_out_short), readingText(signal.channelsOut)),
-            ValueRow(stringResource(R.string.sample_rate_short), readingText(signal.sampleRate)),
+            ValueRow(stringResource(R.string.sample_rate_short), readingText(signal.toldSampleRate)),
             ValueRow(stringResource(R.string.room_short), roomCorrectionNames(view.sound.room).last())
         )
     )
@@ -144,28 +154,37 @@ fun InAndOutTile(view: ReceiverView, height: Int) {
     val picture = if (signal.hasPicture == false) {
         listOf(ValueRow(stringResource(R.string.signal_picture), stringResource(R.string.no_picture)))
     } else {
-        listOf(
-            tableRow(stringResource(R.string.picture_resolution), signal.resolution),
-            tableRow(stringResource(R.string.picture_hdr), signal.hdr),
-            tableRow(stringResource(R.string.picture_colour_space), signal.colourSpace),
-            tableRow(stringResource(R.string.picture_colour_depth), signal.colourDepth),
-            tableRow(stringResource(R.string.colorimetry), signal.colorimetry)
-        )
+        pictureRows(signal)
     }
-    val sound = listOf(
-        ValueRow(stringResource(R.string.sound_format), readingText(signal.format)),
-        ValueRow(stringResource(R.string.sound_mode), view.sound.mode ?: stringResource(R.string.value_unknown)),
-        ValueRow(stringResource(R.string.sound_sample_rate), readingText(signal.sampleRate)),
-        ValueRow(stringResource(R.string.channel_layout), readingText(signal.layout))
-    )
-    val channels = tableRow(stringResource(R.string.sound_channels), signal.channelsIn, signal.channelsOut)
     ValueTable(
         stringResource(R.string.signal),
         // In large type more rows would only make all of them small.
-        (listOf(channels) + picture + sound).take(if (height == 2) ROWS_IN_LOW_TABLE else ROWS_IN_TABLE),
+        (listOf(channelsRow(signal)) + picture + soundRows(view))
+            .take(if (height == 2) ROWS_IN_LOW_TABLE else ROWS_IN_TABLE),
         Modifier.fillMaxSize().padding(18.dp, 12.dp)
     )
 }
+
+@Composable
+fun pictureRows(signal: SignalView): List<ValueRow> = listOf(
+    tableRow(stringResource(R.string.picture_resolution), signal.resolution),
+    tableRow(stringResource(R.string.picture_hdr), signal.hdr),
+    tableRow(stringResource(R.string.picture_colour_space), signal.colourSpace),
+    tableRow(stringResource(R.string.picture_colour_depth), signal.colourDepth),
+    tableRow(stringResource(R.string.colorimetry), signal.colorimetry)
+)
+
+@Composable
+fun channelsRow(signal: SignalView): ValueRow =
+    tableRow(stringResource(R.string.sound_channels), signal.channelsIn, signal.channelsOut)
+
+@Composable
+fun soundRows(view: ReceiverView): List<ValueRow> = listOf(
+    ValueRow(stringResource(R.string.sound_format), readingText(view.signal.format)),
+    ValueRow(stringResource(R.string.sound_mode), view.sound.mode ?: stringResource(R.string.value_unknown)),
+    ValueRow(stringResource(R.string.sound_sample_rate), readingText(view.signal.toldSampleRate)),
+    ValueRow(stringResource(R.string.channel_layout), readingText(view.signal.layout))
+)
 
 @Composable
 private fun tableRow(name: String, value: VideoValue) = tableRow(name, value.input, value.output)
@@ -188,7 +207,7 @@ private fun InAndOutLine(signal: SignalView) = Row(
     listOfNotNull(
         stringResource(R.string.signal_sound) to Shown(formatNames(signal.format)),
         stringResource(R.string.sound_channels) to channels,
-        stringResource(R.string.sample_rate_short) to Shown(readingText(signal.sampleRate)),
+        stringResource(R.string.sample_rate_short) to Shown(readingText(signal.toldSampleRate)),
         (stringResource(R.string.signal_picture) to shownPicture(signal)).takeIf { signal.hasPicture != false }
     ).forEach { (name, value) ->
         val colours = MaterialTheme.colorScheme

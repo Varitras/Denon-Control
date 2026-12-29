@@ -1,0 +1,201 @@
+package io.github.varitras.denoncontrol.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import io.github.varitras.denoncontrol.core.Reading
+import io.github.varitras.denoncontrol.core.ReceiverView
+import io.github.varitras.denoncontrol.core.VolumeScale
+import io.github.varitras.denoncontrol.receiver.AppState
+import io.github.varitras.denoncontrol.receiver.Scenes
+import io.github.varitras.denoncontrol.receiver.VolumeState
+import io.github.varitras.denoncontrol.receiver.isSoundOnlyInTests
+import io.github.varitras.denoncontrol.settings.HomeSettings
+import io.github.varitras.denoncontrol.settings.SettingsStore
+import io.github.varitras.denoncontrol.tiles.Covers
+import io.github.varitras.denoncontrol.tiles.HomeModel
+import io.github.varitras.denoncontrol.ui.home.HomeContent
+import io.github.varitras.denoncontrol.ui.home.RunningZone2
+import io.github.varitras.denoncontrol.ui.home.textProblems
+import io.github.varitras.denoncontrol.ui.home.words
+import io.github.varitras.denoncontrol.ui.more.AboutPage
+import io.github.varitras.denoncontrol.ui.more.AppearancePage
+import io.github.varitras.denoncontrol.ui.more.MoreActions
+import io.github.varitras.denoncontrol.ui.more.MorePage
+import io.github.varitras.denoncontrol.ui.player.PlayerPage
+import io.github.varitras.denoncontrol.ui.signal.SignalValues
+import io.github.varitras.denoncontrol.ui.sound.SoundControls
+import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+private enum class Shown { Signal, Sound, Player, More, Appearance, About, Standby }
+
+private data class PageLook(
+    val page: Shown = Shown.Signal,
+    val scene: ReceiverView = Scenes.film,
+    val fontScale: Float = 1f,
+    val isDark: Boolean = true,
+    val locale: Locale = Locale.GERMAN,
+    val width: Dp = 411.dp,
+    val isCurrent: Boolean = true
+)
+
+private const val PAGE = "page"
+
+/** Far more than any page needs, so that all of it is laid out; the player fills one screen. */
+private val WHOLE_PAGE = 9_000.dp
+private val ONE_SCREEN = 760.dp
+
+@RunWith(RobolectricTestRunner::class)
+class PageLooksTest {
+    @get:Rule
+    val screen = createComposeRule()
+
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val volume = VolumeState(minimum = -80f, decibels = -37.5f, scale = VolumeScale.ABSOLUTE)
+    private var look by mutableStateOf(PageLook())
+    private val home by lazy {
+        HomeModel(
+            MutableStateFlow(AppState(volume)),
+            SettingsStore(folder.root),
+            Covers { null },
+            ::isSoundOnlyInTests,
+            tell = {},
+            afterwards = CoroutineScope(Dispatchers.Unconfined),
+            disk = Dispatchers.Unconfined
+        )
+    }
+
+    @Composable
+    private fun Page(look: PageLook) = Phone(look.fontScale, look.locale, look.isDark) {
+        val content = contentOf(look.scene, isCurrent = look.isCurrent)
+        val height = if (look.page == Shown.Player) ONE_SCREEN else WHOLE_PAGE
+        // Without a scrolling parent nothing may be higher than the screen of the test.
+        Box(Modifier.verticalScroll(rememberScrollState())) {
+            Column(Modifier.testTag(PAGE).width(look.width).height(height)) { Content(look, content) }
+        }
+    }
+
+    @Composable
+    private fun Content(look: PageLook, content: HomeContent) = when (look.page) {
+        Shown.Signal -> SignalValues(content, volume)
+        Shown.Sound -> SoundControls(content)
+        Shown.Player -> PlayerPage(content, close = {}) {}
+        Shown.More -> MorePage(home.state.value.pages.pages, MoreActions({}, {}, {}, {}))
+        Shown.Appearance -> AppearancePage(HomeSettings(), home, openLanguage = {}, back = {})
+        Shown.About -> AboutPage(openLink = {}, openLicences = {}, back = {})
+        Shown.Standby -> StatusPage(standbyStatus {}) { RunningZone2(content) }
+    }
+
+    private fun node(): SemanticsNode = screen.onNodeWithTag(PAGE, useUnmergedTree = true).fetchSemanticsNode()
+
+    private fun see(next: PageLook): SemanticsNode {
+        look = next
+        screen.waitForIdle()
+        return node()
+    }
+
+    private fun looks(page: Shown, vararg scenes: ReceiverView) = scenes.flatMap { scene ->
+        listOf(1f, 2f).flatMap { fontScale ->
+            listOf(360.dp, 411.dp).flatMap { width ->
+                listOf(Locale.GERMAN, Locale.ENGLISH).flatMap { locale ->
+                    listOf(true, false).map {
+                        PageLook(page, scene, fontScale, isDark = it, locale, width, isCurrent = it)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun assertLegible(looks: List<PageLook>, mayEndInDots: Boolean = false) {
+        screen.setContent { Page(look) }
+        val problems = looks.flatMap { next ->
+            val page = see(next)
+            assertTrue("$next shows nothing", page.words().isNotEmpty())
+            page.textProblems(mayEndInDots).map { "$it [${next.page} x${next.fontScale} ${next.width} ${next.locale}]" }
+        }
+        assertEquals(problems.distinct().take(25).joinToString("\n"), 0, problems.size)
+    }
+
+    private val scenes = arrayOf(Scenes.film, Scenes.game, Scenes.television, Scenes.music, Scenes.nothing)
+
+    @Test
+    fun `the signal page cuts nothing off`() = assertLegible(looks(Shown.Signal, *scenes))
+
+    @Test
+    fun `the sound page cuts nothing off`() = assertLegible(looks(Shown.Sound, *scenes))
+
+    @Test
+    fun `the player cuts nothing off`() = assertLegible(looks(Shown.Player, Scenes.music, Scenes.station))
+
+    @Test
+    fun `the page More and what lies below it cut nothing off`() = assertLegible(
+        listOf(Shown.More, Shown.Appearance, Shown.About).flatMap { looks(it, Scenes.film) }
+    )
+
+    @Test
+    fun `standby cuts nothing off`() = assertLegible(looks(Shown.Standby, Scenes.film))
+
+    @Test
+    fun `names of any length end in dots at worst`() = assertLegible(
+        listOf(Shown.Signal, Shown.Sound, Shown.Player).flatMap { looks(it, Scenes.longNames) },
+        mayEndInDots = true
+    )
+
+    /** Hidden from the eye, but read out. */
+    private fun SemanticsNode.descriptions(): List<String> =
+        config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() + children.flatMap { it.descriptions() }
+
+    @Test
+    fun `the signal page names values, conversions and what the TV can show`() {
+        screen.setContent { Page(look) }
+        val words = see(PageLook(scene = Scenes.game)).words()
+        for (text in listOf(
+            "Game", "Zuspieler", "macht daraus", "HDMI-Ausgang 2", "1080p60 → 4K60", "RGB → YCbCr 4:4:4",
+            "AVR-X3800H", "42,5 (−37,5 dB)", "Fernseher an HDMI 1 unterstützt", "40 Gbit/s", "Bluetooth-Kopfhörer"
+        )) {
+            assertTrue("$text in $words", text in words)
+        }
+        val film = see(PageLook())
+        assertTrue("7.1.4, 10 von 14 spielen" in film.words())
+        assertTrue("Top Front links" in film.descriptions())
+    }
+
+    @Test
+    fun `without a picture there is no TV on the way`() {
+        screen.setContent { Page(look) }
+        val words = see(PageLook(scene = Scenes.television)).words()
+        assertTrue("Kein Bild" in words)
+        assertTrue("Diese Quelle liefert nur Ton" in words)
+        assertTrue(words.toString(), "Fernseher" !in words)
+        val none = Scenes.nothing.signal.copy(speakers = emptyList(), channelsOut = Reading.Unknown)
+        assertTrue("–" in see(PageLook(scene = Scenes.nothing.copy(signal = none))).words())
+    }
+}

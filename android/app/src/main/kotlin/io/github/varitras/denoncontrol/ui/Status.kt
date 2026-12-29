@@ -53,7 +53,10 @@ private const val SECOND = 1000L
 class SystemActions(
     val askForLocalNetwork: () -> Unit,
     val openAppSettings: () -> Unit,
-    val openWifiSettings: () -> Unit
+    val openWifiSettings: () -> Unit,
+    /** Android's own setting for the language of this app; `null` before Android 13. */
+    val openLanguageSettings: (() -> Unit)?,
+    val openLink: (String) -> Unit
 )
 
 /** What the user can do about the connection. */
@@ -136,9 +139,9 @@ private fun secondsLeft(until: Long): Int {
     return ((left + SECOND - 1) / SECOND).toInt()
 }
 
-/** Fills the page while there is nothing else to show. */
+/** Fills the page while there is nothing else to show, apart from what [below] still has to say. */
 @Composable
-fun StatusPage(status: Status, modifier: Modifier = Modifier) {
+fun StatusPage(status: Status, modifier: Modifier = Modifier, below: @Composable () -> Unit = {}) {
     val colours = MaterialTheme.colorScheme
     Column(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Spacing.section),
@@ -157,6 +160,7 @@ fun StatusPage(status: Status, modifier: Modifier = Modifier) {
                 OutlinedButton(step.take) { Text(step.label) }
             }
         }
+        below()
     }
 }
 

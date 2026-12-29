@@ -197,11 +197,11 @@
     <string name="station_receiver_about">macht daraus</string>
     <string name="station_television">Fernseher</string>
     <string name="hdmi_output">HDMI-Ausgang %1$d</string>
-    <string name="television_supports">Fernseher an HDMI %1$d unterstützt</string>
+    <string name="television_supports">Fernseher an HDMI %1$s unterstützt</string>
     <string name="resolution_up_to">Auflösung bis</string>
     <string name="data_rate_up_to">Datenrate bis</string>
     <string name="receiver_model">Modell</string>
-    <string name="speakers_count">%1$d von %2$d spielen</string>
+    <string name="speakers_count">%1$s von %2$s spielen</string>
     <string name="speakers_shapes">Eckige stehen am Boden, runde sind über dem Hörplatz.</string>
     <string name="channels_without_speaker">Kanäle ohne Lautsprecher: %1$s</string>
     <string name="speaker_plays">Spielt</string>
@@ -246,7 +246,7 @@
     <string name="repeat_one">Dieser Titel</string>
     <string name="queue">Warteschlange</string>
     <string name="queue_count">Titel: %1$d</string>
-    <string name="queue_part">%1$d von %2$d Titeln gelesen</string>
+    <string name="queue_part">%1$s von %2$s Titeln gelesen</string>
     <string name="queue_stale">Die Warteschlange ist eventuell veraltet.</string>
     <string name="queue_read_again">Neu lesen</string>
     <string name="queue_more">Weitere Titel lesen</string>

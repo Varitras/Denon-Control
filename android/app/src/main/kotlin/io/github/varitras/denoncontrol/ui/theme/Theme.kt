@@ -132,6 +132,9 @@ object Spacing {
     /** Inside a tile. */
     val tile = 16.dp
 
+    /** Between two rows that belong together. */
+    val row = 3.dp
+
     /** Between two parts of a page that do not belong together. */
     val section = 24.dp
 
@@ -142,9 +145,25 @@ object Spacing {
 object Shapes {
     val tile = RoundedCornerShape(18.dp)
 
+    private val groupEdge = 20.dp
+    private val groupInside = 4.dp
+
+    /** One of [count] rows that belong together: round on the outside, nearly square between them. */
+    fun inGroup(index: Int, count: Int): RoundedCornerShape {
+        val top = if (index == 0) groupEdge else groupInside
+        val bottom = if (index == count - 1) groupEdge else groupInside
+        return RoundedCornerShape(top, top, bottom, bottom)
+    }
+
     /** The chosen part inside a tile. */
     val choice = RoundedCornerShape(13.dp)
     val button = RoundedCornerShape(12.dp)
+
+    /** The one button that matters most. */
+    val mainButton = RoundedCornerShape(28.dp)
+
+    /** A value with its name. */
+    val value = RoundedCornerShape(10.dp)
 
     /** What slides over the page from below. */
     val panel = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
@@ -156,6 +175,9 @@ object Sizes {
 
     /** A line of a list to choose from. */
     val option = 56.dp
+
+    /** One of several choices with a picture above its name. */
+    val pictureChoice = 72.dp
 
     /** The smallest thing to tap. */
     val touch = 48.dp

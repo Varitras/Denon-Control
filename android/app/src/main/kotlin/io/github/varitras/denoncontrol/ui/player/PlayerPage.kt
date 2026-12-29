@@ -1,0 +1,258 @@
+package io.github.varitras.denoncontrol.ui.player
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import io.github.varitras.denoncontrol.R
+import io.github.varitras.denoncontrol.core.PlaybackTask
+import io.github.varitras.denoncontrol.core.PlayingView
+import io.github.varitras.denoncontrol.core.RepeatMode
+import io.github.varitras.denoncontrol.ui.home.CoverPicture
+import io.github.varitras.denoncontrol.ui.home.HomeContent
+import io.github.varitras.denoncontrol.ui.home.PlaybackProgress
+import io.github.varitras.denoncontrol.ui.home.byLine
+import io.github.varitras.denoncontrol.ui.home.heading
+import io.github.varitras.denoncontrol.ui.home.playOrPause
+import io.github.varitras.denoncontrol.ui.home.playbackPosition
+import io.github.varitras.denoncontrol.ui.home.soundLine
+import io.github.varitras.denoncontrol.ui.parts.FittingText
+import io.github.varitras.denoncontrol.ui.parts.sourceName
+import io.github.varitras.denoncontrol.ui.theme.Shapes
+import io.github.varitras.denoncontrol.ui.theme.Spacing
+import io.github.varitras.denoncontrol.ui.theme.withTabularDigits
+
+private const val OUTDATED_ALPHA = 0.5f
+private val MAIN_BUTTON = 88.dp
+private val SKIP_BUTTON = 64.dp
+
+/** Beside each other on a turned phone. */
+private const val COVER_SHARE = 0.42f
+
+/** What plays, over the whole screen; [state] says where the connection stands, if there is anything to say. */
+@Composable
+fun PlayerPage(content: HomeContent, close: () -> Unit, modifier: Modifier = Modifier, state: @Composable () -> Unit) {
+    val playing = content.view.playing ?: return
+    var isQueueOpen by rememberSaveable { mutableStateOf(false) }
+    Column(modifier.fillMaxSize()) {
+        Header(content, playing, close) { isQueueOpen = true }
+        Box(Modifier.padding(horizontal = Spacing.page)) { state() }
+        BoxWithConstraints(
+            Modifier.weight(
+                1f
+            ).padding(horizontal = Spacing.section).alpha(if (content.isCurrent) 1f else OUTDATED_ALPHA)
+        ) {
+            val isWide = maxWidth > maxHeight
+            if (isWide) BesideCover(content, playing) else BelowCover(content, playing)
+        }
+    }
+    if (isQueueOpen) QueueSheet(content, playing) { isQueueOpen = false }
+}
+
+@Composable
+private fun Header(content: HomeContent, playing: PlayingView, close: () -> Unit, openQueue: () -> Unit) = Row(
+    // The pictures of the buttons, not their edges, stand in line with what is below.
+    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = Spacing.gap),
+    verticalAlignment = Alignment.CenterVertically
+) {
+    IconButton(close) { Icon(Icons.Rounded.KeyboardArrowDown, stringResource(R.string.player_close), LARGE_ICON) }
+    val source = content.view.main.source?.let { sourceName(it) }
+    val names = listOfNotNull(source, playing.service).distinct()
+    val style = MaterialTheme.typography.titleMedium
+    FittingText(
+        listOf(names.joinToString(" · "), names.lastOrNull().orEmpty()),
+        style,
+        Modifier.weight(1f),
+        textAlign = TextAlign.Center
+    )
+    if (playing.queueTotal > 0u) {
+        IconButton(openQueue) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, stringResource(R.string.queue)) }
+    } else {
+        Spacer(Modifier.size(48.dp))
+    }
+}
+
+private val LARGE_ICON = Modifier.size(32.dp)
+
+@Composable
+private fun BelowCover(content: HomeContent, playing: PlayingView) = Column(
+    Modifier.fillMaxSize(),
+    horizontalAlignment = Alignment.CenterHorizontally
+) {
+    Box(Modifier.weight(1f).padding(vertical = Spacing.page), Alignment.Center) {
+        Cover(content, Modifier.aspectRatio(1f))
+    }
+    Controls(content, playing)
+    Spacer(Modifier.height(Spacing.section * 2))
+}
+
+@Composable
+private fun BesideCover(content: HomeContent, playing: PlayingView) = Row(
+    Modifier.fillMaxSize().padding(bottom = Spacing.page),
+    Arrangement.spacedBy(Spacing.section),
+    Alignment.CenterVertically
+) {
+    Box(Modifier.weight(COVER_SHARE).fillMaxHeight(), Alignment.Center) {
+        Cover(content, Modifier.aspectRatio(1f))
+    }
+    Column(Modifier.weight(1 - COVER_SHARE).verticalScroll(rememberScrollState())) { Controls(content, playing) }
+}
+
+@Composable
+private fun Cover(content: HomeContent, modifier: Modifier) =
+    CoverPicture(content, modifier.clip(Shapes.tile), icon = 120.dp)
+
+@Composable
+private fun Controls(content: HomeContent, playing: PlayingView) = Column(
+    Modifier.fillMaxWidth().widthIn(max = Spacing.pageWidth),
+    Arrangement.spacedBy(Spacing.page)
+) {
+    Column {
+        val colours = MaterialTheme.colorScheme
+        FittingText(playing.heading.orEmpty(), MaterialTheme.typography.headlineLarge, maxLines = 2)
+        FittingText(
+            byLine(content, playing),
+            MaterialTheme.typography.bodyLarge,
+            colour = colours.onSurfaceVariant,
+            maxLines = 2
+        )
+        FittingText(soundLine(content), MaterialTheme.typography.titleMedium, colour = colours.primary)
+    }
+    Progress(content, playing)
+    Buttons(content, playing)
+}
+
+/** Nothing for a station, which has neither beginning nor end. */
+@Composable
+private fun Progress(content: HomeContent, playing: PlayingView) {
+    val duration = playing.durationMs?.toLong()?.takeIf { it > 0 } ?: return
+    val position by playbackPosition(content, playing)
+    val shown = position.coerceIn(0, duration)
+    val spoken = stringResource(R.string.position_of, timeText(shown), timeText(duration))
+    Column(Modifier.semantics(mergeDescendants = true) { stateDescription = spoken }) {
+        PlaybackProgress { shown.toFloat() / duration }
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), Arrangement.SpaceBetween) {
+            val style = MaterialTheme.typography.labelMedium.withTabularDigits
+            val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+            Text(timeText(shown), color = quiet, style = style)
+            Text(timeText(duration), color = quiet, style = style)
+        }
+    }
+}
+
+private const val SECOND = 1_000L
+private const val MINUTE = 60L
+
+/** Minutes and seconds, also beyond an hour. */
+internal fun timeText(milliseconds: Long): String {
+    val seconds = milliseconds / SECOND
+    return "${seconds / MINUTE}:${(seconds % MINUTE).toString().padStart(2, '0')}"
+}
+
+/** A station has nothing to skip, shuffle or repeat. */
+@Composable
+private fun Buttons(content: HomeContent, playing: PlayingView) = Row(
+    Modifier.fillMaxWidth(),
+    if (playing.canSkip) Arrangement.SpaceBetween else Arrangement.Center,
+    Alignment.CenterVertically
+) {
+    val controls = content.controls
+    val (icon, label, task) = playOrPause(playing)
+
+    @Composable
+    fun Skip(icon: ImageVector, label: Int, task: PlaybackTask) =
+        FilledTonalIconButton({ controls.playback(task) }, Modifier.size(SKIP_BUTTON), content.isCurrent, CircleShape) {
+            Icon(icon, stringResource(label), LARGE_ICON)
+        }
+
+    if (playing.canSkip) {
+        ShuffleButton(playing.shuffle, content)
+        Skip(Icons.Rounded.SkipPrevious, R.string.previous, PlaybackTask.Previous)
+    }
+    FilledIconButton({ controls.playback(task) }, Modifier.size(MAIN_BUTTON), content.isCurrent, Shapes.mainButton) {
+        Icon(icon, stringResource(label), Modifier.size(40.dp))
+    }
+    if (playing.canSkip) {
+        Skip(Icons.Rounded.SkipNext, R.string.next, PlaybackTask.Next)
+        RepeatButton(playing.repeat, content)
+    }
+}
+
+@Composable
+private fun ShuffleButton(isOn: Boolean?, content: HomeContent) = IconToggleButton(
+    isOn == true,
+    { content.controls.playback(PlaybackTask.Shuffle(it)) },
+    enabled = content.isCurrent && isOn != null,
+    colors = IconButtonDefaults.iconToggleButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
+) { Icon(Icons.Rounded.Shuffle, stringResource(R.string.shuffle)) }
+
+/** Off, then the whole queue, then this title. */
+private fun RepeatMode.next() = when (this) {
+    RepeatMode.OFF -> RepeatMode.ALL
+    RepeatMode.ALL -> RepeatMode.ONE
+    RepeatMode.ONE -> RepeatMode.OFF
+}
+
+@Composable
+private fun RepeatButton(mode: RepeatMode?, content: HomeContent) {
+    val state = when (mode) {
+        null -> stringResource(R.string.value_unknown)
+        RepeatMode.OFF -> stringResource(R.string.off)
+        RepeatMode.ALL -> stringResource(R.string.repeat_all)
+        RepeatMode.ONE -> stringResource(R.string.repeat_one)
+    }
+    IconButton(
+        { mode?.let { content.controls.playback(PlaybackTask.Repeat(it.next())) } },
+        Modifier.semantics { stateDescription = state },
+        enabled = content.isCurrent && mode != null
+    ) {
+        val icon = if (mode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat
+        val isOn = mode == RepeatMode.ALL || mode == RepeatMode.ONE
+        val colours = MaterialTheme.colorScheme
+        Icon(icon, stringResource(R.string.repeat), tint = if (isOn) colours.primary else colours.onSurfaceVariant)
+    }
+}

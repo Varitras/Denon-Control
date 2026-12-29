@@ -209,13 +209,13 @@
     <string name="station_receiver_about">turns it into</string>
     <string name="station_television">TV</string>
     <string name="hdmi_output">HDMI output %1$d</string>
-    <string name="television_supports">TV on HDMI %1$d supports</string>
+    <string name="television_supports">TV on HDMI %1$s supports</string>
     <string name="resolution_up_to">Resolution up to</string>
     <string name="data_rate_up_to">Data rate up to</string>
     <string name="gigabits" translatable="false">%1$s Gbit/s</string>
     <string name="receiver_model">Model</string>
     <string name="volume_both" translatable="false">%1$s (%2$s)</string>
-    <string name="speakers_count">%1$d of %2$d playing</string>
+    <string name="speakers_count">%1$s of %2$s playing</string>
     <string name="speakers_shapes">Square ones stand on the floor, round ones are overhead.</string>
     <string name="channels_without_speaker">Channels without a speaker: %1$s</string>
     <string name="speaker_plays">Playing</string>
@@ -272,7 +272,7 @@
     <string name="repeat_one">This title</string>
     <string name="queue">Queue</string>
     <string name="queue_count">Titles: %1$d</string>
-    <string name="queue_part">%1$d of %2$d titles read</string>
+    <string name="queue_part">%1$s of %2$s titles read</string>
     <string name="queue_stale">The queue may be out of date.</string>
     <string name="queue_read_again">Read again</string>
     <string name="queue_more">Read more titles</string>

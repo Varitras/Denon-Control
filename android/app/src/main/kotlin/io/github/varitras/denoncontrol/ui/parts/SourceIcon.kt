@@ -1,4 +1,4 @@
-package io.github.varitras.denoncontrol.ui.home
+package io.github.varitras.denoncontrol.ui.parts
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Input

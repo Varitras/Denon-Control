@@ -31,6 +31,7 @@ import io.github.varitras.denoncontrol.tiles.TileKind
 import io.github.varitras.denoncontrol.tiles.TileSize
 import io.github.varitras.denoncontrol.ui.AppScreen
 import io.github.varitras.denoncontrol.ui.LIVING_ROOM
+import io.github.varitras.denoncontrol.ui.parts.shown
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -81,7 +82,7 @@ class HomeScreenTest : AppScreen() {
         screen.onNodeWithText("Cinema").assertIsSelected()
         tap("Technical")
         assertEquals(PageId.Engineering, page.id)
-        screen.onNodeWithText("Signal").assertIsDisplayed()
+        screen.onNodeWithText("Colorimetry").assertIsDisplayed()
         tap("Cinema")
         screen.onRoot().performTouchInput { swipeLeft(startX = width * 0.8f, endX = width * 0.2f) }
         screen.waitForIdle()

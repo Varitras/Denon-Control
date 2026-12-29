@@ -1,8 +1,5 @@
 package io.github.varitras.denoncontrol.ui.home
 
-import android.content.Context
-import android.content.res.Configuration
-import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.requiredHeight
@@ -12,33 +9,28 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.test.core.app.ApplicationProvider
+import io.github.varitras.denoncontrol.core.Reading
 import io.github.varitras.denoncontrol.core.ReceiverView
-import io.github.varitras.denoncontrol.receiver.ReceiverControls
 import io.github.varitras.denoncontrol.receiver.Scenes
-import io.github.varitras.denoncontrol.tiles.Cover
 import io.github.varitras.denoncontrol.tiles.Tile
 import io.github.varitras.denoncontrol.tiles.TileKind
 import io.github.varitras.denoncontrol.tiles.TileSize
-import io.github.varitras.denoncontrol.tiles.offeredTiles
-import io.github.varitras.denoncontrol.ui.theme.DenonControlTheme
+import io.github.varitras.denoncontrol.ui.Phone
+import io.github.varitras.denoncontrol.ui.contentOf
+import io.github.varitras.denoncontrol.ui.parts.FittingText
 import io.github.varitras.denoncontrol.ui.theme.TileType
-import java.lang.reflect.Proxy
 import java.util.Locale
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
@@ -47,11 +39,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-
-private val untouched = Proxy.newProxyInstance(
-    ReceiverControls::class.java.classLoader,
-    arrayOf(ReceiverControls::class.java)
-) { _, method, _ -> error("not expected: ${method.name}") } as ReceiverControls
 
 /** How one picture of all tiles is taken. */
 private data class Look(
@@ -70,47 +57,19 @@ class HomeTileTest {
     @get:Rule
     val screen = createComposeRule()
 
-    private val context = ApplicationProvider.getApplicationContext<Context>()
     private val tiles = TileKind.entries.flatMap { kind -> kind.sizes.map { Tile(kind, it) } }
-    private val picture = Cover(Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888), hue = 20f)
     private var look by mutableStateOf(Look())
 
     private val Tile.tag get() = "$kind ${size.width}x${size.height}"
 
-    private fun contentOf(look: Look) = HomeContent(
-        view = look.scene,
-        viewAt = 0,
-        minimumVolume = -80f,
-        quietVolume = 0f,
-        recentSources = emptyList(),
-        cover = picture.takeIf { look.hasCover },
-        offered = offeredTiles(look.scene),
-        isCurrent = true,
-        takesSource = true,
-        controls = untouched,
-        navigation = HomeNavigation(),
-        open = {}
-    )
-
     @Composable
-    private fun Phone(look: Look, content: @Composable () -> Unit) {
-        val configuration = Configuration(context.resources.configuration).apply {
-            fontScale = look.fontScale
-            setLocale(look.locale)
-        }
-        val phone = context.createConfigurationContext(configuration)
-        CompositionLocalProvider(
-            LocalConfiguration provides configuration,
-            LocalContext provides phone,
-            LocalResources provides phone.resources,
-            LocalDensity provides Density(phone)
-        ) { DenonControlTheme(look.isDark, content = content) }
-    }
+    private fun Phone(look: Look, content: @Composable () -> Unit) =
+        Phone(look.fontScale, look.locale, look.isDark, content)
 
     /** Every tile in every size, as large as the page has room for it. */
     @Composable
-    private fun AllTiles(look: Look) = Phone(look) {
-        val content = contentOf(look)
+    private fun AllTiles(look: Look, tapped: (String) -> Unit = { error("not expected: $it") }) = Phone(look) {
+        val content = contentOf(look.scene, look.hasCover, tapped = tapped)
         val row = rowHeight(if (look.isTight) 0.dp else 5_000.dp, rows = 1)
         val column = (look.width - 24.dp) / 4
         Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -221,6 +180,10 @@ class HomeTileTest {
         assertEquals(listOf("Auflösung", "→ 4K60"), words(TileKind.Resolution, 1, 1, Scenes.game))
         assertEquals(listOf("Auflösung", "Kein Bild"), words(TileKind.Resolution, 2, 1, Scenes.television))
         assertEquals(listOf("Abtastrate", "44,1 kHz"), words(TileKind.SampleRate, 2, 1, Scenes.music))
+        val analogue = Scenes.music.run { copy(signal = signal.copy(sampleRate = Reading.NoSignal)) }
+        assertEquals(listOf("Abtastrate", "–"), words(TileKind.SampleRate, 2, 1, analogue))
+        val silent = analogue.run { copy(signal = signal.copy(format = Reading.NoSignal)) }
+        assertEquals(listOf("Abtastrate", "Kein Signal"), words(TileKind.SampleRate, 2, 1, silent))
         assertEquals(listOf("Raumkorrektur", "Dirac 1: Sofa"), words(TileKind.RoomCorrection, 2, 1, Scenes.film))
         assertEquals(
             listOf("Raumkorrektur", "Nicht eingemessen"),
@@ -245,5 +208,30 @@ class HomeTileTest {
         val without = Scenes.film.copy(zone2 = null)
         val words = wordsOf(TileKind.Zone2, TileSize(2, 1), without)
         assertEquals(listOf("Zone 2", "Bietet der Receiver nicht an"), words)
+    }
+
+    /** Everything on a tile that can be tapped, apart from what waits for the receiver. */
+    private fun SemanticsNode.buttons(): List<SemanticsNode> = (listOf(this) + children.flatMap { it.buttons() })
+        .distinctBy { it.id }
+        .filter { SemanticsActions.OnClick in it.config && SemanticsProperties.Disabled !in it.config }
+
+    @Test
+    fun `whatever can be tapped on a tile does something`() {
+        val tapped = mutableListOf<String>()
+        screen.setContent { AllTiles(look, tapped::add) }
+        for (scene in listOf(Scenes.film, Scenes.television, Scenes.music, Scenes.nothing)) {
+            look = Look(scene)
+            screen.waitForIdle()
+            for (tile in tiles) {
+                val buttons = nodeOf(tile.tag).buttons()
+                for (button in buttons) {
+                    tapped.clear()
+                    screen.runOnIdle { button.config[SemanticsActions.OnClick].action?.invoke() }
+                    assertEquals("${tile.tag} ${button.words()}", 1, tapped.size)
+                }
+                val opensSignal = tile.kind in setOf(TileKind.Sound, TileKind.Speakers, TileKind.History)
+                if (opensSignal) assertEquals(tile.tag, listOf("signal"), tapped)
+            }
+        }
     }
 }

@@ -13,7 +13,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -21,10 +20,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,7 +40,11 @@ import io.github.varitras.denoncontrol.tiles.HomePage
 import io.github.varitras.denoncontrol.tiles.HomeState
 import io.github.varitras.denoncontrol.tiles.Template
 import io.github.varitras.denoncontrol.tiles.TileKind
-import io.github.varitras.denoncontrol.ui.VolumeKeysReachActivity
+import io.github.varitras.denoncontrol.ui.NameDialog
+import io.github.varitras.denoncontrol.ui.NameEntry
+import io.github.varitras.denoncontrol.ui.parts.FittingText
+import io.github.varitras.denoncontrol.ui.parts.asHeading
+import io.github.varitras.denoncontrol.ui.parts.shown
 import io.github.varitras.denoncontrol.ui.theme.Shapes
 import io.github.varitras.denoncontrol.ui.theme.Spacing
 
@@ -71,7 +72,7 @@ fun ArrangeBar(state: HomeState, model: HomeModel, modifier: Modifier = Modifier
         FittingText(
             listOf(stringResource(R.string.arrange_page, pageName(state.page)), pageName(state.page)),
             style.titleLarge,
-            Modifier.semantics { heading() }
+            Modifier.asHeading()
         )
         FittingText(
             stringResource(R.string.arrange_hint),
@@ -115,34 +116,20 @@ private fun PageMenu(state: HomeState, model: HomeModel) {
 @Composable
 private fun RenamePage(page: HomePage, rename: (String) -> Unit, close: () -> Unit) {
     val usual = usualPageName(page.id)
-    var name by remember { mutableStateOf(page.name ?: usual) }
-    AlertDialog(
-        close,
-        confirmButton = {
-            TextButton(
-                {
-                    // The usual name follows the language of the phone.
-                    rename(name.takeUnless { it.trim() == usual }.orEmpty())
-                    close()
-                }
-            ) { Text(stringResource(R.string.receiver_rename)) }
-        },
-        dismissButton = { TextButton(close) { Text(stringResource(R.string.cancel)) } },
-        title = { Text(stringResource(R.string.page_rename)) },
-        text = {
-            VolumeKeysReachActivity()
-            OutlinedTextField(
-                name,
-                { name = it.take(LONGEST_PAGE_NAME) },
-                label = { Text(stringResource(R.string.page_name)) },
-                placeholder = { Text(usual) },
-                singleLine = true,
-                shape = Shapes.button
-            )
-        },
-        shape = Shapes.tile
-    )
+    val entry = remember(page.id) { pageNameEntry(page.name, usual, rename, close) }
+    NameDialog(entry, stringResource(R.string.page_rename), stringResource(R.string.page_name), usual)
 }
+
+/** Any name is taken; the [usual] one is saved as none, so that it follows the phone's language. */
+internal fun pageNameEntry(name: String?, usual: String, rename: (String) -> Unit, close: () -> Unit) = NameEntry(
+    name ?: usual,
+    LONGEST_PAGE_NAME,
+    save = { new, answer ->
+        rename(new.takeUnless { it.trim() == usual }.orEmpty())
+        answer(null)
+    },
+    close
+)
 
 /** Below the page while it is arranged: what can be put on it. */
 @Composable

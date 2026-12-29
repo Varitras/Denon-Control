@@ -1,4 +1,4 @@
-package io.github.varitras.denoncontrol.ui.home
+package io.github.varitras.denoncontrol.ui.parts
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp

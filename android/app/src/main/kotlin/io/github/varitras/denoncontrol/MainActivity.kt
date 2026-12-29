@@ -1,8 +1,10 @@
 package io.github.varitras.denoncontrol
 
+import android.app.UiModeManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.KeyEvent
@@ -12,16 +14,18 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.varitras.denoncontrol.receiver.ConnectionModel
 import io.github.varitras.denoncontrol.receiver.LocalNetworkPermission
+import io.github.varitras.denoncontrol.settings.Brightness
 import io.github.varitras.denoncontrol.tiles.HomeModel
 import io.github.varitras.denoncontrol.ui.App
 import io.github.varitras.denoncontrol.ui.SystemActions
-import io.github.varitras.denoncontrol.ui.theme.DenonControlTheme
 
 class MainActivity : ComponentActivity() {
     private val model: ConnectionModel by viewModels {
@@ -48,14 +52,32 @@ class MainActivity : ComponentActivity() {
                 val app = Uri.fromParts("package", packageName, null)
                 open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app))
             },
-            openWifiSettings = { open(Intent(Settings.ACTION_WIFI_SETTINGS)) }
+            openWifiSettings = { open(Intent(Settings.ACTION_WIFI_SETTINGS)) },
+            openLanguageSettings = languageSettings(),
+            openLink = { open(Intent(Intent.ACTION_VIEW, it.toUri())) }
         )
         setContent {
             val state by model.state.collectAsStateWithLifecycle()
             ReportDrawnWhen { state.volume.canSet }
             val pages by home.state.collectAsStateWithLifecycle()
-            DenonControlTheme { App(state, model, pages, home, system) }
+            pages.settings?.let { settings -> LaunchedEffect(settings.brightness) { follow(settings.brightness) } }
+            App(state, model, pages, home, system)
         }
+    }
+
+    /** Android keeps it and lets the app start in it, too. */
+    private fun follow(brightness: Brightness) = getSystemService(UiModeManager::class.java).setApplicationNightMode(
+        when (brightness) {
+            Brightness.System -> UiModeManager.MODE_NIGHT_AUTO
+            Brightness.Light -> UiModeManager.MODE_NIGHT_NO
+            Brightness.Dark -> UiModeManager.MODE_NIGHT_YES
+        }
+    )
+
+    private fun languageSettings(): (() -> Unit)? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
+        val app = Uri.fromParts("package", packageName, null)
+        return { open(Intent(Settings.ACTION_APP_LOCALE_SETTINGS, app)) }
     }
 
     override fun onStart() {

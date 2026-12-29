@@ -21,7 +21,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -162,35 +162,17 @@ private fun RenameDialog(
     rename: (String, String, (DeviceException?) -> Unit) -> Unit,
     close: () -> Unit
 ) {
-    var name by remember { mutableStateOf(device.name) }
-    var problem by remember { mutableStateOf<DeviceException?>(null) }
-    val resources = LocalResources.current
-    AlertDialog(
-        close,
-        confirmButton = {
-            TextButton(
-                { rename(device.name, name) { answer -> if (answer == null) close() else problem = answer } }
-            ) { Text(stringResource(R.string.receiver_rename)) }
-        },
-        dismissButton = { TextButton(close) { Text(stringResource(R.string.cancel)) } },
-        title = { Text(stringResource(R.string.receiver_rename)) },
-        text = {
-            VolumeKeysReachActivity()
-            OutlinedTextField(
-                name,
-                {
-                    name = it
-                    problem = null
-                },
-                label = { Text(stringResource(R.string.receiver_new_name)) },
-                supportingText = problem?.let { { Text(deviceProblemText(resources, it)) } },
-                isError = problem != null,
-                singleLine = true,
-                shape = Shapes.button
-            )
-        },
-        shape = Shapes.tile
-    )
+    val resources by rememberUpdatedState(LocalResources.current)
+    val entry = remember(device) {
+        NameEntry(
+            device.name,
+            save = { name, answer ->
+                rename(device.name, name) { problem -> answer(problem?.let { deviceProblemText(resources, it) }) }
+            },
+            close = close
+        )
+    }
+    NameDialog(entry, stringResource(R.string.receiver_rename), stringResource(R.string.receiver_new_name))
 }
 
 @Composable

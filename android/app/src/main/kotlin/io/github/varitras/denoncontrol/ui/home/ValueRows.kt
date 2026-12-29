@@ -26,11 +26,13 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.varitras.denoncontrol.R
+import io.github.varitras.denoncontrol.ui.parts.FittingText
+import io.github.varitras.denoncontrol.ui.parts.ValueRow
+import io.github.varitras.denoncontrol.ui.parts.largestFitting
+import io.github.varitras.denoncontrol.ui.parts.rememberMeasurer
+import io.github.varitras.denoncontrol.ui.parts.smallest
 import io.github.varitras.denoncontrol.ui.theme.Spacing
 import io.github.varitras.denoncontrol.ui.theme.TileType
-
-/** A name with its value; [output] only where a second column has something to say. */
-class ValueRow(val name: String, val value: String, val output: String? = null, val isConverted: Boolean = false)
 
 /** Any character does: the height of a line does not depend on it. */
 private const val ANY_TEXT = "0"
