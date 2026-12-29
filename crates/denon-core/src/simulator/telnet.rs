@@ -2191,6 +2191,17 @@ mod tests {
     }
 
     #[test]
+    fn zone_two_takes_volume_steps_while_it_is_on() {
+        let mut state = state(SimulatorProfile::X3800h);
+        assert!(answer(&mut state, "Z2UP").is_empty(), "zone 2 starts off");
+        answer(&mut state, "Z2ON");
+        assert_eq!(answer(&mut state, "Z250"), ["Z250"]);
+        assert_eq!(answer(&mut state, "Z2UP"), ["Z251"]);
+        assert_eq!(answer(&mut state, "Z2DOWN"), ["Z250"]);
+        assert_eq!(answer(&mut state, "MV?"), ["MV55", "MVMAX 84"]);
+    }
+
+    #[test]
     fn system_power_switches_every_zone() {
         let mut state = state(SimulatorProfile::X3800h);
         assert_eq!(

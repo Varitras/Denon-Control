@@ -586,6 +586,39 @@ fn sound_values_keep_no_signal_apart_from_unknown() {
     assert_eq!(view.signal.channels_out, Reading::Unknown);
 }
 
+/// The receiver writes a missing value in several ways, and not always the one usual for its line.
+#[test]
+fn no_placeholder_of_the_receiver_is_shown_as_a_value() {
+    for placeholder in ["---", "--", "-", "NON", ""] {
+        let told = || Some(placeholder.to_owned());
+        let signal = shown(&online_with(|state| {
+            state.signal.input_format = told();
+            state.signal.sample_rate = told();
+            state.signal.channel_layout = told();
+            state.signal.input_resolution = told();
+            state.signal.output_resolution = told();
+            state.hdmi.signal.hdr.input = told();
+            state.hdmi.signal.hdr.output = told();
+        }))
+        .signal;
+        let picture = |value: VideoValue| [value.input, value.output];
+        let sound = [
+            signal.format,
+            signal.sample_rate,
+            signal.layout,
+            signal.channels_in,
+        ];
+        let shown = sound
+            .into_iter()
+            .chain(picture(signal.resolution))
+            .chain(picture(signal.hdr));
+        for (place, value) in shown.enumerate() {
+            assert_eq!(value, Reading::NoSignal, "{placeholder:?} at {place}");
+        }
+        assert_eq!(signal.has_picture, Some(false), "{placeholder:?}");
+    }
+}
+
 #[test]
 fn channels_and_speakers_come_from_the_grids() {
     let view = shown(&online_with(|state| {
