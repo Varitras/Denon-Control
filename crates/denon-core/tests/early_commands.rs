@@ -16,6 +16,8 @@ const POLL_INTERVAL: Duration = Duration::from_millis(5);
 const DRAG_INTERVAL: Duration = Duration::from_millis(100);
 /// The connection is given up when connecting and the first round take longer than ten seconds.
 const LONGEST_FIRST_ROUND: Duration = Duration::from_secs(8);
+/// The picture settles three seconds after a source change; the regular read comes after ten.
+const PICTURE_SETTLE: Duration = Duration::from_secs(5);
 
 fn device(receiver: &SimulatedReceiver) -> DeviceConfiguration {
     DeviceConfiguration {
@@ -176,4 +178,125 @@ async fn the_quiet_limit_holds_before_the_first_round_ends() {
     );
     let raised = receiver.sent_lines().iter().any(|(_, line)| line == "MV83");
     assert!(!raised);
+}
+
+async fn wait_until_online(handle: &ReceiverHandle) {
+    wait_for(handle, |snapshot| {
+        snapshot.connection == ConnectionState::Online
+    })
+    .await;
+}
+
+/// The round had asked for the signal already, and the receiver tells neither value by itself.
+#[tokio::test(start_paused = true)]
+async fn a_source_set_during_the_first_round_rereads_layout_and_resolution() {
+    let (receiver, handle) = connect_until_main_zone_is_read().await;
+    wait_for(&handle, |snapshot| {
+        let signal = &snapshot.state.signal;
+        signal.channel_layout.is_some() && signal.output_resolution.is_some()
+    })
+    .await;
+    assert_eq!(handle.snapshot().connection, ConnectionState::Synchronising);
+    let select = Command::SelectSource {
+        zone: Zone::Main,
+        source: Source::Known(KnownSource::BluRay),
+    };
+    handle.send(select).await.expect("source set");
+    receiver.set_channel_layout("2/0/.0");
+    receiver.set_resolution("4K24", "4K24");
+    wait_until_online(&handle).await;
+    tokio::time::sleep(PICTURE_SETTLE).await;
+    let signal = handle.snapshot().state.signal;
+    assert_eq!(signal.channel_layout.as_deref(), Some("2/0/.0"));
+    assert_eq!(signal.output_resolution.as_deref(), Some("4K24"));
+}
+
+/// Standby may close the on-screen menu without a line, and switching on brings a new picture.
+#[tokio::test(start_paused = true)]
+async fn switching_on_during_the_first_round_rereads_the_menu() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_standby(true);
+    let handle = Receiver::spawn_with_ports(device(&receiver), receiver.device_ports());
+    wait_for(&handle, |snapshot| {
+        snapshot.state.on_screen_menu.is_some()
+            && snapshot.takes_basic_commands(Zone::Main)
+            && snapshot.connection == ConnectionState::Synchronising
+    })
+    .await;
+    let asked = |receiver: &SimulatedReceiver| {
+        let lines = receiver.sent_lines();
+        lines.iter().filter(|(_, line)| line == "MNMEN?").count()
+    };
+    let before = asked(&receiver);
+    let on = Command::ZonePower {
+        zone: Zone::Main,
+        on: true,
+    };
+    handle.send(on).await.expect("switched on");
+    wait_until_online(&handle).await;
+    tokio::time::sleep(PICTURE_SETTLE).await;
+    assert_eq!(asked(&receiver), before + 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn zone_2_is_switched_on_before_the_first_round_ends() {
+    let (_receiver, handle) = connect().await;
+    wait_for(&handle, |snapshot| {
+        snapshot.takes_basic_commands(Zone::Zone2)
+    })
+    .await;
+    assert_eq!(handle.snapshot().connection, ConnectionState::Synchronising);
+    let on = Command::ZonePower {
+        zone: Zone::Zone2,
+        on: true,
+    };
+    let result = handle.send(on).await;
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(handle.snapshot().state.zone2.power, Some(true));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_volume_step_goes_out_before_the_first_round_ends() {
+    let (_receiver, handle) = connect_until_main_zone_is_read().await;
+    let before = handle.snapshot().state.main.volume.map(Volume::decibels);
+    let up = Command::StepVolume {
+        zone: Zone::Main,
+        up: true,
+    };
+    let result = handle.send(up).await;
+    assert!(result.is_ok(), "{result:?}");
+    let after = handle.snapshot().state.main.volume.map(Volume::decibels);
+    assert_eq!(after, before.map(|decibels| decibels + 0.5));
+}
+
+/// A source asked for and then switched off again must not wake the zone later.
+#[tokio::test(start_paused = true)]
+async fn switching_off_drops_an_early_source_that_still_waits() {
+    let (receiver, handle) = connect_until_main_zone_is_read().await;
+    let select = handle.send(Command::SelectSource {
+        zone: Zone::Main,
+        source: Source::Known(KnownSource::Tuner),
+    });
+    let off = handle.send(Command::ZonePower {
+        zone: Zone::Main,
+        on: false,
+    });
+    let (selected, switched_off) = tokio::join!(select, off);
+    assert_eq!(selected, Err(Error::Superseded));
+    assert!(switched_off.is_ok(), "{switched_off:?}");
+    let lines = receiver.sent_lines();
+    assert!(!lines.iter().any(|(_, line)| line == "SITUNER"));
+}
+
+/// Values of the connection before say nothing about this one.
+#[tokio::test(start_paused = true)]
+async fn a_new_connection_reads_the_zone_before_it_takes_commands() {
+    let (receiver, handle) = connect().await;
+    wait_until_online(&handle).await;
+    receiver.drop_connections();
+    wait_for(&handle, |snapshot| {
+        snapshot.connection == ConnectionState::Synchronising
+    })
+    .await;
+    assert!(!handle.snapshot().takes_basic_commands(Zone::Main));
 }
