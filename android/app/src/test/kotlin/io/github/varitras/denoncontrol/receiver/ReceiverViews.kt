@@ -47,6 +47,25 @@ private val signal = SignalView(
     hasPicture = true
 )
 
+fun source(token: String, kind: SourceKind = SourceKind.PLAYER, name: String = token) = SourceView(
+    token = token,
+    name = name,
+    kind = kind,
+    used = true,
+    followsMainZone = false,
+    mainZoneTakes = true,
+    zone2Takes = true
+)
+
+/** The library decides this in the app, and it is not loaded in the tests. */
+fun isSoundOnlyInTests(kind: SourceKind) = kind in setOf(
+    SourceKind.CD,
+    SourceKind.STREAMING,
+    SourceKind.TURNTABLE,
+    SourceKind.RADIO,
+    SourceKind.BLUETOOTH
+)
+
 /** A receiver that is on and plays a film. */
 fun receiverView(
     connection: Connection = Connection.Online,
@@ -56,15 +75,7 @@ fun receiverView(
     takesCommands: Boolean = true,
     isMuted: Boolean? = false
 ): ReceiverView {
-    val source = SourceView(
-        token = "MPLAY",
-        name = "Media Player",
-        kind = SourceKind.PLAYER,
-        used = true,
-        followsMainZone = false,
-        mainZoneTakes = true,
-        zone2Takes = true
-    )
+    val source = source("MPLAY", name = "Media Player")
     return ReceiverView(
         session = 1u,
         connection = connection,
