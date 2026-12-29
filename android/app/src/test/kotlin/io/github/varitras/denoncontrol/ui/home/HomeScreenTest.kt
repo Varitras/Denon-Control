@@ -130,7 +130,7 @@ class HomeScreenTest : AppScreen() {
         tap("On")
         tap("Source")
         tap("Phono")
-        screen.onNodeWithText("Sleep").performScrollTo().performClick()
+        screen.onNodeWithText("Sleep timer").performScrollTo().performClick()
         screen.waitForIdle()
         tap("60 min")
         val zone2 = listOf("step up in zone 2", "power false in zone 2", "source PHONO in zone 2")

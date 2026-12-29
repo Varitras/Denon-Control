@@ -157,5 +157,6 @@ fun SleepTile(sleep: SleepView, isNarrow: Boolean) {
         SleepView.Off -> stringResource(R.string.off)
         is SleepView.Minutes -> stringResource(R.string.minutes, sleep.minutes.toInt())
     }
-    SingleValue(stringResource(R.string.tile_sleep), Shown(text), isNarrow)
+    val names = listOf(stringResource(R.string.sleep_timer), stringResource(R.string.sleep_short))
+    SingleValue(names, Shown(text), isNarrow)
 }

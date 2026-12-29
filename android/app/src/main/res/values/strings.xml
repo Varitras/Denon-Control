@@ -140,7 +140,6 @@
     <string name="tile_zone2">Zone 2</string>
     <string name="tile_history">History</string>
     <string name="tile_quick_select">Quick select</string>
-    <string name="tile_sleep">Sleep</string>
 
     <string name="signal">Signal</string>
     <string name="signal_in">Input</string>
@@ -185,6 +184,7 @@
     <string name="source_follow_main">Follow main zone</string>
     <string name="sources_all">All</string>
     <string name="sources_all_spoken">All sources</string>
+    <string name="sleep_short">Sleep</string>
     <string name="sleep_timer">Sleep timer</string>
     <string name="minutes" translatable="false">%1$d min</string>
     <string name="volume_fixed">Fixed volume, set at the receiver</string>

@@ -101,7 +101,7 @@ fun tileName(kind: TileKind): String = stringResource(
         TileKind.SampleRate -> R.string.sound_sample_rate
         TileKind.Channels -> R.string.sound_channels
         TileKind.ColourDepth -> R.string.picture_colour_depth
-        TileKind.Sleep -> R.string.tile_sleep
+        TileKind.Sleep -> R.string.sleep_timer
     }
 )
 

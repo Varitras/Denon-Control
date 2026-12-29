@@ -191,7 +191,7 @@ class HomeTileTest {
         )
         assertEquals(listOf("Zone 2", "Wie Hauptzone, 40"), words(TileKind.Zone2, 2, 1, Scenes.film))
         assertEquals(listOf("Zone 2", "Aus"), words(TileKind.Zone2, 1, 1, Scenes.television))
-        assertEquals(listOf("Sleep", "90 min"), words(TileKind.Sleep, 2, 1, Scenes.film))
+        assertEquals(listOf("Einschlaf-Timer", "90 min"), words(TileKind.Sleep, 2, 1, Scenes.film))
         assertEquals(listOf("Verlauf", "Noch kein Wechsel"), words(TileKind.History, 4, 2, Scenes.music))
         assertEquals(listOf("Bluetooth-Kopfhörer"), words(TileKind.Speakers, 2, 2, Scenes.game))
         val playing = words(TileKind.NowPlaying, 4, 4, Scenes.music)

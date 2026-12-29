@@ -137,7 +137,6 @@
     <string name="tile_zone2">Zone 2</string>
     <string name="tile_history">Verlauf</string>
     <string name="tile_quick_select">Schnellwahl</string>
-    <string name="tile_sleep">Sleep</string>
 
     <string name="signal">Signal</string>
     <string name="signal_in">Eingang</string>
@@ -175,6 +174,7 @@
     <string name="source_follow_main">Wie Hauptzone</string>
     <string name="sources_all">Alle</string>
     <string name="sources_all_spoken">Alle Quellen</string>
+    <string name="sleep_short">Sleep</string>
     <string name="sleep_timer">Einschlaf-Timer</string>
     <string name="volume_fixed">Feste Lautstärke, am Receiver eingestellt</string>
     <string name="louder">Lauter</string>
