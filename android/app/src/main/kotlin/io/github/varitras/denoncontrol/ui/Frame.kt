@@ -79,7 +79,10 @@ fun Frame(around: Surroundings, page: @Composable (FrameShape) -> Unit) = BoxWit
             val atEnd = if (isLow) null else WindowInsetsSides.End
             val atBottom = if (isLow) WindowInsetsSides.Bottom else null
             val sides = listOfNotNull(atStart, atEnd, atBottom).fold(WindowInsetsSides.Top) { all, one -> all + one }
-            Box(Modifier.weight(1f).windowInsetsPadding(WindowInsets.safeDrawing.only(sides))) { page(shape) }
+            Box(
+                Modifier.weight(1f).windowInsetsPadding(WindowInsets.safeDrawing.only(sides)),
+                Alignment.TopCenter
+            ) { page(shape) }
             around.offer()
             if (!isLow) around.controls(shape)
             if (isUpright) around.pages?.invoke(shape)

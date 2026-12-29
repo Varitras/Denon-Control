@@ -140,7 +140,9 @@ class FrameTest : AppScreen() {
         screen.runOnIdle { home.turnTo(PageId.Cinema) }
         screen.onNodeWithContentDescription("Mute").performClick()
         screen.waitForIdle()
-        val message = screen.onNodeWithText("The receiver did not confirm.").getUnclippedBoundsInRoot()
+        val isSaid = SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)
+        val message = screen.onNode(isSaid and hasAnyDescendant(hasText("The receiver did not confirm.")))
+            .getUnclippedBoundsInRoot()
         assertTrue("$message above the tiles $tiles", message.bottom <= tiles.top)
         assertTrue("$message beside the volume $volume", message.bottom <= volume.top || message.right <= volume.left)
     }

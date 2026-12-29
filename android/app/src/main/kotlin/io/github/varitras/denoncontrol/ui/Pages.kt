@@ -87,6 +87,7 @@ private class PagesScope(
     val navigation: Navigation,
     val status: Status?,
     val system: SystemActions,
+    val messages: SnackbarHostState,
     /** `null` until a receiver has told anything. */
     val content: HomeContent?
 ) {
@@ -110,7 +111,7 @@ fun Pages(
     val messages = remember { SnackbarHostState() }
     Notices(state.notice, messages, model::noticeShown) { model.setPower(true) }
     val content = state.view?.let { homeContent(state, it, model, home, homeModel, navigation) }
-    val scope = PagesScope(state, model, home, homeModel, navigation, status, system, content)
+    val scope = PagesScope(state, model, home, homeModel, navigation, status, system, messages, content)
     val hasTitle = content?.view?.playing?.heading != null && !scope.isStandby
     val showsPlayer = navigation.isPlayerOpen && hasTitle
     LaunchedEffect(hasTitle) { if (!hasTitle) navigation.closePlayer() }
@@ -121,11 +122,6 @@ fun Pages(
     }
     Box(motion) {
         PageOrPlayer(scope, showsPlayer)
-        // At the top it hides neither the volume nor what the message is about.
-        SnackbarHost(
-            messages,
-            Modifier.align(Alignment.TopCenter).safeDrawingPadding().widthIn(max = Spacing.pageWidth)
-        )
     }
     content?.let { HomeSheets(home.sheet, it, homeModel::closeSheet) }
 }
@@ -184,7 +180,12 @@ private fun HdmiValuesOnScreen(show: (Boolean) -> Unit) = DisposableEffect(show)
 @Composable
 private fun PagesScope.Player(content: HomeContent) = Box(Modifier.safeDrawingPadding(), Alignment.TopCenter) {
     PlayerPage(content, navigation::closePlayer) { problem?.let { StatusCard(it) } }
+    Messages()
 }
+
+/** At the top of a page a message hides neither the volume nor, mostly, what it is about. */
+@Composable
+private fun PagesScope.Messages() = SnackbarHost(messages, Modifier.widthIn(max = Spacing.pageWidth))
 
 /** Volume and pages around one page. */
 @Composable
@@ -223,6 +224,7 @@ private fun PagesScope.PageInFrame() {
                 }
             }
         }
+        Messages()
     }
 }
 
