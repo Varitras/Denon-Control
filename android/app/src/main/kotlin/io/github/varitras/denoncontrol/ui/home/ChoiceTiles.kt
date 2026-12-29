@@ -20,7 +20,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -57,6 +56,8 @@ private class Choice(
     val names: List<String>,
     val isChosen: Boolean,
     val isEnabled: Boolean,
+    /** Greyed by itself, unlike all of them while the tile waits for the receiver. */
+    val isAvailable: Boolean = true,
     val icon: ImageVector? = null,
     /** Not one to be chosen itself, but the way to more. */
     val opensMore: Boolean = false,
@@ -77,7 +78,8 @@ private fun Choices(rows: List<List<Choice>>, openAll: (() -> Unit)? = null, ope
 @Composable
 private fun ChoiceButton(choice: Choice, openAll: (() -> Unit)?, openAllLabel: String?, modifier: Modifier) {
     val colours = MaterialTheme.colorScheme
-    val colour = if (choice.isChosen) colours.onSecondaryContainer else colours.onSurfaceVariant
+    val full = if (choice.isChosen) colours.onSecondaryContainer else colours.onSurfaceVariant
+    val colour = full.copy(alpha = if (choice.isAvailable) 1f else UNAVAILABLE_ALPHA)
     val behind by animateColorAsState(if (choice.isChosen) colours.secondaryContainer else Color.Transparent)
     Column(
         modifier
@@ -94,7 +96,6 @@ private fun ChoiceButton(choice: Choice, openAll: (() -> Unit)?, openAllLabel: S
                 role = if (choice.opensMore) Role.Button else Role.RadioButton
                 if (!choice.opensMore) selected = choice.isChosen
             }
-            .alpha(if (choice.isEnabled) 1f else UNAVAILABLE_ALPHA)
             .padding(horizontal = 2.dp, vertical = 4.dp),
         Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
         Alignment.CenterHorizontally
@@ -179,7 +180,8 @@ fun RoomCorrectionTile(content: HomeContent, isNarrow: Boolean) {
         Choice(
             diracNames(slot).reversed(),
             isChosen = room.active == DiracActive.Slot(slot.slot),
-            isEnabled = content.isCurrent && slot.hasFilter != false
+            isEnabled = content.isCurrent && slot.hasFilter != false,
+            isAvailable = slot.hasFilter != false
         ) { content.controls.selectDiracSlot(slot.slot) }
     }
     Choices(listOf(listOf(off) + slots))
@@ -215,7 +217,7 @@ fun Zone2Tile(content: HomeContent, isNarrow: Boolean) {
     if (isNarrow) return SingleValue(name, Shown(volume ?: on), isNarrow = true)
     val source = zone.source?.let { sourceName(it) }
     val texts = listOfNotNull(
-        listOfNotNull(source, volume).joinToString(" · ").ifEmpty { null },
+        listOfNotNull(source, volume).joinToString(", ").ifEmpty { null },
         source,
         on
     )

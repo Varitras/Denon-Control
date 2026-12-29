@@ -156,9 +156,11 @@ fun HomeTile(tile: Tile, content: HomeContent, isArranging: Boolean, modifier: M
             .background(behind)
             .then(if (tap == null) Modifier else Modifier.clickable(role = Role.Button, onClick = tap))
             .semantics(mergeDescendants = tap != null) {}
-            .alpha(alpha)
     ) {
-        if (isOffered) TileContent(tile, content) else NotOffered(tile)
+        // With this on the tile itself Android 16 no longer drew the background once the alpha was 1 again.
+        Box(Modifier.fillMaxSize().alpha(alpha)) {
+            if (isOffered) TileContent(tile, content) else NotOffered(tile)
+        }
     }
 }
 

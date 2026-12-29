@@ -134,6 +134,9 @@ fun PictureTile(signal: SignalView, isLow: Boolean) {
 private fun leavingText(value: VideoValue): String =
     readingText(if (value.output is Reading.Value) value.output else value.input)
 
+private const val ROWS_IN_TABLE = 8
+private const val ROWS_IN_LOW_TABLE = 4
+
 @Composable
 fun InAndOutTile(view: ReceiverView, height: Int) {
     if (height == 1) return InAndOutLine(view.signal)
@@ -158,7 +161,8 @@ fun InAndOutTile(view: ReceiverView, height: Int) {
     val channels = tableRow(stringResource(R.string.sound_channels), signal.channelsIn, signal.channelsOut)
     ValueTable(
         stringResource(R.string.signal),
-        listOf(channels) + picture + sound,
+        // In large type more rows would only make all of them small.
+        (listOf(channels) + picture + sound).take(if (height == 2) ROWS_IN_LOW_TABLE else ROWS_IN_TABLE),
         Modifier.fillMaxSize().padding(18.dp, 12.dp)
     )
 }

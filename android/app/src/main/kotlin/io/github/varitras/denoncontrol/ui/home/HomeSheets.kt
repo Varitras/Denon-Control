@@ -22,8 +22,10 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,7 +56,8 @@ private const val DISABLED_ALPHA = 0.5f
 @Composable
 fun HomeSheets(sheet: HomeSheet?, content: HomeContent, close: () -> Unit) {
     if (sheet == null) return
-    ModalBottomSheet(close, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+    val whole = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
+    ModalBottomSheet(close, sheetState = whole, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
         VolumeKeysReachActivity()
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = Spacing.page)) {
             when (sheet) {
