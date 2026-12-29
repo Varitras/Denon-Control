@@ -217,6 +217,18 @@ class HomeTileTest {
     }
 
     @Test
+    fun `only what this connection told looks current`() {
+        fun current(content: HomeContent) = TileKind.entries.filter { isCurrent(it, content) }
+        val reading = contentOf(Scenes.music, isCurrent = false, takesSource = true, knowsSource = false)
+        assertEquals("the source can be chosen, but the one shown is old", emptyList<TileKind>(), current(reading))
+        val withSource = contentOf(Scenes.music, isCurrent = false, takesSource = true, knowsSource = true)
+        assertEquals(listOf(TileKind.Sources), current(withSource))
+        val withOldTitle = contentOf(Scenes.music, isPlayingOld = true)
+        assertEquals(TileKind.entries - TileKind.NowPlaying, current(withOldTitle))
+        assertEquals(TileKind.entries, current(contentOf(Scenes.music)))
+    }
+
+    @Test
     fun `a tile the receiver cannot fill says so`() {
         screen.setContent { AllTiles(look) }
         val without = Scenes.film.copy(zone2 = null)

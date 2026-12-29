@@ -161,9 +161,12 @@ private fun hasOwnButtons(tile: Tile, content: HomeContent): Boolean {
 private fun ColorScheme.onItsBackground() =
     copy(onSurface = onSecondaryContainer, onSurfaceVariant = onSecondaryContainer)
 
-/** Only the source can be chosen before everything was read. */
-private fun isCurrent(kind: TileKind, content: HomeContent) =
-    content.isCurrent || (kind == TileKind.Sources && content.takesSource)
+/** Only what the receiver told on this connection may look like it. */
+internal fun isCurrent(kind: TileKind, content: HomeContent) = when (kind) {
+    TileKind.NowPlaying -> content.isPlayingCurrent
+    TileKind.Sources -> content.isCurrent || (content.takesSource && content.knowsSource)
+    else -> content.isCurrent
+}
 
 /** While the page is arranged ([isArranging]) nothing on the tile can be tapped. */
 @Composable

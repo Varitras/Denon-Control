@@ -1,5 +1,6 @@
 package io.github.varitras.denoncontrol.receiver
 
+import io.github.varitras.denoncontrol.core.Connection
 import io.github.varitras.denoncontrol.core.DiracActive
 import io.github.varitras.denoncontrol.core.Reading
 import io.github.varitras.denoncontrol.core.ReceiverView
@@ -12,24 +13,30 @@ import io.github.varitras.denoncontrol.core.VideoValue
 import io.github.varitras.denoncontrol.core.ZoneView
 
 /**
- * A new connection reads its values one after the other. Until it has one, the last known stands in
- * from [before]. What can be done is always that of now.
+ * A new connection reads its values one after the other, and until it has one, the last known stands
+ * in from [before]. Once it is online its values look like those of now, so from then on only names
+ * and lists do that, and the title, which the app greys while it is an old one. What can be done is
+ * always that of now.
  */
 fun ReceiverView.completedFrom(before: ReceiverView): ReceiverView {
     val isSameSource = main.source == null || main.source.token == before.main.source?.token
-    return copy(
+    val named = copy(
+        sources = sources.ifEmpty { before.sources },
+        sound = sound.namedFrom(before.sound),
+        playing = playing ?: before.playing.takeIf { isSameSource },
+        history = history.ifEmpty { before.history },
+        quickSelects = quickSelects.ifEmpty { before.quickSelects },
+        televisions = televisions.ifEmpty { before.televisions }
+    )
+    if (connection == Connection.Online) return named
+    return named.copy(
         model = model ?: before.model,
         // Told together with the volume; before, the library reports one of the two all the same.
         volumeScale = if (main.volume == null) before.volumeScale else volumeScale,
         main = main.completedFrom(before.main),
         zone2 = zone2?.let { now -> before.zone2?.let(now::completedFrom) ?: now } ?: before.zone2,
-        sources = sources.ifEmpty { before.sources },
-        sound = sound.completedFrom(before.sound),
+        sound = named.sound.completedFrom(before.sound),
         signal = signal.completedFrom(before.signal),
-        playing = playing ?: before.playing.takeIf { isSameSource },
-        history = history.ifEmpty { before.history },
-        quickSelects = quickSelects.ifEmpty { before.quickSelects },
-        televisions = televisions.ifEmpty { before.televisions },
         hasDirac = if (model == null) before.hasDirac else hasDirac
     )
 }
@@ -39,7 +46,8 @@ private fun ZoneView.completedFrom(before: ZoneView) = copy(
     volume = volume ?: before.volume,
     maximum = if (volume == null) before.maximum else maximum,
     fixedVolume = fixedVolume ?: before.fixedVolume,
-    muted = muted ?: before.muted,
+    // With the volume the main zone can be controlled, and what is shown then is that of now.
+    muted = muted ?: before.muted.takeIf { volume == null },
     source = source ?: before.source,
     sleep = if (sleep == SleepView.Unknown) before.sleep else sleep,
     quickSelect = quickSelect ?: before.quickSelect,
@@ -47,26 +55,33 @@ private fun ZoneView.completedFrom(before: ZoneView) = copy(
     takesCommands = takesCommands && volume != null
 )
 
+private fun SoundView.namedFrom(before: SoundView): SoundView {
+    // Without its menu the receiver tells the mode by a code in capitals.
+    val isSameMode = menu.isEmpty() && mode != null && mode.equals(before.mode, ignoreCase = true)
+    val named = copy(room = room.namedFrom(before.room))
+    if (!isSameMode) return named
+    return named.copy(mode = before.mode, category = category ?: before.category, menu = before.menu)
+}
+
 private fun SoundView.completedFrom(before: SoundView): SoundView {
     if (mode == null) return before
-    // Without its menu the receiver tells the mode by a code in capitals.
-    val isSameMode = menu.isEmpty() && mode.equals(before.mode, ignoreCase = true)
     return copy(
-        mode = if (isSameMode) before.mode else mode,
         category = category ?: before.category,
         menu = menu.ifEmpty { before.menu },
         room = room.completedFrom(before.room)
     )
 }
 
+private fun RoomCorrection.namedFrom(before: RoomCorrection): RoomCorrection {
+    if (this !is RoomCorrection.Dirac || before !is RoomCorrection.Dirac) return this
+    val names = before.slots.associate { it.slot to it.name }
+    return copy(slots = slots.map { it.copy(name = it.name ?: names[it.slot]) }.ifEmpty { before.slots })
+}
+
 private fun RoomCorrection.completedFrom(before: RoomCorrection): RoomCorrection {
     if (this == RoomCorrection.Unknown) return before
     if (this !is RoomCorrection.Dirac || before !is RoomCorrection.Dirac) return this
-    val names = before.slots.associate { it.slot to it.name }
-    return copy(
-        slots = slots.map { it.copy(name = it.name ?: names[it.slot]) }.ifEmpty { before.slots },
-        active = if (active == DiracActive.Unknown) before.active else active
-    )
+    return copy(active = if (active == DiracActive.Unknown) before.active else active)
 }
 
 private fun SignalView.completedFrom(before: SignalView) = copy(

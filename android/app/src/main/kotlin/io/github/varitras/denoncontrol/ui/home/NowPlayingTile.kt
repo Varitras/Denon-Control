@@ -281,9 +281,9 @@ fun PlaybackProgress(part: () -> Float) {
 /** Where the title stands, in milliseconds, counted on while it plays. */
 @Composable
 fun playbackPosition(content: HomeContent, playing: PlayingView): State<Long> =
-    produceState(positionNow(content, playing), content.viewAt, playing.state, content.isCurrent) {
+    produceState(positionNow(content, playing), content.viewAt, playing.state, content.isPlayingCurrent) {
         value = positionNow(content, playing)
-        while (playing.state == PlayingState.PLAYING && content.isCurrent) {
+        while (playing.state == PlayingState.PLAYING && content.isPlayingCurrent) {
             delay(PROGRESS_MILLISECONDS)
             value = positionNow(content, playing)
         }
@@ -292,7 +292,7 @@ fun playbackPosition(content: HomeContent, playing: PlayingView): State<Long> =
 /** Milliseconds. The receiver tells a position now and then, and in between it goes on by itself. */
 private fun positionNow(content: HomeContent, playing: PlayingView): Long {
     val told = playing.positionMs?.toLong() ?: 0
-    val isRunning = playing.state == PlayingState.PLAYING && content.isCurrent
+    val isRunning = playing.state == PlayingState.PLAYING && content.isPlayingCurrent
     return if (isRunning) told + SystemClock.elapsedRealtime() - content.viewAt else told
 }
 

@@ -358,7 +358,7 @@ class ConnectionModel(
             keepValuesSoon()
         }
         told = new
-        // Once everything was read, a gap is what the receiver really does not tell.
+        // Once everything was read, a name or title missing is one the receiver really does not tell.
         val isComplete = isOnline && clock() - onlineAt >= EVERYTHING_READ
         view = if (isComplete) new else view?.let(new::completedFrom) ?: new
         val isUp = isOnline || new.connection == Connection.Reading
@@ -413,6 +413,7 @@ class ConnectionModel(
             receiver = receiver,
             view = view,
             viewAt = facts.reportedAt,
+            isPlayingOld = view?.playing != null && told?.playing == null,
             source = source.takeIf { facts.state().isUp },
             setup = setup.state,
             hasNetwork = facts.hasNetwork,

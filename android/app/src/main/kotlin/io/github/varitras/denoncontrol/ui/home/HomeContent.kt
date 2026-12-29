@@ -21,11 +21,17 @@ class HomeContent(
     val recentSources: List<String>,
     val cover: Cover?,
     val offered: Set<TileKind>,
-    /** The values are those of now. */
+    /** The values are those of now, and with them the controls work. */
     val isCurrent: Boolean,
+    /** What plays is not among them: this connection has not told it yet. */
+    val isPlayingOld: Boolean,
+    /** The source is that of now, which is known earlier than the rest. */
+    val knowsSource: Boolean,
     /** The main zone takes another source. */
     val takesSource: Boolean,
     val controls: ReceiverControls,
     val navigation: HomeNavigation,
     val open: (HomeSheet) -> Unit
-)
+) {
+    val isPlayingCurrent get() = isCurrent && !isPlayingOld
+}

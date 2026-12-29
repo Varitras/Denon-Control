@@ -167,10 +167,30 @@ class ConnectionModelTest {
         assertEquals("until the receiver told them again", -40f, bench.state.view?.main?.volume)
         assertFalse("they cannot be changed yet", bench.volume.canSet)
         bench.link.goOnline(receiverView(volume = null))
+        bench.settle()
+        assertNull("nothing old among the values of now", bench.state.view?.main?.volume)
+    }
+
+    @Test
+    fun `the title of before stays for a moment, but is not called the one of now`() {
+        val bench = bench(LIVING_ROOM)
+        bench.enter()
+        bench.link.goOnline(Scenes.music)
+        bench.settle()
+        assertFalse(bench.state.isPlayingOld)
+        bench.link.report(Scenes.music.copy(connection = Connection.Connecting))
+        bench.settle()
+        val withoutTitle = Scenes.music.copy(playing = null)
+        bench.link.goOnline(withoutTitle)
         bench.pass(ConnectionModel.EVERYTHING_READ - 1)
-        assertEquals("some values come after the first commands", -40f, bench.state.view?.main?.volume)
+        assertEquals("Paper Boats", bench.state.view?.playing?.title)
+        assertTrue(bench.state.isPlayingOld)
         bench.pass(1)
-        assertNull("a gap that stays is one", bench.state.view?.main?.volume)
+        assertNull("a gap that stays is one", bench.state.view?.playing)
+        assertFalse(bench.state.isPlayingOld)
+        bench.link.goOnline(Scenes.music)
+        bench.settle()
+        assertFalse(bench.state.isPlayingOld)
     }
 
     @Test

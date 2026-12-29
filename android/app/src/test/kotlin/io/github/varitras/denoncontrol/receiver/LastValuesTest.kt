@@ -77,6 +77,14 @@ class LastValuesTest {
     }
 
     @Test
+    fun `a volume that can be set does not stand beside the mute of before`() {
+        val muted = before.copy(main = before.main.copy(muted = true))
+        assertEquals(true, empty.completedFrom(muted).main.muted)
+        val now = empty.copy(main = empty.main.copy(power = true, volume = -20f, takesCommands = true))
+        assertEquals(null, now.completedFrom(muted).main.muted)
+    }
+
+    @Test
     fun `a title is kept until the receiver names another source`() {
         val playing = before.copy(playing = song("Slow River"))
         assertEquals("Slow River", empty.completedFrom(playing).playing?.title)
@@ -87,13 +95,37 @@ class LastValuesTest {
         assertEquals(null, otherSource.completedFrom(playing).playing)
     }
 
+    /** The HDR of yesterday's film stood there like that of now until HDMI was read. */
+    @Test
+    fun `once everything can be controlled no old signal stands among the values of now`() {
+        val television = before.main.source!!.copy(token = "TV", name = "TV Audio")
+        val now = empty.copy(
+            connection = Connection.Online,
+            main = before.main.copy(source = television, sleep = SleepView.Unknown),
+            signal = empty.signal.copy(format = value("PCM"))
+        )
+        val last = before.copy(
+            main = before.main.copy(sleep = SleepView.Minutes(30u)),
+            playing = song("Slow River"),
+            televisions = Scenes.film.televisions
+        )
+        val shown = now.completedFrom(last)
+        assertEquals(now.signal, shown.signal)
+        assertEquals(now.main, shown.main)
+        assertEquals(now.sound, shown.sound)
+        assertEquals(null, shown.playing)
+        assertEquals("they do not depend on the signal", last.televisions, shown.televisions)
+    }
+
     @Test
     fun `names that are told late do not disappear meanwhile`() {
         fun dirac(name: String?, active: DiracActive) =
             RoomCorrection.Dirac(listOf(DiracChoice(1u, name, hasFilter = true)), active)
         val last = before.copy(sound = before.sound.copy(room = dirac("Sofa", DiracActive.Slot(1u))))
         val now = last.copy(sound = last.sound.copy(mode = "DOLBY SURROUND", room = dirac(null, DiracActive.Unknown)))
-        assertEquals(last.sound, now.completedFrom(last).sound)
+        assertEquals(last.sound, now.copy(connection = Connection.Reading).completedFrom(last).sound)
+        val untold = last.sound.copy(room = dirac("Sofa", DiracActive.Unknown))
+        assertEquals("the slot may be another one by now", untold, now.completedFrom(last).sound)
         val other = now.copy(sound = now.sound.copy(mode = "STEREO", room = dirac("Chair", DiracActive.Off)))
         assertEquals(other.sound, other.completedFrom(last).sound)
     }

@@ -351,8 +351,11 @@ private fun homeContent(
     // of them drawn anew.
     val shown = view.copy(main = view.main.copy(volume = null, muted = null))
     val isCurrent = state.connection == ConnectionState.Connected
+    val isPlayingOld = state.isPlayingOld
     val takesSource = state.connection.isUp && view.main.takesCommands
-    return remember(shown, state.viewAt.takeIf { view.playing != null }, home, isCurrent, takesSource, model) {
+    val knowsSource = state.source != null
+    val told = listOf(state.viewAt.takeIf { view.playing != null }, isCurrent, isPlayingOld, takesSource, knowsSource)
+    return remember(shown, told, home, model) {
         HomeContent(
             view = shown,
             viewAt = state.viewAt,
@@ -362,6 +365,8 @@ private fun homeContent(
             cover = home.cover,
             offered = home.offered,
             isCurrent = isCurrent,
+            isPlayingOld = isPlayingOld,
+            knowsSource = knowsSource,
             takesSource = takesSource,
             controls = model,
             navigation = leadsTo,

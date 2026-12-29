@@ -83,9 +83,10 @@ fun PlayerPage(content: HomeContent, close: () -> Unit, modifier: Modifier = Mod
         Header(content, playing, close) { isQueueOpen = true }
         Box(Modifier.padding(horizontal = Spacing.page)) { state() }
         BoxWithConstraints(
-            Modifier.weight(
-                1f
-            ).padding(horizontal = Spacing.section).alpha(if (content.isCurrent) 1f else OUTDATED_ALPHA)
+            Modifier
+                .weight(1f)
+                .padding(horizontal = Spacing.section)
+                .alpha(if (content.isPlayingCurrent) 1f else OUTDATED_ALPHA)
         ) {
             val isWide = maxWidth > maxHeight
             if (isWide) BesideCover(content, playing) else BelowCover(content, playing)

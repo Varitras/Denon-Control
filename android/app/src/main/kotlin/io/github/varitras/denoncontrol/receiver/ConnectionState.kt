@@ -60,6 +60,8 @@ data class AppState(
     val view: ReceiverView? = null,
     /** When [view] was told, on the clock of [ConnectionModel]. */
     val viewAt: Long = 0,
+    /** What [view] says is playing comes from an earlier connection, this one has not told it yet. */
+    val isPlayingOld: Boolean = false,
     /** The source as told on this connection; `null` before, while [view] still names the last known. */
     val source: SourceView? = null,
     val setup: SetupState = SetupState(),

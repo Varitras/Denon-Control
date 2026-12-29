@@ -52,6 +52,9 @@ fun contentOf(
     view: ReceiverView,
     hasCover: Boolean = true,
     isCurrent: Boolean = true,
+    isPlayingOld: Boolean = false,
+    takesSource: Boolean = isCurrent,
+    knowsSource: Boolean = isCurrent,
     tapped: (String) -> Unit = { error("not expected: $it") }
 ) = HomeContent(
     view = view,
@@ -62,7 +65,9 @@ fun contentOf(
     cover = picture.takeIf { hasCover },
     offered = offeredTiles(view),
     isCurrent = isCurrent,
-    takesSource = isCurrent,
+    isPlayingOld = isPlayingOld,
+    knowsSource = knowsSource,
+    takesSource = takesSource,
     controls = notingControls(tapped),
     navigation = HomeNavigation(openSignal = { tapped("signal") }, openPlayer = { tapped("player") }),
     open = { sheet: HomeSheet -> tapped("sheet $sheet") }
