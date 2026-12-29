@@ -1,0 +1,265 @@
+package io.github.varitras.denoncontrol.receiver
+
+import io.github.varitras.denoncontrol.core.CommandOutcome
+import io.github.varitras.denoncontrol.core.Connection
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+/** How often Android repeats a held key. */
+private const val KEY_REPEAT = 50L
+
+/** When Android begins to repeat it. */
+private const val KEY_REPEAT_DELAY = 500L
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+class VolumeControlTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val dispatcher = StandardTestDispatcher()
+
+    @Before
+    fun setMain() = Dispatchers.setMain(dispatcher)
+
+    @After
+    fun resetMain() = Dispatchers.resetMain()
+
+    private fun online(volume: Float = -40f, maximum: Float = 18f): ModelBench {
+        val bench = ModelBench(FakeReceiverLink("Living room"), folder.root, dispatcher)
+        bench.enter()
+        bench.tell(volume, maximum)
+        bench.link.calls.clear()
+        return bench
+    }
+
+    private fun ModelBench.tell(volume: Float, maximum: Float = 18f) {
+        link.goOnline(receiverView(volume = volume, maximum = maximum))
+        settle()
+    }
+
+    private fun ModelBench.drag(vararg decibels: Float) {
+        model.startVolumeDrag()
+        decibels.forEach(model::dragVolume)
+        model.endVolumeDrag()
+        settle()
+    }
+
+    private fun ModelBench.hold(isUp: Boolean, milliseconds: Long) {
+        model.pressVolumeKey(isUp, isHeld = false)
+        pass(KEY_REPEAT_DELAY)
+        repeat((milliseconds / KEY_REPEAT).toInt()) {
+            model.pressVolumeKey(isUp, isHeld = true)
+            pass(KEY_REPEAT)
+        }
+    }
+
+    private val ModelBench.volumes get() = link.calls.filter { it.startsWith("volume") }
+
+    @Test
+    fun `touching the slider changes nothing, a drag counts from the volume shown`() {
+        val bench = online()
+        bench.drag()
+        assertEquals(emptyList<String>(), bench.link.calls)
+        bench.drag(2.1f, 1.1f)
+        assertEquals(listOf("volume -38.0", "volume -37.0"), bench.volumes)
+    }
+
+    @Test
+    fun `small moves add up to a step`() {
+        val bench = online()
+        bench.drag(0.2f, 0.2f, 0.2f)
+        assertEquals(listOf("volume -39.5"), bench.volumes)
+    }
+
+    @Test
+    fun `the slider shows what is wanted until the receiver has told it`() {
+        val bench = online()
+        val answers = mutableListOf<CompletableDeferred<CommandOutcome>>()
+        bench.link.volumeAnswers = answers
+        bench.model.startVolumeDrag()
+        bench.model.dragVolume(4f)
+        bench.model.dragVolume(4f)
+        bench.settle()
+        bench.tell(-36f)
+        assertEquals("not the value in between", -32f, bench.volume.decibels)
+        bench.model.endVolumeDrag()
+        answers.first().complete(CommandOutcome.Superseded)
+        bench.settle()
+        assertEquals("only the newest answer counts", -32f, bench.volume.decibels)
+        answers.last().complete(CommandOutcome.Confirmed)
+        bench.settle()
+        assertEquals("the report is still on its way", -32f, bench.volume.decibels)
+        bench.tell(-32f)
+        bench.tell(-30f)
+        assertEquals("the knob at the receiver", -30f, bench.volume.decibels)
+    }
+
+    @Test
+    fun `a volume the receiver did not take goes back to its own`() {
+        val bench = online()
+        bench.link.outcome = CommandOutcome.NotConfirmed
+        bench.drag(5f)
+        assertEquals(-40f, bench.volume.decibels)
+        assertEquals(Notice.Command(CommandOutcome.NotConfirmed), bench.state.notice)
+    }
+
+    @Test
+    fun `a confirmed volume the receiver then sets otherwise does not stay`() {
+        val bench = online()
+        bench.drag(5f)
+        assertEquals(-35f, bench.volume.decibels)
+        bench.pass(1_000)
+        assertEquals(-40f, bench.volume.decibels)
+    }
+
+    @Test
+    fun `a drag stops at 0 dB and goes on once loud is allowed`() {
+        val bench = online(volume = -2f)
+        assertFalse(bench.volume.offersLoud)
+        bench.drag(8f)
+        assertEquals(listOf("volume 0.0"), bench.volumes)
+        bench.tell(0f)
+        assertTrue(bench.volume.offersLoud)
+        bench.model.allowLoud()
+        assertFalse(bench.volume.offersLoud)
+        assertTrue(bench.link.isLoud)
+        bench.drag(30f)
+        assertEquals("volume 18.0", bench.volumes.last())
+    }
+
+    @Test
+    fun `no permission is offered where the receiver's own limit is lower`() {
+        val bench = online(volume = -12f, maximum = -10f)
+        bench.drag(8f)
+        assertEquals(listOf("volume -10.0"), bench.volumes)
+        assertFalse(bench.volume.offersLoud)
+        bench.tell(0f, maximum = 0f)
+        assertFalse(bench.volume.offersLoud)
+    }
+
+    @Test
+    fun `a receiver set louder at its knob does not jump when touched`() {
+        val bench = online(volume = 4f)
+        bench.drag(1f)
+        bench.drag(-3f)
+        assertEquals(emptyList<String>(), bench.volumes)
+        assertEquals(4f, bench.volume.decibels)
+        bench.drag(-5f)
+        assertEquals(listOf("volume -1.0"), bench.volumes)
+    }
+
+    @Test
+    fun `loud ends when the app is left`() {
+        val bench = online()
+        bench.model.allowLoud()
+        bench.model.leave()
+        assertFalse(bench.link.isLoud)
+    }
+
+    @Test
+    fun `loud ends when the connection is lost`() {
+        val bench = online(volume = 0f)
+        bench.model.allowLoud()
+        bench.link.report(receiverView(Connection.Waiting(1_000u)))
+        bench.settle()
+        assertFalse(bench.link.isLoud)
+        bench.tell(0f)
+        assertTrue(bench.volume.offersLoud)
+    }
+
+    @Test
+    fun `loud ends with another receiver`() {
+        val bench = online(volume = 0f)
+        bench.link.saved += bench.link.saved.single().copy(name = "Cinema")
+        bench.model.allowLoud()
+        bench.model.choose("Cinema")
+        bench.settle()
+        bench.tell(0f)
+        assertTrue(bench.volume.offersLoud)
+    }
+
+    @Test
+    fun `a pressed key is one step of the receiver`() {
+        val bench = online()
+        assertTrue(bench.model.pressVolumeKey(isUp = true, isHeld = false))
+        assertTrue(bench.model.pressVolumeKey(isUp = false, isHeld = false))
+        bench.settle()
+        assertEquals(listOf("step up", "step down"), bench.link.calls)
+    }
+
+    @Test
+    fun `a key pressed at the end of the scale sends nothing`() {
+        val bench = online(volume = 0f)
+        assertTrue(bench.model.pressVolumeKey(isUp = true, isHeld = false))
+        bench.tell(-80f)
+        assertTrue(bench.model.pressVolumeKey(isUp = false, isHeld = false))
+        bench.settle()
+        assertEquals(emptyList<String>(), bench.link.calls)
+    }
+
+    @Test
+    fun `a held key sends four values a second, 1 dB apart`() {
+        val bench = online()
+        bench.link.tellsVolume = true
+        bench.hold(isUp = true, milliseconds = 1_000)
+        assertEquals(
+            listOf("step up", "volume -39.0", "volume -38.0", "volume -37.0", "volume -36.0"),
+            bench.link.calls
+        )
+    }
+
+    @Test
+    fun `a held key stops at 0 dB`() {
+        val bench = online(volume = -1.5f)
+        bench.link.tellsVolume = true
+        bench.hold(isUp = true, milliseconds = 2_000)
+        assertEquals(listOf("volume -0.5", "volume 0.0"), bench.volumes)
+        assertTrue(bench.volume.offersLoud)
+    }
+
+    @Test
+    fun `without a volume to set the keys stay with the phone`() {
+        val bench = ModelBench(FakeReceiverLink("Living room"), folder.root, dispatcher)
+        val press = { bench.model.pressVolumeKey(isUp = true, isHeld = false) }
+        bench.enter()
+        assertFalse("not connected", press())
+        for (view in listOf(
+            receiverView(Connection.Reading, takesCommands = false),
+            receiverView(Connection.Reading, volume = null),
+            receiverView(power = false),
+            receiverView(Connection.Waiting(1_000u))
+        )) {
+            bench.link.report(view)
+            bench.settle()
+            assertFalse(view.toString(), press())
+        }
+        bench.link.report(receiverView(Connection.Reading))
+        bench.settle()
+        assertTrue("while the rest is read", press())
+    }
+
+    @Test
+    fun `an unread volume is not shown as one`() {
+        val bench = ModelBench(FakeReceiverLink("Living room"), folder.root, dispatcher)
+        bench.enter()
+        assertNull(bench.volume.decibels)
+        bench.drag(5f)
+        assertEquals(emptyList<String>(), bench.volumes)
+    }
+}

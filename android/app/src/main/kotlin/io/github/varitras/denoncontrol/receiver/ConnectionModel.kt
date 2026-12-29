@@ -1,0 +1,333 @@
+package io.github.varitras.denoncontrol.receiver
+
+import android.os.SystemClock
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import io.github.varitras.denoncontrol.core.CommandOutcome
+import io.github.varitras.denoncontrol.core.Connection
+import io.github.varitras.denoncontrol.core.Device
+import io.github.varitras.denoncontrol.core.DeviceException
+import io.github.varitras.denoncontrol.core.FoundDevice
+import io.github.varitras.denoncontrol.core.ReceiverListener
+import io.github.varitras.denoncontrol.core.ReceiverView
+import io.github.varitras.denoncontrol.core.ZoneId
+import io.github.varitras.denoncontrol.settings.SettingsStore
+import java.io.IOException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/**
+ * The only owner of the connection: which receiver, whether it is reached, and what it told last.
+ * Call it on the main thread.
+ *
+ * [afterwards] outlives this model and ends its connection; [clock] counts milliseconds.
+ */
+class ConnectionModel(
+    private val link: ReceiverLink,
+    private val settings: SettingsStore,
+    private val network: HomeNetwork,
+    private val afterwards: CoroutineScope,
+    private val disk: CoroutineDispatcher = Dispatchers.IO,
+    private val clock: () -> Long = SystemClock::elapsedRealtime
+) : ViewModel() {
+    private var facts = ConnectionFacts(LocalNetworkAccess.Askable, hasNetwork = network.current.value != null)
+    private var receiver: String? = null
+    private var view: ReceiverView? = null
+    private var isAdding = false
+    private var notice: Notice? = null
+
+    /** Every connection has a listener of its own; a report of an earlier one is not shown. */
+    private var listener: Listener? = null
+
+    /** Beginning and ending connections happens in the order asked for. */
+    private val turn = Mutex()
+    private var isLoading = false
+    private var leaving: Job? = null
+
+    private val volume = VolumeControl(link, viewModelScope, clock, ::report, ::publish)
+    private val setup = DeviceSetup(link, viewModelScope, ::publish, ::deviceAdded)
+
+    private val shown = MutableStateFlow(AppState(volume.state))
+    val state: StateFlow<AppState> = shown.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            network.current.drop(1).collect { networkChanged() }
+        }
+    }
+
+    override fun onCleared() {
+        if (listener != null) afterwards.launch { link.disconnect() }
+    }
+
+    /** The app came to the front, with what Android allows it now. */
+    fun enter(access: LocalNetworkAccess) {
+        leaving?.cancel()
+        setAccess(access)
+    }
+
+    /** The app left the front. Coming back within a moment finds the connection as it was. */
+    fun leave() {
+        volume.endLoud()
+        leaving?.cancel()
+        leaving = viewModelScope.launch {
+            delay(STAYS_CONNECTED)
+            listener = null
+            change(facts.copy(connection = Connection.Disconnected))
+            inTurn { link.disconnect() }
+        }
+    }
+
+    fun setAccess(access: LocalNetworkAccess) {
+        // Asked again, Android would not show its question a third time, so this stays known.
+        val isStillRefused =
+            facts.access == LocalNetworkAccess.Refused && access == LocalNetworkAccess.Askable
+        if (!isStillRefused) change(facts.copy(access = access))
+        if (facts.access != LocalNetworkAccess.Allowed) return
+        if (facts.devices == null) loadDevices() else connect()
+    }
+
+    fun choose(name: String) {
+        closeSetup()
+        if (name != receiver) show(name)
+    }
+
+    private fun networkChanged() {
+        change(facts.copy(hasNetwork = network.current.value != null))
+        reconnect()
+        if (isSetupShown && facts.hasNetwork) setup.search()
+    }
+
+    /** Tries at once instead of waiting for the next try. */
+    fun reconnect() {
+        if (listener == null) return
+        change(facts.copy(connection = Connection.Connecting))
+        inTurn { link.networkChanged() }
+    }
+
+    fun openSetup() {
+        isAdding = true
+        publish()
+    }
+
+    fun closeSetup() {
+        isAdding = false
+        publish()
+    }
+
+    fun search() = setup.search()
+
+    fun checkAddress(address: String) = setup.check(address)
+
+    fun add(found: FoundDevice) = setup.add(found)
+
+    /** [answer] gets what is wrong with the name, or `null` when it was taken. */
+    fun rename(name: String, newName: String, answer: (DeviceException?) -> Unit) {
+        viewModelScope.launch {
+            val problem = problemOf { link.renameDevice(name, newName) }
+            if (problem == null) {
+                if (receiver == name) receiver = newName.trim()
+                readDevices()
+                remember()
+            }
+            answer(problem)
+        }
+    }
+
+    fun remove(name: String) {
+        // Its last report says no more than that it is gone.
+        if (name == receiver) listener = null
+        inTurn {
+            val problem = problemOf { link.removeDevice(name) }
+            if (problem != null) tell(Notice.Devices(problem))
+            readDevices()
+            if (listener == null) show(if (problem == null) facts.devices?.firstOrNull()?.name else name)
+        }
+    }
+
+    /** Puts the unreadable list of receivers aside. */
+    fun resetDevices() {
+        viewModelScope.launch {
+            val problem = problemOf { link.resetDevices() }
+            if (problem != null) tell(Notice.Devices(problem))
+            readDevices()
+        }
+    }
+
+    fun setPower(isOn: Boolean) = command { link.setPower(ZoneId.MAIN, isOn) }
+
+    fun setMuted(isMuted: Boolean) = command { link.setMuted(ZoneId.MAIN, isMuted) }
+
+    fun startVolumeDrag() = volume.startDrag()
+
+    fun dragVolume(byDecibels: Float) = volume.drag(byDecibels)
+
+    fun endVolumeDrag() = volume.endDrag()
+
+    fun setVolume(decibels: Float) = volume.set(decibels)
+
+    fun pressVolumeKey(isUp: Boolean, isHeld: Boolean): Boolean = volume.pressKey(isUp, isHeld)
+
+    fun allowLoud() = volume.allowLoud()
+
+    /** Whether HDR, colour space or colour depth are on the screen. */
+    fun showHdmiValues(isVisible: Boolean) = link.showHdmiValues(isVisible)
+
+    fun noticeShown(shownNotice: Notice) {
+        if (notice == shownNotice) notice = null
+        publish()
+    }
+
+    private fun loadDevices() {
+        if (isLoading) return
+        isLoading = true
+        viewModelScope.launch {
+            val isUsable = withContext(disk) { settings.load() }
+            if (!isUsable) tell(Notice.SettingsReset)
+            readDevices()
+            isLoading = false
+            val names = facts.devices.orEmpty().map(Device::name)
+            show(settings.receiver.takeIf { it in names } ?: names.firstOrNull())
+        }
+    }
+
+    private suspend fun readDevices() {
+        var devices: List<Device>? = null
+        val problem = problemOf { devices = link.devices() }
+        facts = facts.copy(devices = devices, devicesProblem = problem)
+        publish()
+    }
+
+    private fun deviceAdded(device: Device) {
+        closeSetup()
+        viewModelScope.launch {
+            readDevices()
+            // Also when it is the one shown: its address may be another now.
+            show(device.name)
+        }
+    }
+
+    /** Leaves the receiver shown so far, if any, and connects to this one. */
+    private fun show(name: String?) {
+        listener = null
+        receiver = name
+        view = null
+        change(facts.copy(connection = Connection.Disconnected))
+        viewModelScope.launch { remember() }
+        connect()
+    }
+
+    private suspend fun remember() {
+        val name = receiver
+        try {
+            withContext(disk) { settings.saveReceiver(name) }
+        } catch (_: IOException) {
+            tell(Notice.SettingsNotSaved)
+        }
+    }
+
+    private fun connect() {
+        val name = receiver ?: return
+        if (listener != null) return
+        val mine = Listener()
+        listener = mine
+        inTurn {
+            // Another receiver was chosen, or the app was left, while this one waited for its turn.
+            if (listener !== mine) return@inTurn
+            val problem = problemOf { link.open(name, mine) }
+            if (problem != null && listener === mine) {
+                listener = null
+                tell(Notice.Devices(problem))
+                readDevices()
+            }
+        }
+    }
+
+    private fun inTurn(work: suspend () -> Unit) {
+        viewModelScope.launch { turn.withLock { work() } }
+    }
+
+    private inner class Listener : ReceiverListener {
+        override fun changed(view: ReceiverView) {
+            viewModelScope.launch { if (listener === this@Listener) received(view) }
+        }
+    }
+
+    private fun received(new: ReceiverView) {
+        // Once everything was read, a gap is what the receiver really does not tell.
+        val isComplete = new.connection == Connection.Online
+        view = if (isComplete) new else view?.let(new::completedFrom) ?: new
+        change(facts.copy(connection = new.connection, reportedAt = clock()))
+    }
+
+    private fun command(task: suspend () -> CommandOutcome) {
+        viewModelScope.launch { report(task()) }
+    }
+
+    private fun report(outcome: CommandOutcome) {
+        when (outcome) {
+            CommandOutcome.Confirmed, CommandOutcome.AlreadySet, CommandOutcome.Superseded -> Unit
+
+            // The slider offers the permission already.
+            CommandOutcome.NeedsLoud -> Unit
+
+            CommandOutcome.NotConfirmed, CommandOutcome.NotConnected, is CommandOutcome.Refused ->
+                tell(Notice.Command(outcome))
+        }
+    }
+
+    private fun tell(new: Notice) {
+        notice = new
+        publish()
+    }
+
+    private fun change(new: ConnectionFacts) {
+        facts = new
+        volume.follow(view, new.state().isUp)
+        publish()
+    }
+
+    private fun publish() {
+        val setupWasShown = isSetupShown
+        shown.value = AppState(
+            volume = volume.state,
+            connection = facts.state(),
+            devices = facts.devices.orEmpty(),
+            receiver = receiver,
+            view = view,
+            setup = setup.state,
+            hasNetwork = facts.hasNetwork,
+            isAdding = isAdding,
+            notice = notice
+        )
+        if (isSetupShown && !setupWasShown) setup.search()
+        if (!isSetupShown && setupWasShown) setup.clear()
+    }
+
+    private val isSetupShown: Boolean
+        get() = shown.value.isAdding || shown.value.connection == ConnectionState.NoReceiver
+
+    companion object {
+        /** Milliseconds. Long enough to look something up in another app. */
+        const val STAYS_CONNECTED = 10_000L
+    }
+}
+
+/** What went wrong with the saved receivers, `null` when nothing did. */
+private suspend fun problemOf(work: suspend () -> Unit): DeviceException? = try {
+    work()
+    null
+} catch (problem: DeviceException) {
+    problem
+}

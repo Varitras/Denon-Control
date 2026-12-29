@@ -1,0 +1,102 @@
+package io.github.varitras.denoncontrol.receiver
+
+import io.github.varitras.denoncontrol.core.CommandOutcome
+import io.github.varitras.denoncontrol.core.Connection
+import io.github.varitras.denoncontrol.core.Device
+import io.github.varitras.denoncontrol.core.DeviceException
+import io.github.varitras.denoncontrol.core.ReceiverView
+
+/** Where the app stands on its way to a receiver; each has its own next step for the user. */
+sealed interface ConnectionState {
+    /** The saved receivers are still being read. */
+    data object Starting : ConnectionState
+
+    data class PermissionMissing(val canAsk: Boolean) : ConnectionState
+
+    data class DevicesUnreadable(val problem: DeviceException) : ConnectionState
+
+    data object NoReceiver : ConnectionState
+
+    data object NoWifi : ConnectionState
+
+    data object Connecting : ConnectionState
+
+    /** Connected; the values arrive one after the other. */
+    data object Reading : ConnectionState
+
+    data object Connected : ConnectionState
+
+    /** Did not answer; the next try comes at [until] on the clock of [ConnectionModel]. */
+    data class Waiting(val until: Long) : ConnectionState
+
+    /** Whether the values shown are those of now. */
+    val isUp: Boolean get() = this is Reading || this is Connected
+}
+
+/** What the user should know once. */
+sealed interface Notice {
+    data class Command(val outcome: CommandOutcome) : Notice
+
+    data class Devices(val problem: DeviceException) : Notice
+
+    /** The saved settings were damaged and were put aside. */
+    data object SettingsReset : Notice
+
+    data object SettingsNotSaved : Notice
+}
+
+/** All the app shows, apart from what only one screen knows. */
+data class AppState(
+    val volume: VolumeState,
+    val connection: ConnectionState = ConnectionState.Starting,
+    val devices: List<Device> = emptyList(),
+    /** The name of the receiver on the screen. */
+    val receiver: String? = null,
+    /** Its last known values; those of now only while [ConnectionState.isUp]. */
+    val view: ReceiverView? = null,
+    val setup: SetupState = SetupState(),
+    /** Whether the phone is in a network where a receiver can be. */
+    val hasNetwork: Boolean = true,
+    /** The user adds a receiver besides the saved ones. */
+    val isAdding: Boolean = false,
+    val notice: Notice? = null
+)
+
+/** What [ConnectionState] follows from. */
+data class ConnectionFacts(
+    val access: LocalNetworkAccess,
+    val hasNetwork: Boolean,
+    /** `null` until read. */
+    val devices: List<Device>? = null,
+    val devicesProblem: DeviceException? = null,
+    val connection: Connection = Connection.Disconnected,
+    /** When [connection] was reported. */
+    val reportedAt: Long = 0
+) {
+    fun state(): ConnectionState = when {
+        access != LocalNetworkAccess.Allowed ->
+            ConnectionState.PermissionMissing(canAsk = access == LocalNetworkAccess.Askable)
+
+        devicesProblem != null -> ConnectionState.DevicesUnreadable(devicesProblem)
+
+        devices == null -> ConnectionState.Starting
+
+        devices.isEmpty() -> ConnectionState.NoReceiver
+
+        else -> receiverState()
+    }
+
+    /** A connection that stands counts more than what the phone says about its networks. */
+    private fun receiverState(): ConnectionState = when (connection) {
+        Connection.Online -> ConnectionState.Connected
+
+        Connection.Reading -> ConnectionState.Reading
+
+        Connection.Connecting, Connection.Disconnected -> withoutConnection(ConnectionState.Connecting)
+
+        is Connection.Waiting ->
+            withoutConnection(ConnectionState.Waiting(until = reportedAt + connection.milliseconds.toLong()))
+    }
+
+    private fun withoutConnection(state: ConnectionState) = if (hasNetwork) state else ConnectionState.NoWifi
+}

@@ -1,0 +1,313 @@
+package io.github.varitras.denoncontrol.receiver
+
+import androidx.lifecycle.ViewModelStore
+import io.github.varitras.denoncontrol.core.Connection
+import io.github.varitras.denoncontrol.core.DeviceException
+import io.github.varitras.denoncontrol.core.FoundDevice
+import io.github.varitras.denoncontrol.core.FoundStatus
+import io.github.varitras.denoncontrol.settings.SettingsStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+private const val LIVING_ROOM = "Living room"
+private const val CINEMA = "Cinema"
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+class ConnectionModelTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val dispatcher = StandardTestDispatcher()
+
+    @Before
+    fun setMain() = Dispatchers.setMain(dispatcher)
+
+    @After
+    fun resetMain() = Dispatchers.resetMain()
+
+    private fun bench(vararg names: String, network: FakeNetwork = FakeNetwork()) =
+        ModelBench(FakeReceiverLink(*names), folder.root, dispatcher, network)
+
+    private val waiting = receiverView(Connection.Waiting(5_000u))
+
+    @Test
+    fun `without a saved receiver the setup searches at once`() {
+        val bench = bench()
+        bench.enter()
+        assertEquals(ConnectionState.NoReceiver, bench.connection)
+        assertTrue(bench.state.setup.isSearching)
+        bench.pass(FakeReceiverLink.SEARCH_TIME)
+        assertFalse(bench.state.setup.isSearching)
+        assertEquals(1, bench.link.searches)
+    }
+
+    @Test
+    fun `every step of a connection has a state of its own`() {
+        val bench = bench(LIVING_ROOM)
+        assertEquals(ConnectionState.Starting, bench.connection)
+        bench.enter()
+        assertEquals(ConnectionState.Connecting, bench.connection)
+        for ((reported, state) in listOf(
+            Connection.Connecting to ConnectionState.Connecting,
+            Connection.Reading to ConnectionState.Reading,
+            Connection.Online to ConnectionState.Connected,
+            Connection.Waiting(3_000u) to ConnectionState.Waiting(until = dispatcher.scheduler.currentTime + 3_000)
+        )) {
+            bench.link.report(receiverView(reported))
+            bench.settle()
+            assertEquals(state, bench.connection)
+        }
+    }
+
+    @Test
+    fun `nothing is searched or connected before Android allows it`() {
+        val bench = bench(LIVING_ROOM)
+        bench.enter(LocalNetworkAccess.Askable)
+        assertEquals(ConnectionState.PermissionMissing(canAsk = true), bench.connection)
+        bench.model.setAccess(LocalNetworkAccess.Refused)
+        assertEquals(ConnectionState.PermissionMissing(canAsk = false), bench.connection)
+        assertEquals(emptyList<String>(), bench.link.calls)
+        bench.model.setAccess(LocalNetworkAccess.Allowed)
+        bench.settle()
+        assertEquals(listOf("open $LIVING_ROOM"), bench.link.calls)
+    }
+
+    @Test
+    fun `a refused permission still leads to the settings after coming back`() {
+        val bench = bench()
+        bench.enter(LocalNetworkAccess.Askable)
+        bench.model.setAccess(LocalNetworkAccess.Refused)
+        bench.model.leave()
+        bench.enter(LocalNetworkAccess.Askable)
+        assertEquals(ConnectionState.PermissionMissing(canAsk = false), bench.connection)
+        assertEquals(0, bench.link.searches)
+    }
+
+    @Test
+    fun `without a network the app says so and connects again as soon as there is one`() {
+        val bench = bench(LIVING_ROOM)
+        bench.enterOnline()
+        bench.network.current.value = null
+        bench.settle()
+        assertEquals(ConnectionState.NoWifi, bench.connection)
+        assertEquals(-40f, bench.state.view?.main?.volume)
+        assertFalse(bench.volume.canSet)
+        bench.network.current.value = 2
+        bench.settle()
+        assertEquals(ConnectionState.Connecting, bench.connection)
+        assertEquals(listOf("open $LIVING_ROOM", "networkChanged", "networkChanged"), bench.link.calls)
+    }
+
+    @Test
+    fun `a receiver that answers counts more than a phone that sees no network`() {
+        val bench = bench(LIVING_ROOM, network = FakeNetwork(null))
+        bench.enter()
+        assertEquals(ConnectionState.NoWifi, bench.connection)
+        bench.link.goOnline()
+        bench.settle()
+        assertEquals(ConnectionState.Connected, bench.connection)
+    }
+
+    @Test
+    fun `the search begins anew when the phone joins a network`() {
+        val bench = bench(network = FakeNetwork(null))
+        bench.enter()
+        bench.pass(FakeReceiverLink.SEARCH_TIME)
+        bench.network.current.value = 1
+        bench.settle()
+        assertTrue(bench.state.setup.isSearching)
+        assertEquals(2, bench.link.searches)
+    }
+
+    @Test
+    fun `a short look at another app keeps the connection`() {
+        val bench = bench(LIVING_ROOM)
+        bench.enterOnline()
+        bench.model.leave()
+        bench.pass(ConnectionModel.STAYS_CONNECTED - 1)
+        bench.enter()
+        bench.pass(ConnectionModel.STAYS_CONNECTED * 2)
+        assertEquals(ConnectionState.Connected, bench.connection)
+        assertEquals(listOf("open $LIVING_ROOM"), bench.link.calls)
+    }
+
+    @Test
+    fun `after ten seconds away the connection ends, and coming back begins a new one`() {
+        val bench = bench(LIVING_ROOM)
+        bench.enterOnline()
+        bench.model.leave()
+        bench.pass(ConnectionModel.STAYS_CONNECTED)
+        assertEquals(listOf("open $LIVING_ROOM", "disconnect"), bench.link.calls)
+        bench.enter()
+        assertEquals("open $LIVING_ROOM", bench.link.calls.last())
+        assertEquals(ConnectionState.Connecting, bench.connection)
+        assertEquals("the last values stay", -40f, bench.state.view?.main?.volume)
+        bench.link.report(receiverView(Connection.Connecting, volume = null))
+        bench.settle()
+        bench.link.report(receiverView(Connection.Reading, volume = null, takesCommands = false))
+        bench.settle()
+        assertEquals("until the receiver told them again", -40f, bench.state.view?.main?.volume)
+        assertFalse("they cannot be changed yet", bench.volume.canSet)
+        bench.link.goOnline(receiverView(volume = null))
+        bench.settle()
+        assertNull("a gap that stays is one", bench.state.view?.main?.volume)
+    }
+
+    @Test
+    fun `a late report of the receiver shown before is dropped`() {
+        val bench = bench(LIVING_ROOM, CINEMA)
+        bench.enterOnline()
+        bench.model.choose(CINEMA)
+        bench.settle()
+        bench.link.listeners.first().changed(receiverView(volume = -10f))
+        bench.settle()
+        assertNull(bench.state.view)
+        assertEquals(ConnectionState.Connecting, bench.connection)
+        bench.link.goOnline(receiverView(volume = -50f))
+        bench.settle()
+        assertEquals(-50f, bench.state.view?.main?.volume)
+    }
+
+    @Test
+    fun `the receiver chosen last is shown the next time`() {
+        val bench = bench(LIVING_ROOM, CINEMA)
+        bench.enterOnline()
+        bench.model.choose(CINEMA)
+        bench.settle()
+        val next = bench(LIVING_ROOM, CINEMA)
+        next.enter()
+        assertEquals(CINEMA, next.state.receiver)
+        assertEquals(listOf("open $CINEMA"), next.link.calls)
+    }
+
+    @Test
+    fun `an added receiver is shown, and the setup closes`() {
+        val bench = bench(LIVING_ROOM)
+        bench.link.inNetwork = listOf(FoundDevice(CINEMA, "AVR-X3600H", "192.0.2.9", null, FoundStatus.New))
+        bench.enterOnline()
+        bench.model.openSetup()
+        bench.pass(FakeReceiverLink.SEARCH_TIME)
+        bench.model.add(bench.state.setup.found!!.single())
+        bench.settle()
+        assertFalse(bench.state.isAdding)
+        assertEquals(CINEMA, bench.state.receiver)
+        assertEquals("open $CINEMA", bench.link.calls.last())
+    }
+
+    @Test
+    fun `an address without a receiver is named, one with is added`() {
+        val bench = bench()
+        bench.link.inNetwork = listOf(FoundDevice(CINEMA, "AVR-X3600H", "192.0.2.9", null, FoundStatus.New))
+        bench.enter()
+        bench.model.checkAddress(" 192.0.2.8 ")
+        bench.settle()
+        assertEquals(SetupProblem.NoReceiverAt("192.0.2.8"), bench.state.setup.problem)
+        bench.model.checkAddress("192.0.2.9")
+        bench.settle()
+        assertEquals(CINEMA, bench.state.receiver)
+        assertEquals(ConnectionState.Connecting, bench.connection)
+    }
+
+    @Test
+    fun `a receiver found at a new address is connected to again`() {
+        val bench = bench(LIVING_ROOM)
+        bench.enter()
+        bench.link.report(waiting)
+        bench.settle()
+        bench.model.openSetup()
+        val moved = FoundDevice(LIVING_ROOM, "AVR-X3800H", "192.0.2.9", null, FoundStatus.Moved(LIVING_ROOM))
+        bench.model.add(moved)
+        bench.settle()
+        assertEquals(listOf("open $LIVING_ROOM", "open $LIVING_ROOM"), bench.link.calls)
+        assertEquals("192.0.2.9", bench.state.devices.single().host)
+    }
+
+    @Test
+    fun `a renamed receiver keeps its connection and is found the next time`() {
+        val bench = bench(LIVING_ROOM, CINEMA)
+        bench.enterOnline()
+        var answer: DeviceException? = DeviceException.NameEmpty()
+        bench.model.rename(LIVING_ROOM, "Den") { answer = it }
+        bench.settle()
+        assertNull(answer)
+        assertEquals("Den", bench.state.receiver)
+        assertEquals(ConnectionState.Connected, bench.connection)
+        assertEquals("Den", SettingsStore(folder.root).apply { load() }.receiver)
+        bench.model.rename("Den", CINEMA) { answer = it }
+        bench.settle()
+        assertTrue(answer is DeviceException.NameTaken)
+        assertEquals("Den", bench.state.receiver)
+    }
+
+    @Test
+    fun `removing the receiver shown goes on with another, removing the last one to the setup`() {
+        val bench = bench(LIVING_ROOM, CINEMA)
+        bench.enterOnline()
+        bench.model.remove(LIVING_ROOM)
+        bench.settle()
+        assertEquals(CINEMA, bench.state.receiver)
+        assertEquals("open $CINEMA", bench.link.calls.last())
+        bench.model.remove(CINEMA)
+        bench.settle()
+        assertEquals(ConnectionState.NoReceiver, bench.connection)
+        assertNull(bench.state.view)
+        assertTrue(bench.state.setup.isSearching)
+    }
+
+    @Test
+    fun `removing another receiver leaves the connection alone`() {
+        val bench = bench(LIVING_ROOM, CINEMA)
+        bench.enterOnline()
+        bench.model.remove(CINEMA)
+        bench.settle()
+        assertEquals(ConnectionState.Connected, bench.connection)
+        assertEquals(listOf("open $LIVING_ROOM", "remove $CINEMA"), bench.link.calls)
+    }
+
+    @Test
+    fun `an unreadable list of receivers is said, and can be put aside`() {
+        val bench = bench()
+        bench.link.devicesProblem = DeviceException.Damaged("broken")
+        bench.enter()
+        assertTrue(bench.connection is ConnectionState.DevicesUnreadable)
+        bench.model.resetDevices()
+        bench.settle()
+        assertEquals(ConnectionState.NoReceiver, bench.connection)
+    }
+
+    @Test
+    fun `trying at once ends the wait`() {
+        val bench = bench(LIVING_ROOM)
+        bench.enter()
+        bench.link.report(waiting)
+        bench.settle()
+        bench.model.reconnect()
+        bench.settle()
+        assertEquals(ConnectionState.Connecting, bench.connection)
+        assertEquals("networkChanged", bench.link.calls.last())
+    }
+
+    @Test
+    fun `closing the app for good ends the connection`() {
+        val bench = bench(LIVING_ROOM)
+        bench.enterOnline()
+        ViewModelStore().apply { put("model", bench.model) }.clear()
+        bench.settle()
+        assertEquals("disconnect", bench.link.calls.last())
+    }
+}

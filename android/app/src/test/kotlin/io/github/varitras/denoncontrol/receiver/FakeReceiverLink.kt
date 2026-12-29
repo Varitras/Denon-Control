@@ -1,0 +1,134 @@
+package io.github.varitras.denoncontrol.receiver
+
+import io.github.varitras.denoncontrol.core.CommandOutcome
+import io.github.varitras.denoncontrol.core.Connection
+import io.github.varitras.denoncontrol.core.Device
+import io.github.varitras.denoncontrol.core.DeviceException
+import io.github.varitras.denoncontrol.core.FoundDevice
+import io.github.varitras.denoncontrol.core.ReceiverListener
+import io.github.varitras.denoncontrol.core.ReceiverView
+import io.github.varitras.denoncontrol.core.SessionInterface
+import io.github.varitras.denoncontrol.core.ZoneId
+import java.lang.reflect.Proxy
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+
+/** What a test does not set up fails loudly. */
+private val nothing = Proxy.newProxyInstance(
+    SessionInterface::class.java.classLoader,
+    arrayOf(SessionInterface::class.java)
+) { _, method, _ -> error("not expected: ${method.name}") } as SessionInterface
+
+/** A receiver library that notes what it was asked and reports what the test tells it. */
+class FakeReceiverLink(vararg names: String) :
+    ReceiverLink,
+    SessionInterface by nothing {
+    override val volumeLimits = VolumeLimits(minimum = -80f, quiet = 0f)
+
+    val saved = names.map { Device(it, "192.0.2.${it.length}") }.toMutableList()
+    var devicesProblem: DeviceException? = null
+    var inNetwork = emptyList<FoundDevice>()
+    var searches = 0
+
+    /** `open Living room`, `disconnect`, `volume -40.0` and so on, in order. */
+    val calls = mutableListOf<String>()
+    val listeners = mutableListOf<ReceiverListener>()
+    var outcome: CommandOutcome = CommandOutcome.Confirmed
+
+    /** While not `null`, every volume waits for its own answer here. */
+    var volumeAnswers: MutableList<CompletableDeferred<CommandOutcome>>? = null
+    var isLoud = false
+
+    /** Reports every volume it takes, as a receiver does. */
+    var tellsVolume = false
+
+    fun report(view: ReceiverView) = listeners.last().changed(view)
+
+    /** The usual way up: everything read. */
+    fun goOnline(view: ReceiverView = receiverView()) = report(view.copy(connection = Connection.Online))
+
+    override suspend fun devices(): List<Device> {
+        devicesProblem?.let { throw it }
+        return saved.toList()
+    }
+
+    override suspend fun open(deviceName: String, listener: ReceiverListener): ULong {
+        calls += "open $deviceName"
+        if (saved.none { it.name == deviceName }) throw DeviceException.NoSuchDevice()
+        listeners += listener
+        isLoud = false
+        return listeners.size.toULong()
+    }
+
+    override suspend fun disconnect() {
+        calls += "disconnect"
+    }
+
+    override suspend fun networkChanged() {
+        calls += "networkChanged"
+    }
+
+    override suspend fun addDevice(found: FoundDevice): Device {
+        val device = Device(found.name, found.host)
+        saved.removeAll { it.name == device.name }
+        saved += device
+        return device
+    }
+
+    override suspend fun renameDevice(name: String, newName: String) {
+        if (saved.any { it.name == newName }) throw DeviceException.NameTaken()
+        saved.replaceAll { if (it.name == name) it.copy(name = newName) else it }
+    }
+
+    override suspend fun removeDevice(name: String) {
+        calls += "remove $name"
+        saved.removeAll { it.name == name }
+    }
+
+    override suspend fun resetDevices() {
+        devicesProblem = null
+        saved.clear()
+    }
+
+    override suspend fun search(): List<FoundDevice> {
+        searches++
+        delay(SEARCH_TIME)
+        return inNetwork
+    }
+
+    override suspend fun checkAddress(host: String): FoundDevice? = inNetwork.find { it.host == host }
+
+    override suspend fun setVolumeDragging(zone: ZoneId, decibels: Float): CommandOutcome {
+        calls += "volume $decibels"
+        volumeAnswers?.let { answers ->
+            return CompletableDeferred<CommandOutcome>().also(answers::add).await()
+        }
+        if (tellsVolume) goOnline(receiverView(volume = decibels))
+        return outcome
+    }
+
+    override suspend fun stepVolume(zone: ZoneId, up: Boolean): CommandOutcome {
+        calls += if (up) "step up" else "step down"
+        return outcome
+    }
+
+    override suspend fun setPower(zone: ZoneId, on: Boolean): CommandOutcome {
+        calls += "power $on"
+        return outcome
+    }
+
+    override suspend fun setMuted(zone: ZoneId, muted: Boolean): CommandOutcome {
+        calls += "muted $muted"
+        return outcome
+    }
+
+    override fun setLoudAllowed(allowed: Boolean) {
+        isLoud = allowed
+    }
+
+    override fun showHdmiValues(visible: Boolean) = Unit
+
+    companion object {
+        const val SEARCH_TIME = 2_000L
+    }
+}
