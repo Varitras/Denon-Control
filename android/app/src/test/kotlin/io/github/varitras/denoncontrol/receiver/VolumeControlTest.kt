@@ -149,8 +149,9 @@ class VolumeControlTest {
         bench.drag(8f)
         assertEquals(listOf("volume -10.0"), bench.volumes)
         assertFalse(bench.volume.offersLoud)
-        bench.tell(0f, maximum = 0f)
-        assertFalse(bench.volume.offersLoud)
+        val atMaximum = online(volume = 0f, maximum = 0f)
+        assertTrue(atMaximum.volume.canSet)
+        assertFalse(atMaximum.volume.offersLoud)
     }
 
     @Test

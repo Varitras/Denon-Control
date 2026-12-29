@@ -1,22 +1,89 @@
 package io.github.varitras.denoncontrol
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Text
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import io.github.varitras.denoncontrol.receiver.ConnectionModel
+import io.github.varitras.denoncontrol.receiver.LocalNetworkPermission
+import io.github.varitras.denoncontrol.ui.App
+import io.github.varitras.denoncontrol.ui.SystemActions
+import io.github.varitras.denoncontrol.ui.theme.DenonControlTheme
 
 class MainActivity : ComponentActivity() {
+    private val model: ConnectionModel by viewModels {
+        viewModelFactory { initializer { (application as DenonControlApplication).connectionModel() } }
+    }
+
+    /** The volume keys that went down for the receiver: their way up is not for the phone either. */
+    private val receiverKeys = mutableSetOf<Int>()
+
+    private val permissionQuestion = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        model.setAccess(LocalNetworkPermission.access(this, wasAnswered = true))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        CertificateCheck.prepare(applicationContext)
+        val system = SystemActions(
+            askForLocalNetwork = { permissionQuestion.launch(LocalNetworkPermission.NAME) },
+            openAppSettings = {
+                val app = Uri.fromParts("package", packageName, null)
+                open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app))
+            },
+            openWifiSettings = { open(Intent(Settings.ACTION_WIFI_SETTINGS)) }
+        )
         setContent {
-            Box(Modifier.fillMaxSize(), Alignment.Center) { Text(applicationInfo.loadLabel(packageManager).toString()) }
+            val state by model.state.collectAsStateWithLifecycle()
+            ReportDrawnWhen { state.volume.canSet }
+            DenonControlTheme { App(state, model, system) }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        model.enter(LocalNetworkPermission.access(this, wasAnswered = false))
+    }
+
+    override fun onStop() {
+        // A turned phone starts the screen anew without the user leaving.
+        if (!isChangingConfigurations) model.leave()
+        super.onStop()
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
+        pressVolumeKey(keyCode, isHeld = event.repeatCount > 0) || super.onKeyDown(keyCode, event)
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
+        receiverKeys.remove(keyCode) || super.onKeyUp(keyCode, event)
+
+    private fun pressVolumeKey(keyCode: Int, isHeld: Boolean): Boolean {
+        val isUp = keyCode == KeyEvent.KEYCODE_VOLUME_UP
+        if (!isUp && keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) return false
+        // A key that began with the phone's volume stays there until it is let go.
+        if (isHeld && keyCode !in receiverKeys) return false
+        val isTaken = model.pressVolumeKey(isUp, isHeld)
+        if (isTaken) receiverKeys += keyCode
+        return isTaken || isHeld
+    }
+
+    private fun open(intent: Intent) {
+        try {
+            startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            // A phone without this settings page has nothing else to offer.
         }
     }
 }

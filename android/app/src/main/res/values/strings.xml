@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nav_start">Start</string>
+    <string name="cancel">Cancel</string>
+    <string name="back">Back</string>
+    <string name="switch_on">Switch on</string>
+    <string name="switch_off">Switch off</string>
+    <string name="open_settings">Open settings</string>
+    <string name="search_again">Search again</string>
+
+    <string name="permission_title">Home network</string>
+    <string name="permission_reason">The app talks to the receiver over the home network. Android wants to know first whether it may.</string>
+    <string name="permission_continue">Continue</string>
+    <string name="permission_refused">Without access to devices nearby the app does not reach a receiver. Android’s settings allow it under Permissions.</string>
+    <string name="wifi_missing">No Wi-Fi</string>
+    <string name="wifi_missing_detail">The receiver can be reached in the home network only.</string>
+    <string name="wifi_settings">Wi-Fi settings</string>
+    <string name="connecting">Connecting…</string>
+    <string name="updating">Updating…</string>
+    <string name="unreachable">Receiver not reachable</string>
+    <string name="unreachable_next_try">Next try in %1$d s</string>
+    <string name="try_now">Try now</string>
+    <string name="standby">Standby</string>
+    <string name="devices_unreadable">The saved receivers could not be read.</string>
+    <string name="set_up_again">Set up again</string>
+
+    <string name="setup_title">Set up a receiver</string>
+    <string name="setup_found">Found receivers</string>
+    <string name="setup_searching">Searching…</string>
+    <string name="setup_nothing_found">No receiver was found. Its address can be entered below.</string>
+    <string name="setup_saved">already set up</string>
+    <string name="setup_moved">new address of “%1$s”</string>
+    <string name="setup_address_title">Enter the address</string>
+    <string name="setup_address">Receiver address</string>
+    <string name="setup_address_hint">The receiver shows it in its menu under Network.</string>
+    <string name="setup_add">Add</string>
+    <string name="setup_checking">Checking the address…</string>
+    <string name="setup_no_receiver_at">No Denon receiver answers at %1$s.</string>
+
+    <string name="receivers">Receivers</string>
+    <string name="receivers_switch">Switch receiver</string>
+    <string name="receiver_add">Add receiver</string>
+    <string name="receiver_menu">More for %1$s</string>
+    <string name="receiver_rename">Rename</string>
+    <string name="receiver_new_name">New name</string>
+    <string name="receiver_remove">Remove</string>
+    <string name="receiver_remove_question">Remove “%1$s” from the list?</string>
+    <string name="receiver_remove_last">This is the last receiver. The setup opens afterwards.</string>
+    <string name="name_empty">The name must not be empty.</string>
+    <string name="name_reserved">“all” is reserved for all devices.</string>
+    <string name="name_taken">This name is already used.</string>
+    <string name="devices_damaged">The list of receivers is damaged.</string>
+    <string name="devices_not_saved">The list of receivers could not be saved.</string>
+    <string name="device_missing">This receiver is not in the list any more.</string>
+    <string name="settings_reset">The saved settings could not be read. The app starts with new ones.</string>
+    <string name="settings_not_saved">The settings could not be saved.</string>
+
+    <string name="volume">Volume</string>
+    <string name="mute">Mute</string>
+    <string name="muted">Muted</string>
+    <string name="volume_unknown">not known yet</string>
+    <string name="decibels" translatable="false">%1$s dB</string>
+    <string name="loud_reason">Louder than 0 dB needs permission.</string>
+    <string name="loud_allow">Allow loud</string>
+
+    <string name="signal_sound">Sound</string>
+    <string name="signal_picture">Picture</string>
+    <string name="now_playing">Now playing</string>
+    <string name="source">Source</string>
+    <string name="sound_mode">Sound mode</string>
+    <string name="sound_format">Format</string>
+    <string name="sound_channels">Channels</string>
+    <string name="sound_sample_rate">Sample rate</string>
+    <string name="picture_resolution">Resolution</string>
+    <string name="picture_hdr">HDR</string>
+    <string name="picture_colour_depth">Colour depth</string>
+    <string name="picture_colour_space">Colour space</string>
+    <string name="value_unknown" translatable="false">–</string>
+    <string name="value_no_signal">No signal</string>
+    <string name="value_converted" translatable="false">%1$s → %2$s</string>
+    <string name="value_converted_spoken">%1$s in, %2$s out</string>
+
+    <string name="not_confirmed">The receiver did not confirm.</string>
+    <string name="not_connected">Receiver not connected</string>
+    <string name="refused_out_of_range">Value outside the receiver’s range</string>
+    <string name="refused_not_supported">Not supported by the receiver</string>
+    <string name="refused_value_unknown">The present value is not known yet.</string>
+    <string name="refused_zone2_off">Works only while zone 2 is on</string>
+    <string name="refused_all_zone_stereo">Not available while All Zone Stereo runs</string>
+    <string name="refused_sound_mode">The receiver stayed with another sound mode.</string>
+    <string name="refused_no_dirac_filter">This slot holds no Dirac filter.</string>
+    <string name="refused_not_streaming">Works only while HEOS plays</string>
+    <string name="refused_signed_out">Needs a signed-in HEOS account</string>
+    <string name="refused_service">The music service does not answer.</string>
+    <string name="refused_list_changed">The queue has changed.</string>
+    <string name="refused_by_receiver">The receiver reported an error (%1$s).</string>
+    <string name="refused_failed">That did not work.</string>
+    <string name="blocked_not_offered">The receiver does not offer this.</string>
+    <string name="blocked_dirac">The receiver does not take this while Dirac is on.</string>
+    <string name="blocked_tone_control">Works only while the tone control is on</string>
+    <string name="blocked_signal">The receiver does not offer this now.</string>
+    <string name="blocked_not_calibrated">Audyssey is not calibrated.</string>
+    <string name="blocked_only_shown">Can be changed at the receiver only</string>
+</resources>
