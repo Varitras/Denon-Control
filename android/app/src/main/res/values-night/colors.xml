@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Seen for the moment before the first frame, so the same as the surface in Theme.kt. -->
+    <color name="window_background">#0F1317</color>
+</resources>

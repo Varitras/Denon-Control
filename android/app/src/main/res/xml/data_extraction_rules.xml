@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only what the user set up himself; everything else is read from the receiver again. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="file" path="config.toml" />
+        <include domain="file" path="settings.json" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="file" path="config.toml" />
+        <include domain="file" path="settings.json" />
+    </device-transfer>
+</data-extraction-rules>
