@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use denon_core::{SimulatedReceiver, SimulatorProfile};
 use denon_mobile::{
-    CommandOutcome, Connection, DeviceError, FoundDevice, FoundStatus, ReceiverListener,
-    ReceiverView, Session, SimulatedNetwork, ZoneId,
+    CommandOutcome, Connection, CoverError, DeviceError, FoundDevice, FoundStatus,
+    ReceiverListener, ReceiverView, Session, SimulatedNetwork, ZoneId,
 };
 use tempfile::TempDir;
 
@@ -238,6 +238,13 @@ fn a_damaged_file_is_told_and_can_be_put_aside() {
     assert_eq!(files_in(bench.folder.path()).len(), 1, "the copy");
     wait(bench.session.add_device(found)).unwrap();
     assert_eq!(bench.names().len(), 1);
+}
+
+#[test]
+fn a_cover_that_cannot_be_loaded_says_so() {
+    let bench = Bench::new();
+    let refused = wait(bench.session.cover("file:///cover.png".to_owned()));
+    assert!(matches!(refused, Err(CoverError::Failed { .. })));
 }
 
 /// The last reference may go while a listener still hangs, and on any thread.

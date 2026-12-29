@@ -9,6 +9,7 @@
 mod android;
 mod channels;
 mod commands;
+mod covers;
 mod devices;
 mod history;
 mod network;
@@ -24,6 +25,7 @@ mod view;
 mod volume;
 
 pub use commands::{LevelControl, PlaybackTask, absolute_volume, minimum_volume, quiet_limit};
+pub use covers::CoverError;
 pub use devices::{Device, DeviceError, FoundDevice, FoundStatus};
 #[cfg(feature = "test-support")]
 pub use network::SimulatedNetwork;
