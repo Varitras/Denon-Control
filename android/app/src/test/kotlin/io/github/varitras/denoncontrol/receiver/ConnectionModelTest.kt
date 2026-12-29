@@ -167,7 +167,9 @@ class ConnectionModelTest {
         assertEquals("until the receiver told them again", -40f, bench.state.view?.main?.volume)
         assertFalse("they cannot be changed yet", bench.volume.canSet)
         bench.link.goOnline(receiverView(volume = null))
-        bench.settle()
+        bench.pass(ConnectionModel.EVERYTHING_READ - 1)
+        assertEquals("some values come after the first commands", -40f, bench.state.view?.main?.volume)
+        bench.pass(1)
         assertNull("a gap that stays is one", bench.state.view?.main?.volume)
     }
 

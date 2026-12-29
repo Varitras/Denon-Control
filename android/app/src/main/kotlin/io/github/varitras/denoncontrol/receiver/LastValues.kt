@@ -1,5 +1,6 @@
 package io.github.varitras.denoncontrol.receiver
 
+import io.github.varitras.denoncontrol.core.DiracActive
 import io.github.varitras.denoncontrol.core.Reading
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.RoomCorrection
@@ -47,10 +48,23 @@ private fun ZoneView.completedFrom(before: ZoneView) = copy(
 
 private fun SoundView.completedFrom(before: SoundView): SoundView {
     if (mode == null) return before
+    // Without its menu the receiver tells the mode by a code in capitals.
+    val isSameMode = menu.isEmpty() && mode.equals(before.mode, ignoreCase = true)
     return copy(
+        mode = if (isSameMode) before.mode else mode,
         category = category ?: before.category,
         menu = menu.ifEmpty { before.menu },
-        room = if (room == RoomCorrection.Unknown) before.room else room
+        room = room.completedFrom(before.room)
+    )
+}
+
+private fun RoomCorrection.completedFrom(before: RoomCorrection): RoomCorrection {
+    if (this == RoomCorrection.Unknown) return before
+    if (this !is RoomCorrection.Dirac || before !is RoomCorrection.Dirac) return this
+    val names = before.slots.associate { it.slot to it.name }
+    return copy(
+        slots = slots.map { it.copy(name = it.name ?: names[it.slot]) }.ifEmpty { before.slots },
+        active = if (active == DiracActive.Unknown) before.active else active
     )
 }
 

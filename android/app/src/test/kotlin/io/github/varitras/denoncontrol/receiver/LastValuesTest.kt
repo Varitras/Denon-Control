@@ -1,6 +1,8 @@
 package io.github.varitras.denoncontrol.receiver
 
 import io.github.varitras.denoncontrol.core.Connection
+import io.github.varitras.denoncontrol.core.DiracActive
+import io.github.varitras.denoncontrol.core.DiracChoice
 import io.github.varitras.denoncontrol.core.Reading
 import io.github.varitras.denoncontrol.core.RoomCorrection
 import io.github.varitras.denoncontrol.core.SleepView
@@ -82,5 +84,16 @@ class LastValuesTest {
         val television = before.main.source!!.copy(token = "TV", name = "TV Audio")
         val otherSource = empty.copy(main = empty.main.copy(source = television))
         assertEquals(null, otherSource.completedFrom(playing).playing)
+    }
+
+    @Test
+    fun `names that are told late do not disappear meanwhile`() {
+        fun dirac(name: String?, active: DiracActive) =
+            RoomCorrection.Dirac(listOf(DiracChoice(1u, name, hasFilter = true)), active)
+        val last = before.copy(sound = before.sound.copy(room = dirac("Sofa", DiracActive.Slot(1u))))
+        val now = last.copy(sound = last.sound.copy(mode = "DOLBY SURROUND", room = dirac(null, DiracActive.Unknown)))
+        assertEquals(last.sound, now.completedFrom(last).sound)
+        val other = now.copy(sound = now.sound.copy(mode = "STEREO", room = dirac("Chair", DiracActive.Off)))
+        assertEquals(other.sound, other.completedFrom(last).sound)
     }
 }

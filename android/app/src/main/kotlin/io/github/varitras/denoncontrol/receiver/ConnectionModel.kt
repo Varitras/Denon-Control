@@ -54,6 +54,12 @@ class ConnectionModel(
 
     /** Told on this connection, unlike the one in [view]. */
     private var source: SourceView? = null
+
+    /** The last report as it came, without what stands in [view] from an earlier connection. */
+    private var told: ReceiverView? = null
+
+    /** When this connection had read what commands need. */
+    private var onlineAt = 0L
     private var isAdding = false
     private var notice: Notice? = null
 
@@ -281,6 +287,7 @@ class ConnectionModel(
         listener = null
         receiver = name
         view = last
+        told = null
         source = null
         change(facts.copy(connection = Connection.Disconnected))
         viewModelScope.launch {
@@ -345,12 +352,17 @@ class ConnectionModel(
     }
 
     private fun received(new: ReceiverView) {
+        val isOnline = new.connection == Connection.Online
+        if (isOnline && facts.connection != Connection.Online) {
+            onlineAt = clock()
+            keepValuesSoon()
+        }
+        told = new
         // Once everything was read, a gap is what the receiver really does not tell.
-        val isComplete = new.connection == Connection.Online
+        val isComplete = isOnline && clock() - onlineAt >= EVERYTHING_READ
         view = if (isComplete) new else view?.let(new::completedFrom) ?: new
-        val isUp = isComplete || new.connection == Connection.Reading
+        val isUp = isOnline || new.connection == Connection.Reading
         source = new.main.source.takeIf { isUp }
-        if (isComplete && facts.connection != Connection.Online) keepValuesSoon()
         change(facts.copy(connection = new.connection, reportedAt = clock()))
     }
 
@@ -359,6 +371,8 @@ class ConnectionModel(
         keeping?.cancel()
         keeping = viewModelScope.launch {
             delay(EVERYTHING_READ)
+            if (facts.connection == Connection.Online) view = told
+            change(facts)
             keepValues()
         }
     }
