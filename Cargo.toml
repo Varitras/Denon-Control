@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/denon-protocol", "crates/denon-core", "crates/denon-cli", "crates/denon-desktop"]
+members = ["crates/denon-protocol", "crates/denon-core", "crates/denon-cli", "crates/denon-desktop", "crates/denon-mobile"]
 
 [workspace.package]
 edition = "2024"
@@ -30,6 +30,9 @@ thiserror = "2"
 tracing = "0.1"
 # Cover art only: PNG and JPEG decoding, nothing else.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# Android app only: the bridge to Kotlin and the handover of the app's context.
+uniffi = "0.33"
+jni = { version = "0.22", default-features = false }
 proptest = "1.12"
 cargo_metadata = "0.23"
 tempfile = "3"

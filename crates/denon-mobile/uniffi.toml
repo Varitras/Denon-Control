@@ -1,0 +1,6 @@
+[bindings.kotlin]
+package_name = "io.github.varitras.denoncontrol.core"
+cdylib_name = "denon_mobile"
+generate_immutable_records = true
+android = true
+kotlin_target_version = "2.4.20"

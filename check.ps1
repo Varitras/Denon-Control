@@ -40,6 +40,18 @@ function Invoke-ScanToolTests {
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/denon_scan.tests.ps1
 }
 
+# Each program ships only its own licence list, and each must be complete.
+function Test-Licences {
+    $androidTargets = '--target', 'aarch64-linux-android', '--target', 'x86_64-linux-android'
+    $programs = [ordered]@{ 'denon-desktop' = @(); 'denon-cli' = @(); 'denon-mobile' = $androidTargets }
+    foreach ($program in $programs.GetEnumerator()) {
+        $list = Join-Path ([IO.Path]::GetTempPath()) "$($program.Key)-licences.txt"
+        $targets = $program.Value
+        cargo about generate --fail --locked --manifest-path "crates/$($program.Key)/Cargo.toml" @targets about.hbs -o $list
+        if ($LASTEXITCODE -ne 0) { return }
+    }
+}
+
 $gates = @(
     @{ Part = 'lint'; Name = 'fmt'; Command = { cargo fmt --all --check } },
     @{ Part = 'lint'; Name = 'no aws-lc'; Command = { Assert-CrateAbsent 'aws-lc-sys' } },
@@ -47,7 +59,7 @@ $gates = @(
     @{ Part = 'test'; Name = 'test'; Command = { Invoke-Tests } },
     @{ Part = 'lint'; Name = 'audit'; Command = { cargo audit } },
     @{ Part = 'lint'; Name = 'scan tool'; Command = { Invoke-ScanToolTests } },
-    @{ Part = 'lint'; Name = 'licences'; Command = { cargo about generate --fail --workspace about.hbs -o (Join-Path ([IO.Path]::GetTempPath()) 'denon-licences.txt') } }
+    @{ Part = 'lint'; Name = 'licences'; Command = { Test-Licences } }
 )
 
 foreach ($gate in $gates | Where-Object { $Part -in 'all', $_.Part }) {

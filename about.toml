@@ -12,3 +12,18 @@ accepted = [
 ]
 # The workspace crates are the project itself (MIT, see LICENSE), not third-party code.
 private = { ignore = true }
+
+# The bridge between Rust and Kotlin, used unchanged by the Android app only. MPL-2.0 asks to point to
+# its source; no other crate may bring that licence in unnoticed.
+[uniffi]
+accepted = ["MPL-2.0"]
+[uniffi_core]
+accepted = ["MPL-2.0"]
+[uniffi_internal_macros]
+accepted = ["MPL-2.0"]
+[uniffi_macros]
+accepted = ["MPL-2.0"]
+[uniffi_meta]
+accepted = ["MPL-2.0"]
+[uniffi_pipeline]
+accepted = ["MPL-2.0"]
