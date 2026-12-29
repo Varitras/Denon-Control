@@ -1,0 +1,342 @@
+//! The simulated receiver at the ports of a real one, for an app that cannot be given others:
+//! `fixed-port-simulator [address] [x3800h|x3600h]`. `address` is the one the app reaches this
+//! computer by; from the Android emulator that is 10.0.2.2, the default. Listens on this computer
+//! only.
+//!
+//! Port 18100 takes one command per line and answers each with `ok` and a result, so a test can
+//! change what the receiver does:
+//!
+//! - `line <text>`: the receiver sends this line and keeps its value, as after its remote
+//! - `resolution <input> <output>`, `layout <channels>`: what it answers when asked
+//! - `song <cover> <title>`, `station <cover> <title>`: what it plays; `lake.png`, `dunes.png`,
+//!   `night.png`, `-` for none, and with `slow-` before the name the picture takes 3 seconds
+//! - `queue <title>|<title>`, `progress <position> <duration>` in milliseconds
+//! - `standby on|off`, `drop` (connections end and nothing answers), `back`
+//! - `sent`, `heos`: what the app sent so far, without its questions
+
+use std::io::Cursor;
+use std::net::Ipv4Addr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use denon_core::{DevicePorts, SimulatedReceiver, SimulatorProfile};
+use image::{ImageFormat, Rgb, RgbImage};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpStream};
+
+const EMULATOR_HOST: &str = "10.0.2.2";
+const COVER_PORT: u16 = 18099;
+const REMOTE_PORT: u16 = 18100;
+/// The address the simulator names itself by over HEOS.
+const OWN_ADDRESS: &str = "127.0.0.1";
+const SLOW_PREFIX: &str = "slow-";
+const SLOW_COVER: Duration = Duration::from_secs(3);
+const NO_COVER: &str = "-";
+const REQUEST_CAPACITY: usize = 2048;
+const COVER_SIDE: u32 = 480;
+const NOW_PLAYING_CHANGED: &str =
+    r#"{"heos": {"command": "event/player_now_playing_changed", "message": "pid=1"}}"#;
+/// Sets the simulator takes without an answer; a real receiver repeats them.
+const ECHOED: [&str; 7] = [
+    "SLP",
+    "Z2SLP",
+    "PSTONE CTRL ",
+    "PSBAS ",
+    "PSTRE ",
+    "PSSWL ",
+    "PSSWL2 ",
+];
+const ECHO_POLL: Duration = Duration::from_millis(50);
+const FIRST_SONGS: [&str; 4] = ["Slow River", "Paper Boats", "North Window", "Late Train"];
+
+async fn listen(port: u16) -> TcpListener {
+    TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+        .await
+        .unwrap_or_else(|error| panic!("port {port} is not free: {error}"))
+}
+
+async fn connect(port: u16) -> Option<TcpStream> {
+    TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.ok()
+}
+
+async fn forward(port: u16, to: u16) {
+    let listener = listen(port).await;
+    while let Ok((mut app, _)) = listener.accept().await {
+        tokio::spawn(async move {
+            if let Some(mut receiver) = connect(to).await {
+                // Ends with either side, which is all there is to know.
+                let _ = tokio::io::copy_bidirectional(&mut app, &mut receiver).await;
+            }
+        });
+    }
+}
+
+/// HEOS names the receiver by its address, and the app looks for the one it connected to.
+async fn forward_heos(port: u16, to: u16, address: String) {
+    let listener = listen(port).await;
+    while let Ok((app, _)) = listener.accept().await {
+        let address = address.clone();
+        tokio::spawn(async move {
+            let Some(receiver) = connect(to).await else {
+                return;
+            };
+            let (mut from_app, mut to_app) = app.into_split();
+            let (from_receiver, mut to_receiver) = receiver.into_split();
+            let questions = tokio::io::copy(&mut from_app, &mut to_receiver);
+            let answers = async {
+                let mut lines = BufReader::new(from_receiver).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    let line = line.replace(OWN_ADDRESS, &address) + "\r\n";
+                    if to_app.write_all(line.as_bytes()).await.is_err() {
+                        return;
+                    }
+                }
+            };
+            tokio::select! {
+                _ = questions => {}
+                () = answers => {}
+            }
+        });
+    }
+}
+
+/// `at` within `0.0..=1.0` between two colours.
+fn between(first: [f32; 3], second: [f32; 3], at: f32) -> Rgb<u8> {
+    let mixed: [f32; 3] =
+        std::array::from_fn(|part| first[part] + (second[part] - first[part]) * at);
+    Rgb(mixed.map(|part| part as u8))
+}
+
+/// Drawn from their formula: light over water, hills of sand, a moon.
+fn draw(name: &str) -> Option<RgbImage> {
+    let paint: fn(f32, f32) -> Rgb<u8> = match name {
+        "lake.png" => |x, y| {
+            let wave = ((y * 40.0).sin() * 0.5 + (x * 9.0).cos() * 0.5) * 0.12;
+            between(
+                [24.0, 86.0, 122.0],
+                [198.0, 226.0, 214.0],
+                (1.0 - y + wave).clamp(0.0, 1.0),
+            )
+        },
+        "dunes.png" => |x, y| {
+            let ridge = 0.55 + (x * 5.0).sin() * 0.12;
+            if y < ridge {
+                return between([236.0, 178.0, 118.0], [250.0, 226.0, 190.0], y);
+            }
+            between([176.0, 84.0, 48.0], [92.0, 38.0, 34.0], (y - ridge) * 2.0)
+        },
+        "night.png" => |x, y| {
+            let distance = ((x - 0.68).powi(2) + (y - 0.32).powi(2)).sqrt();
+            if distance < 0.14 {
+                return Rgb([240, 236, 214]);
+            }
+            between(
+                [28.0, 26.0, 66.0],
+                [8.0, 10.0, 24.0],
+                (y + distance * 0.4).min(1.0),
+            )
+        },
+        _ => return None,
+    };
+    let part = |pixel: u32| pixel as f32 / COVER_SIDE as f32;
+    let paint = |x, y| paint(part(x), part(y));
+    Some(RgbImage::from_fn(COVER_SIDE, COVER_SIDE, paint))
+}
+
+fn cover_file(name: &str) -> Option<Vec<u8>> {
+    let mut file = Cursor::new(Vec::new());
+    draw(name)?.write_to(&mut file, ImageFormat::Png).ok()?;
+    Some(file.into_inner())
+}
+
+async fn answer_cover(mut stream: TcpStream) -> std::io::Result<()> {
+    let mut request = vec![0; REQUEST_CAPACITY];
+    let length = stream.read(&mut request).await?;
+    let request = String::from_utf8_lossy(&request[..length]).into_owned();
+    let path = request.split(' ').nth(1).unwrap_or_default();
+    let name = path.trim_start_matches('/');
+    if name.starts_with(SLOW_PREFIX) {
+        tokio::time::sleep(SLOW_COVER).await;
+    }
+    let file = cover_file(name.trim_start_matches(SLOW_PREFIX));
+    let status = if file.is_some() {
+        "200 OK"
+    } else {
+        "404 Not Found"
+    };
+    let file = file.unwrap_or_default();
+    let head = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        file.len()
+    );
+    stream.write_all(head.as_bytes()).await?;
+    stream.write_all(&file).await
+}
+
+async fn serve_covers() {
+    let listener = listen(COVER_PORT).await;
+    while let Ok((stream, _)) = listener.accept().await {
+        tokio::spawn(async move {
+            // The app may have given up on the picture.
+            let _ = answer_cover(stream).await;
+        });
+    }
+}
+
+async fn echo_unanswered_sets(receiver: Arc<SimulatedReceiver>) {
+    let mut seen = 0;
+    loop {
+        let sent = receiver.sent_lines();
+        for (_, line) in &sent[seen..] {
+            let is_echoed = ECHOED.iter().any(|set| line.starts_with(set));
+            if is_echoed && !line.ends_with('?') {
+                receiver.inject_line(line);
+            }
+        }
+        seen = sent.len();
+        tokio::time::sleep(ECHO_POLL).await;
+    }
+}
+
+/// The remote of the tests.
+struct Remote {
+    receiver: Arc<SimulatedReceiver>,
+    /// The address the app loads covers from.
+    address: String,
+}
+
+impl Remote {
+    fn play(&self, kind: &str, rest: &str) -> Result<(), &'static str> {
+        let (cover, title) = rest.split_once(' ').ok_or("needs a cover and a title")?;
+        let url = if cover == NO_COVER {
+            String::new()
+        } else {
+            format!("http://{}:{COVER_PORT}/{cover}", self.address)
+        };
+        self.receiver.set_heos_media_kind(kind);
+        self.receiver.set_heos_image_url(&url);
+        self.receiver.set_now_playing_song(title);
+        self.receiver.inject_heos_event(NOW_PLAYING_CHANGED);
+        Ok(())
+    }
+
+    fn progress(&self, rest: &str) -> Option<()> {
+        let (position, duration) = rest.split_once(' ')?;
+        let (position, duration) = (position.parse().ok()?, duration.parse().ok()?);
+        self.receiver.inject_heos_progress(position, duration);
+        Some(())
+    }
+
+    fn sent(&self) -> String {
+        let lines = self.receiver.sent_lines();
+        let sets = lines.iter().map(|(_, line)| line.as_str());
+        let sets: Vec<&str> = sets.filter(|line| !line.ends_with('?')).collect();
+        sets.join(";")
+    }
+
+    fn carry_out(&self, line: &str) -> Result<String, &'static str> {
+        let receiver = &self.receiver;
+        let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
+        match word {
+            "line" => receiver.inject_line(rest),
+            "resolution" => {
+                let sides = rest.split_once(' ').ok_or("needs an input and an output")?;
+                receiver.set_resolution(sides.0, sides.1);
+            }
+            "layout" => receiver.set_channel_layout(rest),
+            "song" | "station" => self.play(word, rest)?,
+            "queue" => receiver.set_heos_queue(&rest.split('|').collect::<Vec<_>>()),
+            "progress" => self.progress(rest).ok_or("needs two times")?,
+            "standby" => receiver.set_standby(rest == "on"),
+            "drop" => {
+                receiver.set_answering(false);
+                receiver.drop_connections();
+            }
+            "back" => receiver.set_answering(true),
+            "sent" => return Ok(self.sent()),
+            "heos" => return Ok(receiver.heos_playback_requests().join(";")),
+            _ => return Err("unknown command"),
+        }
+        Ok(String::new())
+    }
+
+    async fn serve(&self) {
+        let listener = listen(REMOTE_PORT).await;
+        println!("ready");
+        while let Ok((stream, _)) = listener.accept().await {
+            let (commands, mut answers) = stream.into_split();
+            let mut commands = BufReader::new(commands).lines();
+            while let Ok(Some(command)) = commands.next_line().await {
+                let answer = match self.carry_out(&command) {
+                    Ok(result) => format!("ok {result}"),
+                    Err(problem) => format!("error {problem}"),
+                };
+                let answer = format!("{}\n", answer.trim_end());
+                if answers.write_all(answer.as_bytes()).await.is_err() {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    let mut arguments = std::env::args().skip(1);
+    let address = arguments.next().unwrap_or_else(|| EMULATOR_HOST.to_owned());
+    let profile = match arguments.next().as_deref() {
+        None | Some("x3800h") => SimulatorProfile::X3800h,
+        Some("x3600h") => SimulatorProfile::X3600h,
+        Some(other) => panic!("no such model: {other}"),
+    };
+    let receiver = Arc::new(SimulatedReceiver::start(profile).await);
+    let simulated = receiver.device_ports();
+    let real = DevicePorts::default();
+    for (port, to) in [
+        (real.telnet, simulated.telnet),
+        (real.device_info, simulated.device_info),
+        (real.web_control_http, simulated.web_control_http),
+        (real.web_control_https, simulated.web_control_https),
+        (real.dirac, simulated.dirac),
+        (real.upnp, simulated.upnp),
+    ] {
+        tokio::spawn(forward(port, to));
+    }
+    tokio::spawn(forward_heos(real.heos, simulated.heos, address.clone()));
+    tokio::spawn(serve_covers());
+    tokio::spawn(echo_unanswered_sets(Arc::clone(&receiver)));
+    receiver.set_heos_queue(&FIRST_SONGS);
+    let remote = Remote { receiver, address };
+    let playing = format!("lake.png {}", FIRST_SONGS[0]);
+    remote.play("song", &playing).expect("a cover and a title");
+    remote.serve().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_cover_is_a_picture_of_its_own() {
+        let covers = ["lake.png", "dunes.png", "night.png"].map(|name| cover_file(name).unwrap());
+        for cover in &covers {
+            assert_eq!(image::guess_format(cover).unwrap(), ImageFormat::Png);
+        }
+        assert!(covers[0] != covers[1] && covers[1] != covers[2]);
+        assert_eq!(cover_file("other.png"), None);
+    }
+
+    #[tokio::test]
+    async fn the_remote_changes_the_receiver_and_names_mistakes() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let remote = Remote {
+            receiver: Arc::new(receiver),
+            address: EMULATOR_HOST.to_owned(),
+        };
+        for command in ["line MV40", "song night.png Late Train", "standby on"] {
+            assert_eq!(remote.carry_out(command), Ok(String::new()), "{command}");
+        }
+        assert!(remote.carry_out("song night.png").is_err());
+        assert!(remote.carry_out("dance").is_err());
+    }
+}

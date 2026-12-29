@@ -1002,6 +1002,7 @@ version = "0.0.0"
 dependencies = [
  "denon-core",
  "denon-mobile",
+ "image",
  "jni",
  "rustls-platform-verifier",
  "tempfile",

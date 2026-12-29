@@ -14,13 +14,19 @@ crate-type = ["cdylib", "rlib"]
 name = "uniffi-bindgen"
 required-features = ["bindgen"]
 
+[[bin]]
+name = "fixed-port-simulator"
+required-features = ["test-support"]
+
 [features]
 # Writes the Kotlin side of this library.
 bindgen = ["uniffi/cli"]
-test-support = ["denon-core/test-support"]
+test-support = ["denon-core/test-support", "dep:image"]
 
 [dependencies]
 denon-core = { path = "../denon-core" }
+# Draws the covers of the simulator.
+image = { workspace = true, optional = true }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 tracing.workspace = true
