@@ -7,7 +7,7 @@ use denon_core::{
     Command, Confirmation, ConnectionState, DeviceConfiguration, DeviceDetail, Error, Event,
     KnownSoundMode, KnownSource, PlaybackCommand, QuietRefusal, Receiver, ReceiverHandle,
     SetupValue, SetupValueKind, SimulatedReceiver, SimulatorProfile, SoundDetail, SoundMode,
-    Source, Startup, Volume, Zone,
+    Source, SpeakerPreset, Startup, Volume, Zone,
 };
 use tokio::task::JoinHandle;
 
@@ -1034,4 +1034,84 @@ async fn a_step_up_is_refused_after_the_level_of_zone_2_was_set() {
     tokio::time::sleep(NO_VOLUME_FOLLOWS).await;
     let later = handle.send(step(Zone::Zone2, true)).await;
     assert!(!matches!(later, Err(Error::QuietLimit(_))), "{later:?}");
+}
+
+fn quick_select(zone: Zone, slot: u8) -> Command {
+    Command::QuickSelectRecall { zone, slot }
+}
+
+/// Switching quickly back and forth showed "not confirmed" for the source already left again.
+#[tokio::test(start_paused = true)]
+async fn a_switch_overtaken_by_the_next_one_is_not_reported_as_unconfirmed() {
+    let game = || source(Zone::Main, KnownSource::Game1);
+    let cases = [
+        (game(), source(Zone::Main, KnownSource::Tv), "SIGAME1"),
+        (game(), quick_select(Zone::Main, SLOT), "SIGAME1"),
+        (
+            quick_select(Zone::Main, 1),
+            quick_select(Zone::Main, SLOT),
+            "MSQUICK1",
+        ),
+        (
+            Command::SetDeviceDetail(DeviceDetail::SpeakerPreset(SpeakerPreset::Two)),
+            Command::SetDeviceDetail(DeviceDetail::SpeakerPreset(SpeakerPreset::One)),
+            "SPPR 2",
+        ),
+    ];
+    for (first, second, left_out) in cases {
+        let (receiver, handle) = start().await;
+        receiver.set_unanswered(&[left_out]);
+        let overtaken = send_in_background(&handle, first).await;
+        let last = send_in_background(&handle, second).await;
+        assert_eq!(
+            overtaken.await.unwrap(),
+            Err(Error::Superseded),
+            "{left_out}"
+        );
+        assert!(last.await.unwrap().is_ok(), "{left_out}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn switching_back_before_the_receiver_reacts_is_no_failure() {
+    let (receiver, handle) = start().await;
+    let before = handle.snapshot().state.main.source.expect("source known");
+    let line = format!("SI{before}");
+    let back = Command::SelectSource {
+        zone: Zone::Main,
+        source: before,
+    };
+    receiver.set_unanswered(&["SIGAME1", &line]);
+    let there = send_in_background(&handle, source(Zone::Main, KnownSource::Game1)).await;
+    let back = send_in_background(&handle, back).await;
+    assert_eq!(there.await.unwrap(), Err(Error::Superseded));
+    assert!(back.await.unwrap().is_ok());
+}
+
+/// Only the switch the user ended on may be reported, and it must be.
+#[tokio::test(start_paused = true)]
+async fn the_last_switch_is_still_reported_when_the_receiver_does_not_take_it() {
+    let (receiver, handle) = start().await;
+    receiver.set_unanswered(&["SITV"]);
+    let first = send_in_background(&handle, source(Zone::Main, KnownSource::Game1)).await;
+    let last = send_in_background(&handle, source(Zone::Main, KnownSource::Tv)).await;
+    assert!(first.await.unwrap().is_ok());
+    let outcome = last.await.unwrap();
+    assert!(
+        matches!(outcome, Err(Error::Unconfirmed { .. })),
+        "{outcome:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_switch_of_the_other_zone_overtakes_nothing() {
+    let (receiver, handle) = start().await;
+    receiver.set_unanswered(&["SIGAME1"]);
+    let main = send_in_background(&handle, source(Zone::Main, KnownSource::Game1)).await;
+    send_in_background(&handle, source(Zone::Zone2, KnownSource::Tuner)).await;
+    let outcome = main.await.unwrap();
+    assert!(
+        matches!(outcome, Err(Error::Unconfirmed { .. })),
+        "{outcome:?}"
+    );
 }

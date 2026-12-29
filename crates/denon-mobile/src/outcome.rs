@@ -18,7 +18,7 @@ pub enum CommandOutcome {
     NotConnected,
     /// It would end above `quiet_limit`; see `Session::set_loud_allowed`. Nothing was sent.
     NeedsLoud,
-    /// Something newer took its place before it was sent: a later volume, a step, switching off.
+    /// Something newer took its place: a later volume, a step, switching off, the next source.
     /// Nothing went wrong, so there is nothing to tell.
     Superseded,
     Refused {
