@@ -59,9 +59,10 @@ fun RemoteSheet(remote: Remote, volume: VolumeState, actions: VolumeActions, all
                 )
             }
             if (isLow) {
-                Row(Modifier.padding(horizontal = Spacing.page), Arrangement.spacedBy(Spacing.page)) {
+                val sides = Modifier.padding(start = Spacing.page - KEYS_EDGE, end = Spacing.page)
+                Row(sides, Arrangement.spacedBy(Spacing.gap)) {
                     RemoteKeys(remote, isWhole = true, keys.weight(1f))
-                    VolumeColumn(volume, actions, Modifier.height(row * REMOTE_ROWS))
+                    VolumeColumn(volume, actions, Modifier.height(row * REMOTE_ROWS).padding(vertical = KEYS_EDGE))
                 }
                 LoudOffer(volume, allowLoud)
             } else {

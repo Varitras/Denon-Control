@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.core.RemoteKey
@@ -102,30 +103,34 @@ val REMOTE_ROWS = ALL_KEYS.size
 /** The receiver's line carries some eight commands a second, those of other apps included. */
 private const val REPEAT_MILLISECONDS = 250L
 
-/** Between the outermost keys and the edge of their place. */
-val KEYS_EDGE = 4.dp
-
 /** On each side of a key; a finger finds it there, too. */
 private val KEY_MARGIN = 2.dp
+
+/** Between the outermost keys and the edge of their place. */
+val KEYS_EDGE = 6.dp
+
+/** Beside the word on a large key; a small one needs its whole width in large type. */
+private val WORD_MARGIN = 6.dp
 private val SYMBOL_SIZE = 32.dp
 
 /** The keys of the receiver's remote control, as large as the place they get; not all of them unless [isWhole]. */
 @Composable
 fun RemoteKeys(remote: Remote, isWhole: Boolean, modifier: Modifier = Modifier) =
-    Column(modifier.fillMaxSize().padding(KEYS_EDGE).semantics { isTraversalGroup = true }) {
+    Column(modifier.fillMaxSize().padding(KEYS_EDGE - KEY_MARGIN).semantics { isTraversalGroup = true }) {
         val rows = if (isWhole) ALL_KEYS else PAD
+        val wordMargin = if (isWhole) WORD_MARGIN else 0.dp
         rows.forEach { row ->
             Row(Modifier.weight(1f)) {
                 row.forEach { key ->
                     val place = Modifier.weight(1f).fillMaxHeight()
-                    if (key == null) Spacer(place) else KeyButton(key, remote, place)
+                    if (key == null) Spacer(place) else KeyButton(key, remote, wordMargin, place)
                 }
             }
         }
     }
 
 @Composable
-private fun KeyButton(key: Key, remote: Remote, modifier: Modifier) {
+private fun KeyButton(key: Key, remote: Remote, wordMargin: Dp, modifier: Modifier) {
     val colours = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
     val touches = remember { MutableInteractionSource() }
@@ -168,7 +173,8 @@ private fun KeyButton(key: Key, remote: Remote, modifier: Modifier) {
             FittingText(
                 name,
                 MaterialTheme.typography.labelLarge,
-                colour = colour,
+                Modifier.padding(horizontal = wordMargin),
+                colour,
                 textAlign = TextAlign.Center
             )
         }
