@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
@@ -243,8 +243,14 @@ pub fn create_configuration(path: &Path, receivers: &[FoundReceiver]) -> io::Res
     let text = configuration_snippet(receivers);
     Configuration::from_toml(&text)
         .map_err(|error| io::Error::new(ErrorKind::InvalidInput, error.to_string()))?;
-    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
-    file.write_all(text.as_bytes())
+    write_flushed(File::create_new(path)?, &text)
+}
+
+/// Waits until the text is on the disk: after a power failure or an empty phone battery a file that
+/// was only handed to the system can be there without its content.
+fn write_flushed(mut file: File, text: &str) -> io::Result<()> {
+    file.write_all(text.as_bytes())?;
+    file.sync_all()
 }
 
 /// Applies the changes to the existing file and returns the configuration that was written. The
@@ -471,7 +477,9 @@ fn write_with_backup(path: &Path, text: &str) -> io::Result<()> {
     let backup = free_backup_path(path)?;
     fs::copy(path, backup)?;
     let temporary = sibling(path, TEMPORARY_SUFFIX);
-    let written = fs::write(&temporary, text).and_then(|()| fs::rename(&temporary, path));
+    let written = File::create(&temporary)
+        .and_then(|file| write_flushed(file, text))
+        .and_then(|()| fs::rename(&temporary, path));
     if written.is_err() {
         let _ = fs::remove_file(&temporary);
     }
