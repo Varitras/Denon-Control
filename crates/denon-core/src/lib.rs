@@ -14,6 +14,7 @@ mod hdmi_test;
 mod heos_link;
 mod http;
 mod mac;
+mod pacing;
 mod queue;
 mod receiver_mark;
 #[cfg(feature = "test-support")]
@@ -98,6 +99,7 @@ pub use hdmi_test::{
 };
 pub use heos_link::HEOS_REPLY_DEADLINE;
 pub use mac::MacAddress;
+pub use pacing::{HDMI_PERIODIC, VOLUME_SEND_INTERVAL_SECONDS, VolumeThrottle};
 pub use receiver_mark::{is_receiver_key, significant_identifier};
 #[cfg(feature = "test-support")]
 pub use simulator::{SimulatedReceiver, SimulatorProfile, SsdpAnswer};

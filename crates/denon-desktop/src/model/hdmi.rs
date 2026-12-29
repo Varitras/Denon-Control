@@ -2,17 +2,14 @@
 //! carries and the playing source's HDCP and 4K/8K format.
 
 use denon_core::{
-    Colorimetry, ColourSpace, HDMI_SETTING_SOURCES, HdcpSetting, HdmiOutput, HdmiSignal, HdmiState,
-    HdmiTelevision, KnownSource, PixelDepth, RATELESS_FAMILIES, SignalFormat, Source,
+    Colorimetry, ColourSpace, HDMI_PERIODIC, HDMI_SETTING_SOURCES, HdcpSetting, HdmiOutput,
+    HdmiSignal, HdmiState, HdmiTelevision, KnownSource, PixelDepth, RATELESS_FAMILIES,
+    SignalFormat, Source,
 };
 
 use super::action::Action;
 use super::device::DeviceModel;
 use crate::text::{Language, Text, tr, unnamed_code};
-
-/// Seconds between the reads the card asks for while it is drawn: the receiver reports neither
-/// an HDR start nor a TV switched on by itself (2026-12-12).
-pub const HDMI_PERIODIC: f64 = 30.0;
 
 /// 4K is 2160 lines: the raster sorts families by their lines.
 const LINES_PER_K: u32 = 540;

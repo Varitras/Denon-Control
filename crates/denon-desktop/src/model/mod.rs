@@ -33,7 +33,6 @@ pub mod sound_details;
 pub mod sources;
 pub mod speaker_setup;
 pub mod steps;
-pub mod throttle;
 pub mod wide_moves;
 pub mod window_reads;
 pub mod zone2_settings;

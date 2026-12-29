@@ -12,8 +12,8 @@ use denon_core::{
     KnownSoundModeCategory, KnownSource, LibrarySection, MAXIMUM_QUIET_DECIBELS,
     MAXIMUM_SET_DECIBELS, PlayState, Progress, QUICK_SELECT_SLOTS, QueryTarget, QuietRefusal,
     ReceiverState, SetupQuery, SetupValue, SetupValueKind, Snapshot, SoundMode, SoundModeCategory,
-    SoundModeMenu, Source, SpeakerCurves, SpeakerPreset, SpeakerSetupRead, Volume, Zone,
-    Zone2Channel, Zone2Setting, Zone2Settings, check_cable_test, check_hdmi_test,
+    SoundModeMenu, Source, SpeakerCurves, SpeakerPreset, SpeakerSetupRead, Volume, VolumeThrottle,
+    Zone, Zone2Channel, Zone2Setting, Zone2Settings, check_cable_test, check_hdmi_test,
     is_all_zone_stereo_mode, is_asked_about, is_directly_settable, menu_sound_mode,
     selection_deadline, significant_identifier, starts_all_zone_stereo,
     waits_behind_all_zone_stereo, waits_behind_source,
@@ -49,7 +49,6 @@ use super::setup_overview::{OverviewSection, SetupOverview};
 use super::setup_values;
 use super::sources::SourcesView;
 use super::speaker_setup::is_speaker_list;
-use super::throttle::VolumeThrottle;
 use super::window_reads::{WindowRead, WindowReads};
 use crate::appearance::VolumeScale;
 use crate::text::{Language, Text, tr};

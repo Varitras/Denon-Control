@@ -1,4 +1,9 @@
-//! Bounds how often a slider drag reaches the receiver. Time is the caller's clock in seconds.
+//! How often an application may set or ask, so that a drag or an open page does not fill the line
+//! all clients of the receiver share. Time is the caller's clock in seconds.
+
+/// Seconds between the HDMI reads an application asks for while it shows their values: the receiver
+/// reports neither an HDR start nor a TV switched on by itself (2026-12-12).
+pub const HDMI_PERIODIC: f64 = 30.0;
 
 /// At most one absolute volume per this many seconds; the last value of a drag is never lost.
 pub const VOLUME_SEND_INTERVAL_SECONDS: f64 = 0.1;
@@ -35,7 +40,7 @@ impl VolumeThrottle {
         self.waiting
     }
 
-    /// When `due` will next have something, for `request_repaint_after`; `None` when idle.
+    /// When `due` will next have something; `None` when idle.
     pub fn next_deadline(&self) -> Option<f64> {
         self.waiting?;
         self.last_sent_at
@@ -47,7 +52,7 @@ impl VolumeThrottle {
         self.waiting = None;
     }
 
-    // Same expression as in `next_deadline`, so a repaint at the deadline always finds it due.
+    // Same expression as in `next_deadline`, so a caller woken at the deadline always finds it due.
     fn interval_has_passed(&self, now: f64) -> bool {
         self.last_sent_at
             .is_none_or(|sent_at| now >= sent_at + VOLUME_SEND_INTERVAL_SECONDS)
