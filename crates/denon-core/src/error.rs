@@ -34,8 +34,9 @@ pub enum Error {
     /// The Dirac service answered, but without its slot list.
     #[error("the receiver holds no Dirac filter data; export the filters from Dirac Live again")]
     DiracSlotsMissing,
-    /// A later command made this one pointless while it still waited; nothing was sent.
-    #[error("not sent: switched off before its turn came")]
+    /// A later command made this one pointless: it was not sent, or the receiver left it out
+    /// because the next switch followed.
+    #[error("overtaken by a later command")]
     Superseded,
     /// The volume change would pass the quiet limit without the caller's loud permission, judged
     /// when its turn came; nothing was sent.

@@ -232,6 +232,8 @@ struct Awaited {
     questions: u32,
     /// The zones whose volume the receiver reported while the command waited.
     reported_volumes: Vec<Zone>,
+    /// A later command of the same kind went out since; see `overtakes`.
+    is_overtaken: bool,
     replies: Vec<Reply>,
 }
 
@@ -273,6 +275,9 @@ impl Confirmations {
         sent_at: Instant,
         replies: Vec<Reply>,
     ) {
+        for earlier in &mut self.awaited {
+            earlier.is_overtaken |= overtakes(&command, &earlier.command);
+        }
         self.awaited.push(Awaited {
             ticket,
             line,
@@ -282,6 +287,7 @@ impl Confirmations {
             command,
             questions: 0,
             reported_volumes: Vec::new(),
+            is_overtaken: false,
             replies,
         });
     }
@@ -534,13 +540,39 @@ impl Confirmations {
     }
 }
 
+/// Whether `later` decides where the receiver ends up, so that a missing echo of `earlier` is no
+/// failure: the receiver may leave out a switch the next one follows closely.
+fn overtakes(later: &Command, earlier: &Command) -> bool {
+    let is_speaker_preset = |command: &Command| {
+        matches!(
+            command,
+            Command::SetDeviceDetail(DeviceDetail::SpeakerPreset(_))
+        )
+    };
+    let switches_same_zone =
+        switched_zone(later).is_some_and(|zone| switched_zone(earlier) == Some(zone));
+    switches_same_zone || (is_speaker_preset(later) && is_speaker_preset(earlier))
+}
+
+/// The zone whose source `command` chooses, by itself or with a quick select.
+fn switched_zone(command: &Command) -> Option<Zone> {
+    match command {
+        Command::SelectSource { zone, .. } | Command::QuickSelectRecall { zone, .. } => Some(*zone),
+        _ => None,
+    }
+}
+
 /// Answers commands the receiver did not carry out or never confirmed.
 fn unconfirmed(failed: Vec<Awaited>) -> Vec<Resolved> {
     failed
         .into_iter()
         .map(|awaited| {
-            let error = Error::Unconfirmed {
-                command: awaited.line,
+            let error = if awaited.is_overtaken {
+                Error::Superseded
+            } else {
+                Error::Unconfirmed {
+                    command: awaited.line,
+                }
             };
             answer(awaited.replies, &Err(error));
             Resolved {
