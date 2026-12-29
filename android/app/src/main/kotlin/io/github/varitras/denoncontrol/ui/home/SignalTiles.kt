@@ -229,7 +229,9 @@ private fun InAndOutLine(signal: SignalView) = Row(
 @Composable
 private fun signalNames(entry: HistoryEntry): List<String> {
     val formats = formatNames(entry.format)
-    val channels = (entry.channels as? Reading.Value)?.let { readingText(it) }
+    // The receiver names some even while nothing arrives.
+    val told = entry.channels.takeIf { entry.format != Reading.NoSignal }
+    val channels = (told as? Reading.Value)?.let { readingText(it) }
     val sounds = formats.map { listOfNotNull(it, channels).joinToString(" ") }
     val last = if (entry.resolution is Reading.Value) entry.resolution else entry.sampleRate
     val full = if (last is Reading.Value) sounds.map { "$it, ${readingText(last)}" } else emptyList()

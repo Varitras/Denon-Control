@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import io.github.varitras.denoncontrol.core.Reading
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.receiver.Scenes
+import io.github.varitras.denoncontrol.receiver.value
 import io.github.varitras.denoncontrol.tiles.Tile
 import io.github.varitras.denoncontrol.tiles.TileKind
 import io.github.varitras.denoncontrol.tiles.TileSize
@@ -212,6 +213,14 @@ class HomeTileTest {
         assertEquals(listOf("Media Player", "Kein Signal"), words(TileKind.NowPlaying, 4, 2))
         assertEquals(listOf("Media Player", "Kein Signal"), words(TileKind.NowPlaying, 2, 2))
         assertEquals(listOf("Media Player", "Kein Signal"), words(TileKind.NowPlaying, 4, 1))
+        val off = Scenes.film.history.first().copy(
+            format = Reading.NoSignal,
+            channels = value("2.0"),
+            resolution = Reading.NoSignal,
+            sampleRate = Reading.NoSignal
+        )
+        val history = wordsOf(TileKind.History, TileSize(4, 2), Scenes.playerOff.copy(history = listOf(off)))
+        assertTrue("channels of no signal say nothing: $history", "Kein Signal" in history)
         val soundOnly = wordsOf(TileKind.NowPlaying, TileSize(4, 4), Scenes.television)
         assertTrue("$soundOnly", "Diese Quelle liefert nur Ton" in soundOnly)
     }
