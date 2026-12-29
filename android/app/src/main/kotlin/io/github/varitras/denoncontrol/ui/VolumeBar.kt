@@ -171,7 +171,10 @@ private fun Slider(volume: VolumeState, actions: VolumeActions, orientation: Ori
                     isDragging = true
                     actions.startDrag()
                 },
-                onDragStopped = { isDragging = false }
+                onDragStopped = {
+                    isDragging = false
+                    actions.endDrag()
+                }
             ),
         Alignment.Center
     ) {

@@ -128,6 +128,21 @@ class AppTest : AppScreen() {
     }
 
     @Test
+    fun `a drag over before the next frame has ended, too`() {
+        val link = FakeReceiverLink(LIVING_ROOM)
+        val model = show(link)
+        link.tell(Connection.Online)
+        bar.performTouchInput {
+            down(center)
+            moveBy(Offset(width / 10f, 0f), delayMillis = 0)
+            up()
+        }
+        link.tell(Connection.Online, volume = -60f)
+        ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
+        assertEquals(-60f, model.state.value.volume.decibels)
+    }
+
+    @Test
     fun `a finger at the far end moves the volume by its way only`() {
         val link = FakeReceiverLink(LIVING_ROOM)
         show(link)
