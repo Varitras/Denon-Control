@@ -26,6 +26,8 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
+/// The last query of the first round on a model with Dirac.
+const LAST_QUERY_OF_THE_ROUND: &str = "SSPRS ?";
 /// The last query sent after going online.
 const LAST_ONLINE_READ: &str = "MNZST?";
 /// Sent every 10 s, so it can fall between the lines a test counts.
@@ -2057,6 +2059,43 @@ async fn sound_details_are_read_after_going_online() {
     );
 }
 
+/// They came last once and were missing for about five seconds after connecting.
+#[tokio::test(start_paused = true)]
+async fn signal_values_are_asked_right_after_the_sound_mode() {
+    let (receiver, _handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let lines = sent(&receiver);
+    let place = |query: &str| {
+        lines
+            .iter()
+            .position(|line| line == query)
+            .unwrap_or_else(|| panic!("{query} not sent: {lines:?}"))
+    };
+    let first_zone2_query = place("Z2?");
+    for query in [
+        "SSINFAISFSV ?",
+        "SSINFAISFOR ?",
+        "OPINFINS ?",
+        "OPINFASP ?",
+        "SSINFSIGRES ?",
+    ] {
+        assert!(place(query) > place("MS?"), "{query}: {lines:?}");
+        assert!(place(query) < first_zone2_query, "{query}: {lines:?}");
+    }
+}
+
+/// HDR and colour depth waited behind several dozen sound and device questions.
+#[tokio::test(start_paused = true)]
+async fn hdmi_values_are_asked_before_sound_details() {
+    let (receiver, _handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let lines = sent(&receiver);
+    let first_hdmi = lines.iter().position(|line| line == HDMI_ROUND_START);
+    let first_detail = lines.iter().position(|line| is_detail_query(line));
+    assert!(
+        first_hdmi.is_some() && first_hdmi < first_detail,
+        "{lines:?}"
+    );
+}
+
 /// 22 more queries in the round would delay every connection by about 2.6 s.
 #[tokio::test(start_paused = true)]
 async fn sound_details_are_queried_after_the_synchronisation_round() {
@@ -2068,7 +2107,7 @@ async fn sound_details_are_queried_after_the_synchronisation_round() {
     let lines = sent(&receiver);
     let last_round_query = lines
         .iter()
-        .rposition(|line| line == "SSSOD ?")
+        .rposition(|line| line == LAST_QUERY_OF_THE_ROUND)
         .expect("round sent");
     let first_detail = lines
         .iter()
@@ -2733,7 +2772,7 @@ async fn device_details_are_queried_after_the_synchronisation_round() {
     let lines = sent(&receiver);
     let last_round_query = lines
         .iter()
-        .rposition(|line| line == "SSSOD ?")
+        .rposition(|line| line == LAST_QUERY_OF_THE_ROUND)
         .expect("round sent");
     let first_device_query = lines
         .iter()
@@ -3664,7 +3703,7 @@ async fn zone2_settings_are_queried_after_the_synchronisation_round() {
     let lines = sent(&receiver);
     let last_round_query = lines
         .iter()
-        .rposition(|line| line == "SSSOD ?")
+        .rposition(|line| line == LAST_QUERY_OF_THE_ROUND)
         .expect("round sent");
     let first_zone2_query = lines
         .iter()
