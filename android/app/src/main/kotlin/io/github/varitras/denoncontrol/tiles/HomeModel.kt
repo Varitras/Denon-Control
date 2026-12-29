@@ -1,0 +1,219 @@
+package io.github.varitras.denoncontrol.tiles
+
+import android.os.SystemClock
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import io.github.varitras.denoncontrol.core.SourceKind
+import io.github.varitras.denoncontrol.core.ZoneId
+import io.github.varitras.denoncontrol.receiver.AppState
+import io.github.varitras.denoncontrol.receiver.Notice
+import io.github.varitras.denoncontrol.settings.HomeSettings
+import io.github.varitras.denoncontrol.settings.SettingsStore
+import java.io.IOException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/** What a tile opens above the page. */
+sealed interface HomeSheet {
+    data class Sources(val zone: ZoneId) : HomeSheet
+
+    data object SoundModes : HomeSheet
+
+    data object DiracSlots : HomeSheet
+
+    data object Zone2 : HomeSheet
+
+    data object Sleep : HomeSheet
+}
+
+data class HomeState(
+    /** `null` until read. */
+    val settings: HomeSettings? = null,
+    /** What the receiver has. */
+    val offered: Set<TileKind> = TileKind.entries.toSet(),
+    val isArranging: Boolean = false,
+    val sheet: HomeSheet? = null,
+    /** The tokens of the sources used last, the newest first. */
+    val recentSources: List<String> = emptyList(),
+    val cover: Cover? = null
+) {
+    /** The pages as this receiver fills them. */
+    val pages: HomePages by lazy {
+        val all = settings?.pages ?: HomePages()
+        PageId.entries.fold(all) { pages, id -> pages.fittedTo(offered, id) }
+    }
+
+    /** The page to show; one hidden meanwhile gives way to the first. */
+    val page: HomePage by lazy {
+        pages.shown.find { it.id == settings?.page } ?: pages.shown.first()
+    }
+}
+
+/**
+ * The start pages: what lies on them, which one is shown, and what follows from the receiver's
+ * reports in [connection]. Call it on the main thread. [afterwards] outlives this model and saves.
+ */
+class HomeModel(
+    private val connection: StateFlow<AppState>,
+    private val store: SettingsStore,
+    private val covers: Covers,
+    isSoundOnly: (SourceKind) -> Boolean,
+    private val tell: (Notice) -> Unit,
+    private val afterwards: CoroutineScope,
+    private val disk: CoroutineDispatcher = Dispatchers.IO,
+    clock: () -> Long = SystemClock::elapsedRealtime
+) : ViewModel() {
+    private val current = MutableStateFlow(HomeState())
+    val state: StateFlow<HomeState> = current.asStateFlow()
+
+    private val jump = PageJump(isSoundOnly, clock)
+
+    /** Saves happen in the order of the changes. */
+    private val turn = Mutex()
+
+    private var receiver: String? = null
+    private var source: String? = null
+    private var coverAt: String? = null
+    private var isUp = false
+    private var loadingCover: Job? = null
+
+    init {
+        viewModelScope.launch {
+            val saved = withContext(disk) { store.home }
+            current.update { it.copy(settings = saved) }
+            connection.collect(::follow)
+        }
+    }
+
+    /** The user turned to the page himself. */
+    fun turnTo(id: PageId) {
+        jump.turned()
+        show(id)
+    }
+
+    fun openSheet(sheet: HomeSheet) = current.update { it.copy(sheet = sheet) }
+
+    fun closeSheet() = current.update { it.copy(sheet = null) }
+
+    fun startArranging() = current.update { it.copy(isArranging = true, sheet = null) }
+
+    fun endArranging() {
+        change { it.copy(pages = it.pages.settled()) }
+        current.update { it.copy(isArranging = false) }
+    }
+
+    fun add(kind: TileKind) = arrange { add(it, kind) }
+
+    fun remove(kind: TileKind) = arrange { remove(it, kind) }
+
+    fun resize(kind: TileKind) = arrange { resize(it, kind) }
+
+    fun move(kind: TileKind, index: Int) = arrange { move(it, kind, index) }
+
+    fun load(template: Template) = arrange { load(it, template, current.value.offered) }
+
+    fun rename(name: String) = arrange { rename(it, name) }
+
+    fun hidePage() = arrange { hide(it) }
+
+    /** Shows a hidden page again and turns to it. */
+    fun showPage(id: PageId) {
+        arrange { show(id) }
+        show(id)
+    }
+
+    fun undo() = change { it.copy(pages = it.pages.undo()) }
+
+    private fun show(id: PageId) = change { it.copy(page = id) }
+
+    /** Changes the page shown, as it is shown. */
+    private fun arrange(edit: HomePages.(PageId) -> HomePages) {
+        val id = current.value.page.id
+        change { it.copy(pages = it.pages.fittedTo(current.value.offered, id).edit(id)) }
+    }
+
+    private fun change(edit: (HomeSettings) -> HomeSettings) {
+        val before = current.value.settings ?: return
+        val after = edit(before)
+        if (after == before) return
+        current.update { it.copy(settings = after) }
+        save { store.saveHome(after) }
+    }
+
+    private suspend fun follow(app: AppState) {
+        val offered = offeredTiles(app.view)
+        if (offered != current.value.offered) current.update { it.copy(offered = offered) }
+        followReceiver(app.receiver)
+        followSource(app)
+        followCover(app)
+    }
+
+    private suspend fun followReceiver(name: String?) {
+        if (name == receiver) return
+        receiver = name
+        source = null
+        val recent = name?.let { withContext(disk) { store.recentSources(it) } }.orEmpty()
+        current.update { it.copy(recentSources = recent) }
+    }
+
+    private fun followSource(app: AppState) {
+        val state = current.value
+        val conditions = JumpConditions(
+            page = state.page.id,
+            shown = state.pages.shown.map { it.id },
+            isWanted = state.settings?.followsSource == true,
+            isArranging = state.isArranging,
+            isChoosing = state.sheet != null
+        )
+        jump.follow(app.source, conditions)?.let(::show)
+        val token = app.source?.token ?: return
+        if (token != source) used(token)
+    }
+
+    private fun used(token: String) {
+        source = token
+        val name = receiver ?: return
+        val recent = withUsedSource(current.value.recentSources, token)
+        if (recent == current.value.recentSources) return
+        current.update { it.copy(recentSources = recent) }
+        save { store.saveRecentSources(name, recent) }
+    }
+
+    /** A picture that did not arrive is asked for again with the next connection. */
+    private fun followCover(app: AppState) {
+        val url = app.view?.playing?.coverUrl
+        val isBack = app.connection.isUp && !isUp && current.value.cover == null
+        isUp = app.connection.isUp
+        if (url == coverAt && !isBack) return
+        coverAt = url
+        loadingCover?.cancel()
+        current.update { it.copy(cover = url?.let(covers::kept)) }
+        if (url == null || current.value.cover != null) return
+        loadingCover = viewModelScope.launch {
+            val cover = covers.get(url)
+            current.update { it.copy(cover = cover) }
+        }
+    }
+
+    private fun save(write: () -> Unit) {
+        afterwards.launch {
+            turn.withLock {
+                try {
+                    withContext(disk) { write() }
+                } catch (_: IOException) {
+                    tell(Notice.SettingsNotSaved)
+                }
+            }
+        }
+    }
+}

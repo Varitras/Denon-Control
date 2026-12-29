@@ -1,0 +1,217 @@
+package io.github.varitras.denoncontrol.tiles
+
+import android.graphics.Bitmap
+import io.github.varitras.denoncontrol.core.RoomCorrection
+import io.github.varitras.denoncontrol.core.SourceKind
+import io.github.varitras.denoncontrol.core.SourceView
+import io.github.varitras.denoncontrol.core.ZoneId
+import io.github.varitras.denoncontrol.receiver.AppState
+import io.github.varitras.denoncontrol.receiver.ConnectionState
+import io.github.varitras.denoncontrol.receiver.Notice
+import io.github.varitras.denoncontrol.receiver.VolumeState
+import io.github.varitras.denoncontrol.receiver.isSoundOnlyInTests
+import io.github.varitras.denoncontrol.receiver.receiverView
+import io.github.varitras.denoncontrol.receiver.song
+import io.github.varitras.denoncontrol.receiver.source
+import io.github.varitras.denoncontrol.settings.SettingsStore
+import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+private const val LIVING_ROOM = "Living room"
+private const val COVER = "http://192.0.2.7/lake.png"
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+class HomeModelTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val dispatcher = StandardTestDispatcher()
+    private val connection = MutableStateFlow(app())
+    private val notices = mutableListOf<Notice>()
+    private val loaded = mutableListOf<String>()
+    private var pictures = mapOf<String, ByteArray>()
+
+    private val film = source("MPLAY")
+    private val turntable = source("PHONO", SourceKind.TURNTABLE)
+
+    @Before
+    fun setMain() = Dispatchers.setMain(dispatcher)
+
+    @After
+    fun resetMain() = Dispatchers.resetMain()
+
+    private fun app(source: SourceView? = null) = AppState(
+        volume = VolumeState(minimum = -80f),
+        connection = ConnectionState.Connected,
+        receiver = LIVING_ROOM,
+        view = receiverView(),
+        source = source
+    )
+
+    private fun model(): HomeModel {
+        val covers = Covers(dispatcher) { url ->
+            loaded += url
+            pictures[url]
+        }
+        return HomeModel(
+            connection,
+            SettingsStore(folder.root),
+            covers,
+            ::isSoundOnlyInTests,
+            tell = { notices += it },
+            afterwards = CoroutineScope(dispatcher),
+            disk = dispatcher,
+            clock = { dispatcher.scheduler.currentTime }
+        ).also { settle() }
+    }
+
+    private fun settle() = dispatcher.scheduler.runCurrent()
+
+    private fun report(state: AppState) {
+        connection.value = state
+        settle()
+    }
+
+    private fun picture(colour: Int) = ByteArrayOutputStream().also { stream ->
+        Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(colour) }
+            .compress(Bitmap.CompressFormat.PNG, 100, stream)
+    }.toByteArray()
+
+    private val HomeModel.page get() = state.value.page
+
+    @Test
+    fun `the page follows the source and is found again after a restart`() {
+        val model = model()
+        report(app(film))
+        assertEquals(PageId.Cinema, model.page.id)
+        report(app(turntable))
+        assertEquals(PageId.Music, model.page.id)
+        settle()
+        assertEquals(PageId.Music, model().page.id)
+    }
+
+    @Test
+    fun `an own turn, a list and the arranging keep the page`() {
+        val model = model()
+        report(app(film))
+        model.openSheet(HomeSheet.Sources(ZoneId.MAIN))
+        report(app(turntable))
+        assertEquals(PageId.Cinema, model.page.id)
+        model.closeSheet()
+        model.startArranging()
+        report(app(film))
+        report(app(turntable))
+        assertEquals(PageId.Cinema, model.page.id)
+        model.endArranging()
+        model.turnTo(PageId.Music)
+        report(app(film))
+        assertEquals(PageId.Music, model.page.id)
+        dispatcher.scheduler.advanceTimeBy(PageJump.AFTER_TURNING)
+        report(app(turntable))
+        report(app(film))
+        assertEquals(PageId.Cinema, model.page.id)
+    }
+
+    @Test
+    fun `every step of the arranging is saved, and undone until the end of it`() {
+        val model = model()
+        model.startArranging()
+        model.add(TileKind.Sleep)
+        model.move(TileKind.Sleep, 0)
+        model.remove(TileKind.Sound)
+        settle()
+        assertEquals(listOf(TileKind.Sleep, TileKind.Picture), model().page.tiles.take(2).map { it.kind })
+        model.undo()
+        assertEquals(listOf(TileKind.Sleep, TileKind.Sound), model.page.tiles.take(2).map { it.kind })
+        model.load(Template.DataSheet)
+        model.undo()
+        assertEquals(TileKind.Sleep, model.page.tiles.first().kind)
+        model.endArranging()
+        assertFalse(model.state.value.pages.canUndo)
+        settle()
+        assertEquals(model.page, model().page)
+    }
+
+    @Test
+    fun `a hidden page gives way and comes back on the screen`() {
+        val model = model()
+        model.hidePage()
+        assertEquals(PageId.Music, model.page.id)
+        model.showPage(PageId.Cinema)
+        assertEquals(PageId.Cinema, model.page.id)
+    }
+
+    @Test
+    fun `a page nobody arranged leaves out what this receiver does not have`() {
+        val without = receiverView().let { it.copy(sound = it.sound.copy(room = RoomCorrection.None)) }
+        val model = model()
+        report(app().copy(view = without))
+        assertFalse(model.page.tiles.any { it.kind == TileKind.RoomCorrection })
+        model.resize(TileKind.Sound)
+        settle()
+        report(app())
+        assertFalse(model.page.tiles.any { it.kind == TileKind.RoomCorrection })
+        assertEquals(Template.Music.tiles, model.state.value.pages[PageId.Music].tiles)
+    }
+
+    @Test
+    fun `sources used are remembered for each receiver, the ones before the restart too`() {
+        val model = model()
+        report(app(film))
+        report(app(turntable))
+        assertEquals(listOf("PHONO", "MPLAY"), model.state.value.recentSources)
+        report(app(source("CD")).copy(receiver = "Den"))
+        assertEquals(listOf("CD"), model.state.value.recentSources)
+        connection.value = app(source("TV"))
+        val next = model()
+        assertEquals(listOf("TV", "PHONO", "MPLAY"), next.state.value.recentSources)
+    }
+
+    @Test
+    fun `a cover is loaded once and asked for again when it did not arrive`() {
+        val playing = app().copy(view = receiverView().copy(playing = song("Slow River").copy(coverUrl = COVER)))
+        val model = model()
+        report(playing)
+        assertNull(model.state.value.cover)
+        pictures = mapOf(COVER to picture(0xFFC23B5E.toInt()))
+        report(playing.copy(connection = ConnectionState.Connecting))
+        report(playing)
+        val cover = model.state.value.cover
+        assertEquals(64, cover?.picture?.width)
+        assertNotNull(cover?.hue)
+        report(app())
+        assertNull(model.state.value.cover)
+        report(playing)
+        assertEquals(cover, model.state.value.cover)
+        assertEquals(listOf(COVER, COVER), loaded)
+    }
+
+    @Test
+    fun `what cannot be saved is said`() {
+        val model = model()
+        folder.delete()
+        model.add(TileKind.Sleep)
+        settle()
+        assertEquals(listOf<Notice>(Notice.SettingsNotSaved), notices)
+        assertTrue(model.page.tiles.any { it.kind == TileKind.Sleep })
+    }
+}
