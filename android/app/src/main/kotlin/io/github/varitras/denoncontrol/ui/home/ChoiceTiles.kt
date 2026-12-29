@@ -65,7 +65,7 @@ fun SoundModeTile(content: HomeContent, isNarrow: Boolean) {
     val sound = content.view.sound
     if (isNarrow) {
         val name = sound.category?.let { categoryName(it) } ?: sound.mode ?: stringResource(R.string.value_unknown)
-        return SingleValue(stringResource(R.string.tile_sound_mode), Shown(name), isNarrow = false)
+        return SingleValue(stringResource(R.string.sound_mode), Shown(name), isNarrow = false)
     }
     Choices(
         listOf(categoryChoices(content)),

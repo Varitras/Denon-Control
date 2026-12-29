@@ -91,7 +91,7 @@ fun tileName(kind: TileKind): String = stringResource(
         TileKind.InAndOut -> R.string.tile_in_and_out
         TileKind.Speakers -> R.string.tile_speakers
         TileKind.Sources -> R.string.tile_sources
-        TileKind.SoundMode -> R.string.tile_sound_mode
+        TileKind.SoundMode -> R.string.sound_mode
         TileKind.RoomCorrection -> R.string.tile_room_correction
         TileKind.Zone2 -> R.string.tile_zone2
         TileKind.History -> R.string.tile_history

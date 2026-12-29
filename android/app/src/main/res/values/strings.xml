@@ -122,7 +122,7 @@
     <string name="page_show">Show “%1$s”</string>
     <string name="page_empty">This page is empty.</string>
     <string name="tile_add">Add</string>
-    <string name="tile_none_left">Every tile is on this page.</string>
+    <string name="tile_none_left">No more tiles.</string>
     <string name="template_load">Load template</string>
     <string name="tile_remove">Remove %1$s</string>
     <string name="tile_resize">Change the size of %1$s</string>
@@ -136,7 +136,6 @@
     <string name="tile_in_and_out">In and out</string>
     <string name="tile_speakers">Speakers</string>
     <string name="tile_sources">Sources</string>
-    <string name="tile_sound_mode">Sound mode</string>
     <string name="tile_room_correction">Room correction</string>
     <string name="tile_zone2">Zone 2</string>
     <string name="tile_history">History</string>

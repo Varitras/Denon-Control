@@ -121,7 +121,7 @@ class ReadAloudTest : AppScreen() {
         screen.runOnIdle { home.turnTo(PageId.Cinema) }
         val tiles = stops().filter { it.actions == listOf("Startseite einrichten") }.map { it.words }
         assertEquals(home.state.value.page.tiles.size, tiles.size)
-        assertTrue("$tiles", tiles.containsAll(listOf("Klangart, Spiel", "Quellen", "Schnellwahl")))
+        assertTrue("$tiles", tiles.containsAll(listOf("Klangmodus, Spiel", "Quellen", "Schnellwahl")))
         assertTrue("$tiles", "Bild, 4K60, Rein, 1080p60, HDR, unbekannt, Tiefe, 8 Bit, Farbe, 4:4:4" in tiles)
     }
 

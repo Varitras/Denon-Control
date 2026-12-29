@@ -119,7 +119,7 @@
     <string name="page_show">„%1$s“ einblenden</string>
     <string name="page_empty">Diese Seite ist leer.</string>
     <string name="tile_add">Hinzufügen</string>
-    <string name="tile_none_left">Alle Kacheln liegen auf dieser Seite.</string>
+    <string name="tile_none_left">Keine weiteren Kacheln.</string>
     <string name="template_load">Vorlage laden</string>
     <string name="tile_remove">%1$s entfernen</string>
     <string name="tile_resize">Größe von %1$s ändern</string>
@@ -133,7 +133,6 @@
     <string name="tile_in_and_out">Ein und Aus</string>
     <string name="tile_speakers">Lautsprecher</string>
     <string name="tile_sources">Quellen</string>
-    <string name="tile_sound_mode">Klangart</string>
     <string name="tile_room_correction">Raumkorrektur</string>
     <string name="tile_zone2">Zone 2</string>
     <string name="tile_history">Verlauf</string>
