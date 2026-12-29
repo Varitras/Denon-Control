@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use denon_core::{
     Command, Confirmation, ConnectionState, DeviceConfiguration, Error, Event, KnownSource,
-    QuietRefusal, Receiver, ReceiverHandle, SimulatedReceiver, SimulatorProfile,
-    Snapshot, Source, Volume, Zone,
+    QuietRefusal, Receiver, ReceiverHandle, SimulatedReceiver, SimulatorProfile, Snapshot, Source,
+    Volume, Zone,
 };
 use tokio::time::Instant;
 

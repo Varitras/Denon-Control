@@ -12,6 +12,10 @@ pub(crate) const TELNET_SEND_MARGIN: Duration = Duration::from_millis(20);
 /// The protocol sheet (note J) asks for at least one second after `PWON` before the next
 /// command; the receiver is still starting up and may ignore what arrives earlier.
 pub(crate) const POWER_ON_SETTLE: Duration = Duration::from_secs(1);
+/// While the first round runs, this many of its queries go out after each command. A volume drag
+/// hands on commands as fast as they can be sent; without a share for the queries the round would
+/// not end before the connection's deadline.
+const QUERIES_PER_EARLY_COMMAND: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Priority {
@@ -46,6 +50,8 @@ pub(crate) struct CommandQueue {
     application: VecDeque<QueuedCommand>,
     internal: VecDeque<QueuedCommand>,
     ready_at: Instant,
+    /// Queries that go before the next application command.
+    queries_first: usize,
 }
 
 impl CommandQueue {
@@ -54,6 +60,7 @@ impl CommandQueue {
             application: VecDeque::new(),
             internal: VecDeque::new(),
             ready_at: now,
+            queries_first: 0,
         }
     }
 
@@ -96,22 +103,36 @@ impl CommandQueue {
     /// Pops the first application command that `waits` lets go, else the first internal query.
     /// A waiting command keeps its place without blocking the ones behind it; `waits` sees the
     /// application lane in order, so it can keep later commands behind a waiting one.
+    /// While `first_round_runs`, queries get their share between the commands.
     /// When nothing may go, the next try is one send interval later, so the actor does not spin.
     pub fn pop_ready(
         &mut self,
         now: Instant,
+        first_round_runs: bool,
         mut waits: impl FnMut(&Command) -> bool,
     ) -> Option<QueuedCommand> {
         if now < self.ready_at || self.is_empty() {
             return None;
         }
         self.ready_at = now + TELNET_COMMAND_INTERVAL + TELNET_SEND_MARGIN;
+        if !first_round_runs {
+            self.queries_first = 0;
+        }
+        if self.queries_first > 0
+            && let Some(query) = self.internal.pop_front()
+        {
+            self.queries_first -= 1;
+            return Some(query);
+        }
         let passing = self
             .application
             .iter()
             .position(|queued| !waits(&queued.command));
         match passing {
-            Some(position) => self.application.remove(position),
+            Some(position) => {
+                self.queries_first = QUERIES_PER_EARLY_COMMAND;
+                self.application.remove(position)
+            }
             None => self.internal.pop_front(),
         }
     }
@@ -206,7 +227,7 @@ mod tests {
         let mut popped = Vec::new();
         let mut now = start;
         while !queue.is_empty() {
-            if let Some(entry) = queue.pop_ready(now, never_waits) {
+            if let Some(entry) = queue.pop_ready(now, false, never_waits) {
                 popped.push((now - start, entry));
             }
             now += STEP;
@@ -237,11 +258,21 @@ mod tests {
         queue.push(mute(1), Priority::Application);
         queue.push(mute(2), Priority::Application);
         assert_eq!(queue.next_ready_at(), Some(start));
-        queue.pop_ready(start, never_waits).unwrap();
+        queue.pop_ready(start, false, never_waits).unwrap();
         let expected = start + TELNET_COMMAND_INTERVAL + TELNET_SEND_MARGIN;
         assert_eq!(queue.next_ready_at(), Some(expected));
-        assert!(queue.pop_ready(expected - STEP, never_waits).is_none());
-        assert_eq!(queue.pop_ready(expected, never_waits).unwrap().ticket, 2);
+        assert!(
+            queue
+                .pop_ready(expected - STEP, false, never_waits)
+                .is_none()
+        );
+        assert_eq!(
+            queue
+                .pop_ready(expected, false, never_waits)
+                .unwrap()
+                .ticket,
+            2
+        );
     }
 
     #[test]
@@ -250,17 +281,17 @@ mod tests {
         let mut queue = CommandQueue::new(start);
         queue.push(mute(1), Priority::Application);
         queue.push(mute(2), Priority::Application);
-        queue.pop_ready(start, never_waits).unwrap();
+        queue.pop_ready(start, false, never_waits).unwrap();
         queue.hold_after_power_on(start);
         assert_eq!(queue.next_ready_at(), Some(start + POWER_ON_SETTLE));
         assert!(
             queue
-                .pop_ready(start + POWER_ON_SETTLE - STEP, never_waits)
+                .pop_ready(start + POWER_ON_SETTLE - STEP, false, never_waits)
                 .is_none()
         );
         assert_eq!(
             queue
-                .pop_ready(start + POWER_ON_SETTLE, never_waits)
+                .pop_ready(start + POWER_ON_SETTLE, false, never_waits)
                 .unwrap()
                 .ticket,
             2
@@ -294,18 +325,20 @@ mod tests {
         queue.push(mute(3), Priority::Internal);
         let holds_the_source = |command: &Command| *command == waiting;
         let pace = TELNET_COMMAND_INTERVAL + TELNET_SEND_MARGIN;
-        let first = queue.pop_ready(start, holds_the_source).unwrap();
-        let second = queue.pop_ready(start + pace, holds_the_source).unwrap();
+        let first = queue.pop_ready(start, false, holds_the_source).unwrap();
+        let second = queue
+            .pop_ready(start + pace, false, holds_the_source)
+            .unwrap();
         assert_eq!((first.ticket, second.ticket), (2, 3));
         let only_the_held_left = start + pace * 2;
         assert!(
             queue
-                .pop_ready(only_the_held_left, holds_the_source)
+                .pop_ready(only_the_held_left, false, holds_the_source)
                 .is_none()
         );
         let retry_at = only_the_held_left + pace;
         assert_eq!(queue.next_ready_at(), Some(retry_at));
-        let released = queue.pop_ready(retry_at, never_waits);
+        let released = queue.pop_ready(retry_at, false, never_waits);
         assert_eq!(released.map(|popped| popped.ticket), Some(1));
     }
 

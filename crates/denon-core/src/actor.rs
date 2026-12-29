@@ -273,6 +273,22 @@ impl Snapshot {
     }
 }
 
+/// The zone a command of `Snapshot::takes_basic_commands` is for; `None` for every other command.
+/// The queries are the ones asked before a set whose old value is not read yet.
+fn basic_command_zone(command: &Command) -> Option<Zone> {
+    match *command {
+        Command::ZonePower { zone, .. }
+        | Command::SetVolume { zone, .. }
+        | Command::StepVolume { zone, .. }
+        | Command::Mute { zone, .. }
+        | Command::SelectSource { zone, .. }
+        | Command::Query(QueryTarget::Mute(zone)) => Some(zone),
+        Command::Query(QueryTarget::MainSource) => Some(Zone::Main),
+        Command::Query(QueryTarget::Zone2) => Some(Zone::Zone2),
+        _ => None,
+    }
+}
+
 /// Ports other than the receiver's fixed ones exist only for the simulator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DevicePorts {
@@ -2642,7 +2658,7 @@ impl Actor {
     }
 
     fn submit(&mut self, command: Command, asked_at: u64, loud: bool, reply: Reply) {
-        if self.machine.state() != ConnectionState::Online {
+        if !self.takes_now(&command) {
             let error = Error::Connection(NOT_ONLINE.to_owned());
             return answer(vec![reply], &Err(error));
         }
@@ -2656,6 +2672,14 @@ impl Actor {
         self.switched_off.note(&command, asked_at);
         self.drop_pointless(&command);
         self.enqueue_as_permitted(command, Priority::Application, vec![reply], asked_at, loud);
+    }
+
+    fn takes_now(&self, command: &Command) -> bool {
+        if self.machine.state() == ConnectionState::Online {
+            return true;
+        }
+        basic_command_zone(command)
+            .is_some_and(|zone| self.snapshot.borrow().takes_basic_commands(zone))
     }
 
     /// The source requests and quick selects of a zone about to be switched off and what waited
@@ -2831,7 +2855,10 @@ impl Actor {
             return;
         }
         let mut waiting = Waiting::new(&self.confirmations, now);
-        let popped = self.queue.pop_ready(now, |command| waiting.waits(command));
+        let first_round_runs = self.synchronisation.is_some();
+        let popped = self
+            .queue
+            .pop_ready(now, first_round_runs, |command| waiting.waits(command));
         let Some(item) = popped else {
             return;
         };
