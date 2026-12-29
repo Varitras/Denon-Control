@@ -8,6 +8,8 @@
 //!
 //! - `line <text>`: the receiver sends this line and keeps its value, as after its remote
 //! - `resolution <input> <output>`, `layout <channels>`: what it answers when asked
+//! - `scene film|game|television|music|turntable`: changes to that source with a signal that goes with
+//!   it, as also happens when the app chooses the source
 //! - `song <cover> <title>`, `station <cover> <title>`: what it plays; `lake.png`, `dunes.png`,
 //!   `night.png`, `-` for none, and with `slow-` before the name the picture takes 3 seconds
 //! - `queue <title>|<title>`, `progress <position> <duration>` in milliseconds
@@ -48,6 +50,139 @@ const ECHOED: [&str; 7] = [
 ];
 const ECHO_POLL: Duration = Duration::from_millis(50);
 const FIRST_SONGS: [&str; 4] = ["Slow River", "Paper Boats", "North Window", "Late Train"];
+
+/// The value of a signal that has none.
+const NOTHING: &str = "---";
+const SOURCE_PREFIX: &str = "SI";
+
+/// What arrives and leaves while one source plays, in the words of the Telnet lines. The channels
+/// are the digits of `OPINFINS` and `OPINFASP`: 0 not there, 1 idle, 2 in use. Pairs are input and
+/// output.
+struct Scene {
+    name: &'static str,
+    source: &'static str,
+    format: &'static str,
+    sample_rate: &'static str,
+    layout: &'static str,
+    channels: &'static str,
+    speakers: &'static str,
+    sound_mode: &'static str,
+    resolution: [&'static str; 2],
+    hdr: [&'static str; 2],
+    colour_space: &'static str,
+    colour_depth: &'static str,
+    colorimetry: &'static str,
+}
+
+const NO_PICTURE: [&str; 2] = [NOTHING, NOTHING];
+const NO_CODES: &str = "00";
+const STEREO_IN: &str = "22111111111111000000";
+const STEREO_OUT: &str = "22121111000000000000000110011000";
+
+/// The receiver has 7.1 speakers and four at the ceiling.
+const SCENES: [Scene; 5] = [
+    Scene {
+        name: "film",
+        source: "MPLAY",
+        format: "Dolby Atmos - TrueHD",
+        sample_rate: "48K",
+        layout: "3/4/.1",
+        channels: "22222222111111000000",
+        speakers: "22222222000000000000000220022000",
+        sound_mode: "Dolby Atmos",
+        resolution: ["4K24", "4K24"],
+        hdr: ["HDR10", "HDR10"],
+        colour_space: "11",
+        colour_depth: "33",
+        colorimetry: "55",
+    },
+    Scene {
+        name: "game",
+        source: "GAME1",
+        format: "PCM",
+        sample_rate: "48K",
+        layout: "3/4/.1",
+        channels: "22222222111111000000",
+        speakers: "22222222000000000000000110011000",
+        sound_mode: "Multi Ch In",
+        resolution: ["1080p60", "4K60"],
+        hdr: [NOTHING, NOTHING],
+        colour_space: "32",
+        colour_depth: "11",
+        colorimetry: NO_CODES,
+    },
+    Scene {
+        name: "television",
+        source: "TV",
+        format: "Dolby Audio - DD+",
+        sample_rate: "48K",
+        layout: "3/2/.1",
+        channels: "22222211111111000000",
+        speakers: "22222222000000000000000220022000",
+        sound_mode: "Dolby Audio - DD+ + DSurr",
+        resolution: NO_PICTURE,
+        hdr: NO_PICTURE,
+        colour_space: NO_CODES,
+        colour_depth: NO_CODES,
+        colorimetry: NO_CODES,
+    },
+    Scene {
+        name: "music",
+        source: "NET",
+        format: "PCM",
+        sample_rate: "96K",
+        layout: "2/0/.0",
+        channels: STEREO_IN,
+        speakers: STEREO_OUT,
+        sound_mode: "Stereo",
+        resolution: NO_PICTURE,
+        hdr: NO_PICTURE,
+        colour_space: NO_CODES,
+        colour_depth: NO_CODES,
+        colorimetry: NO_CODES,
+    },
+    Scene {
+        name: "turntable",
+        source: "PHONO",
+        format: "Analog",
+        sample_rate: "NON",
+        layout: "2/0/.0",
+        channels: STEREO_IN,
+        speakers: STEREO_OUT,
+        sound_mode: "Stereo",
+        resolution: NO_PICTURE,
+        hdr: NO_PICTURE,
+        colour_space: NO_CODES,
+        colour_depth: NO_CODES,
+        colorimetry: NO_CODES,
+    },
+];
+
+impl Scene {
+    /// Told line by line and kept for the questions that follow.
+    fn play(&self, receiver: &SimulatedReceiver) {
+        receiver.set_resolution(self.resolution[0], self.resolution[1]);
+        receiver.set_hdr(self.hdr[0], self.hdr[1]);
+        for (name, value) in [
+            ("SYSDA", self.format),
+            ("SSINFAISFSV", self.sample_rate),
+            ("SSINFAISFOR", self.layout),
+            ("OPINFINS", self.channels),
+            ("OPINFASP", self.speakers),
+            ("SYSMI", self.sound_mode),
+            ("SSINFSIGCOS", self.colour_space),
+            ("SSINFSIGPIX", self.colour_depth),
+            ("SSINFSIGECI", self.colorimetry),
+        ] {
+            receiver.change_in_setup_menu(name, value);
+            receiver.inject_line(&format!("{name} {value}"));
+        }
+        for (name, sides) in [("SSINFSIGRES", self.resolution), ("SSINFSIGHDR", self.hdr)] {
+            receiver.inject_line(&format!("{name} I{}", sides[0]));
+            receiver.inject_line(&format!("{name} O{}", sides[1]));
+        }
+    }
+}
 
 async fn listen(port: u16) -> TcpListener {
     TcpListener::bind((Ipv4Addr::LOCALHOST, port))
@@ -183,7 +318,7 @@ async fn serve_covers() {
     }
 }
 
-async fn echo_unanswered_sets(receiver: Arc<SimulatedReceiver>) {
+async fn answer_sets(receiver: Arc<SimulatedReceiver>) {
     let mut seen = 0;
     loop {
         let sent = receiver.sent_lines();
@@ -191,6 +326,11 @@ async fn echo_unanswered_sets(receiver: Arc<SimulatedReceiver>) {
             let is_echoed = ECHOED.iter().any(|set| line.starts_with(set));
             if is_echoed && !line.ends_with('?') {
                 receiver.inject_line(line);
+            }
+            let source = line.strip_prefix(SOURCE_PREFIX);
+            let scene = SCENES.iter().find(|scene| source == Some(scene.source));
+            if let Some(scene) = scene {
+                scene.play(&receiver);
             }
         }
         seen = sent.len();
@@ -220,6 +360,15 @@ impl Remote {
         Ok(())
     }
 
+    fn scene(&self, name: &str) -> Result<(), &'static str> {
+        let scene = SCENES.iter().find(|scene| scene.name == name);
+        let scene = scene.ok_or("no such scene")?;
+        self.receiver
+            .inject_line(&format!("{SOURCE_PREFIX}{}", scene.source));
+        scene.play(&self.receiver);
+        Ok(())
+    }
+
     fn progress(&self, rest: &str) -> Option<()> {
         let (position, duration) = rest.split_once(' ')?;
         let (position, duration) = (position.parse().ok()?, duration.parse().ok()?);
@@ -243,6 +392,7 @@ impl Remote {
                 let sides = rest.split_once(' ').ok_or("needs an input and an output")?;
                 receiver.set_resolution(sides.0, sides.1);
             }
+            "scene" => self.scene(rest)?,
             "layout" => receiver.set_channel_layout(rest),
             "song" | "station" => self.play(word, rest)?,
             "queue" => receiver.set_heos_queue(&rest.split('|').collect::<Vec<_>>()),
@@ -304,7 +454,7 @@ async fn main() {
     }
     tokio::spawn(forward_heos(real.heos, simulated.heos, address.clone()));
     tokio::spawn(serve_covers());
-    tokio::spawn(echo_unanswered_sets(Arc::clone(&receiver)));
+    tokio::spawn(answer_sets(Arc::clone(&receiver)));
     receiver.set_heos_queue(&FIRST_SONGS);
     let remote = Remote { receiver, address };
     let playing = format!("lake.png {}", FIRST_SONGS[0]);
@@ -338,5 +488,19 @@ mod tests {
         }
         assert!(remote.carry_out("song night.png").is_err());
         assert!(remote.carry_out("dance").is_err());
+        assert!(remote.carry_out("scene opera").is_err());
+        for scene in SCENES {
+            let command = format!("scene {}", scene.name);
+            assert_eq!(remote.carry_out(&command), Ok(String::new()), "{command}");
+        }
+    }
+
+    /// Digits of another length are taken for those of an unknown model.
+    #[test]
+    fn every_scene_has_a_digit_for_each_channel() {
+        for scene in SCENES {
+            assert_eq!(scene.channels.len(), 20, "{}", scene.name);
+            assert_eq!(scene.speakers.len(), 32, "{}", scene.name);
+        }
     }
 }

@@ -547,6 +547,11 @@ impl SimulatedReceiver {
         self.telnet.set_resolution(input, output);
     }
 
+    /// Changes what `SSINFSIGHDR ?` answers without sending it; `---` stands for a plain picture.
+    pub fn set_hdr(&self, input: &str, output: &str) {
+        self.telnet.set_hdr(input, output);
+    }
+
     /// Every line the Telnet clients sent, dropped ones included, with its arrival time.
     pub fn sent_lines(&self) -> Vec<(Instant, String)> {
         self.telnet.sent_lines()

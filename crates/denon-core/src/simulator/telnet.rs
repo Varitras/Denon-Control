@@ -89,6 +89,8 @@ const MULTEQ_OFF_LINE: &str = "PSMULTEQ:OFF";
 const CHANNEL_LAYOUT_PREFIX: &str = "SSINFAISFOR ";
 const INPUT_RESOLUTION_PREFIX: &str = "SSINFSIGRES I";
 const OUTPUT_RESOLUTION_PREFIX: &str = "SSINFSIGRES O";
+const INPUT_HDR_PREFIX: &str = "SSINFSIGHDR I";
+const OUTPUT_HDR_PREFIX: &str = "SSINFSIGHDR O";
 const DIMMER_PREFIX: &str = "DIM ";
 const AUTO_STANDBY_PREFIX: &str = "STBY";
 const ON_SCREEN_MENU_PREFIX: &str = "MNMEN";
@@ -482,11 +484,21 @@ impl TelnetSide {
     }
 
     pub(super) fn set_resolution(&self, input: &str, output: &str) {
+        self.set_both_sides(
+            [INPUT_RESOLUTION_PREFIX, OUTPUT_RESOLUTION_PREFIX],
+            [input, output],
+        );
+    }
+
+    pub(super) fn set_hdr(&self, input: &str, output: &str) {
+        self.set_both_sides([INPUT_HDR_PREFIX, OUTPUT_HDR_PREFIX], [input, output]);
+    }
+
+    fn set_both_sides(&self, prefixes: [&str; 2], values: [&str; 2]) {
         let state = &mut lock(&self.inner).state;
-        let input_line = format!("{INPUT_RESOLUTION_PREFIX}{input}");
-        let output_line = format!("{OUTPUT_RESOLUTION_PREFIX}{output}");
-        state.replace_static(INPUT_RESOLUTION_PREFIX, &input_line);
-        state.replace_static(OUTPUT_RESOLUTION_PREFIX, &output_line);
+        for (prefix, value) in prefixes.into_iter().zip(values) {
+            state.replace_static(prefix, &format!("{prefix}{value}"));
+        }
     }
 
     pub(super) fn sent_lines(&self) -> Vec<(Instant, String)> {
