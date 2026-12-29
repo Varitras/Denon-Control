@@ -33,7 +33,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.varitras.denoncontrol.R
@@ -41,6 +40,7 @@ import io.github.varitras.denoncontrol.receiver.AppState
 import io.github.varitras.denoncontrol.receiver.ConnectionModel
 import io.github.varitras.denoncontrol.receiver.ConnectionState
 import io.github.varitras.denoncontrol.ui.home.heading
+import io.github.varitras.denoncontrol.ui.parts.FittingText
 import io.github.varitras.denoncontrol.ui.theme.Shapes
 import io.github.varitras.denoncontrol.ui.theme.Sizes
 import io.github.varitras.denoncontrol.ui.theme.Spacing
@@ -82,13 +82,7 @@ private fun ReceiverName(name: String, open: () -> Unit) = Row(
         .padding(horizontal = Spacing.gap),
     verticalAlignment = Alignment.CenterVertically
 ) {
-    Text(
-        name,
-        Modifier.weight(1f, fill = false),
-        style = NAME_STYLE,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis
-    )
+    FittingText(name, NAME_STYLE, Modifier.weight(1f, fill = false))
     Icon(Icons.Rounded.ArrowDropDown, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
