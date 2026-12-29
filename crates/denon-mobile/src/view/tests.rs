@@ -110,7 +110,6 @@ fn before_anything_is_read_every_value_is_unknown() {
         channels_in: Reading::Unknown,
         channels_out: Reading::Unknown,
         speakers: Vec::new(),
-        skipped_speakers: 0,
         resolution: unknown.clone(),
         hdr: unknown.clone(),
         colour_space: unknown.clone(),
@@ -702,13 +701,12 @@ fn channels_and_speakers_come_from_the_grids() {
                 ("SW", ChannelPresence::Active),
                 ("C", ChannelPresence::Inactive),
             ]),
-            skipped_entries: 2,
+            skipped_entries: 0,
         });
     }));
     assert_eq!(view.signal.channels_in, text("2.0"));
     assert_eq!(view.signal.channels_out, text("2.1"));
     assert_eq!(view.signal.speakers.len(), 4);
-    assert_eq!(view.signal.skipped_speakers, 2);
 }
 
 #[test]

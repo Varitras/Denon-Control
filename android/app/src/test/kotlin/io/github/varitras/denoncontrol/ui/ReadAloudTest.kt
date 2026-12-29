@@ -7,6 +7,7 @@ import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.performClick
 import io.github.varitras.denoncontrol.core.Headphones
 import io.github.varitras.denoncontrol.core.ReceiverView
+import io.github.varitras.denoncontrol.core.SpeakerView
 import io.github.varitras.denoncontrol.core.ZoneId
 import io.github.varitras.denoncontrol.receiver.FakeReceiverLink
 import io.github.varitras.denoncontrol.receiver.Scenes
@@ -126,8 +127,10 @@ class ReadAloudTest : AppScreen() {
     }
 
     @Test
-    fun `the tables and the plan of the signal page speak for themselves`() {
-        start(Scenes.game.copy(headphones = Headphones.NONE))
+    fun `the tables and the speakers of the signal page speak for themselves`() {
+        val speakers = listOf("C", "SL").map { SpeakerView(it, plays = true, present = true) }
+        val signal = Scenes.game.signal.copy(speakers = speakers)
+        start(Scenes.game.copy(headphones = Headphones.NONE, signal = signal))
         turnTo("Signal")
         val stops = stops().map { "$it" }
         for (stop in listOf(
@@ -135,7 +138,7 @@ class ReadAloudTest : AppScreen() {
             "Fernseher, HDMI-Ausgang 1 [heading]",
             "Farbraum, RGB am Eingang, YCbCr 4:4:4 am Ausgang []",
             "Auflösung bis, unbekannt []",
-            "Top Front links, TFL [Spielt nicht, not selected, Button]"
+            "Center, Surround links []"
         )) {
             assertTrue("$stop in ${stops.joinToString("\n")}", stop in stops)
         }

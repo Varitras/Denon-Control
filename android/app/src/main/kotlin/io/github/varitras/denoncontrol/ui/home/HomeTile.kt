@@ -23,7 +23,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MeetingRoom
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayCircle
-import androidx.compose.material.icons.rounded.SpeakerGroup
+import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material.icons.rounded.SurroundSound
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tune
@@ -52,6 +52,7 @@ import io.github.varitras.denoncontrol.ui.parts.readingText
 import io.github.varitras.denoncontrol.ui.parts.shown
 import io.github.varitras.denoncontrol.ui.parts.shownPicture
 import io.github.varitras.denoncontrol.ui.parts.toldSampleRate
+import io.github.varitras.denoncontrol.ui.remote.RemoteKeys
 import io.github.varitras.denoncontrol.ui.theme.Shapes
 import io.github.varitras.denoncontrol.ui.theme.Spacing
 import io.github.varitras.denoncontrol.ui.theme.TileType
@@ -67,7 +68,7 @@ fun tileIcon(kind: TileKind): ImageVector = when (kind) {
     TileKind.Sound -> Icons.Rounded.GraphicEq
     TileKind.Picture -> Icons.Rounded.Hd
     TileKind.InAndOut -> Icons.Rounded.SwapHoriz
-    TileKind.Speakers -> Icons.Rounded.SpeakerGroup
+    TileKind.Remote -> Icons.Rounded.SettingsRemote
     TileKind.Sources -> Icons.AutoMirrored.Rounded.Input
     TileKind.SoundMode -> Icons.Rounded.Tune
     TileKind.RoomCorrection -> Icons.Rounded.Home
@@ -89,7 +90,7 @@ fun tileName(kind: TileKind): String = stringResource(
         TileKind.Sound -> R.string.signal_sound
         TileKind.Picture -> R.string.signal_picture
         TileKind.InAndOut -> R.string.tile_in_and_out
-        TileKind.Speakers -> R.string.tile_speakers
+        TileKind.Remote -> R.string.remote
         TileKind.Sources -> R.string.tile_sources
         TileKind.SoundMode -> R.string.sound_mode
         TileKind.RoomCorrection -> R.string.tile_room_correction
@@ -133,7 +134,7 @@ private fun tapOf(tile: Tile, content: HomeContent): (() -> Unit)? {
 
         TileKind.Sleep -> open(HomeSheet.Sleep)
 
-        TileKind.QuickSelect -> null
+        TileKind.QuickSelect, TileKind.Remote -> null
 
         else -> content.navigation.openSignal
     }
@@ -148,11 +149,12 @@ private fun isRunning(kind: TileKind, content: HomeContent) = when (kind) {
 
 /** Whether the tile is nothing but buttons, which say what they choose but not of what. */
 private fun hasOwnButtons(tile: Tile, content: HomeContent): Boolean {
-    if (tile.size.width != 4 && tile.kind != TileKind.QuickSelect) return false
+    val isWide = tile.size.width == 4
     val room = content.view.sound.room
     return when (tile.kind) {
-        TileKind.Sources, TileKind.SoundMode, TileKind.QuickSelect -> true
-        TileKind.RoomCorrection -> room is RoomCorrection.Dirac && room.slots.isNotEmpty()
+        TileKind.QuickSelect, TileKind.Remote -> true
+        TileKind.Sources, TileKind.SoundMode -> isWide
+        TileKind.RoomCorrection -> isWide && room is RoomCorrection.Dirac && room.slots.isNotEmpty()
         else -> false
     }
 }
@@ -165,6 +167,7 @@ private fun ColorScheme.onItsBackground() =
 internal fun isCurrent(kind: TileKind, content: HomeContent) = when (kind) {
     TileKind.NowPlaying -> content.isPlayingCurrent
     TileKind.Sources -> content.isCurrent || (content.takesSource && content.knowsSource)
+    TileKind.Remote -> content.remote.block == null
     else -> content.isCurrent
 }
 
@@ -225,7 +228,7 @@ private fun TileContent(tile: Tile, content: HomeContent) {
 
         TileKind.InAndOut -> InAndOutTile(view, tile.size.height)
 
-        TileKind.Speakers -> SpeakersTile(view, isLarge = !isHalf)
+        TileKind.Remote -> RemoteKeys(content.remote, isWhole = !isHalf)
 
         TileKind.Sources -> SourcesTile(content, isHalf)
 

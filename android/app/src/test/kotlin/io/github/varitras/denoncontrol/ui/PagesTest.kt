@@ -28,10 +28,12 @@ import androidx.compose.ui.test.performSemanticsAction
 import io.github.varitras.denoncontrol.core.BlockReason
 import io.github.varitras.denoncontrol.core.CommandOutcome
 import io.github.varitras.denoncontrol.core.Connection
+import io.github.varitras.denoncontrol.core.Headphones
 import io.github.varitras.denoncontrol.core.LevelControl
 import io.github.varitras.denoncontrol.core.PlaybackTask
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.RepeatMode
+import io.github.varitras.denoncontrol.core.SpeakerView
 import io.github.varitras.denoncontrol.receiver.FakeReceiverLink
 import io.github.varitras.denoncontrol.receiver.Scenes
 import io.github.varitras.denoncontrol.receiver.choice
@@ -156,15 +158,20 @@ class PagesTest : AppScreen() {
     }
 
     @Test
-    fun `a speaker says what is known of it`() {
-        start(Scenes.film)
+    fun `the speakers that play are listed, then those that do not and what has none`() {
+        val signal = Scenes.film.signal
+        val missing = SpeakerView("SB", plays = false, present = false)
+        start(Scenes.film.copy(signal = signal.copy(speakers = signal.speakers + missing)))
         turnTo("Signal")
-        describedAs("Top front left").performScrollTo().performClick()
-        screen.onNodeWithText("Silent, channel is in the signal").assertIsDisplayed()
-        describedAs("Front left").performClick()
-        screen.onNodeWithText("Playing, channel is in the signal").assertIsDisplayed()
-        describedAs("Front left").performClick()
-        screen.onNodeWithText("Playing, channel is in the signal").assertDoesNotExist()
+        screen.onNodeWithText("7.1.4, 10 of 14 playing").performScrollTo().assertIsDisplayed()
+        screen.onNodeWithText("Front wide left").assertExists()
+        screen.onNodeWithText("Top front left").assertDoesNotExist()
+        val silent = "Silent: Top front left, Top front right, Top rear left, Top rear right"
+        screen.onNodeWithText(silent).assertExists()
+        screen.onNodeWithText("Channels without a speaker: Surround back").assertExists()
+        tell(Scenes.film.copy(headphones = Headphones.PLUGGED_IN))
+        screen.onNodeWithText("Headphones plugged in").assertExists()
+        screen.onNodeWithText("Front wide left").assertDoesNotExist()
     }
 
     @Test

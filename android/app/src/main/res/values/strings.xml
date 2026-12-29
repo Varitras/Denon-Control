@@ -135,12 +135,22 @@
 
     <string name="tile_now_playing">Now playing</string>
     <string name="tile_in_and_out">In and out</string>
-    <string name="tile_speakers">Speakers</string>
     <string name="tile_sources">Sources</string>
     <string name="tile_room_correction">Room correction</string>
     <string name="tile_zone2">Zone 2</string>
     <string name="tile_history">History</string>
     <string name="tile_quick_select">Quick select</string>
+
+    <string name="remote">Remote</string>
+    <string name="remote_setup" translatable="false">Setup</string>
+    <string name="remote_channel_level">CH Level</string>
+    <string name="remote_info" translatable="false">Info</string>
+    <string name="remote_up">Up</string>
+    <string name="remote_down">Down</string>
+    <string name="remote_left">Left</string>
+    <string name="remote_right">Right</string>
+    <string name="remote_enter">Enter</string>
+    <string name="remote_options">Option</string>
 
     <string name="signal">Signal</string>
     <string name="signal_in">Input</string>
@@ -194,7 +204,6 @@
     <string name="softer">Softer</string>
     <string name="headphones_plugged_in">Headphones plugged in</string>
     <string name="headphones_bluetooth">Bluetooth headphones</string>
-    <string name="speakers_unplaced">Unassigned: %1$d</string>
     <string name="play">Play</string>
     <string name="pause">Pause</string>
     <string name="next">Next</string>
@@ -211,6 +220,7 @@
     <string name="station_receiver" translatable="false">Receiver</string>
     <string name="station_receiver_about">turns it into</string>
     <string name="station_television">TV</string>
+    <string name="station_speakers">Speakers</string>
     <string name="hdmi_output">HDMI output %1$d</string>
     <string name="television_supports">TV on HDMI %1$s supports</string>
     <string name="resolution_up_to">Resolution up to</string>
@@ -219,12 +229,8 @@
     <string name="receiver_model">Model</string>
     <string name="volume_both" translatable="false">%1$s (%2$s)</string>
     <string name="speakers_count">%1$s of %2$s playing</string>
-    <string name="speakers_shapes">Square ones stand on the floor, round ones are overhead.</string>
+    <string name="speakers_silent">Silent: %1$s</string>
     <string name="channels_without_speaker">Channels without a speaker: %1$s</string>
-    <string name="speaker_plays">Playing</string>
-    <string name="speaker_silent">Silent</string>
-    <string name="speaker_in_signal">channel is in the signal</string>
-    <string name="speaker_not_in_signal">channel is not in the signal</string>
     <string name="speaker_left">%1$s left</string>
     <string name="speaker_right">%1$s right</string>
     <string name="speaker_center" translatable="false">Center</string>

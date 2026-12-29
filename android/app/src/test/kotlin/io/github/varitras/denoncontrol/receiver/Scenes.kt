@@ -28,7 +28,7 @@ fun converted(from: String, to: String) = VideoValue(value(from), value(to), isC
 
 private val speakers = listOf(
     "FL", "C", "FR", "SW", "SL", "SR", "SBL", "SBR", "FWL", "FWR", "TFL", "TFR", "TRL", "TRR"
-).map { SpeakerView(it, takesPartIn = true, plays = !it.startsWith("T"), present = true) }
+).map { SpeakerView(it, plays = !it.startsWith("T"), present = true) }
 
 private fun history(vararg entries: Pair<String, String>) = entries.mapIndexed { index, (format, resolution) ->
     HistoryEntry(

@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +45,7 @@ import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.core.Headphones
 import io.github.varitras.denoncontrol.core.Reading
 import io.github.varitras.denoncontrol.core.RoomCorrection
+import io.github.varitras.denoncontrol.core.SpeakerView
 import io.github.varitras.denoncontrol.core.VideoValue
 import io.github.varitras.denoncontrol.receiver.VolumeState
 import io.github.varitras.denoncontrol.ui.home.HomeContent
@@ -61,6 +63,7 @@ import io.github.varitras.denoncontrol.ui.parts.shown
 import io.github.varitras.denoncontrol.ui.parts.shownPicture
 import io.github.varitras.denoncontrol.ui.parts.sourceIcon
 import io.github.varitras.denoncontrol.ui.parts.sourceName
+import io.github.varitras.denoncontrol.ui.parts.speakerName
 import io.github.varitras.denoncontrol.ui.parts.toldSampleRate
 import io.github.varitras.denoncontrol.ui.theme.Shapes
 import io.github.varitras.denoncontrol.ui.theme.Sizes
@@ -81,7 +84,6 @@ fun SignalValues(content: HomeContent, volume: VolumeState) {
         TelevisionStations(content)
         SpeakersStation(content)
     }
-    SpeakerPlan(content.view)
     PictureTable(signal)
     SoundTable(content.view)
     ReceiverTable(content.view, volume)
@@ -158,19 +160,62 @@ private fun TelevisionStations(content: HomeContent) {
 @Composable
 private fun SpeakersStation(content: HomeContent) {
     val signal = content.view.signal
-    val present = signal.speakers.filter { it.present }
-    val count = stringResource(R.string.speakers_count, present.count { it.plays }, present.size)
+    val headphones = content.view.headphones
+    val (present, missing) = signal.speakers.partition { it.present }
+    val (playing, silent) = present.partition { it.plays }
+    val count = stringResource(R.string.speakers_count, playing.size, present.size)
     val about = when {
-        content.view.headphones != Headphones.NONE || present.isEmpty() -> null
+        headphones == Headphones.BLUETOOTH -> stringResource(R.string.headphones_bluetooth)
+        headphones == Headphones.PLUGGED_IN -> stringResource(R.string.headphones_plugged_in)
+        present.isEmpty() -> null
         signal.channelsOut is Reading.Value -> "${readingText(signal.channelsOut)}, $count"
         else -> count
     }
     Station(
         Icons.Rounded.SpeakerGroup,
-        stringResource(R.string.tile_speakers),
+        stringResource(R.string.station_speakers),
         about,
         emptyList(),
-        isLast = true
+        isLast = true,
+        below = { if (headphones == Headphones.NONE) SpeakerList(playing, silent, missing) }
+    )
+}
+
+/** The speakers that play, then in one line each those that do not and the channels nobody plays. */
+@Composable
+private fun SpeakerList(playing: List<SpeakerView>, silent: List<SpeakerView>, missing: List<SpeakerView>) = Column(
+    Modifier.padding(start = NAME_PADDING),
+    Arrangement.spacedBy(Spacing.gap)
+) {
+    FlowRow(
+        // One stop for a screen reader, not a dozen.
+        Modifier.semantics(mergeDescendants = true) {},
+        Arrangement.spacedBy(CHIP_GAP),
+        Arrangement.spacedBy(CHIP_GAP)
+    ) {
+        playing.forEach {
+            FittingText(
+                speakerName(it.label),
+                MaterialTheme.typography.labelLarge,
+                Modifier
+                    .clip(Shapes.value)
+                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                    .padding(10.dp, 6.dp)
+            )
+        }
+    }
+    QuietList(R.string.speakers_silent, silent)
+    QuietList(R.string.channels_without_speaker, missing)
+}
+
+@Composable
+private fun QuietList(text: Int, speakers: List<SpeakerView>) {
+    if (speakers.isEmpty()) return
+    val names = speakers.map { speakerName(it.label) }.joinToString()
+    Text(
+        stringResource(text, names),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
     )
 }
 
@@ -180,6 +225,7 @@ private const val TURN_MILLISECONDS = 200
 
 /** So that the name does not touch the edge of what lights up under a finger. */
 private val NAME_PADDING = 8.dp
+private val CHIP_GAP = 6.dp
 private const val HALF_TURN = 180f
 
 /** One stop on the way; [details] open on a tap. */
@@ -190,6 +236,7 @@ private fun Station(
     about: String?,
     values: List<StationValue>,
     isLast: Boolean = false,
+    below: @Composable () -> Unit = {},
     details: (@Composable () -> Unit)? = null
 ) {
     var isOpen by rememberSaveable { mutableStateOf(false) }
@@ -214,9 +261,10 @@ private fun Station(
             StationName(name, about, isOpen, toggle = details?.let { { isOpen = !isOpen } })
             FlowRow(
                 Modifier.padding(start = NAME_PADDING),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(CHIP_GAP),
+                verticalArrangement = Arrangement.spacedBy(CHIP_GAP)
             ) { values.forEach { ValueChip(it) } }
+            below()
             if (isOpen && details != null) {
                 Column(Modifier.padding(start = NAME_PADDING), Arrangement.spacedBy(Spacing.gap)) { details() }
             }

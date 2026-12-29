@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -69,6 +70,9 @@ import io.github.varitras.denoncontrol.tiles.PlacedTile
 import io.github.varitras.denoncontrol.tiles.Tile
 import io.github.varitras.denoncontrol.tiles.TileGrid
 import io.github.varitras.denoncontrol.tiles.TileKind
+import io.github.varitras.denoncontrol.ui.parts.HeldKeys
+import io.github.varitras.denoncontrol.ui.parts.LocalHeldKeys
+import io.github.varitras.denoncontrol.ui.parts.staysDown
 import io.github.varitras.denoncontrol.ui.theme.Sizes
 import io.github.varitras.denoncontrol.ui.theme.Spacing
 import kotlin.math.roundToInt
@@ -159,6 +163,7 @@ fun TileGridView(
     val placed = remember(tiles) { TileGrid.place(tiles) }
 
     val haptics = LocalHapticFeedback.current
+    val keys = remember { HeldKeys() }
     fun drag(now: Held, finger: Offset): Held {
         val middle = Offset(finger.x, finger.y + scroll.value) - now.grip +
             cells.size(tiles.first { it.kind == now.kind }).center
@@ -171,7 +176,8 @@ fun TileGridView(
         HoldActions(
             holdTime = if (isArranging) HOLD_TO_MOVE else null,
             pickUp = { point ->
-                val tile = cells.tileAt(point, placed)?.takeIf { isArranging || !it.tile.takesLongPress }
+                val tile = cells.tileAt(point, placed)
+                    ?.takeIf { isArranging || (keys.isEmpty && !it.tile.takesLongPress) }
                 if (tile != null) {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     val finger = point - Offset(0f, scroll.value.toFloat())
@@ -217,7 +223,11 @@ fun TileGridView(
                         actions,
                         places = placed.size,
                         index = placed.indexOf(place)
-                    ) { content(place.tile, it.fillMaxSize()) }
+                    ) { modifier ->
+                        CompositionLocalProvider(LocalHeldKeys provides keys) {
+                            content(place.tile, modifier.fillMaxSize())
+                        }
+                    }
                 }
             }
         }
@@ -286,14 +296,7 @@ private class HoldActions(
 private suspend fun PointerInputScope.detectHold(actions: () -> HoldActions) = awaitEachGesture {
     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
     val holdTime = actions().holdTime ?: viewConfiguration.longPressTimeoutMillis
-    val isHeld = withTimeoutOrNull(holdTime) {
-        do {
-            val change = awaitPointerEvent(PointerEventPass.Initial).changes.find { it.id == down.id }
-            val isStill = change != null && change.pressed &&
-                (change.position - down.position).getDistance() < viewConfiguration.touchSlop
-        } while (isStill)
-    } == null
-    if (!isHeld || !actions().pickUp(down.position)) return@awaitEachGesture
+    if (!staysDown(down, holdTime) || !actions().pickUp(down.position)) return@awaitEachGesture
     var isDone = false
     try {
         while (!isDone) {

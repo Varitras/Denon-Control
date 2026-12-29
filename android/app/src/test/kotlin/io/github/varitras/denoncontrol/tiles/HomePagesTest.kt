@@ -22,6 +22,14 @@ class HomePagesTest {
     }
 
     @Test
+    fun `every template fills its page without a gap`() {
+        for (template in Template.entries) {
+            val cells = template.tiles.sumOf { it.size.width * it.size.height }
+            assertEquals("$template", TileGrid.rows(TileGrid.place(template.tiles)) * TileGrid.COLUMNS, cells)
+        }
+    }
+
+    @Test
     fun `tiles are added at the end, resized, moved and removed`() {
         val added = pages.add(PageId.Cinema, TileKind.Sleep)
         assertEquals(Tile(TileKind.Sleep, TileSize(1, 1)), added[PageId.Cinema].tiles.last())

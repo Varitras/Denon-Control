@@ -3,7 +3,6 @@ package io.github.varitras.denoncontrol.ui.parts
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import io.github.varitras.denoncontrol.R
-import io.github.varitras.denoncontrol.core.SpeakerView
 
 private val MIDDLE = mapOf(
     "C" to R.string.speaker_center,
@@ -43,7 +42,3 @@ fun speakerName(label: String): String {
     if (pair == null || side == null) return label
     return stringResource(side, stringResource(pair))
 }
-
-@Composable
-fun playingText(speaker: SpeakerView): String =
-    stringResource(if (speaker.plays) R.string.speaker_plays else R.string.speaker_silent)

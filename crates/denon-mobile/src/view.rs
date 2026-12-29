@@ -518,9 +518,6 @@ pub(crate) fn signal(state: &ReceiverState) -> SignalView {
         channels_in: channels_in(map, layout),
         channels_out: channels_out(map),
         speakers: speakers(map),
-        skipped_speakers: map.map_or(0, |map| {
-            u32::try_from(map.skipped_entries).unwrap_or(u32::MAX)
-        }),
         hdr: hdmi_value(&hdmi.hdr, &resolution, Clone::clone),
         colour_space: hdmi_value(&hdmi.colour_space, &resolution, |it| colour_space_text(*it)),
         colour_depth: hdmi_value(&hdmi.depth, &resolution, |it| depth_text(*it)),

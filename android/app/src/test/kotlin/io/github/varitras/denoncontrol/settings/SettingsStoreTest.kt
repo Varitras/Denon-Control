@@ -3,7 +3,9 @@ package io.github.varitras.denoncontrol.settings
 import io.github.varitras.denoncontrol.tiles.HomePages
 import io.github.varitras.denoncontrol.tiles.PageId
 import io.github.varitras.denoncontrol.tiles.Template
+import io.github.varitras.denoncontrol.tiles.Tile
 import io.github.varitras.denoncontrol.tiles.TileKind
+import io.github.varitras.denoncontrol.tiles.TileSize
 import java.io.File
 import java.io.IOException
 import org.json.JSONArray
@@ -97,6 +99,20 @@ class SettingsStoreTest {
             store.saveHome(arranged)
             assertEquals(arranged, store().home)
         }
+    }
+
+    @Test
+    fun `where an older version had its speaker plan is the remote control, and back again`() {
+        val plan = """{"kind": "speakers", "size": "4x3"}"""
+        val sound = """{"kind": "sound", "size": "2x2"}"""
+        file.writeText("""{"format": 1, "home": {"pages": [{"id": "music", "tiles": [$sound, $plan]}]}}""")
+        val store = store()
+        val tiles = store.home.pages[PageId.Music].tiles
+        assertEquals(listOf(Tile(TileKind.Sound), Tile(TileKind.Remote, TileSize(4, 3))), tiles)
+        store.saveHome(store.home)
+        val saved = saved.getJSONObject("home").getJSONArray("pages").byId().getValue("music").getJSONArray("tiles")
+        assertEquals("speakers", saved.getJSONObject(1).getString("kind"))
+        assertEquals("4x3", saved.getJSONObject(1).getString("size"))
     }
 
     @Test

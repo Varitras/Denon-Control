@@ -132,12 +132,20 @@
 
     <string name="tile_now_playing">Läuft gerade</string>
     <string name="tile_in_and_out">Ein und Aus</string>
-    <string name="tile_speakers">Lautsprecher</string>
     <string name="tile_sources">Quellen</string>
     <string name="tile_room_correction">Raumkorrektur</string>
     <string name="tile_zone2">Zone 2</string>
     <string name="tile_history">Verlauf</string>
     <string name="tile_quick_select">Schnellwahl</string>
+
+    <string name="remote">Fernbedienung</string>
+    <string name="remote_channel_level">Kanalpegel</string>
+    <string name="remote_up">Nach oben</string>
+    <string name="remote_down">Nach unten</string>
+    <string name="remote_left">Nach links</string>
+    <string name="remote_right">Nach rechts</string>
+    <string name="remote_enter">OK</string>
+    <string name="remote_options">Optionen</string>
 
     <string name="signal">Signal</string>
     <string name="signal_in">Eingang</string>
@@ -183,7 +191,6 @@
     <string name="softer">Leiser</string>
     <string name="headphones_plugged_in">Kopfhörer eingesteckt</string>
     <string name="headphones_bluetooth">Bluetooth-Kopfhörer</string>
-    <string name="speakers_unplaced">Nicht zugeordnet: %1$d</string>
     <string name="play">Wiedergabe</string>
     <string name="pause">Pause</string>
     <string name="next">Weiter</string>
@@ -199,18 +206,15 @@
     <string name="station_player">Zuspieler</string>
     <string name="station_receiver_about">macht daraus</string>
     <string name="station_television">Fernseher</string>
+    <string name="station_speakers">Lautsprecher</string>
     <string name="hdmi_output">HDMI-Ausgang %1$d</string>
     <string name="television_supports">Fernseher an HDMI %1$s unterstützt</string>
     <string name="resolution_up_to">Auflösung bis</string>
     <string name="data_rate_up_to">Datenrate bis</string>
     <string name="receiver_model">Modell</string>
     <string name="speakers_count">%1$s von %2$s spielen</string>
-    <string name="speakers_shapes">Eckige stehen am Boden, runde sind über dem Hörplatz.</string>
+    <string name="speakers_silent">Ohne Ton: %1$s</string>
     <string name="channels_without_speaker">Kanäle ohne Lautsprecher: %1$s</string>
-    <string name="speaker_plays">Spielt</string>
-    <string name="speaker_silent">Spielt nicht</string>
-    <string name="speaker_in_signal">Kanal im Signal enthalten</string>
-    <string name="speaker_not_in_signal">Kanal nicht im Signal</string>
     <string name="speaker_left">%1$s links</string>
     <string name="speaker_right">%1$s rechts</string>
     <string name="speaker_front_wide">Front Wide</string>

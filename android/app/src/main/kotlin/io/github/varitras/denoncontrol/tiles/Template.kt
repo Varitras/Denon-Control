@@ -22,8 +22,9 @@ enum class Template(val tiles: List<Tile>) {
         listOf(
             Tile(TileKind.NowPlaying, TileSize(4, 1)),
             Tile(TileKind.InAndOut, TileSize(4, 3)),
-            Tile(TileKind.Speakers, TileSize(2, 2)),
+            Tile(TileKind.RoomCorrection, TileSize(2, 1)),
             Tile(TileKind.History, TileSize(2, 2)),
+            Tile(TileKind.SoundMode, TileSize(2, 1)),
             Tile(TileKind.Sources, TileSize(4, 1))
         )
     ),
@@ -31,7 +32,7 @@ enum class Template(val tiles: List<Tile>) {
         listOf(
             Tile(TileKind.Sound, TileSize(2, 2)),
             Tile(TileKind.Picture, TileSize(2, 2)),
-            Tile(TileKind.Speakers, TileSize(2, 2)),
+            Tile(TileKind.Remote, TileSize(2, 2)),
             Tile(TileKind.RoomCorrection, TileSize(2, 1)),
             Tile(TileKind.SoundMode, TileSize(2, 1)),
             Tile(TileKind.Sources, TileSize(4, 1)),
@@ -52,8 +53,9 @@ enum class Template(val tiles: List<Tile>) {
             Tile(TileKind.Resolution, TileSize(2, 1)),
             Tile(TileKind.Hdr, TileSize(1, 1)),
             Tile(TileKind.ColourDepth, TileSize(1, 1)),
-            Tile(TileKind.Speakers, TileSize(2, 2)),
-            Tile(TileKind.History, TileSize(2, 2))
+            Tile(TileKind.RoomCorrection, TileSize(2, 1)),
+            Tile(TileKind.History, TileSize(2, 2)),
+            Tile(TileKind.SoundMode, TileSize(2, 1))
         )
     )
 }

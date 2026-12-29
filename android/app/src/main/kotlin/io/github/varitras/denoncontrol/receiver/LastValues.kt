@@ -91,7 +91,6 @@ private fun SignalView.completedFrom(before: SignalView) = copy(
     channelsIn = channelsIn.or(before.channelsIn),
     channelsOut = channelsOut.or(before.channelsOut),
     speakers = speakers.ifEmpty { before.speakers },
-    skippedSpeakers = if (speakers.isEmpty()) before.skippedSpeakers else skippedSpeakers,
     resolution = resolution.or(before.resolution),
     hdr = hdr.or(before.hdr),
     colourSpace = colourSpace.or(before.colourSpace),

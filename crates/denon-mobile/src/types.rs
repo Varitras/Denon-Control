@@ -299,8 +299,6 @@ pub struct SignalView {
     /// Every speaker of the receiver's setup and every arriving channel without one. Empty until
     /// read.
     pub speakers: Vec<SpeakerView>,
-    /// Speakers the receiver told that this version cannot place.
-    pub skipped_speakers: u32,
     pub resolution: VideoValue,
     /// `Unknown` also for a picture without HDR: the receiver then names nothing. Like the three
     /// values below it is only up to date while `show_hdmi_values(true)` is set.
@@ -335,15 +333,13 @@ pub struct VideoValue {
     pub is_converted: bool,
 }
 
-/// One place of the room plan.
+/// A speaker, or an arriving channel without one.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SpeakerView {
     /// The receiver's letters: `FL`, `C`, `FR`, `FWL`/`FWR`, `SL`/`SR`, `SBL`/`SB`/`SBR`, `SW`, and
     /// above `FHL`, `TFL`, `FDL`, `SHL`, `TML`, `SDL`, `RHL`, `TRL`, `BDL` (each also with `R`),
     /// `CH`, `TS`. Without a speaker also `LFE` and `EXT`, channels that only a signal has.
     pub label: String,
-    /// The arriving signal has this channel.
-    pub takes_part_in: bool,
     /// The receiver sends sound to this speaker.
     pub plays: bool,
     /// Part of the receiver's speaker setup.

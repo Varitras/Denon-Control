@@ -9,6 +9,7 @@ import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.longClick
@@ -162,7 +163,7 @@ class HomeScreenTest : AppScreen() {
             up()
         }
         screen.waitForIdle()
-        assertEquals(listOf(TileKind.Picture, TileKind.Sound, TileKind.Speakers), kinds.take(3))
+        assertEquals(listOf(TileKind.Picture, TileKind.Sound, TileKind.Remote), kinds.take(3))
         assertEquals(emptyList<String>(), link.calls)
         tap("Done")
         assertEquals(page, SettingsStore(folder.root).home.pages[PageId.Cinema])
@@ -190,6 +191,38 @@ class HomeScreenTest : AppScreen() {
         showFilm()
         screen.onNodeWithText("Game").performTouchInput {
             hold()
+            up()
+        }
+        screen.waitForIdle()
+        assertTrue(home.state.value.isArranging)
+        assertEquals(emptyList<String>(), link.calls)
+    }
+
+    @Test
+    fun `holding a key of the remote control presses it and leaves the tiles alone`() {
+        showFilm()
+        val down = screen.onNodeWithContentDescription("Down")
+        down.performTouchInput { down(center) }
+        screen.mainClock.advanceTimeBy(1_000)
+        assertFalse(home.state.value.isArranging)
+        assertEquals(listOf("key DOWN", "key DOWN", "key DOWN"), link.calls)
+        screen.runOnIdle { home.turnTo(PageId.Engineering) }
+        screen.waitForIdle()
+        screen.mainClock.advanceTimeBy(1_000)
+        val pressed = link.calls.size
+        screen.mainClock.advanceTimeBy(2_000)
+        assertEquals("the key is gone with its page", pressed, link.calls.size)
+    }
+
+    @Test
+    fun `beside its keys the remote control is picked up like any tile`() {
+        showFilm()
+        val right = screen.onNodeWithContentDescription("Right").getBoundsInRoot()
+        val up = screen.onNodeWithContentDescription("Up").getBoundsInRoot()
+        screen.onRoot().performTouchInput {
+            down(Offset(right.left.toPx() + 10f, up.top.toPx() + 10f))
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            move()
             up()
         }
         screen.waitForIdle()
@@ -237,9 +270,9 @@ class HomeScreenTest : AppScreen() {
         assertEquals(listOf("Move back", "Change size", "Remove"), labels)
         act("Sound", "Move back")
         act("Picture", "Change size")
-        act("Speakers", "Move forward")
+        act("Remote", "Move forward")
         act("Room correction", "Remove")
-        assertEquals(listOf(TileKind.Picture, TileKind.Speakers, TileKind.Sound, TileKind.SoundMode), kinds.take(4))
+        assertEquals(listOf(TileKind.Picture, TileKind.Remote, TileKind.Sound, TileKind.SoundMode), kinds.take(4))
         assertEquals(TileSize(2, 1), page.tiles.first().size)
     }
 

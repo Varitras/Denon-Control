@@ -13,8 +13,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsNode
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.Dp
@@ -179,10 +177,6 @@ class PageLooksTest {
         mayEndInDots = true
     )
 
-    /** Hidden from the eye, but read out. */
-    private fun SemanticsNode.descriptions(): List<String> =
-        config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() + children.flatMap { it.descriptions() }
-
     @Test
     fun `the signal page names values, conversions and what the TV can show`() {
         screen.setContent { Page(look) }
@@ -195,7 +189,7 @@ class PageLooksTest {
         }
         val film = see(PageLook())
         assertTrue("7.1.4, 10 von 14 spielen" in film.words())
-        assertTrue("Top Front links" in film.descriptions())
+        assertTrue("Front Wide links" in film.words())
     }
 
     @Test

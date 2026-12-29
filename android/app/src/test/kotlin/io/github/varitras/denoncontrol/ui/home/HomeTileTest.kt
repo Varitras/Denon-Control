@@ -194,7 +194,11 @@ class HomeTileTest {
         assertEquals(listOf("Zone 2", "Aus"), words(TileKind.Zone2, 1, 1, Scenes.television))
         assertEquals(listOf("Einschlaf-Timer", "90 min"), words(TileKind.Sleep, 2, 1, Scenes.film))
         assertEquals(listOf("Verlauf", "Noch kein Wechsel"), words(TileKind.History, 4, 2, Scenes.music))
-        assertEquals(listOf("Bluetooth-Kopfhörer"), words(TileKind.Speakers, 2, 2, Scenes.game))
+        assertEquals(listOf("OK", "Zurück", "Setup"), words(TileKind.Remote, 2, 2, Scenes.film))
+        assertEquals(
+            listOf("Info", "Kanalpegel", "Optionen", "OK", "Zurück", "Setup"),
+            words(TileKind.Remote, 4, 3, Scenes.film)
+        )
         val playing = words(TileKind.NowPlaying, 4, 4, Scenes.music)
         assertEquals(listOf("Paper Boats", "Nora Vale · North Window", "PCM · 44,1 kHz"), playing)
         assertEquals("Media Player", words(TileKind.NowPlaying, 4, 4, Scenes.film).first())
@@ -251,6 +255,21 @@ class HomeTileTest {
         .filter { SemanticsActions.OnClick in it.config && SemanticsProperties.Disabled !in it.config }
 
     @Test
+    fun `every key of the remote control has room for a finger, on the smallest usual phone and in large type`() {
+        screen.setContent { AllTiles(look) }
+        val least = with(screen.density) { 48.dp.toPx() }
+        for ((fontScale, isTight) in listOf(1f to true, 2f to true, 2f to false)) {
+            look = Look(fontScale = fontScale, width = 360.dp, isTight = isTight)
+            screen.waitForIdle()
+            for ((size, count) in listOf(TileSize(2, 2) to 7, TileSize(4, 3) to 10)) {
+                val keys = nodeOf(Tile(TileKind.Remote, size).tag).buttons()
+                assertEquals(count, keys.size)
+                for (key in keys) assertTrue("$size ${key.size}", minOf(key.size.width, key.size.height) >= least)
+            }
+        }
+    }
+
+    @Test
     fun `whatever can be tapped on a tile does something`() {
         val tapped = mutableListOf<String>()
         screen.setContent { AllTiles(look, tapped::add) }
@@ -264,7 +283,7 @@ class HomeTileTest {
                     screen.runOnIdle { button.config[SemanticsActions.OnClick].action?.invoke() }
                     assertEquals("${tile.tag} ${button.words()}", 1, tapped.size)
                 }
-                val opensSignal = tile.kind in setOf(TileKind.Sound, TileKind.Speakers, TileKind.History)
+                val opensSignal = tile.kind in setOf(TileKind.Sound, TileKind.History)
                 if (opensSignal) assertEquals(tile.tag, listOf("signal"), tapped)
             }
         }

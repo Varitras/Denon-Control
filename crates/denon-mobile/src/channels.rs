@@ -98,7 +98,6 @@ pub(crate) fn speakers(map: Option<&SpeakerMap>) -> Vec<SpeakerView> {
     let arriving = active_labels(&map.input_signal);
     let present = map.active_speakers.iter().map(|cell| SpeakerView {
         label: cell.label.to_owned(),
-        takes_part_in: arriving.iter().any(|channel| is_for(channel, cell.label)),
         plays: is_active(&cell),
         present: true,
     });
@@ -109,7 +108,6 @@ pub(crate) fn speakers(map: Option<&SpeakerMap>) -> Vec<SpeakerView> {
     let without_speaker = arriving.iter().filter(|channel| !has_speaker(channel));
     let absent = without_speaker.map(|channel| SpeakerView {
         label: (*channel).to_owned(),
-        takes_part_in: true,
         plays: false,
         present: false,
     });
@@ -195,12 +193,12 @@ mod tests {
         let plan = super::speakers(Some(&map(input, speakers)));
         let part = |label: &str| {
             let place = plan.iter().find(|place| place.label == label).unwrap();
-            (place.takes_part_in, place.plays, place.present)
+            (place.plays, place.present)
         };
-        assert_eq!(part("SW"), (true, true, true));
-        assert_eq!(part("TFL"), (true, true, true));
-        assert_eq!(part("SB"), (true, false, true));
-        assert_eq!(part("SL"), (false, false, true));
+        assert_eq!(part("SW"), (true, true));
+        assert_eq!(part("TFL"), (true, true));
+        assert_eq!(part("SB"), (false, true));
+        assert_eq!(part("SL"), (false, true));
         assert_eq!(plan.len(), 5, "no channel is listed twice: {plan:?}");
     }
 
@@ -209,7 +207,6 @@ mod tests {
         let plan = super::speakers(Some(&map(cells(&["FL", "SL"], &[]), cells(&["FL"], &[]))));
         let absent = SpeakerView {
             label: "SL".to_owned(),
-            takes_part_in: true,
             plays: false,
             present: false,
         };
