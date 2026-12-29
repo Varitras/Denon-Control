@@ -270,12 +270,9 @@ private fun PagesScope.Instead() {
 /** A page of values and controls, all of them greyed while they are not those of now. */
 @Composable
 private fun PagesScope.ValuePage(title: Int, show: @Composable (HomeContent) -> Unit) {
+    val progress = progressText(state.connection).takeIf { content != null }
     val header = @Composable {
-        PageTitle(stringResource(title)) {
-            progressText(state.connection)?.takeIf {
-                content != null
-            }?.let { Progress(stringResource(it), hasRoom = true) }
-        }
+        PageTitle(stringResource(title)) { progress?.let { Progress(stringResource(it), hasRoom = true) } }
     }
     if (content == null || isStandby) {
         return Column {

@@ -140,14 +140,9 @@ fun VolumeFor(shape: FrameShape, bar: @Composable (Modifier) -> Unit, column: @C
                 .padding(top = Spacing.gap, end = Spacing.page, bottom = Spacing.gap)
         ) { column(Modifier.fillMaxHeight()) }
     }
-    val below = if (shape ==
-        FrameShape.Wide
-    ) {
-        WindowInsetsSides.Bottom + WindowInsetsSides.End
-    } else {
-        WindowInsetsSides.Horizontal
-    }
-    Centred(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(below))) {
+    // The pages have the start of a wide frame and the bottom of an upright one.
+    val free = if (shape == FrameShape.Wide) WindowInsetsSides.Bottom else WindowInsetsSides.Start
+    Centred(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End + free))) {
         bar(Modifier.fillMaxWidth().padding(Spacing.page, Spacing.gap))
     }
 }
