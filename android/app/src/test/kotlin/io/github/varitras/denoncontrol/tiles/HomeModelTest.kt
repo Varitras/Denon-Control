@@ -114,6 +114,29 @@ class HomeModelTest {
     }
 
     @Test
+    fun `switched off, the main zone's lists close and those of zone 2 stay`() {
+        val model = model()
+        val off = app(film).copy(view = receiverView(power = false))
+        for (sheet in listOf(
+            HomeSheet.Sources(ZoneId.MAIN),
+            HomeSheet.SoundModes,
+            HomeSheet.DiracSlots,
+            HomeSheet.Sleep
+        )) {
+            report(app(film))
+            model.openSheet(sheet)
+            report(off)
+            assertNull(model.state.value.sheet)
+        }
+        for (sheet in listOf(HomeSheet.Zone2, HomeSheet.Sources(ZoneId.ZONE2))) {
+            report(app(film))
+            model.openSheet(sheet)
+            report(off)
+            assertEquals(sheet, model.state.value.sheet)
+        }
+    }
+
+    @Test
     fun `an own turn, a list and the arranging keep the page`() {
         val model = model()
         report(app(film))

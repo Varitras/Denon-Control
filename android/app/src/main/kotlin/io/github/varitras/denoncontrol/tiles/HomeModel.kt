@@ -170,9 +170,20 @@ class HomeModel(
     private suspend fun follow(app: AppState) {
         val offered = offeredTiles(app.view)
         if (offered != current.value.offered) current.update { it.copy(offered = offered) }
+        if (app.view?.main?.power == false) closeSheetOfMainZone()
         followReceiver(app.receiver)
         followSource(app)
         followCover(app)
+    }
+
+    /** What a zone that is off would refuse; the other zone plays on. */
+    private fun closeSheetOfMainZone() {
+        when (current.value.sheet) {
+            is HomeSheet.Sources, HomeSheet.SoundModes, HomeSheet.DiracSlots, HomeSheet.Sleep ->
+                if (current.value.sheet != HomeSheet.Sources(ZoneId.ZONE2)) closeSheet()
+
+            HomeSheet.Zone2, null -> Unit
+        }
     }
 
     private suspend fun followReceiver(name: String?) {
