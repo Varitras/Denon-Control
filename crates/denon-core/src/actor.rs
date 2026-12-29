@@ -472,7 +472,8 @@ impl ReceiverHandle {
     /// commands, All Zone Stereo, speaker setup lists, the speaker preset and the on-screen menu
     /// set). A menu key, which the receiver never answers, resolves once written. A source or
     /// speaker preset without an echo is asked about, and the receiver's answer decides
-    /// (`SWITCH_ANSWER_DEADLINE`). Fails at once while the receiver is not online. A set whose
+    /// (`SWITCH_ANSWER_DEADLINE`). Fails at once while the receiver is not online; power, volume,
+    /// mute and source go out earlier, see `Snapshot::takes_basic_commands`. A set whose
     /// value the receiver has not reported yet (the command startup reads only power and volume)
     /// reads that value first: the receiver sends no echo for a value it already has, so the set
     /// could only end unconfirmed. A set the receiver does not echo (`Command::query_after`) is
@@ -2776,7 +2777,7 @@ impl Actor {
         }
         if self.machine.connect_deadline_passed(now) {
             let error = Error::Connection(format!(
-                "connect and synchronisation took longer than {CONNECT_DEADLINE:?}"
+                "connecting or the first round of queries took longer than {CONNECT_DEADLINE:?}"
             ));
             return self.fail(now, error);
         }

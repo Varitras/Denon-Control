@@ -20,8 +20,9 @@ pub(crate) const WEB_CONTROL_HTTP_PORT: u16 = 11080;
 pub(crate) const WEB_CONTROL_HTTPS_PORT: u16 = 10443;
 pub(crate) const DIRAC_PORT: u16 = 8090;
 pub(crate) const UPNP_PORT: u16 = 60006;
-/// Port 8080 can hang for about a minute (measured after the tuner page); this deadline keeps
-/// room for the Telnet queries of synchronisation inside `CONNECT_DEADLINE`.
+/// Port 8080 can hang for about a minute (measured after the tuner page). The first round of
+/// queries waits for the device info read there, so this stays well inside `CONNECT_DEADLINE`; the
+/// round then has a deadline of its own.
 pub(crate) const HTTP_DEADLINE: Duration = Duration::from_secs(3);
 /// The overview of the speakers lists distances, levels and crossovers once per speaker preset
 /// and Dirac slot, "off" included; each such set takes the X3800H about 2.2 s (measured

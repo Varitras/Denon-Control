@@ -14,7 +14,7 @@ const DEADLINE: Duration = Duration::from_secs(30);
 const POLL_INTERVAL: Duration = Duration::from_millis(5);
 /// How often a slider hands on a new value while it is dragged.
 const DRAG_INTERVAL: Duration = Duration::from_millis(100);
-/// The connection is given up when connecting and the first round take longer than ten seconds.
+/// The connection is given up when the first round alone takes longer than ten seconds.
 const LONGEST_FIRST_ROUND: Duration = Duration::from_secs(8);
 /// The picture settles three seconds after a source change; the regular read comes after ten.
 const PICTURE_SETTLE: Duration = Duration::from_secs(5);
