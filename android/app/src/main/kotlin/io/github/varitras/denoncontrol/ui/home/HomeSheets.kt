@@ -1,0 +1,274 @@
+package io.github.varitras.denoncontrol.ui.home
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import io.github.varitras.denoncontrol.R
+import io.github.varitras.denoncontrol.core.DiracActive
+import io.github.varitras.denoncontrol.core.RoomCorrection
+import io.github.varitras.denoncontrol.core.SleepView
+import io.github.varitras.denoncontrol.core.ZoneId
+import io.github.varitras.denoncontrol.core.ZoneView
+import io.github.varitras.denoncontrol.tiles.HomeSheet
+import io.github.varitras.denoncontrol.ui.VolumeKeysReachActivity
+import io.github.varitras.denoncontrol.ui.theme.Sizes
+import io.github.varitras.denoncontrol.ui.theme.Spacing
+import io.github.varitras.denoncontrol.ui.theme.withTabularDigits
+import io.github.varitras.denoncontrol.ui.volumeText
+
+private val SLEEP_MINUTES = listOf(30, 60, 90, 120)
+private const val DISABLED_ALPHA = 0.5f
+
+/** What a tile opened; [close] is called by itself after a choice. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomeSheets(sheet: HomeSheet?, content: HomeContent, close: () -> Unit) {
+    if (sheet == null) return
+    ModalBottomSheet(close, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+        VolumeKeysReachActivity()
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = Spacing.page)) {
+            when (sheet) {
+                is HomeSheet.Sources -> SourceList(sheet.zone, content, close)
+                HomeSheet.SoundModes -> SoundModeList(content, close)
+                HomeSheet.DiracSlots -> DiracList(content, close)
+                HomeSheet.Zone2 -> content.view.zone2?.let { Zone2Controls(it, content) }
+                HomeSheet.Sleep -> SleepList(content, close)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SheetTitle(text: String) = Text(
+    text,
+    Modifier.padding(horizontal = Spacing.section, vertical = Spacing.gap).semantics { heading() },
+    style = MaterialTheme.typography.titleLarge
+)
+
+@Composable
+private fun OptionRow(
+    text: String,
+    isChosen: Boolean,
+    isEnabled: Boolean,
+    icon: ImageVector? = null,
+    note: String? = null,
+    choose: () -> Unit
+) = Row(
+    Modifier
+        .fillMaxWidth()
+        .heightIn(min = Sizes.option)
+        .selectable(isChosen, isEnabled, Role.RadioButton, onClick = choose)
+        .alpha(if (isEnabled) 1f else DISABLED_ALPHA)
+        .padding(horizontal = Spacing.section, vertical = Spacing.gap),
+    Arrangement.spacedBy(Spacing.page),
+    Alignment.CenterVertically
+) {
+    RadioButton(isChosen, onClick = null)
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    icon?.let { Icon(it, null, tint = quiet) }
+    Text(text, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+    note?.let { Text(it, color = quiet) }
+}
+
+@Composable
+private fun SourceList(zone: ZoneId, content: HomeContent, close: () -> Unit) {
+    val isMain = zone == ZoneId.MAIN
+    val sources = content.view.sources.filter { it.used && if (isMain) it.mainZoneTakes else it.zone2Takes }
+    val current = if (isMain) content.view.main.source else content.view.zone2?.source
+    val isEnabled = if (isMain) content.takesSource else content.view.zone2.canBeSet(content)
+    SheetTitle(stringResource(R.string.source))
+    Column(Modifier.selectableGroup()) {
+        sources.forEach { source ->
+            val isChosen = when {
+                source.followsMainZone -> current?.followsMainZone == true
+                else -> source.token == current?.token && current.followsMainZone == false
+            }
+            OptionRow(sourceName(source), isChosen, isEnabled, sourceIcon(source.kind)) {
+                content.controls.selectSource(source.token, zone)
+                close()
+            }
+        }
+    }
+}
+
+@Composable
+private fun SoundModeList(content: HomeContent, close: () -> Unit) {
+    SheetTitle(stringResource(R.string.sound_mode))
+    content.view.sound.menu.groupBy { it.category }.forEach { (category, modes) ->
+        if (category != null) {
+            Text(
+                categoryName(category),
+                Modifier.padding(Spacing.section, Spacing.page, Spacing.section, Spacing.gap).semantics { heading() },
+                MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.titleSmall
+            )
+        }
+        Column(Modifier.selectableGroup()) {
+            modes.forEach { mode ->
+                OptionRow(mode.name, mode.active, content.isCurrent) {
+                    content.controls.selectSoundMode(mode)
+                    close()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiracList(content: HomeContent, close: () -> Unit) {
+    val dirac = content.view.sound.room as? RoomCorrection.Dirac ?: return
+    SheetTitle(stringResource(R.string.tile_room_correction))
+    Column(Modifier.selectableGroup()) {
+        OptionRow(stringResource(R.string.off), dirac.active == DiracActive.Off, content.isCurrent) {
+            content.controls.selectDiracSlot(null)
+            close()
+        }
+        dirac.slots.forEach { slot ->
+            val isEmpty = slot.hasFilter == false
+            OptionRow(
+                diracNames(slot).first(),
+                isChosen = dirac.active == DiracActive.Slot(slot.slot),
+                isEnabled = content.isCurrent && !isEmpty,
+                note = stringResource(R.string.dirac_slot_empty).takeIf { isEmpty }
+            ) {
+                content.controls.selectDiracSlot(slot.slot)
+                close()
+            }
+        }
+    }
+}
+
+@Composable
+private fun SleepList(content: HomeContent, close: () -> Unit) {
+    val sleep = content.view.main.sleep
+    SheetTitle(stringResource(R.string.sleep_timer))
+    // A running timer stands between the times that can be set.
+    if (sleep is SleepView.Minutes) {
+        Text(
+            stringResource(R.string.minutes, sleep.minutes.toInt()),
+            Modifier.padding(horizontal = Spacing.section),
+            MaterialTheme.colorScheme.primary,
+            style = MaterialTheme.typography.titleMedium
+        )
+    }
+    Column(Modifier.selectableGroup()) {
+        OptionRow(stringResource(R.string.off), sleep == SleepView.Off, content.isCurrent) {
+            content.controls.setSleep(null)
+            close()
+        }
+        SLEEP_MINUTES.forEach { minutes ->
+            val isChosen = sleep == SleepView.Minutes(minutes.toUShort())
+            OptionRow(stringResource(R.string.minutes, minutes), isChosen, content.isCurrent) {
+                content.controls.setSleep(minutes)
+                close()
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(text: String, isOn: Boolean, isEnabled: Boolean, set: (Boolean) -> Unit) = Row(
+    Modifier
+        .fillMaxWidth()
+        .heightIn(min = Sizes.option)
+        .toggleable(isOn, isEnabled, Role.Switch, onValueChange = set)
+        .padding(horizontal = Spacing.section),
+    verticalAlignment = Alignment.CenterVertically
+) {
+    Text(text, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+    Switch(isOn, onCheckedChange = null, enabled = isEnabled)
+}
+
+private fun ZoneView?.canBeSet(content: HomeContent) = content.isCurrent && this?.takesCommands == true
+
+@Composable
+private fun Zone2Controls(zone: ZoneView, content: HomeContent) {
+    val controls = content.controls
+    val isOn = zone.power == true
+    val canSet = zone.canBeSet(content)
+    SheetTitle(stringResource(R.string.tile_zone2))
+    SwitchRow(stringResource(if (isOn) R.string.on else R.string.off), isOn, canSet) {
+        controls.setPower(it, ZoneId.ZONE2)
+    }
+    if (!isOn) return
+    if (zone.fixedVolume == true) {
+        Text(
+            stringResource(R.string.volume_fixed),
+            Modifier.padding(horizontal = Spacing.section, vertical = Spacing.gap),
+            MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    } else {
+        Zone2Volume(zone, content)
+        SwitchRow(stringResource(R.string.mute), zone.muted == true, canSet && zone.muted != null) {
+            controls.setMuted(it, ZoneId.ZONE2)
+        }
+    }
+    val source = zone.source?.let { sourceName(it) } ?: stringResource(R.string.value_unknown)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = Sizes.option)
+            .clickable(canSet, role = Role.Button) { content.open(HomeSheet.Sources(ZoneId.ZONE2)) }
+            .padding(horizontal = Spacing.section),
+        Arrangement.spacedBy(Spacing.page),
+        Alignment.CenterVertically
+    ) {
+        Text(stringResource(R.string.source), style = MaterialTheme.typography.titleMedium)
+        FittingText(source, MaterialTheme.typography.bodyLarge, Modifier.weight(1f), LocalContentColor.current)
+    }
+}
+
+@Composable
+private fun Zone2Volume(zone: ZoneView, content: HomeContent) = Row(
+    Modifier.fillMaxWidth().heightIn(min = Sizes.option).padding(horizontal = Spacing.section),
+    Arrangement.spacedBy(Spacing.page),
+    Alignment.CenterVertically
+) {
+    val volume = zone.volume
+    val written = volume?.let { volumeText(it, content.minimumVolume, zone.step, content.view.volumeScale) }
+    Text(stringResource(R.string.volume), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+    val canStep = zone.canBeSet(content) && volume != null
+    FilledTonalIconButton(
+        { content.controls.stepVolume(false, ZoneId.ZONE2) },
+        enabled = canStep && volume > content.minimumVolume
+    ) { Icon(Icons.AutoMirrored.Rounded.VolumeDown, stringResource(R.string.softer)) }
+    Text(
+        written?.main ?: stringResource(R.string.value_unknown),
+        style = MaterialTheme.typography.titleLarge.withTabularDigits
+    )
+    FilledTonalIconButton(
+        { content.controls.stepVolume(true, ZoneId.ZONE2) },
+        // Louder than that needs the permission only the main zone's slider asks for.
+        enabled = canStep && volume < minOf(zone.maximum, content.quietVolume)
+    ) { Icon(Icons.AutoMirrored.Rounded.VolumeUp, stringResource(R.string.louder)) }
+}

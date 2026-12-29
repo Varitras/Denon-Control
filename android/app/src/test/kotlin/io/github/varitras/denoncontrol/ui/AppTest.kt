@@ -2,8 +2,6 @@ package io.github.varitras.denoncontrol.ui
 
 import android.content.Context
 import android.content.res.Configuration
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsActions
@@ -13,7 +11,6 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOn
-import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -24,72 +21,24 @@ import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.core.CommandOutcome
 import io.github.varitras.denoncontrol.core.Connection
 import io.github.varitras.denoncontrol.core.DeviceException
-import io.github.varitras.denoncontrol.receiver.ConnectionModel
 import io.github.varitras.denoncontrol.receiver.FakeNetwork
 import io.github.varitras.denoncontrol.receiver.FakeReceiverLink
 import io.github.varitras.denoncontrol.receiver.LocalNetworkAccess
-import io.github.varitras.denoncontrol.receiver.ViewCache
 import io.github.varitras.denoncontrol.receiver.receiverView
-import io.github.varitras.denoncontrol.settings.SettingsStore
-import io.github.varitras.denoncontrol.ui.theme.DenonControlTheme
 import io.github.varitras.denoncontrol.ui.theme.colourScheme
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-private const val LIVING_ROOM = "Living room"
-private const val CINEMA = "Cinema"
+private const val DEN = "Den"
 
 @RunWith(RobolectricTestRunner::class)
-class AppTest {
-    @get:Rule
-    val folder = TemporaryFolder()
-
-    @get:Rule
-    val screen = createComposeRule()
-
-    private val asked = mutableListOf<String>()
-    private val system = SystemActions(
-        askForLocalNetwork = { asked += "permission" },
-        openAppSettings = { asked += "app settings" },
-        openWifiSettings = { asked += "wifi settings" }
-    )
-
-    private fun show(
-        link: FakeReceiverLink,
-        access: LocalNetworkAccess = LocalNetworkAccess.Allowed,
-        network: FakeNetwork = FakeNetwork()
-    ): ConnectionModel {
-        val model = ConnectionModel(
-            link,
-            SettingsStore(folder.root),
-            ViewCache(folder.root, appVersion = 1),
-            network,
-            afterwards = CoroutineScope(Dispatchers.Unconfined),
-            disk = Dispatchers.Unconfined
-        )
-        screen.setContent {
-            val state by model.state.collectAsState()
-            DenonControlTheme { App(state, model, system) }
-        }
-        screen.runOnIdle { model.enter(access) }
-        return model
-    }
-
+class AppTest : AppScreen() {
     private fun FakeReceiverLink.tell(connection: Connection, power: Boolean = true, volume: Float = -40f) =
         screen.runOnIdle { report(receiverView(connection, power = power, volume = volume)) }
-
-    private fun tap(text: String) {
-        screen.onNodeWithText(text).performClick()
-        screen.waitForIdle()
-    }
 
     private val bar get() = screen.onNodeWithContentDescription("Volume")
 
@@ -228,17 +177,17 @@ class AppTest {
 
     @Test
     fun `receivers are switched and removed from the name on top`() {
-        val link = FakeReceiverLink(LIVING_ROOM, CINEMA)
+        val link = FakeReceiverLink(LIVING_ROOM, DEN)
         show(link)
         link.tell(Connection.Online)
         tap(LIVING_ROOM)
-        tap(CINEMA)
-        assertEquals("open $CINEMA", link.calls.last())
+        tap(DEN)
+        assertEquals("open $DEN", link.calls.last())
 
-        tap(CINEMA)
-        screen.onNodeWithContentDescription("More for $CINEMA").performClick()
+        tap(DEN)
+        screen.onNodeWithContentDescription("More for $DEN").performClick()
         tap("Remove")
-        screen.onNodeWithText("Remove “$CINEMA” from the list?").assertIsDisplayed()
+        screen.onNodeWithText("Remove “$DEN” from the list?").assertIsDisplayed()
         tap("Remove")
         assertEquals(listOf(LIVING_ROOM), link.saved.map { it.name })
     }

@@ -13,25 +13,36 @@ import java.util.Locale
 
 private const val MINUS = '\u2212'
 
-/** With one decimal place, the way [locale] writes it. */
-fun oneDecimal(value: Float, locale: Locale): String {
+private const val ONE_DECIMAL = "0.0"
+private const val WHOLE = "0"
+
+/** The way [locale] writes it, with a decimal place where the [step] needs one. */
+fun writtenNumber(value: Float, step: Float, locale: Locale): String {
     val symbols = DecimalFormatSymbols.getInstance(locale).apply { minusSign = MINUS }
+    val pattern = if (step % 1f == 0f) WHOLE else ONE_DECIMAL
     // Adding zero turns -0.0 into 0.0.
-    return DecimalFormat("0.0", symbols).format(value + 0f)
+    return DecimalFormat(pattern, symbols).format(value + 0f)
 }
 
 /** The volume in the receiver's own scale, and in the other one. */
 data class VolumeText(val main: String, val other: String)
 
+/** [minimum] is the volume at which the receiver's other scale begins; all in decibels. */
 @Composable
-fun volumeText(volume: VolumeState): VolumeText? {
-    val decibels = volume.decibels ?: return null
+fun volumeText(decibels: Float, minimum: Float, step: Float, scale: VolumeScale): VolumeText {
     val locale = LocalConfiguration.current.locales[0]
-    val written = remember(decibels, locale) { oneDecimal(decibels, locale) }
-    val absolute = remember(decibels, volume.minimum, locale) { oneDecimal(decibels - volume.minimum, locale) }
+    val written = remember(decibels, step, locale) { writtenNumber(decibels, step, locale) }
+    val absolute = remember(decibels, minimum, step, locale) { writtenNumber(decibels - minimum, step, locale) }
     val relative = stringResource(R.string.decibels, written)
-    return when (volume.scale) {
+    return when (scale) {
         VolumeScale.ABSOLUTE -> VolumeText(main = absolute, other = relative)
         VolumeScale.DECIBELS -> VolumeText(main = relative, other = absolute)
     }
 }
+
+/** What the main zone's volume changes by. */
+private const val MAIN_ZONE_STEP = 0.5f
+
+@Composable
+fun volumeText(volume: VolumeState): VolumeText? =
+    volume.decibels?.let { volumeText(it, volume.minimum, MAIN_ZONE_STEP, volume.scale) }

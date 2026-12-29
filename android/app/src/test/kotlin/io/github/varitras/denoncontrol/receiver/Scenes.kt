@@ -1,0 +1,187 @@
+package io.github.varitras.denoncontrol.receiver
+
+import io.github.varitras.denoncontrol.core.DiracActive
+import io.github.varitras.denoncontrol.core.DiracChoice
+import io.github.varitras.denoncontrol.core.Headphones
+import io.github.varitras.denoncontrol.core.HistoryEntry
+import io.github.varitras.denoncontrol.core.QuickSelectView
+import io.github.varitras.denoncontrol.core.Reading
+import io.github.varitras.denoncontrol.core.ReceiverView
+import io.github.varitras.denoncontrol.core.RoomCorrection
+import io.github.varitras.denoncontrol.core.SleepView
+import io.github.varitras.denoncontrol.core.SoundCategory
+import io.github.varitras.denoncontrol.core.SoundModeChoice
+import io.github.varitras.denoncontrol.core.SourceKind
+import io.github.varitras.denoncontrol.core.SourceView
+import io.github.varitras.denoncontrol.core.SpeakerView
+import io.github.varitras.denoncontrol.core.VideoValue
+
+private val none = VideoValue(Reading.NoSignal, Reading.NoSignal, isConverted = false)
+private val unknown = VideoValue(Reading.Unknown, Reading.Unknown, isConverted = false)
+
+fun converted(from: String, to: String) = VideoValue(value(from), value(to), isConverted = true)
+
+private val speakers = listOf(
+    "FL", "C", "FR", "SW", "SL", "SR", "SBL", "SBR", "FWL", "FWR", "TFL", "TFR", "TRL", "TRR"
+).map { SpeakerView(it, takesPartIn = true, plays = !it.startsWith("T"), present = true) }
+
+private fun history(vararg entries: Pair<String, String>) = entries.mapIndexed { index, (format, resolution) ->
+    HistoryEntry(
+        1_798_000_000_000u - index.toULong() * 60_000u,
+        value(format),
+        value("7.1"),
+        value("48 kHz"),
+        value(resolution)
+    )
+}
+
+private fun dirac(vararg names: String?) = RoomCorrection.Dirac(
+    names.mapIndexed { index, name -> DiracChoice((index + 1).toUByte(), name, hasFilter = name != null) },
+    DiracActive.Slot(1u)
+)
+
+private val inputs = listOf(
+    source("SAT/CBL", SourceKind.TELEVISION, "CBL/SAT"),
+    source("MPLAY", name = "Media Player"),
+    source("GAME1", SourceKind.GAME, "Game"),
+    source("TV", SourceKind.TELEVISION, "TV Audio"),
+    source("NET", SourceKind.STREAMING),
+    source("PHONO", SourceKind.TURNTABLE, "Phono")
+)
+
+private fun ReceiverView.playedBy(source: SourceView) = copy(main = main.copy(source = source))
+
+/** The scenes of the simulator, with every part of the receiver there. */
+object Scenes {
+    val film: ReceiverView = receiverView().run {
+        copy(
+            zone2 = main.copy(
+                power = true,
+                volume = -40f,
+                step = 1f,
+                source = source("MPLAY", name = "Media Player").copy(followsMainZone = true)
+            ),
+            main = main.copy(sleep = SleepView.Minutes(90u), quickSelect = 1u),
+            sources = inputs,
+            sound = sound.copy(
+                mode = "Dolby Atmos",
+                category = SoundCategory.MOVIE,
+                menu = listOf(
+                    SoundModeChoice(SoundCategory.MOVIE, "Dolby Atmos", active = true),
+                    SoundModeChoice(SoundCategory.MUSIC, "Stereo", active = false)
+                ),
+                room = dirac("Sofa", "Whole room", null)
+            ),
+            signal = signal.copy(
+                format = value("Dolby Atmos - TrueHD"),
+                resolution = unchanged("4K24"),
+                speakers = speakers
+            ),
+            history = history(
+                "Dolby Atmos - TrueHD" to "4K24",
+                "PCM" to "1080p60",
+                "Dolby Audio - DD+" to "1080p60",
+                "DTS-HD" to "4K24"
+            ),
+            quickSelects = (1..4).map { QuickSelectView(it.toUByte(), name = null) }
+        )
+    }
+
+    val game: ReceiverView = film.playedBy(inputs[2]).run {
+        copy(
+            sound = sound.copy(category = SoundCategory.GAME, mode = "Multi Ch In", room = dirac(null, null)),
+            signal = signal.copy(
+                format = value("PCM"),
+                channelsOut = value("7.1"),
+                resolution = converted("1080p60", "4K60"),
+                hdr = unknown,
+                colourSpace = converted("RGB", "YCbCr 4:4:4"),
+                colourDepth = unchanged("8 bit"),
+                colorimetry = unknown
+            ),
+            headphones = Headphones.BLUETOOTH,
+            quickSelects = listOf("Kino", "Musik", "Spielen", "Nacht").mapIndexed { index, name ->
+                QuickSelectView((index + 1).toUByte(), name)
+            }
+        )
+    }
+
+    val television: ReceiverView = film.playedBy(inputs[3]).run {
+        copy(
+            zone2 = zone2?.copy(power = false),
+            main = main.copy(sleep = SleepView.Off),
+            sound = sound.copy(room = RoomCorrection.Audyssey("AUDYSSEY", calibrated = false)),
+            signal = signal.copy(
+                format = value("Dolby Audio - DD+"),
+                hasPicture = false,
+                resolution = none,
+                hdr = none,
+                colourSpace = none,
+                colourDepth = none,
+                colorimetry = none
+            ),
+            headphones = Headphones.PLUGGED_IN,
+            history = emptyList()
+        )
+    }
+
+    val music: ReceiverView = television.playedBy(inputs[4]).run {
+        copy(
+            headphones = Headphones.NONE,
+            sound = sound.copy(category = SoundCategory.MUSIC, mode = "Stereo", room = dirac("Sofa")),
+            signal = signal.copy(
+                format = value("PCM"),
+                sampleRate = value("44.1 kHz"),
+                channelsIn = value("2.0"),
+                channelsOut = value("2.1")
+            ),
+            playing = song("Paper Boats").copy(
+                artist = "Nora Vale",
+                album = "North Window",
+                positionMs = 60_000u,
+                durationMs = 180_000u
+            )
+        )
+    }
+
+    /** Read not one value yet. */
+    val nothing: ReceiverView = receiverView().run {
+        copy(
+            model = null,
+            main = main.copy(source = null, sleep = SleepView.Unknown),
+            sources = emptyList(),
+            sound = sound.copy(mode = null, room = RoomCorrection.Unknown),
+            signal = signal.copy(
+                format = Reading.Unknown,
+                sampleRate = Reading.Unknown,
+                layout = Reading.Unknown,
+                channelsIn = Reading.Unknown,
+                channelsOut = Reading.Unknown,
+                resolution = unknown,
+                hdr = unknown,
+                colourSpace = unknown,
+                colourDepth = unknown,
+                colorimetry = unknown,
+                hasPicture = null
+            )
+        )
+    }
+
+    private const val LONG = "An uncommonly long name that nobody would ever give to anything"
+
+    /** Whatever can be named by the user or a music service has a name far too long. */
+    val longNames: ReceiverView = music.run {
+        copy(
+            sources = sources.map { it.copy(name = LONG) },
+            main = main.copy(source = main.source?.copy(name = LONG)),
+            zone2 = film.zone2?.copy(source = source("CD", name = LONG)),
+            sound = sound.copy(mode = "Dolby Audio - DD +   + Neural:X", room = dirac(LONG, LONG)),
+            signal = signal.copy(format = value("Dolby Audio - $LONG")),
+            playing = playing?.copy(title = "Donaudampfschifffahrtsgesellschaft $LONG", artist = LONG, album = LONG),
+            quickSelects = film.quickSelects.map { it.copy(name = LONG) },
+            history = history("Dolby Audio - $LONG" to "4K24")
+        )
+    }
+
+    val longNamesWithoutTitle: ReceiverView = longNames.copy(playing = null)
+}

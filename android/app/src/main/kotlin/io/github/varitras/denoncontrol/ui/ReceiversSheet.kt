@@ -1,8 +1,5 @@
 package io.github.varitras.denoncontrol.ui
 
-import android.view.KeyEvent
-import android.view.Window
-import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,7 +26,6 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,12 +33,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.window.DialogWindowProvider
 import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.core.Device
 import io.github.varitras.denoncontrol.core.DeviceException
@@ -218,20 +212,3 @@ private fun RemoveDialog(device: Device, isLast: Boolean, remove: () -> Unit, cl
     },
     shape = Shapes.tile
 )
-
-/** A sheet or dialog is a window of its own, which would keep the volume keys from the receiver. */
-@Composable
-private fun VolumeKeysReachActivity() {
-    val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
-    val activity = LocalActivity.current ?: return
-    DisposableEffect(window, activity) {
-        val own = window.callback
-        window.callback = object : Window.Callback by own {
-            override fun dispatchKeyEvent(event: KeyEvent): Boolean = when (event.keyCode) {
-                KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN -> activity.dispatchKeyEvent(event)
-                else -> own.dispatchKeyEvent(event)
-            }
-        }
-        onDispose { window.callback = own }
-    }
-}

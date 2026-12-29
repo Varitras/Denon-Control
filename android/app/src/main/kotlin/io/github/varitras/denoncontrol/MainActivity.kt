@@ -18,6 +18,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.varitras.denoncontrol.receiver.ConnectionModel
 import io.github.varitras.denoncontrol.receiver.LocalNetworkPermission
+import io.github.varitras.denoncontrol.tiles.HomeModel
 import io.github.varitras.denoncontrol.ui.App
 import io.github.varitras.denoncontrol.ui.SystemActions
 import io.github.varitras.denoncontrol.ui.theme.DenonControlTheme
@@ -25,6 +26,10 @@ import io.github.varitras.denoncontrol.ui.theme.DenonControlTheme
 class MainActivity : ComponentActivity() {
     private val model: ConnectionModel by viewModels {
         viewModelFactory { initializer { (application as DenonControlApplication).connectionModel() } }
+    }
+
+    private val home: HomeModel by viewModels {
+        viewModelFactory { initializer { (application as DenonControlApplication).homeModel(model) } }
     }
 
     /** The volume keys that went down for the receiver: their way up is not for the phone either. */
@@ -48,7 +53,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             val state by model.state.collectAsStateWithLifecycle()
             ReportDrawnWhen { state.volume.canSet }
-            DenonControlTheme { App(state, model, system) }
+            val pages by home.state.collectAsStateWithLifecycle()
+            DenonControlTheme { App(state, model, pages, home, system) }
         }
     }
 

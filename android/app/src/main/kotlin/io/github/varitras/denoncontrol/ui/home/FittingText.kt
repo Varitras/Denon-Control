@@ -1,0 +1,124 @@
+package io.github.varitras.denoncontrol.ui.home
+
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+
+/** Whatever text size the phone is set to, nothing gets smaller than small print. */
+private val SMALLEST_TEXT = 11.dp
+private val TEXT_STEP = 1.dp
+
+/** Down to this part of the size asked for, a full text is better than a shorter one. */
+private const val COMFORTABLE = 0.7f
+private const val MEASURED_TEXTS = 64
+
+private fun TextStyle.withSize(pixels: Float, density: Density) = with(density) {
+    val lineHeight = lineHeight.toPx() / fontSize.toPx()
+    copy(fontSize = pixels.toSp(), lineHeight = lineHeight.em)
+}
+
+/** The style in its own size and in smaller ones, down to [least] pixels. */
+private fun TextStyle.sizes(density: Density, least: Float): Sequence<TextStyle> {
+    val largest = with(density) { fontSize.toPx() }
+    val step = with(density) { TEXT_STEP.toPx() }
+    return generateSequence(largest) { it - step }
+        .takeWhile { it == largest || it >= least }
+        .map { withSize(it, density) }
+}
+
+/** The first of the sizes from that of [style] down to small print that [fits]; `null` if none does. */
+internal fun Density.largestFitting(style: TextStyle, fits: (TextStyle) -> Boolean): TextStyle? =
+    style.sizes(this, least = SMALLEST_TEXT.toPx()).firstOrNull(fits)
+
+internal fun Density.smallest(style: TextStyle): TextStyle = style.sizes(this, SMALLEST_TEXT.toPx()).last()
+
+@Composable
+internal fun rememberMeasurer() = rememberTextMeasurer(MEASURED_TEXTS)
+
+private class FittedText(val text: String, val style: TextStyle)
+
+private fun TextLayoutResult.isWhole(space: Constraints): Boolean {
+    val text = layoutInput.text
+    // A word wider than the line is broken in the middle.
+    val breaksWord = (1 until lineCount).any { line -> !text[getLineStart(line) - 1].isWhitespace() }
+    return !hasVisualOverflow && size.height <= space.maxHeight && !breaksWord
+}
+
+private fun TextMeasurer.fit(
+    texts: List<String>,
+    style: TextStyle,
+    space: Constraints,
+    maxLines: Int,
+    density: Density
+): FittedText {
+    fun fitting(least: Float): FittedText? = texts.firstNotNullOfOrNull { text ->
+        style.sizes(density, least)
+            .firstOrNull { size ->
+                val room = Constraints(maxWidth = space.maxWidth)
+                measure(text, size, TextOverflow.Clip, maxLines > 1, maxLines, room).isWhole(space)
+            }
+            ?.let { FittedText(text, it) }
+    }
+
+    val smallest = with(density) { SMALLEST_TEXT.toPx() }
+    val comfortable = with(density) { maxOf(smallest, style.fontSize.toPx() * COMFORTABLE) }
+    return fitting(comfortable) ?: fitting(smallest) ?: FittedText(texts.last(), density.smallest(style))
+}
+
+/**
+ * Shows the first of [texts] that fits, the longest comes first. It gets smaller before a shorter one
+ * takes its place. Only when not even the last one fits in small print does it end in dots; a screen
+ * reader always reads [spoken].
+ */
+@Composable
+fun FittingText(
+    texts: List<String>,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    colour: Color = Color.Unspecified,
+    maxLines: Int = 1,
+    textAlign: TextAlign? = null,
+    spoken: String = texts.first()
+) = BoxWithConstraints(modifier, propagateMinConstraints = true) {
+    val measurer = rememberMeasurer()
+    val density = LocalDensity.current
+    val fitted = remember(measurer, texts, style, constraints, maxLines, density) {
+        measurer.fit(texts, style, constraints, maxLines, density)
+    }
+    Text(
+        fitted.text,
+        if (fitted.text == spoken) Modifier else Modifier.semantics { contentDescription = spoken },
+        style = fitted.style,
+        color = colour,
+        textAlign = textAlign,
+        maxLines = maxLines,
+        softWrap = maxLines > 1,
+        overflow = TextOverflow.Ellipsis
+    )
+}
+
+@Composable
+fun FittingText(
+    text: String,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    colour: Color = Color.Unspecified,
+    maxLines: Int = 1,
+    textAlign: TextAlign? = null
+) = FittingText(listOf(text), style, modifier, colour, maxLines, textAlign)

@@ -1,0 +1,249 @@
+package io.github.varitras.denoncontrol.ui.home
+
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import io.github.varitras.denoncontrol.core.ReceiverView
+import io.github.varitras.denoncontrol.receiver.ReceiverControls
+import io.github.varitras.denoncontrol.receiver.Scenes
+import io.github.varitras.denoncontrol.tiles.Cover
+import io.github.varitras.denoncontrol.tiles.Tile
+import io.github.varitras.denoncontrol.tiles.TileKind
+import io.github.varitras.denoncontrol.tiles.TileSize
+import io.github.varitras.denoncontrol.tiles.offeredTiles
+import io.github.varitras.denoncontrol.ui.theme.DenonControlTheme
+import io.github.varitras.denoncontrol.ui.theme.TileType
+import java.lang.reflect.Proxy
+import java.util.Locale
+import kotlin.random.Random
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+private val untouched = Proxy.newProxyInstance(
+    ReceiverControls::class.java.classLoader,
+    arrayOf(ReceiverControls::class.java)
+) { _, method, _ -> error("not expected: ${method.name}") } as ReceiverControls
+
+/** How one picture of all tiles is taken. */
+private data class Look(
+    val scene: ReceiverView = Scenes.film,
+    val fontScale: Float = 1f,
+    val isDark: Boolean = true,
+    val locale: Locale = Locale.GERMAN,
+    /** The whole page. */
+    val width: Dp = 411.dp,
+    val isTight: Boolean = false,
+    val hasCover: Boolean = true
+)
+
+@RunWith(RobolectricTestRunner::class)
+class HomeTileTest {
+    @get:Rule
+    val screen = createComposeRule()
+
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val tiles = TileKind.entries.flatMap { kind -> kind.sizes.map { Tile(kind, it) } }
+    private val picture = Cover(Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888), hue = 20f)
+    private var look by mutableStateOf(Look())
+
+    private val Tile.tag get() = "$kind ${size.width}x${size.height}"
+
+    private fun contentOf(look: Look) = HomeContent(
+        view = look.scene,
+        viewAt = 0,
+        minimumVolume = -80f,
+        quietVolume = 0f,
+        recentSources = emptyList(),
+        cover = picture.takeIf { look.hasCover },
+        offered = offeredTiles(look.scene),
+        isCurrent = true,
+        takesSource = true,
+        controls = untouched,
+        navigation = HomeNavigation(),
+        open = {}
+    )
+
+    @Composable
+    private fun Phone(look: Look, content: @Composable () -> Unit) {
+        val configuration = Configuration(context.resources.configuration).apply {
+            fontScale = look.fontScale
+            setLocale(look.locale)
+        }
+        val phone = context.createConfigurationContext(configuration)
+        CompositionLocalProvider(
+            LocalConfiguration provides configuration,
+            LocalContext provides phone,
+            LocalResources provides phone.resources,
+            LocalDensity provides Density(phone)
+        ) { DenonControlTheme(look.isDark, content = content) }
+    }
+
+    /** Every tile in every size, as large as the page has room for it. */
+    @Composable
+    private fun AllTiles(look: Look) = Phone(look) {
+        val content = contentOf(look)
+        val row = rowHeight(if (look.isTight) 0.dp else 5_000.dp, rows = 1)
+        val column = (look.width - 24.dp) / 4
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            tiles.forEach { tile ->
+                val width = column * tile.size.width - 8.dp
+                val height = row * tile.size.height - 8.dp
+                HomeTile(
+                    tile,
+                    content,
+                    isArranging = false,
+                    Modifier.testTag(tile.tag).requiredWidth(width).requiredHeight(height)
+                )
+            }
+        }
+    }
+
+    private fun nodeOf(tag: String) = screen.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode()
+
+    private fun problems(looks: List<Look>, mayEndInDots: Boolean = false): List<String> {
+        screen.setContent { AllTiles(look) }
+        return looks.flatMap { next ->
+            look = next
+            screen.waitForIdle()
+            val name = "${next.scene.main.source?.token} x${next.fontScale} ${next.width} " +
+                "${next.locale} tight=${next.isTight} cover=${next.hasCover}"
+            tiles.flatMap { tile -> nodeOf(tile.tag).textProblems(mayEndInDots).map { "${tile.tag}: $it [$name]" } }
+        }
+    }
+
+    private fun looks(vararg scenes: ReceiverView): List<Look> = scenes.flatMap { scene ->
+        listOf(1f, 1.3f, 2f).flatMap { fontScale ->
+            listOf(360.dp, 411.dp).flatMap { width ->
+                listOf(Locale.GERMAN, Locale.ENGLISH).flatMap { locale ->
+                    listOf(true, false).map { other ->
+                        // Colours and covers do not change where text is; both are seen in every size.
+                        Look(scene, fontScale, isDark = other, locale, width, isTight = other, hasCover = other)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun assertNone(problems: List<String>) =
+        assertEquals(problems.shuffled(Random(1)).take(25).joinToString("\n"), 0, problems.size)
+
+    @Test
+    fun `no tile cuts anything off, in any size, language and text size`() = assertNone(
+        problems(looks(Scenes.film, Scenes.game, Scenes.television, Scenes.music, Scenes.nothing))
+    )
+
+    @Test
+    fun `names of any length end in dots at worst`() =
+        assertNone(problems(looks(Scenes.longNames, Scenes.longNamesWithoutTitle), mayEndInDots = true))
+
+    @Test
+    fun `text that is cut off, leaves its tile or lies over other text is found`() {
+        screen.setContent {
+            Phone(look) {
+                Column {
+                    Box(Modifier.testTag("cut").size(60.dp)) {
+                        Text("Dolby Atmos in the cinema", maxLines = 1, softWrap = false)
+                    }
+                    Box(Modifier.testTag("low").size(60.dp, 9.dp)) { Text("Atmos") }
+                    Box(Modifier.testTag("dots").size(60.dp)) {
+                        FittingText("Dolby Atmos in the cinema", TileType.value)
+                    }
+                    Box(Modifier.testTag("word").size(30.dp, 200.dp)) { Text("Farbtiefe") }
+                    Box(Modifier.testTag("outside").size(40.dp)) { Text("Atmos", Modifier.requiredWidth(80.dp)) }
+                    Box(Modifier.testTag("over").size(80.dp)) {
+                        Text("Atmos")
+                        Text("7.1.4")
+                    }
+                    Box(Modifier.testTag("fine").size(80.dp)) { Text("Atmos") }
+                }
+            }
+        }
+        for ((tag, problem) in listOf(
+            "cut" to "is cut off",
+            "low" to "is cut off",
+            "dots" to "ends in dots",
+            "word" to "breaks in a word",
+            "outside" to "leaves its tile",
+            "over" to "lies over"
+        )) {
+            val found = nodeOf(tag).textProblems()
+            assertTrue("$tag: $found", found.any { problem in it })
+        }
+        assertEquals(emptyList<String>(), nodeOf("fine").textProblems())
+        assertEquals(emptyList<String>(), nodeOf("dots").textProblems(mayEndInDots = true))
+    }
+
+    private fun wordsOf(kind: TileKind, size: TileSize, scene: ReceiverView): List<String> {
+        look = Look(scene, locale = Locale.GERMAN)
+        screen.waitForIdle()
+        return nodeOf(Tile(kind, size).tag).words()
+    }
+
+    @Test
+    fun `every tile says what the receiver told`() {
+        screen.setContent { AllTiles(look) }
+        fun words(kind: TileKind, width: Int, height: Int, scene: ReceiverView) =
+            wordsOf(kind, TileSize(width, height), scene)
+        assertEquals(
+            listOf("Bild", "4K60", "Rein", "1080p60", "HDR", "–", "Tiefe", "8 Bit", "Farbe", "4:4:4"),
+            words(TileKind.Picture, 2, 2, Scenes.game)
+        )
+        assertEquals(listOf("Auflösung", "1080p60 → 4K60"), words(TileKind.Resolution, 2, 1, Scenes.game))
+        assertEquals(listOf("Auflösung", "→ 4K60"), words(TileKind.Resolution, 1, 1, Scenes.game))
+        assertEquals(listOf("Auflösung", "Kein Bild"), words(TileKind.Resolution, 2, 1, Scenes.television))
+        assertEquals(listOf("Abtastrate", "44,1 kHz"), words(TileKind.SampleRate, 2, 1, Scenes.music))
+        assertEquals(listOf("Raumkorrektur", "Dirac 1: Sofa"), words(TileKind.RoomCorrection, 2, 1, Scenes.film))
+        assertEquals(
+            listOf("Raumkorrektur", "Nicht eingemessen"),
+            words(TileKind.RoomCorrection, 4, 1, Scenes.television)
+        )
+        assertEquals(listOf("Zone 2", "Wie Hauptzone · 40"), words(TileKind.Zone2, 2, 1, Scenes.film))
+        assertEquals(listOf("Zone 2", "Aus"), words(TileKind.Zone2, 1, 1, Scenes.television))
+        assertEquals(listOf("Sleep", "90 min"), words(TileKind.Sleep, 2, 1, Scenes.film))
+        assertEquals(listOf("Verlauf", "Noch kein Wechsel"), words(TileKind.History, 4, 2, Scenes.music))
+        assertEquals(listOf("Bluetooth-Kopfhörer"), words(TileKind.Speakers, 2, 2, Scenes.game))
+        val playing = words(TileKind.NowPlaying, 4, 4, Scenes.music)
+        assertEquals(listOf("Paper Boats", "Nora Vale · North Window", "PCM · 44,1 kHz"), playing)
+        assertEquals("Media Player", words(TileKind.NowPlaying, 4, 4, Scenes.film).first())
+        val sources = words(TileKind.Sources, 4, 1, Scenes.music)
+        assertEquals(listOf("CBL/SAT", "Media Player", "Game", "TV Audio", "Alle"), sources)
+        assertEquals(listOf("Quelle", "HEOS"), words(TileKind.Sources, 2, 1, Scenes.music))
+    }
+
+    @Test
+    fun `a tile the receiver cannot fill says so`() {
+        screen.setContent { AllTiles(look) }
+        val without = Scenes.film.copy(zone2 = null)
+        val words = wordsOf(TileKind.Zone2, TileSize(2, 1), without)
+        assertEquals(listOf("Zone 2", "Bietet der Receiver nicht an"), words)
+    }
+}

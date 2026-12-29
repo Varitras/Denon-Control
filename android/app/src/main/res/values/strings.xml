@@ -65,7 +65,6 @@
 
     <string name="signal_sound">Sound</string>
     <string name="signal_picture">Picture</string>
-    <string name="now_playing">Now playing</string>
     <string name="source">Source</string>
     <string name="sound_mode">Sound mode</string>
     <string name="sound_format">Format</string>
@@ -101,4 +100,99 @@
     <string name="blocked_signal">The receiver does not offer this now.</string>
     <string name="blocked_not_calibrated">Audyssey is not calibrated.</string>
     <string name="blocked_only_shown">Can be changed at the receiver only</string>
+
+    <string name="page_cinema">Cinema</string>
+    <string name="page_music">Music</string>
+    <string name="page_engineering">Technical</string>
+    <string name="template_cover_and_data">Cover and data</string>
+    <string name="template_large_cover">Large cover</string>
+    <string name="template_data_sheet">Data sheet</string>
+    <string name="arrange_home">Arrange the start page</string>
+    <string name="arrange_page">Arrange %1$s</string>
+    <string name="arrange_hint">Hold and drag to move</string>
+    <string name="done">Done</string>
+    <string name="undo">Undo</string>
+    <string name="page_menu">More for this page</string>
+    <string name="page_rename">Rename page</string>
+    <string name="page_name">Name of the page</string>
+    <string name="page_hide">Hide page</string>
+    <string name="page_show">Show “%1$s”</string>
+    <string name="page_empty">This page is empty.</string>
+    <string name="tile_add">Add</string>
+    <string name="tile_none_left">Every tile is on this page.</string>
+    <string name="template_load">Load template</string>
+    <string name="tile_remove">Remove %1$s</string>
+    <string name="tile_resize">Change the size of %1$s</string>
+    <string name="tile_size">%1$d by %2$d</string>
+    <string name="action_forward">Move forward</string>
+    <string name="action_back">Move back</string>
+    <string name="action_resize">Change size</string>
+    <string name="action_remove">Remove</string>
+
+    <string name="tile_now_playing">Now playing</string>
+    <string name="tile_in_and_out">In and out</string>
+    <string name="tile_speakers">Speakers</string>
+    <string name="tile_sources">Sources</string>
+    <string name="tile_sound_mode">Sound mode</string>
+    <string name="tile_room_correction">Room correction</string>
+    <string name="tile_zone2">Zone 2</string>
+    <string name="tile_history">History</string>
+    <string name="tile_quick_select">Quick select</string>
+    <string name="tile_sleep">Sleep</string>
+
+    <string name="signal">Signal</string>
+    <string name="signal_in">Input</string>
+    <string name="signal_out">Output</string>
+    <string name="signal_in_short">In</string>
+    <string name="signal_out_short">Out</string>
+    <string name="sample_rate_short">Rate</string>
+    <string name="room_short">Room</string>
+    <string name="colour_depth_short">Depth</string>
+    <string name="colour_space_short">Colour</string>
+    <string name="colorimetry">Colorimetry</string>
+    <string name="colorimetry_short">Gamut</string>
+    <string name="channel_layout">Channel layout</string>
+    <string name="channels_in_and_out">%1$s in, %2$s out</string>
+    <string name="bits">%1$s bit</string>
+    <string name="no_picture">No picture</string>
+    <string name="sound_only">Sound only</string>
+    <string name="sound_only_source">This source has sound only</string>
+    <string name="over_hdmi">Over HDMI</string>
+    <string name="hdmi" translatable="false">HDMI</string>
+    <string name="converted_to" translatable="false">→ %1$s</string>
+    <string name="history_empty">No change yet</string>
+
+    <string name="on">On</string>
+    <string name="off">Off</string>
+    <string name="dirac_slot" translatable="false">Dirac %1$d</string>
+    <string name="dirac_slot_named" translatable="false">Dirac %1$d: %2$s</string>
+    <string name="dirac_slot_empty">empty</string>
+    <string name="audyssey" translatable="false">Audyssey</string>
+    <string name="audyssey_bypass" translatable="false">Bypass L/R</string>
+    <string name="audyssey_flat">Flat</string>
+    <string name="audyssey_manual">Manual</string>
+    <string name="not_calibrated">Not calibrated</string>
+    <string name="category_movie">Movie</string>
+    <string name="category_music">Music</string>
+    <string name="category_game">Game</string>
+    <string name="category_pure">Pure</string>
+    <string name="sound_mode_list">All sound modes</string>
+    <string name="quick_select_slot">Quick select %1$d</string>
+    <string name="source_streaming" translatable="false">HEOS</string>
+    <string name="source_follow_main">Follow main zone</string>
+    <string name="sources_all">All</string>
+    <string name="sources_all_spoken">All sources</string>
+    <string name="sleep_timer">Sleep timer</string>
+    <string name="minutes" translatable="false">%1$d min</string>
+    <string name="volume_fixed">Fixed volume, set at the receiver</string>
+    <string name="louder">Louder</string>
+    <string name="softer">Softer</string>
+    <string name="headphones_plugged_in">Headphones plugged in</string>
+    <string name="headphones_bluetooth">Bluetooth headphones</string>
+    <string name="speakers_playing">Playing: %1$s</string>
+    <string name="speakers_unplaced">Unassigned: %1$d</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="next">Next</string>
+    <string name="previous">Previous</string>
 </resources>

@@ -14,6 +14,8 @@ import kotlinx.coroutines.launch
 data class VolumeState(
     /** Where the scale begins, 0 on the receiver's other one. */
     val minimum: Float,
+    /** The highest one that needs no permission. */
+    val quiet: Float = 0f,
     /** What the user asks for right now, else what the receiver told; `null` until read. */
     val decibels: Float? = null,
     val scale: VolumeScale = VolumeScale.ABSOLUTE,
@@ -58,6 +60,7 @@ class VolumeControl(
             val shown = wanted ?: zone?.volume
             return VolumeState(
                 minimum = link.volumeLimits.minimum,
+                quiet = quiet,
                 decibels = shown,
                 scale = scale,
                 isMuted = zone?.muted,

@@ -1,7 +1,8 @@
 package io.github.varitras.denoncontrol.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,14 +11,13 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.PowerSettingsNew
@@ -33,7 +33,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,7 +41,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalResources
@@ -52,24 +50,32 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import io.github.varitras.denoncontrol.R
+import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.receiver.AppState
 import io.github.varitras.denoncontrol.receiver.ConnectionModel
 import io.github.varitras.denoncontrol.receiver.ConnectionState
 import io.github.varitras.denoncontrol.receiver.Notice
-import io.github.varitras.denoncontrol.ui.start.StartPage
+import io.github.varitras.denoncontrol.tiles.HomeModel
+import io.github.varitras.denoncontrol.tiles.HomeState
+import io.github.varitras.denoncontrol.tiles.PageId
+import io.github.varitras.denoncontrol.ui.home.ArrangeBar
+import io.github.varitras.denoncontrol.ui.home.HomeContent
+import io.github.varitras.denoncontrol.ui.home.HomeNavigation
+import io.github.varitras.denoncontrol.ui.home.HomeScreen
+import io.github.varitras.denoncontrol.ui.home.HomeSheets
+import io.github.varitras.denoncontrol.ui.home.TileStore
+import io.github.varitras.denoncontrol.ui.theme.DenonControlTheme
 import io.github.varitras.denoncontrol.ui.theme.Shapes
 import io.github.varitras.denoncontrol.ui.theme.Sizes
 import io.github.varitras.denoncontrol.ui.theme.Spacing
-
-/** For values that may be those of an earlier connection. */
-private const val OUTDATED_ALPHA = 0.5f
+import io.github.varitras.denoncontrol.ui.theme.accentOf
 
 private enum class Page(val icon: ImageVector, val label: Int) {
     Start(Icons.Rounded.SettingsRemote, R.string.nav_start)
 }
 
 @Composable
-fun App(state: AppState, model: ConnectionModel, system: SystemActions) {
+fun App(state: AppState, model: ConnectionModel, home: HomeState, homeModel: HomeModel, system: SystemActions) {
     val connectionActions = remember(model) {
         ConnectionActions(reconnect = model::reconnect, search = model::openSetup, resetDevices = model::resetDevices)
     }
@@ -82,7 +88,11 @@ fun App(state: AppState, model: ConnectionModel, system: SystemActions) {
 
         ConnectionState.NoReceiver -> Setup(state, model, system, close = null)
 
-        else -> if (state.isAdding) Setup(state, model, system, model::closeSetup) else Frame(state, model, status)
+        else -> when {
+            state.isAdding -> Setup(state, model, system, model::closeSetup)
+            home.settings == null -> Box(Modifier.fillMaxSize())
+            else -> CoverColours(home) { Frame(state, model, home, homeModel, status) }
+        }
     }
 }
 
@@ -99,32 +109,57 @@ private fun Setup(state: AppState, model: ConnectionModel, system: SystemActions
     )
 )
 
+/** On the music page the accent comes from the cover, if it can be read on it. */
+@Composable
+private fun CoverColours(home: HomeState, content: @Composable () -> Unit) {
+    val isDark = isSystemInDarkTheme()
+    val isWanted = home.settings?.takesCoverColour == true && home.page.id == PageId.Music
+    val hue = home.cover?.hue?.takeIf { isWanted }
+    val accent = remember(hue, isDark) { hue?.let { accentOf(it, isDark) } }
+    DenonControlTheme(isDark, accent, content)
+}
+
 /** Name and power above, volume and pages below, one page between. */
 @Composable
-private fun Frame(state: AppState, model: ConnectionModel, status: Status?) {
+private fun Frame(state: AppState, model: ConnectionModel, home: HomeState, homeModel: HomeModel, status: Status?) {
     var page by rememberSaveable { mutableStateOf(Page.Start) }
     val messages = remember { SnackbarHostState() }
     Notices(state.notice, messages, model::noticeShown)
+    BackHandler(home.isArranging, homeModel::endArranging)
+    val aside = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
     Scaffold(
-        topBar = { TopBar(state, model) },
+        topBar = {
+            if (home.isArranging) {
+                Centred(Modifier.windowInsetsPadding(TopInsets)) { ArrangeBar(home, homeModel) }
+            } else {
+                TopBar(state, model)
+            }
+        },
         bottomBar = {
+            if (home.isArranging) {
+                TileStore(home, homeModel, aside.navigationBarsPadding())
+                return@Scaffold
+            }
             Column {
-                Centred(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+                Centred(aside) {
                     VolumeBar(state.volume, volumeActions(model), Modifier.padding(Spacing.page, Spacing.gap))
                 }
                 Pages(page) { page = it }
             }
         },
         snackbarHost = { SnackbarHost(messages) },
-        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
+        contentWindowInsets = TopInsets
     ) { padding ->
         Box(Modifier.padding(padding)) {
             when (page) {
-                Page.Start -> Start(state, model, status)
+                Page.Start -> Start(state, model, home, homeModel, status)
             }
         }
     }
 }
+
+private val TopInsets
+    @Composable get() = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
 
 @Composable
 private fun volumeActions(model: ConnectionModel) = remember(model) {
@@ -139,7 +174,7 @@ private fun volumeActions(model: ConnectionModel) = remember(model) {
 }
 
 @Composable
-private fun Start(state: AppState, model: ConnectionModel, status: Status?) {
+private fun Start(state: AppState, model: ConnectionModel, home: HomeState, homeModel: HomeModel, status: Status?) {
     val view = state.view
     if (view == null) {
         status?.let { StatusPage(it) }
@@ -149,33 +184,53 @@ private fun Start(state: AppState, model: ConnectionModel, status: Status?) {
         StatusPage(standbyStatus { model.setPower(true) })
         return
     }
-    HdmiValuesOnScreen(model)
-    Column(Modifier.verticalScroll(rememberScrollState())) {
-        Centred {
-            Column(Modifier.padding(horizontal = Spacing.page), Arrangement.spacedBy(Spacing.gap)) {
-                status?.takeIf { it.steps.isNotEmpty() }?.let { StatusCard(it) }
-                val isOutdated = state.connection != ConnectionState.Connected
-                StartPage(view, Modifier.alpha(if (isOutdated) OUTDATED_ALPHA else 1f))
+    val content = homeContent(state, view, model, home, homeModel)
+    Centred {
+        HomeScreen(home, homeModel, content, model::showHdmiValues) {
+            status?.takeIf { it.steps.isNotEmpty() }?.let {
+                StatusCard(it, Modifier.padding(bottom = Spacing.gap))
             }
         }
     }
+    HomeSheets(home.sheet, content, homeModel::closeSheet)
 }
 
-/** The receiver tells these only when asked, which is worth it only while they can be seen. */
 @Composable
-private fun HdmiValuesOnScreen(model: ConnectionModel) = DisposableEffect(model) {
-    model.showHdmiValues(true)
-    onDispose { model.showHdmiValues(false) }
+private fun homeContent(
+    state: AppState,
+    view: ReceiverView,
+    model: ConnectionModel,
+    home: HomeState,
+    homeModel: HomeModel
+): HomeContent {
+    val navigation = remember { HomeNavigation() }
+    // No tile shows the main zone's volume, and without it a finger on the slider does not have all
+    // of them drawn anew.
+    val shown = view.copy(main = view.main.copy(volume = null, muted = null))
+    val isCurrent = state.connection == ConnectionState.Connected
+    val takesSource = state.connection.isUp && view.main.takesCommands
+    return remember(shown, state.viewAt.takeIf { view.playing != null }, home, isCurrent, takesSource, model) {
+        HomeContent(
+            view = shown,
+            viewAt = state.viewAt,
+            minimumVolume = state.volume.minimum,
+            quietVolume = state.volume.quiet,
+            recentSources = home.recentSources,
+            cover = home.cover,
+            offered = home.offered,
+            isCurrent = isCurrent,
+            takesSource = takesSource,
+            controls = model,
+            navigation = navigation,
+            open = homeModel::openSheet
+        )
+    }
 }
 
 @Composable
 private fun TopBar(state: AppState, model: ConnectionModel) {
     var isChoosing by rememberSaveable { mutableStateOf(false) }
-    Centred(
-        Modifier.windowInsetsPadding(
-            WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
-        )
-    ) {
+    Centred(Modifier.windowInsetsPadding(TopInsets)) {
         Row(Modifier.fillMaxWidth().padding(Spacing.gap), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { ReceiverName(state.receiver.orEmpty()) { isChoosing = true } }
             Progress(state)

@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import java.io.File
 
 /** The colours that may come from somewhere else than this file, for example from a cover. */
@@ -144,11 +145,17 @@ object Shapes {
     /** The chosen part inside a tile. */
     val choice = RoundedCornerShape(13.dp)
     val button = RoundedCornerShape(12.dp)
+
+    /** What slides over the page from below. */
+    val panel = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
 }
 
 object Sizes {
     /** The volume bar and other large controls. */
     val control = 64.dp
+
+    /** A line of a list to choose from. */
+    val option = 56.dp
 
     /** The smallest thing to tap. */
     val touch = 48.dp
@@ -159,6 +166,25 @@ private const val TITLE_WEIGHT = 560
 
 /** Digits of the same width, so that a changing number does not move what is beside it. */
 val TextStyle.withTabularDigits: TextStyle get() = copy(fontFeatureSettings = "tnum")
+
+/** The type inside the tiles. */
+object TileType {
+    val name: TextStyle @Composable get() = MaterialTheme.typography.bodyMedium
+    val value: TextStyle @Composable get() = MaterialTheme.typography.titleLarge.withTabularDigits
+
+    /** For a tile one column wide. */
+    val narrowName: TextStyle @Composable get() = name.copy(fontSize = 12.sp, lineHeight = 16.sp)
+    val narrowValue: TextStyle @Composable get() = value.copy(fontSize = 17.sp, lineHeight = 22.sp)
+
+    /** For several values below one another. */
+    val row: TextStyle @Composable get() =
+        MaterialTheme.typography.titleMedium.withTabularDigits.copy(fontSize = 14.sp, lineHeight = 20.sp)
+    val table: TextStyle @Composable get() = row.copy(fontSize = 15.sp)
+
+    /** For the few values of a large tile. */
+    val large: TextStyle @Composable get() =
+        MaterialTheme.typography.displaySmall.withTabularDigits.copy(fontSize = 34.sp, lineHeight = 40.sp)
+}
 
 /** Android's own variable font; a phone without it shows its usual one. */
 @OptIn(ExperimentalTextApi::class)
