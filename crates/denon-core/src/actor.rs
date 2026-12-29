@@ -254,6 +254,25 @@ pub struct Snapshot {
     pub dirac_slot_awaited: bool,
 }
 
+impl Snapshot {
+    /// Whether power, volume, mute and source of `zone` can be set: always while online, and
+    /// during the first round of queries as soon as the zone's power and volume are read. The
+    /// round takes seconds, and a remote control must not.
+    pub fn takes_basic_commands(&self, zone: Zone) -> bool {
+        let zone_state = match zone {
+            Zone::Main => &self.state.main,
+            Zone::Zone2 => &self.state.zone2,
+        };
+        // Both are forgotten when a connection starts, so a known value belongs to this one.
+        let is_read = zone_state.power.is_some() && zone_state.volume.is_some();
+        match self.connection {
+            ConnectionState::Online => true,
+            ConnectionState::Synchronising => is_read,
+            _ => false,
+        }
+    }
+}
+
 /// Ports other than the receiver's fixed ones exist only for the simulator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DevicePorts {

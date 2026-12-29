@@ -1,0 +1,179 @@
+//! Volume, mute, power and source before the first round of queries has ended, against the
+//! simulator on tokio's paused clock.
+
+use std::time::Duration;
+
+use denon_core::{
+    Command, Confirmation, ConnectionState, DeviceConfiguration, Error, Event, KnownSource,
+    QuietRefusal, Receiver, ReceiverHandle, SimulatedReceiver, SimulatorProfile,
+    Snapshot, Source, Volume, Zone,
+};
+use tokio::time::Instant;
+
+const DEADLINE: Duration = Duration::from_secs(30);
+const POLL_INTERVAL: Duration = Duration::from_millis(5);
+/// How often a slider hands on a new value while it is dragged.
+const DRAG_INTERVAL: Duration = Duration::from_millis(100);
+/// The connection is given up when connecting and the first round take longer than ten seconds.
+const LONGEST_FIRST_ROUND: Duration = Duration::from_secs(8);
+
+fn device(receiver: &SimulatedReceiver) -> DeviceConfiguration {
+    DeviceConfiguration {
+        name: "Simulated".to_owned(),
+        host: receiver.telnet_address().ip().to_string(),
+        mac: None,
+        web_control_url: None,
+    }
+}
+
+async fn connect() -> (SimulatedReceiver, ReceiverHandle) {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let handle = Receiver::spawn_with_ports(device(&receiver), receiver.device_ports());
+    (receiver, handle)
+}
+
+async fn wait_for(handle: &ReceiverHandle, wanted: impl Fn(&Snapshot) -> bool) {
+    let deadline = Instant::now() + DEADLINE;
+    while !wanted(&handle.snapshot()) {
+        assert!(Instant::now() < deadline, "snapshot never matched");
+        tokio::time::sleep(POLL_INTERVAL).await;
+    }
+}
+
+/// The main zone is read, the round still runs.
+async fn connect_until_main_zone_is_read() -> (SimulatedReceiver, ReceiverHandle) {
+    let (receiver, handle) = connect().await;
+    wait_for(&handle, |snapshot| {
+        snapshot.takes_basic_commands(Zone::Main)
+    })
+    .await;
+    assert_eq!(handle.snapshot().connection, ConnectionState::Synchronising);
+    (receiver, handle)
+}
+
+fn volume(decibels: f32) -> Command {
+    Command::SetVolume {
+        zone: Zone::Main,
+        volume: Volume::from_decibels(decibels).expect("valid volume"),
+    }
+}
+
+fn is_not_online(result: &Result<Confirmation, Error>) -> bool {
+    matches!(result, Err(Error::Connection(_)))
+}
+
+#[tokio::test(start_paused = true)]
+async fn volume_is_set_before_the_first_round_ends() {
+    let (_receiver, handle) = connect_until_main_zone_is_read().await;
+    let result = handle.send(volume(-40.5)).await;
+    assert!(result.is_ok(), "{result:?}");
+    let snapshot = handle.snapshot();
+    assert_eq!(snapshot.connection, ConnectionState::Synchronising);
+    let told = snapshot.state.main.volume.map(Volume::decibels);
+    assert_eq!(told, Some(-40.5));
+}
+
+#[tokio::test(start_paused = true)]
+async fn mute_and_source_are_set_before_the_first_round_ends() {
+    let (_receiver, handle) = connect_until_main_zone_is_read().await;
+    let muted = Command::Mute {
+        zone: Zone::Main,
+        muted: true,
+    };
+    let source = Source::Known(KnownSource::Tuner);
+    let select = Command::SelectSource {
+        zone: Zone::Main,
+        source: source.clone(),
+    };
+    let (muted, selected) = tokio::join!(handle.send(muted), handle.send(select));
+    assert!(muted.is_ok(), "{muted:?}");
+    assert!(selected.is_ok(), "{selected:?}");
+    wait_for(&handle, |snapshot| {
+        snapshot.connection == ConnectionState::Online
+    })
+    .await;
+    let main = handle.snapshot().state.main;
+    assert_eq!(main.muted, Some(true));
+    assert_eq!(main.source, Some(source));
+}
+
+#[tokio::test(start_paused = true)]
+async fn other_commands_still_wait_for_the_first_round() {
+    let (_receiver, handle) = connect_until_main_zone_is_read().await;
+    let sleep = Command::Sleep {
+        zone: Zone::Main,
+        minutes: None,
+    };
+    let result = handle.send(sleep).await;
+    assert!(is_not_online(&result), "{result:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_zone_not_read_yet_refuses_early_commands() {
+    let (_receiver, handle) = connect_until_main_zone_is_read().await;
+    assert!(!handle.snapshot().takes_basic_commands(Zone::Zone2));
+    let result = handle
+        .send(Command::Mute {
+            zone: Zone::Zone2,
+            muted: true,
+        })
+        .await;
+    assert!(is_not_online(&result), "{result:?}");
+}
+
+/// Commands go out before queries, so a drag once would have kept the round from ending and the
+/// connection would have been given up.
+#[tokio::test(start_paused = true)]
+async fn dragging_the_volume_does_not_starve_the_first_round() {
+    let (receiver, handle) = connect().await;
+    let started = Instant::now();
+    wait_for(&handle, |snapshot| {
+        snapshot.takes_basic_commands(Zone::Main)
+    })
+    .await;
+    let mut events = handle.subscribe();
+    let mut step = 0_u8;
+    while handle.snapshot().connection == ConnectionState::Synchronising {
+        let sender = handle.clone();
+        let decibels = -60.0 + f32::from(step % 40) * 0.5;
+        tokio::spawn(async move { sender.send(volume(decibels)).await });
+        step += 1;
+        tokio::time::sleep(DRAG_INTERVAL).await;
+    }
+    assert_eq!(handle.snapshot().connection, ConnectionState::Online);
+    let took = started.elapsed();
+    assert!(took < LONGEST_FIRST_ROUND, "{took:?}");
+    assert_eq!(receiver.lost_commands(), 0);
+    while let Ok(event) = events.try_recv() {
+        let lost = matches!(event, Event::Connection(ConnectionState::Waiting { .. }));
+        assert!(!lost, "{event:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_early_command_is_answered_when_the_connection_drops() {
+    let (receiver, handle) = connect_until_main_zone_is_read().await;
+    receiver.set_answering(false);
+    let sender = handle.clone();
+    let sent = tokio::spawn(async move { sender.send(volume(-41.0)).await });
+    tokio::time::sleep(POLL_INTERVAL).await;
+    receiver.drop_connections();
+    let result = tokio::time::timeout(DEADLINE, sent)
+        .await
+        .expect("answered")
+        .expect("no panic");
+    assert!(result.is_err(), "{result:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_quiet_limit_holds_before_the_first_round_ends() {
+    let (receiver, handle) = connect_until_main_zone_is_read().await;
+    let result = handle.send(volume(3.0)).await;
+    assert_eq!(
+        result,
+        Err(Error::QuietLimit(QuietRefusal::AboveQuiet)),
+        "{result:?}"
+    );
+    let raised = receiver.sent_lines().iter().any(|(_, line)| line == "MV83");
+    assert!(!raised);
+}
