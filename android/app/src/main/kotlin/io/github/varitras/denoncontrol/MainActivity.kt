@@ -8,6 +8,8 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.KeyEvent
+import android.view.View
+import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.setContent
@@ -15,12 +17,14 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.varitras.denoncontrol.receiver.ConnectionModel
+import io.github.varitras.denoncontrol.receiver.ConnectionState
 import io.github.varitras.denoncontrol.receiver.LocalNetworkPermission
 import io.github.varitras.denoncontrol.settings.Brightness
 import io.github.varitras.denoncontrol.tiles.HomeModel
@@ -39,6 +43,9 @@ class MainActivity : ComponentActivity() {
     /** The volume keys that went down for the receiver: their way up is not for the phone either. */
     private val receiverKeys = mutableSetOf<Int>()
 
+    /** Until then Android's start screen stays, with the app's icon on it. */
+    private var hasContent = false
+
     private val permissionQuestion = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         model.setAccess(LocalNetworkPermission.access(this, wasAnswered = true))
     }
@@ -56,13 +63,32 @@ class MainActivity : ComponentActivity() {
             openLanguageSettings = languageSettings(),
             openLink = { open(Intent(Intent.ACTION_VIEW, it.toUri())) }
         )
+        keepStartScreen()
         setContent {
             val state by model.state.collectAsStateWithLifecycle()
             ReportDrawnWhen { state.volume.canSet }
             val pages by home.state.collectAsStateWithLifecycle()
             pages.settings?.let { settings -> LaunchedEffect(settings.brightness) { follow(settings.brightness) } }
             App(state, model, pages, home, system)
+            SideEffect {
+                if (state.connection != ConnectionState.Starting && pages.settings != null) hasContent = true
+            }
         }
+    }
+
+    /** Goes from the start screen to the page at once, not over an empty one. */
+    private fun keepStartScreen() {
+        // Without Android's own way out, which would hide the page for a moment longer.
+        splashScreen.setOnExitAnimationListener { it.remove() }
+        val content = findViewById<View>(android.R.id.content)
+        content.viewTreeObserver.addOnPreDrawListener(
+            object : ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    if (hasContent) content.viewTreeObserver.removeOnPreDrawListener(this)
+                    return hasContent
+                }
+            }
+        )
     }
 
     /** Android keeps it and lets the app start in it, too. */

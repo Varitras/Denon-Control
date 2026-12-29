@@ -14,6 +14,7 @@ import io.github.varitras.denoncontrol.tiles.HomeModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /** Holds what exists once per app. */
 class DenonControlApplication : Application() {
@@ -25,6 +26,12 @@ class DenonControlApplication : Application() {
     private val covers by lazy { Covers(load = ::loadCover) }
     private val cache by lazy {
         ViewCache(filesDir, appVersion = packageManager.getPackageInfo(packageName, 0).longVersionCode)
+    }
+
+    /** The library is loaded while Android still prepares the screen, which waits for less of it then. */
+    override fun onCreate() {
+        super.onCreate()
+        scope.launch(Dispatchers.Default) { link }
     }
 
     /** A tile without its cover shows the source; why there is none would help nobody. */

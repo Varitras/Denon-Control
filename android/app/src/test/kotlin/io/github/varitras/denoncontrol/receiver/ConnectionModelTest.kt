@@ -6,8 +6,11 @@ import io.github.varitras.denoncontrol.core.DeviceException
 import io.github.varitras.denoncontrol.core.FoundDevice
 import io.github.varitras.denoncontrol.core.FoundStatus
 import io.github.varitras.denoncontrol.settings.SettingsStore
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -193,6 +196,20 @@ class ConnectionModelTest {
         next.enter()
         assertEquals(CINEMA, next.state.receiver)
         assertEquals(listOf("open $CINEMA"), next.link.calls)
+    }
+
+    @Test
+    fun `the first sight of a receiver has its last values`() {
+        val bench = bench(LIVING_ROOM)
+        bench.enterOnline()
+        bench.model.leave()
+        bench.settle()
+        val next = bench(LIVING_ROOM)
+        val seen = mutableListOf<AppState>()
+        val watching = CoroutineScope(Dispatchers.Unconfined).launch { next.model.state.toList(seen) }
+        next.enter()
+        watching.cancel()
+        assertEquals(setOf(-40f), seen.filter { it.receiver != null }.map { it.view?.main?.volume }.toSet())
     }
 
     @Test

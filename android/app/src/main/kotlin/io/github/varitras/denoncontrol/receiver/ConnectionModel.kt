@@ -249,12 +249,13 @@ class ConnectionModel(
         if (isLoading) return
         isLoading = true
         viewModelScope.launch {
-            val shownLast = withContext(disk) { settings.receiver }
+            // Together: the way back to the main thread is long while the first page is built there.
+            val (shownLast, lastValues) = withContext(disk) { settings.receiver.let { it to it?.let(cache::load) } }
             if (withContext(disk) { settings.takeDamage() }) tell(Notice.SettingsReset)
             readDevices()
             isLoading = false
             val names = facts.devices.orEmpty().map(Device::name)
-            show(shownLast.takeIf { it in names } ?: names.firstOrNull())
+            if (shownLast in names) show(shownLast, lastValues) else show(names.firstOrNull())
         }
     }
 
@@ -274,16 +275,16 @@ class ConnectionModel(
         }
     }
 
-    /** Leaves the receiver shown so far, if any, and connects to this one. */
-    private fun show(name: String?) {
+    /** Leaves the receiver shown so far, if any, and connects to this one, whose [last] values may be known. */
+    private fun show(name: String?, last: ReceiverView? = null) {
         keepValues()
         listener = null
         receiver = name
-        view = null
+        view = last
         source = null
         change(facts.copy(connection = Connection.Disconnected))
         viewModelScope.launch {
-            name?.let { showLastValues(it) }
+            if (name != null && last == null) showLastValues(name)
             remember()
         }
         connect()
