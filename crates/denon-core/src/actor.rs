@@ -408,6 +408,7 @@ impl Receiver {
             queued_replies: HashMap::new(),
             confirmations: Confirmations::default(),
             synchronisation: None,
+            first_round_outdated: false,
             capabilities: None,
             device_info_retry_at: None,
             device_info_failures: 0,
@@ -1203,6 +1204,9 @@ struct Actor {
     queued_replies: HashMap<u64, Vec<Reply>>,
     confirmations: Confirmations,
     synchronisation: Option<SynchronisationPhase>,
+    /// The source changed or the main zone went on during the first round, which may have asked
+    /// before for values the receiver never tells by itself.
+    first_round_outdated: bool,
     /// Unknown until `Deviceinfo.xml` was read; capability-gated commands are refused until then.
     capabilities: Option<Capabilities>,
     device_info_retry_at: Option<Instant>,
@@ -1405,6 +1409,7 @@ impl Actor {
     /// connection state; the diagnostics buffer is history, not state, and is kept.
     fn forget_previous_connection(&mut self) {
         self.speaker_map_unsupported = false;
+        self.first_round_outdated = false;
         self.hdmi_reads = HdmiReads::default();
         self.setup_rereads = SetupRereads::default();
         let expects_speaker_map = self.startup != Startup::Commands;
@@ -1517,6 +1522,7 @@ impl Actor {
             round.track(ticket, target);
         }
         self.synchronisation = Some(SynchronisationPhase::Querying(round));
+        self.machine.on_first_round_started(Instant::now());
     }
 
     fn enqueue_queries(&mut self) {
@@ -1708,12 +1714,14 @@ impl Actor {
         let mut search_ended = false;
         let mut preset_switched = false;
         let mut source_was_known = false;
+        let mut main_zone_was_off = false;
         self.snapshot.send_if_modified(|snapshot| {
             if let StateChange::DeviceDetail(DeviceDetail::SpeakerPreset(_)) = change {
                 let details = &snapshot.state.device.details;
                 preset_switched = details.contains_key(&DeviceDetailKind::SpeakerPreset);
             }
             source_was_known = snapshot.state.main.source.is_some();
+            main_zone_was_off = snapshot.state.main.power == Some(false);
             let availability_before = snapshot.state.audio.sound_detail_availability.clone();
             let was_searched = snapshot.state.device.headphones_searched;
             changed = snapshot.state.apply(change);
@@ -1811,6 +1819,11 @@ impl Actor {
             self.follow_heos_source();
         }
         let online = self.machine.state() == ConnectionState::Online;
+        let outdates_first_round = (main_source_changed && source_was_known)
+            || (main_zone_switched_on && main_zone_was_off);
+        if outdates_first_round && !online {
+            self.first_round_outdated = true;
+        }
         // During synchronisation the read that follows it covers the change.
         if signal_channels_changed && online {
             self.refresh_speaker_map();
@@ -3025,7 +3038,18 @@ impl Actor {
             return;
         }
         self.publish_connection();
+        // Ahead of the several dozen reads that follow.
+        let is_outdated = std::mem::take(&mut self.first_round_outdated);
+        if is_outdated {
+            self.read_unpushed(QueryTarget::ChannelLayout);
+            self.read_unpushed(QueryTarget::Resolution);
+            self.read_unpushed(QueryTarget::OnScreenMenu);
+        }
         self.read_after_online(now);
+        // Again, in case the source changed so late that the picture had not settled.
+        if is_outdated {
+            self.resolution_read_at = Some(now + RESOLUTION_SETTLE);
+        }
         if self.capabilities.is_none() {
             self.schedule_device_info_retry(now);
         }

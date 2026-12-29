@@ -129,7 +129,11 @@ impl ConnectionMachine {
         }
     }
 
-    pub fn on_first_round_started(&mut self, _now: Instant) {}
+    /// The round gets the whole deadline: connecting and the reads before it take seconds of
+    /// their own, and commands sent meanwhile make the round longer.
+    pub fn on_first_round_started(&mut self, now: Instant) {
+        self.connect_started = Some(now);
+    }
 
     pub fn connect_deadline_passed(&self, now: Instant) -> bool {
         let connecting = matches!(
