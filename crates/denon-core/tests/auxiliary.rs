@@ -10,7 +10,8 @@ use denon_core::{
     SimulatedReceiver, SimulatorProfile,
 };
 use denon_protocol::{
-    Changed, ChannelCell, ChannelPresence, Command, NowPlaying, OverviewArea, SpeakerMap, Zone,
+    Changed, ChannelCell, ChannelPresence, Command, NowPlaying, OverviewArea, SoundDetailKind,
+    SpeakerMap, Zone,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -652,6 +653,66 @@ async fn the_speaker_map_is_expected_again_after_a_reconnect() {
         *event == Event::SpeakerMapExpected(false)
     })
     .await;
+}
+
+async fn wait_until_nothing_is_expected(handle: &ReceiverHandle) {
+    let settled = async {
+        while handle.snapshot().details_expected {
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    };
+    tokio::time::timeout(DEADLINE, settled)
+        .await
+        .expect("nothing expected any more before the deadline");
+}
+
+fn knows_the_dialogue_enhancer(handle: &ReceiverHandle) -> bool {
+    let details = handle.snapshot().state.audio.sound_details;
+    details.contains_key(&SoundDetailKind::DialogueEnhancer)
+}
+
+/// Until then an application must not say that the model lacks what it has not told.
+#[tokio::test]
+async fn details_are_expected_until_the_reads_after_going_online_have_ended() {
+    let (receiver, handle, mut events) = start_online(SimulatorProfile::X3800h, None).await;
+    assert!(handle.snapshot().details_expected);
+    assert!(!knows_the_dialogue_enhancer(&handle));
+    wait_until_nothing_is_expected(&handle).await;
+    assert!(knows_the_dialogue_enhancer(&handle));
+    receiver.drop_connections();
+    wait_for(&mut events, |event| {
+        *event == Event::Connection(ConnectionState::Synchronising)
+    })
+    .await;
+    assert!(handle.snapshot().details_expected, "asked anew");
+    wait_until_nothing_is_expected(&handle).await;
+}
+
+#[tokio::test]
+async fn a_question_without_an_answer_ends_the_wait_for_details_too() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_unanswered(&["PSDEH ?"]);
+    let handle = Receiver::spawn_with_ports(device(&receiver, None), receiver.device_ports());
+    wait_until_nothing_is_expected(&handle).await;
+    assert!(!knows_the_dialogue_enhancer(&handle));
+}
+
+/// What only some models have is not asked for before the model is known.
+#[tokio::test]
+async fn details_stay_expected_while_the_model_is_unknown() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_http_available(false);
+    let handle = Receiver::spawn_with_ports(device(&receiver, None), receiver.device_ports());
+    let settled = async {
+        while !knows_the_dialogue_enhancer(&handle) {
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    };
+    tokio::time::timeout(DEADLINE, settled).await.unwrap();
+    assert!(handle.snapshot().details_expected);
+    receiver.set_http_available(true);
+    wait_until_nothing_is_expected(&handle).await;
+    assert!(handle.snapshot().capabilities.is_some());
 }
 
 fn overview_reads(receiver: &SimulatedReceiver, area: OverviewArea) -> usize {

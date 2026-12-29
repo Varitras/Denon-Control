@@ -208,6 +208,7 @@ mod tests {
                     state,
                     capabilities: None,
                     speaker_map_expected: false,
+                    details_expected: false,
                     hdmi_read: HdmiRead::default(),
                     dirac_slot_awaited: false,
                 },

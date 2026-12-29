@@ -3210,6 +3210,7 @@ mod tests {
             state: ReceiverState::default(),
             capabilities: Some(capabilities(zones)),
             speaker_map_expected: false,
+            details_expected: false,
             hdmi_read: Default::default(),
             dirac_slot_awaited: false,
         }
@@ -3297,6 +3298,7 @@ mod tests {
                 state: state.clone(),
                 capabilities: Some(capabilities(2)),
                 speaker_map_expected: false,
+                details_expected: false,
                 hdmi_read: Default::default(),
                 dirac_slot_awaited: false,
             });
@@ -7766,6 +7768,7 @@ mod tests {
             state,
             capabilities: model.capabilities.clone(),
             speaker_map_expected: false,
+            details_expected: false,
             hdmi_read: Default::default(),
             dirac_slot_awaited: false,
         });

@@ -220,6 +220,7 @@ mod tests {
                 quick_select_slots: None,
             }),
             speaker_map_expected: false,
+            details_expected: false,
             hdmi_read: Default::default(),
             dirac_slot_awaited: false,
         }
@@ -268,6 +269,7 @@ mod tests {
             state: ReceiverState::default(),
             capabilities: None,
             speaker_map_expected: false,
+            details_expected: false,
             hdmi_read: Default::default(),
             dirac_slot_awaited: false,
         };

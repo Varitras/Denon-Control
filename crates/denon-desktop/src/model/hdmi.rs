@@ -488,6 +488,7 @@ mod tests {
             state,
             capabilities: Some(capabilities()),
             speaker_map_expected: false,
+            details_expected: false,
             hdmi_read,
             dirac_slot_awaited: false,
         }

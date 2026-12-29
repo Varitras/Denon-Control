@@ -31,6 +31,7 @@ fn snapshot(connection: ConnectionState) -> Snapshot {
         state: ReceiverState::default(),
         capabilities: None,
         speaker_map_expected: false,
+        details_expected: false,
         hdmi_read: HdmiRead::default(),
         dirac_slot_awaited: false,
     }

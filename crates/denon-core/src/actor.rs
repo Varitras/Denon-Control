@@ -244,6 +244,11 @@ pub struct Snapshot {
     /// ends, with a map, a failure or the answer that the model has none. Lets an application
     /// keep room for the grids instead of adding them when they arrive.
     pub speaker_map_expected: bool,
+    /// Values are still to be asked for on this connection: from the start until every question
+    /// that follows going online was answered or ran out of time, and as long as the model is not
+    /// known, whose own values are not asked for before. A value missing until then may still
+    /// come. Ends without an event, like `dirac_slot_awaited`. Never set for `Startup::Commands`.
+    pub details_expected: bool,
     /// How the HDMI read rounds of this connection went; the values are in `state.hdmi`.
     pub hdmi_read: HdmiRead,
     /// The main zone changed its source and neither the receiver nor its list has told the new
@@ -371,6 +376,7 @@ impl Receiver {
             state: ReceiverState::default(),
             capabilities: None,
             speaker_map_expected: startup != Startup::Commands,
+            details_expected: startup != Startup::Commands,
             hdmi_read: HdmiRead::default(),
             dirac_slot_awaited: false,
         });
@@ -442,6 +448,7 @@ impl Receiver {
             speaker_map_unsupported: false,
             hdmi_reads: HdmiReads::default(),
             setup_rereads: SetupRereads::default(),
+            outstanding_details: BTreeSet::new(),
             switched_off: SwitchedOff::default(),
         };
         tokio::spawn(actor.run().instrument(span));
@@ -1264,6 +1271,8 @@ struct Actor {
     speaker_map_unsupported: bool,
     hdmi_reads: HdmiReads,
     setup_rereads: SetupRereads,
+    /// The questions behind `Snapshot::details_expected` without an answer yet.
+    outstanding_details: BTreeSet<u64>,
     switched_off: SwitchedOff,
 }
 
@@ -1414,7 +1423,8 @@ impl Actor {
         self.first_round_outdated = false;
         self.hdmi_reads = HdmiReads::default();
         self.setup_rereads = SetupRereads::default();
-        let expects_speaker_map = self.startup != Startup::Commands;
+        self.outstanding_details.clear();
+        let reads_everything = self.startup != Startup::Commands;
         self.set_capabilities(None);
         self.clear_heos();
         self.device_info_failures = 0;
@@ -1424,7 +1434,8 @@ impl Actor {
                 unrecognised,
                 ..ReceiverState::default()
             };
-            snapshot.speaker_map_expected = expects_speaker_map;
+            snapshot.speaker_map_expected = reads_everything;
+            snapshot.details_expected = reads_everything;
             snapshot.hdmi_read = HdmiRead::default();
         });
         self.publish(Event::StateReset);
@@ -1484,8 +1495,10 @@ impl Actor {
             // reads over HTTP failed while it was down.
             self.web_control_patience = Patience::default();
             self.app_command_patience = Patience::default();
+            let first = self.next_ticket;
             self.enqueue_queries();
             self.read_after_online(now);
+            self.await_details_since(first);
             return;
         }
         self.schedule_device_info_retry(now);
@@ -3025,6 +3038,9 @@ impl Actor {
     fn on_resolved(&mut self, resolved: Resolved, now: Instant) {
         self.on_hdmi_resolved(resolved.ticket, resolved.confirmed, now);
         self.on_menu_mask_resolved(resolved.ticket, resolved.confirmed, now);
+        if self.outstanding_details.remove(&resolved.ticket) {
+            self.publish_details_expected();
+        }
         if self.setup_rereads.ends_round(resolved.ticket) {
             self.reread_setup_values();
         }
@@ -3047,6 +3063,7 @@ impl Actor {
             return;
         }
         self.publish_connection();
+        let first = self.next_ticket;
         // Ahead of the several dozen reads that follow.
         let is_outdated = std::mem::take(&mut self.first_round_outdated);
         if is_outdated {
@@ -3055,6 +3072,7 @@ impl Actor {
             self.read_unpushed(QueryTarget::OnScreenMenu);
         }
         self.read_after_online(now);
+        self.await_details_since(first);
         // Again, in case the source changed so late that the picture had not settled.
         if is_outdated {
             self.resolution_read_at = Some(now + RESOLUTION_SETTLE);
@@ -3076,6 +3094,22 @@ impl Actor {
         self.read_receiver_names();
         self.schedule_resolution_poll(now);
         self.schedule_dirac_list_read(now);
+    }
+
+    /// Every question queued from the ticket `first` on belongs to the reads after going online.
+    fn await_details_since(&mut self, first: u64) {
+        self.outstanding_details.extend(first..self.next_ticket);
+        self.publish_details_expected();
+    }
+
+    fn publish_details_expected(&self) {
+        let may_come = self.capabilities.is_none() || !self.outstanding_details.is_empty();
+        let expected = may_come && self.startup != Startup::Commands;
+        self.snapshot.send_if_modified(|snapshot| {
+            let changed = snapshot.details_expected != expected;
+            snapshot.details_expected = expected;
+            changed
+        });
     }
 
     /// Every error of the link — I/O, end of stream, an over-long line, a missed deadline —
