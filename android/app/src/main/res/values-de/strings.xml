@@ -11,6 +11,7 @@
     <string name="permission_title">Heimnetz</string>
     <string name="permission_reason">Die App spricht über das Heimnetz mit dem Receiver. Android fragt vorher, ob sie das darf.</string>
     <string name="permission_continue">Weiter</string>
+    <string name="permission_ask_again">Erneut fragen</string>
     <string name="permission_refused">Ohne Zugriff auf Geräte in der Nähe erreicht die App keinen Receiver. Erlauben lässt er sich in den Android-Einstellungen unter Berechtigungen.</string>
     <string name="wifi_missing">Kein WLAN</string>
     <string name="wifi_missing_detail">Der Receiver ist nur im Heimnetz erreichbar.</string>

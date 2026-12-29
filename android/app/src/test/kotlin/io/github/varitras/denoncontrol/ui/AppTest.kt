@@ -54,11 +54,14 @@ class AppTest : AppScreen() {
     }
 
     @Test
-    fun `a refused permission leads to Android's settings`() {
+    fun `a refused permission leads to Android's settings and can be asked for again`() {
         show(FakeReceiverLink(LIVING_ROOM), LocalNetworkAccess.Askable)
             .let { model -> screen.runOnIdle { model.setAccess(LocalNetworkAccess.Refused) } }
         tap("Open settings")
         assertEquals(listOf("app settings"), asked)
+        // Android tells a question only wiped away in the same words as one refused for good.
+        tap("Ask again")
+        assertEquals(listOf("app settings", "permission"), asked)
     }
 
     @Test

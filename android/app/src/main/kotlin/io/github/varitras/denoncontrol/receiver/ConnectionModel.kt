@@ -108,7 +108,7 @@ class ConnectionModel(
     }
 
     fun setAccess(access: LocalNetworkAccess) {
-        // Asked again, Android would not show its question a third time, so this stays known.
+        // Android tells it only right after the question, so it stays known here.
         val isStillRefused =
             facts.access == LocalNetworkAccess.Refused && access == LocalNetworkAccess.Askable
         if (!isStillRefused) change(facts.copy(access = access))

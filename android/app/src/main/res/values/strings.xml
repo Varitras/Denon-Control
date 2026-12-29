@@ -11,6 +11,7 @@
     <string name="permission_title">Home network</string>
     <string name="permission_reason">The app talks to the receiver over the home network. Android wants to know first whether it may.</string>
     <string name="permission_continue">Continue</string>
+    <string name="permission_ask_again">Ask again</string>
     <string name="permission_refused">Without access to devices nearby the app does not reach a receiver. Android’s settings allow it under Permissions.</string>
     <string name="wifi_missing">No Wi-Fi</string>
     <string name="wifi_missing_detail">The receiver can be reached in the home network only.</string>

@@ -110,8 +110,11 @@ private fun permissionStatus(canAsk: Boolean, system: SystemActions): Status {
         val next = Step(stringResource(R.string.permission_continue), system.askForLocalNetwork)
         return Status(Icons.Rounded.Lan, title, stringResource(R.string.permission_reason), listOf(next))
     }
-    val next = Step(stringResource(R.string.open_settings), system.openAppSettings)
-    return Status(Icons.Rounded.Lan, title, stringResource(R.string.permission_refused), listOf(next))
+    val steps = listOf(
+        Step(stringResource(R.string.open_settings), system.openAppSettings),
+        Step(stringResource(R.string.permission_ask_again), system.askForLocalNetwork)
+    )
+    return Status(Icons.Rounded.Lan, title, stringResource(R.string.permission_refused), steps)
 }
 
 @Composable

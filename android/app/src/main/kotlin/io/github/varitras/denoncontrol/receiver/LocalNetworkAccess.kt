@@ -13,7 +13,10 @@ enum class LocalNetworkAccess {
     /** Android would show its question. */
     Askable,
 
-    /** Refused for good: only Android's settings can change it. */
+    /**
+     * Refused, mostly for good, and then only Android's settings can change it. Android says the same
+     * of a question that was only wiped away, and that one it would show again.
+     */
     Refused
 }
 
@@ -25,7 +28,7 @@ object LocalNetworkPermission {
 
     /**
      * [wasAnswered]: Android's question was just answered. Without that a permission never asked for
-     * looks the same as one refused for good.
+     * looks the same as a refused one.
      */
     fun access(activity: Activity, wasAnswered: Boolean): LocalNetworkAccess {
         val isNeeded = Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN
