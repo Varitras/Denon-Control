@@ -26,12 +26,14 @@ import io.github.varitras.denoncontrol.receiver.FakeReceiverLink
 import io.github.varitras.denoncontrol.receiver.LocalNetworkAccess
 import io.github.varitras.denoncontrol.receiver.receiverView
 import io.github.varitras.denoncontrol.ui.theme.colourScheme
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 
 private const val DEN = "Den"
 
@@ -107,6 +109,22 @@ class AppTest : AppScreen() {
         show(link)
         tap("Set up again")
         screen.onNodeWithText("Set up a receiver").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a volume bar that goes away under the finger lets go of the volume`() {
+        val link = FakeReceiverLink(LIVING_ROOM)
+        val model = show(link)
+        link.tell(Connection.Online)
+        bar.performTouchInput {
+            down(center)
+            moveBy(Offset(width / 10f, 0f))
+        }
+        screen.runOnIdle { home.startArranging() }
+        screen.waitForIdle()
+        link.tell(Connection.Online, volume = -60f)
+        ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
+        assertEquals(-60f, model.state.value.volume.decibels)
     }
 
     @Test

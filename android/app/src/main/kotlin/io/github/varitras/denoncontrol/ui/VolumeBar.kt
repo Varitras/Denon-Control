@@ -25,11 +25,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -143,6 +145,12 @@ private fun Slider(volume: VolumeState, actions: VolumeActions, orientation: Ori
     val onFilled = if (isMuted) colours.surface else colours.onPrimary
     val part = volume.decibels?.let { ((it - volume.minimum) / SCALE_LENGTH).coerceIn(0f, 1f) } ?: 0f
     var isDragging by remember { mutableStateOf(false) }
+    // A page that changes or a phone that turns takes the bar away without the end of the drag.
+    val endDrag by rememberUpdatedState(actions.endDrag)
+    DisposableEffect(isDragging) {
+        val began = isDragging
+        onDispose { if (began) endDrag() }
+    }
     val shownPart = glide(part, isAtOnce = isDragging)
     // Upwards is louder, and against the direction pixels are counted in.
     var pixels by remember { mutableIntStateOf(0) }
@@ -163,10 +171,7 @@ private fun Slider(volume: VolumeState, actions: VolumeActions, orientation: Ori
                     isDragging = true
                     actions.startDrag()
                 },
-                onDragStopped = {
-                    isDragging = false
-                    actions.endDrag()
-                }
+                onDragStopped = { isDragging = false }
             ),
         Alignment.Center
     ) {
