@@ -111,6 +111,7 @@
     <string name="arrange_home">Arrange the start page</string>
     <string name="arrange_page">Arrange %1$s</string>
     <string name="arrange_hint">Hold and drag to move</string>
+    <string name="arrange_hint_short">Hold and drag</string>
     <string name="done">Done</string>
     <string name="undo">Undo</string>
     <string name="page_menu">More for this page</string>

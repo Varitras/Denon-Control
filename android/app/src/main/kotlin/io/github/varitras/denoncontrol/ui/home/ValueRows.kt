@@ -84,7 +84,8 @@ fun ValueRows(rows: List<ValueRow>, modifier: Modifier = Modifier) = BoxWithCons
         }
     }
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-    Column(Modifier.fillMaxSize(), Arrangement.SpaceEvenly) {
+    // A row by itself stands where the first one always does.
+    Column(Modifier.fillMaxSize(), if (layout.count == 1) Arrangement.Top else Arrangement.SpaceEvenly) {
         rows.take(layout.count).forEach { row ->
             Row(
                 Modifier.fillMaxWidth(),

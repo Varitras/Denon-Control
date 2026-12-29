@@ -30,6 +30,7 @@ import io.github.varitras.denoncontrol.settings.HomeSettings
 import io.github.varitras.denoncontrol.settings.SettingsStore
 import io.github.varitras.denoncontrol.tiles.Covers
 import io.github.varitras.denoncontrol.tiles.HomeModel
+import io.github.varitras.denoncontrol.ui.home.ArrangeBar
 import io.github.varitras.denoncontrol.ui.home.HomeContent
 import io.github.varitras.denoncontrol.ui.home.RunningZone2
 import io.github.varitras.denoncontrol.ui.home.textProblems
@@ -53,7 +54,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
-private enum class Shown { Signal, Sound, Player, More, Appearance, About, Standby }
+private enum class Shown { Signal, Sound, Player, More, Appearance, About, Standby, Volume, Arranging }
 
 private data class PageLook(
     val page: Shown = Shown.Signal,
@@ -111,6 +112,8 @@ class PageLooksTest {
         Shown.More -> MorePage(home.state.value.pages.pages, MoreActions({}, {}, {}, {}))
         Shown.Appearance -> AppearancePage(HomeSettings(), home, openLanguage = {}, back = {})
         Shown.About -> AboutPage(openLink = {}, openLicences = {}, back = {})
+        Shown.Volume -> VolumeBar(volume, VolumeActions({}, {}, {}, {}, {}))
+        Shown.Arranging -> ArrangeBar(home.state.value, home)
         Shown.Standby -> StatusPage(standbyStatus {}) { RunningZone2(content) }
     }
 
@@ -124,7 +127,7 @@ class PageLooksTest {
 
     private fun looks(page: Shown, vararg scenes: ReceiverView) = scenes.flatMap { scene ->
         listOf(1f, 2f).flatMap { fontScale ->
-            listOf(360.dp, 411.dp).flatMap { width ->
+            listOf(320.dp, 360.dp, 411.dp).flatMap { width ->
                 listOf(Locale.GERMAN, Locale.ENGLISH).flatMap { locale ->
                     listOf(true, false).map {
                         PageLook(page, scene, fontScale, isDark = it, locale, width, isCurrent = it)
@@ -151,6 +154,12 @@ class PageLooksTest {
 
     @Test
     fun `the sound page cuts nothing off`() = assertLegible(looks(Shown.Sound, *scenes))
+
+    @Test
+    fun `the volume bar cuts nothing off`() = assertLegible(looks(Shown.Volume, Scenes.film))
+
+    @Test
+    fun `the bar above a page that is arranged cuts nothing off`() = assertLegible(looks(Shown.Arranging, Scenes.film))
 
     @Test
     fun `the player cuts nothing off`() = assertLegible(looks(Shown.Player, Scenes.music, Scenes.station))

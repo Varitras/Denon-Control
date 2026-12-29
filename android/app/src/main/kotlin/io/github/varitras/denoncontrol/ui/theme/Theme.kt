@@ -18,6 +18,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -236,6 +237,9 @@ private fun typography(): Typography {
         copy(fontFamily = headline, fontWeight = FontWeight(HEADLINE_WEIGHT), letterSpacing = (-0.01).em)
 
     fun TextStyle.asTitle() = copy(fontFamily = title, fontWeight = FontWeight(TITLE_WEIGHT))
+
+    // Long German words in large type.
+    fun TextStyle.hyphenated() = copy(hyphens = Hyphens.Auto)
     val base = Typography()
     return base.copy(
         displayLarge = base.displayLarge.asHeadline(),
@@ -243,10 +247,12 @@ private fun typography(): Typography {
         displaySmall = base.displaySmall.asHeadline(),
         headlineLarge = base.headlineLarge.asHeadline(),
         headlineMedium = base.headlineMedium.asHeadline(),
-        headlineSmall = base.headlineSmall.asHeadline(),
-        titleLarge = base.titleLarge.asTitle(),
-        titleMedium = base.titleMedium.asTitle(),
+        headlineSmall = base.headlineSmall.asHeadline().hyphenated(),
+        titleLarge = base.titleLarge.asTitle().hyphenated(),
+        titleMedium = base.titleMedium.asTitle().hyphenated(),
         titleSmall = base.titleSmall.asTitle(),
+        bodyLarge = base.bodyLarge.hyphenated(),
+        bodyMedium = base.bodyMedium.hyphenated(),
         labelLarge = base.labelLarge.asTitle()
     )
 }

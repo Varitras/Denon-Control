@@ -54,13 +54,18 @@ internal fun Density.smallest(style: TextStyle): TextStyle = style.sizes(this, S
 @Composable
 internal fun rememberMeasurer() = rememberTextMeasurer(MEASURED_TEXTS)
 
+/** They stay beside their number. */
+private val UNITS = setOf("kHz", "Bit", "bit", "dB", "min")
+
 private class FittedText(val text: String, val style: TextStyle)
 
 private fun TextLayoutResult.isWhole(space: Constraints): Boolean {
     val text = layoutInput.text
+    val lineStarts = (1 until lineCount).map(::getLineStart)
     // A word wider than the line is broken in the middle.
-    val breaksWord = (1 until lineCount).any { line -> !text[getLineStart(line) - 1].isWhitespace() }
-    return !hasVisualOverflow && size.height <= space.maxHeight && !breaksWord
+    val breaksWord = lineStarts.any { start -> !text[start - 1].isWhitespace() }
+    val leavesNumber = lineStarts.any { start -> text.substring(start).substringBefore(' ') in UNITS }
+    return !hasVisualOverflow && size.height <= space.maxHeight && !breaksWord && !leavesNumber
 }
 
 private fun TextMeasurer.fit(

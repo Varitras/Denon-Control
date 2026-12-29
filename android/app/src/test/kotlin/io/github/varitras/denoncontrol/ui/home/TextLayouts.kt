@@ -44,18 +44,22 @@ private fun ShownText.problems(within: Rect, mayEndInDots: Boolean): List<String
         val end = layout.getLineEnd(line)
         !text[end - 1].isWhitespace() && text[end - 1] != '-' && !text[end].isWhitespace()
     }
+    val leavesNumber = lines.drop(1).any { text.substring(layout.getLineStart(it)) in setOf("kHz", "Bit", "bit") }
     val isOutside = place.left < within.left - ROUNDING || place.top < within.top - ROUNDING ||
         place.right > within.right + ROUNDING || place.bottom > within.bottom + ROUNDING
     return listOfNotNull(
         "“$text” is cut off".takeIf { isCut },
         "“$text” ends in dots".takeIf { hasDots && !mayEndInDots },
         "“$text” breaks in a word".takeIf { breaksWord && !hasDots },
+        "“$text” parts number and unit".takeIf { leavesNumber },
         "“$text” leaves its tile: $place in $within".takeIf { isOutside }
     )
 }
 
 private fun List<ShownText>.overlaps(): List<String> = flatMapIndexed { index, one ->
     drop(index + 1).filter { other ->
+        // The volume is written once in each of its two colours.
+        if (one.text == other.text && one.place == other.place) return@filter false
         val shared = one.place.intersect(other.place)
         shared.width > ROUNDING && shared.height > ROUNDING
     }.map { "“${one.text}” lies over “${it.text}”" }

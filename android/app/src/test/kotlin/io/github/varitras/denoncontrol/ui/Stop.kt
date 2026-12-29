@@ -10,6 +10,9 @@ import androidx.compose.ui.unit.Density
 
 private const val LEAST_TOUCH = 48f
 
+/** Android widens what a finger finds, but not what the eye sees. */
+private const val LEAST_SEEN = 24f
+
 /** The height of Material's own slider, which Android widens under the finger. */
 private const val SLIDER_HEIGHT = 44f
 
@@ -79,6 +82,7 @@ class Stop(private val node: SemanticsNode) {
         return listOfNotNull(
             "$this has no name".takeIf { words.isBlank() },
             "$this has no role".takeIf { !hasRole },
+            "$this has no room: ${node.size}".takeIf { node.size.width < LEAST_SEEN * density.density },
             "$this is too small: $touch".takeIf { isWhole && (touch.width < least || touch.height < leastHeight) }
         )
     }

@@ -97,6 +97,17 @@ class ReadAloudTest : AppScreen() {
     }
 
     @Test
+    @Config(qualifiers = "de-w320dp-h700dp-xhdpi")
+    fun `the player's buttons keep their room on the narrowest phone`() {
+        start(Scenes.music)
+        screen.runOnIdle { home.turnTo(PageId.Music) }
+        tap("Paper Boats")
+        val problems = listen("player")
+        assertTrue(stops().any { it.words == "Wiederholen" })
+        assertEquals(problems.joinToString("\n"), 0, problems.size)
+    }
+
+    @Test
     fun `a tile is one sentence, with its arranging as an action`() {
         start(Scenes.game)
         screen.runOnIdle { home.turnTo(PageId.Engineering) }

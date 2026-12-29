@@ -3,6 +3,7 @@ package io.github.varitras.denoncontrol.ui.parts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -12,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
@@ -46,6 +48,9 @@ private const val VALUE_LINES = 3
 /** The room between columns is part of each, so that they stand in line with one value and with two. */
 private val BeforeNext = Modifier.padding(end = Spacing.gap)
 
+/** From this text size on a name has a line of its own above its values. */
+private const val STACKED_FROM = 1.5f
+
 /** All the [rows], as high as they need; what arrives stands beside what leaves. */
 @Composable
 fun Table(title: String, rows: List<ValueRow>, modifier: Modifier = Modifier) = Column(
@@ -57,43 +62,62 @@ fun Table(title: String, rows: List<ValueRow>, modifier: Modifier = Modifier) = 
 ) {
     val colours = MaterialTheme.colorScheme
     val hasOutputs = rows.any { it.output != null }
-    Row(Modifier.padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        FittingText(title, MaterialTheme.typography.titleMedium, Modifier.weight(1f).then(BeforeNext).asHeading())
-        if (hasOutputs) {
-            val quiet = colours.onSurfaceVariant
+    val isStacked = LocalDensity.current.fontScale >= STACKED_FROM
+    val heading = @Composable { modifier: Modifier ->
+        FittingText(title, MaterialTheme.typography.titleMedium, modifier.asHeading(), maxLines = 2)
+    }
+    if (hasOutputs) {
+        NameAndValues(isStacked, Modifier.padding(bottom = 4.dp), heading) {
             val side = Modifier.weight(1f).then(BeforeNext).unspoken()
-            FittingText(stringResource(R.string.signal_in), TileType.name, side, quiet)
-            FittingText(stringResource(R.string.signal_out), TileType.name, side, quiet)
+            FittingText(stringResource(R.string.signal_in), TileType.name, side, colours.onSurfaceVariant)
+            FittingText(stringResource(R.string.signal_out), TileType.name, side, colours.onSurfaceVariant)
         }
+    } else {
+        heading(Modifier.padding(bottom = 4.dp))
     }
     rows.forEachIndexed { index, row ->
         if (index > 0) HorizontalDivider(color = colours.outlineVariant.copy(alpha = DIVIDER_ALPHA))
-        TableRow(row)
+        TableRow(row, isStacked)
+    }
+}
+
+/** The name in the first of three columns, or above the other two. */
+@Composable
+private fun NameAndValues(
+    isStacked: Boolean,
+    modifier: Modifier,
+    name: @Composable (Modifier) -> Unit,
+    values: @Composable RowScope.() -> Unit
+) {
+    if (isStacked) {
+        return Column(modifier) {
+            name(Modifier)
+            Row(verticalAlignment = Alignment.CenterVertically, content = values)
+        }
+    }
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        name(Modifier.weight(1f).then(BeforeNext))
+        Row(Modifier.weight(2f), verticalAlignment = Alignment.CenterVertically, content = values)
     }
 }
 
 @Composable
-private fun TableRow(row: ValueRow) = Row(
-    Modifier
-        .fillMaxWidth()
-        .heightIn(min = ROW_HEIGHT)
-        .semantics(mergeDescendants = true) {}
-        .padding(vertical = 4.dp),
-    verticalAlignment = Alignment.CenterVertically
-) {
+private fun TableRow(row: ValueRow, isStacked: Boolean) {
     val colours = MaterialTheme.colorScheme
-    val style = TileType.table
-    FittingText(row.name, TileType.name, Modifier.weight(1f).then(BeforeNext), colours.onSurfaceVariant, maxLines = 2)
-    val values = if (row.output == null) 2f else 1f
-    FittingText(
-        listOf(row.value),
-        style,
-        Modifier.weight(values).then(BeforeNext),
-        maxLines = VALUE_LINES,
-        spoken = spokenValue(row)
-    )
-    row.output?.let {
-        val colour = if (row.isConverted) colours.tertiary else colours.onSurface
-        FittingText(it, style, Modifier.weight(1f).then(BeforeNext).unspoken(), colour, VALUE_LINES)
+    NameAndValues(
+        isStacked,
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = ROW_HEIGHT)
+            .semantics(mergeDescendants = true) {}
+            .padding(vertical = 4.dp),
+        name = { FittingText(row.name, TileType.name, it, colours.onSurfaceVariant, maxLines = 2) }
+    ) {
+        val value = Modifier.weight(1f).then(BeforeNext)
+        FittingText(listOf(row.value), TileType.table, value, maxLines = VALUE_LINES, spoken = spokenValue(row))
+        row.output?.let {
+            val colour = if (row.isConverted) colours.tertiary else colours.onSurface
+            FittingText(it, TileType.table, value.unspoken(), colour, VALUE_LINES)
+        }
     }
 }

@@ -63,6 +63,7 @@ import io.github.varitras.denoncontrol.ui.home.soundLine
 import io.github.varitras.denoncontrol.ui.parts.FittingText
 import io.github.varitras.denoncontrol.ui.parts.sourceName
 import io.github.varitras.denoncontrol.ui.theme.Shapes
+import io.github.varitras.denoncontrol.ui.theme.Sizes
 import io.github.varitras.denoncontrol.ui.theme.Spacing
 import io.github.varitras.denoncontrol.ui.theme.withTabularDigits
 
@@ -195,25 +196,38 @@ internal fun timeText(milliseconds: Long): String {
 
 /** A station has nothing to skip, shuffle or repeat. */
 @Composable
-private fun Buttons(content: HomeContent, playing: PlayingView) = Row(
-    Modifier.fillMaxWidth(),
-    if (playing.canSkip) Arrangement.SpaceBetween else Arrangement.Center,
-    Alignment.CenterVertically
-) {
+private fun Buttons(content: HomeContent, playing: PlayingView) = BoxWithConstraints(Modifier.fillMaxWidth()) {
+    // The three in the middle give way on a narrow phone; the outer two are as small as can be.
+    val part = ((maxWidth - Sizes.touch * 2) / (MAIN_BUTTON + SKIP_BUTTON * 2)).coerceIn(SMALLEST_PART, 1f)
+    Row(
+        Modifier.fillMaxWidth(),
+        if (playing.canSkip) Arrangement.SpaceBetween else Arrangement.Center,
+        Alignment.CenterVertically
+    ) { PlayerButtons(content, playing, part) }
+}
+
+private const val SMALLEST_PART = 0.75f
+
+/** [part] of their usual size. */
+@Composable
+private fun PlayerButtons(content: HomeContent, playing: PlayingView, part: Float) {
     val controls = content.controls
     val (icon, label, task) = playOrPause(playing)
 
     @Composable
-    fun Skip(icon: ImageVector, label: Int, task: PlaybackTask) =
-        FilledTonalIconButton({ controls.playback(task) }, Modifier.size(SKIP_BUTTON), content.isCurrent, CircleShape) {
-            Icon(icon, stringResource(label), LARGE_ICON)
-        }
+    fun Skip(icon: ImageVector, label: Int, task: PlaybackTask) = FilledTonalIconButton({
+        controls.playback(task)
+    }, Modifier.size(SKIP_BUTTON * part), content.isCurrent, CircleShape) {
+        Icon(icon, stringResource(label), LARGE_ICON)
+    }
 
     if (playing.canSkip) {
         ShuffleButton(playing.shuffle, content)
         Skip(Icons.Rounded.SkipPrevious, R.string.previous, PlaybackTask.Previous)
     }
-    FilledIconButton({ controls.playback(task) }, Modifier.size(MAIN_BUTTON), content.isCurrent, Shapes.mainButton) {
+    FilledIconButton({
+        controls.playback(task)
+    }, Modifier.size(MAIN_BUTTON * part), content.isCurrent, Shapes.mainButton) {
         Icon(icon, stringResource(label), Modifier.size(40.dp))
     }
     if (playing.canSkip) {

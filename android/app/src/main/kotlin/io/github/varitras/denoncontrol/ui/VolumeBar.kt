@@ -9,7 +9,6 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -44,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -59,6 +59,7 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.max
 import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.receiver.VolumeState
 import io.github.varitras.denoncontrol.ui.parts.FittingText
@@ -87,12 +88,17 @@ class VolumeActions(
 )
 
 @Composable
-fun VolumeBar(volume: VolumeState, actions: VolumeActions, modifier: Modifier = Modifier) = Row(
-    modifier.alpha(if (volume.canSet) 1f else UNAVAILABLE_ALPHA).height(IntrinsicSize.Min),
-    horizontalArrangement = Arrangement.spacedBy(Spacing.gap)
-) {
-    Slider(volume, actions, Orientation.Horizontal, Modifier.weight(1f).fillMaxHeight().heightIn(min = Sizes.control))
-    MuteButton(volume, actions.setMuted, Modifier.width(56.dp).fillMaxHeight().heightIn(min = Sizes.control))
+fun VolumeBar(volume: VolumeState, actions: VolumeActions, modifier: Modifier = Modifier) {
+    val line = with(LocalDensity.current) { LARGE_LABEL.lineHeight.toDp() }
+    Row(
+        modifier
+            .alpha(if (volume.canSet) 1f else UNAVAILABLE_ALPHA)
+            .height(max(Sizes.control, line + Spacing.gap * 2)),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.gap)
+    ) {
+        Slider(volume, actions, Orientation.Horizontal, Modifier.weight(1f).fillMaxHeight())
+        MuteButton(volume, actions.setMuted, Modifier.width(56.dp).fillMaxHeight())
+    }
 }
 
 /** The same upright, for the side of a turned phone. */
@@ -179,12 +185,14 @@ private fun Slider(volume: VolumeState, actions: VolumeActions, orientation: Ori
     }
 }
 
+private val LARGE_LABEL @Composable get() = MaterialTheme.typography.headlineMedium.withTabularDigits
+
 @Composable
 private fun VolumeLabel(volume: VolumeState, colour: Color, orientation: Orientation, modifier: Modifier = Modifier) {
     val text = volumeText(volume)
     val unknown = stringResource(R.string.value_unknown)
     val main = if (volume.isMuted == true) stringResource(R.string.muted) else text?.main ?: unknown
-    val large = MaterialTheme.typography.headlineMedium.withTabularDigits
+    val large = LARGE_LABEL
     val small = MaterialTheme.typography.titleMedium.withTabularDigits
     if (orientation == Orientation.Vertical) {
         return Column(
@@ -201,8 +209,8 @@ private fun VolumeLabel(volume: VolumeState, colour: Color, orientation: Orienta
         horizontalArrangement = Arrangement.spacedBy(Spacing.gap),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(main, Modifier.weight(1f), color = colour, maxLines = 1, style = large)
-        Text(text?.other.orEmpty(), color = colour, maxLines = 1, style = small)
+        FittingText(main, large, Modifier.weight(1f), colour)
+        FittingText(text?.other.orEmpty(), small, Modifier.weight(1f), colour, textAlign = TextAlign.End)
     }
 }
 

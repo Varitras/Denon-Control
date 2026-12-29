@@ -108,6 +108,7 @@
     <string name="arrange_home">Startseite einrichten</string>
     <string name="arrange_page">%1$s einrichten</string>
     <string name="arrange_hint">Halten und ziehen verschiebt</string>
+    <string name="arrange_hint_short">Halten und ziehen</string>
     <string name="done">Fertig</string>
     <string name="undo">Rückgängig</string>
     <string name="page_menu">Mehr zu dieser Seite</string>
@@ -281,6 +282,6 @@
     <string name="licences_rust">Lizenzen: Rust-Teile</string>
     <string name="licences_rust_about">Bibliotheken der Receiver-Verbindung, mit vollem Wortlaut</string>
     <string name="licence_among_rust">Steht in der Liste der Rust-Teile</string>
-    <string name="uniffi">UniFFI-Quellcode</string>
+    <string name="uniffi">Quellcode von UniFFI</string>
     <string name="uniffi_about">Unverändert verwendet, Mozilla Public License 2.0</string>
 </resources>

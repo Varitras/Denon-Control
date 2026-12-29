@@ -85,7 +85,7 @@ fun ArrangeBar(state: HomeState, model: HomeModel, modifier: Modifier = Modifier
             Modifier.asHeading()
         )
         FittingText(
-            stringResource(R.string.arrange_hint),
+            listOf(stringResource(R.string.arrange_hint), stringResource(R.string.arrange_hint_short)),
             style.bodyMedium,
             colour = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 2
