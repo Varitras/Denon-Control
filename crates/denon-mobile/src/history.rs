@@ -90,12 +90,13 @@ impl SignalHistory {
         self.entries.iter().cloned().collect()
     }
 
-    /// Takes in what the receiver tells now. While it is still being read, and in standby, its
-    /// values say nothing about the signal.
+    /// Takes in what the receiver tells now. While it is still being read, its channel grid
+    /// included, and in standby, its values say nothing about the signal.
     pub fn observe(&mut self, snapshot: &Snapshot, now: Instant, unix_ms: u64) {
         let state = &snapshot.state;
-        let is_playing =
-            snapshot.connection == ConnectionState::Online && state.main.power != Some(false);
+        let is_read =
+            snapshot.connection == ConnectionState::Online && !snapshot.speaker_map_expected;
+        let is_playing = is_read && state.main.power != Some(false);
         let signal = Signal::of(state);
         if !is_playing || signal.is_unknown() {
             self.candidate = None;
@@ -182,7 +183,7 @@ impl SignalHistory {
 
 #[cfg(test)]
 mod tests {
-    use denon_core::{HdmiRead, NO_RESOLUTION};
+    use denon_core::{ChannelCell, ChannelPresence, HdmiRead, NO_RESOLUTION, SpeakerMap};
 
     use super::*;
 
@@ -332,6 +333,40 @@ mod tests {
         });
         course.wait(2_000);
         assert_eq!(course.formats(), ["PCM"]);
+    }
+
+    /// Until it is read the channels come from the layout, which tells them another way.
+    #[test]
+    fn a_channel_grid_that_comes_late_is_no_signal_change() {
+        let cell = |label| ChannelCell {
+            label,
+            index: 0,
+            row: 0,
+            column: 0,
+            presence: ChannelPresence::Active,
+        };
+        let grid = SpeakerMap {
+            input_signal: vec![cell("FL"), cell("FR")],
+            active_speakers: Vec::new(),
+            skipped_entries: 0,
+        };
+        let mut course = Course::new();
+        for _ in 0..2 {
+            course.change(|snapshot| {
+                snapshot.state.signal.channel_layout = Some("3/4/.1".to_owned());
+                snapshot.state.speaker_map = None;
+                snapshot.speaker_map_expected = true;
+            });
+            course.wait(5_000);
+            course.change(|snapshot| {
+                snapshot.state.speaker_map = Some(grid.clone());
+                snapshot.speaker_map_expected = false;
+            });
+            course.wait(5_000);
+        }
+        let entries = course.history.entries();
+        let channels: Vec<_> = entries.into_iter().map(|entry| entry.channels).collect();
+        assert_eq!(channels, [Reading::value("2.0")]);
     }
 
     #[test]
