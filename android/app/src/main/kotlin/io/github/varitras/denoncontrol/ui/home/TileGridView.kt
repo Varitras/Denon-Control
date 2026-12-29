@@ -186,8 +186,7 @@ fun TileGridView(
         HoldActions(
             holdTime = if (isArranging) HOLD_TO_MOVE else null,
             pickUp = { point ->
-                val tile = cells.tileAt(point, placed)
-                    ?.takeIf { isArranging || (keys.isEmpty && !it.tile.takesLongPress) }
+                val tile = cells.tileAt(point, placed)?.takeIf { isArranging || keys.isEmpty }
                 if (tile != null) {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     val finger = point - Offset(0f, scroll.value.toFloat())

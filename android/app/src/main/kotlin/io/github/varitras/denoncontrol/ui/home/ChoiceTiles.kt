@@ -67,20 +67,24 @@ fun SoundModeTile(content: HomeContent, isNarrow: Boolean) {
         val name = sound.category?.let { categoryName(it) } ?: sound.mode ?: stringResource(R.string.value_unknown)
         return SingleValue(stringResource(R.string.sound_mode), Shown(name), isNarrow = false)
     }
-    Choices(
-        listOf(categoryChoices(content)),
-        openAll = { content.open(HomeSheet.SoundModes) },
-        openAllLabel = stringResource(R.string.sound_mode_list)
-    )
+    Choices(listOf(categoryChoices(content) { content.open(HomeSheet.SoundModes) }))
 }
 
+/** With [openAll] a tap on the group chosen already leads to all sound modes. */
 @Composable
-fun categoryChoices(content: HomeContent): List<Choice> = SoundCategory.entries.map { category ->
-    Choice(
-        listOf(categoryName(category)),
-        isChosen = category == content.view.sound.category,
-        isEnabled = content.isCurrent
-    ) { content.controls.selectSoundCategory(category) }
+fun categoryChoices(content: HomeContent, openAll: (() -> Unit)? = null): List<Choice> {
+    val chosen = content.view.sound.category
+    val all = stringResource(R.string.sound_mode_list)
+    return SoundCategory.entries.map { category ->
+        val open = openAll.takeIf { category == chosen }
+        Choice(
+            listOf(categoryName(category)),
+            isChosen = category == chosen,
+            isEnabled = content.isCurrent,
+            clickLabel = all.takeIf { open != null },
+            choose = open ?: { content.controls.selectSoundCategory(category) }
+        )
+    }
 }
 
 @Composable

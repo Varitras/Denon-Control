@@ -15,7 +15,7 @@ suspend fun AwaitPointerEventScope.staysDown(down: PointerInputChange, holdTime:
         } while (isStill)
     } == null
 
-/** Knows of fingers on keys, where holding is for the key and not for the tile below it. */
+/** Knows of fingers on keys that repeat, where holding is for the key and not for the tile below it. */
 class HeldKeys {
     private var fingers = 0
     val isEmpty get() = fingers == 0

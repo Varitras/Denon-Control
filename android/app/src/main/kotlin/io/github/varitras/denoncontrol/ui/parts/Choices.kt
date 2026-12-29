@@ -2,7 +2,7 @@ package io.github.varitras.denoncontrol.ui.parts
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,22 +48,24 @@ class Choice(
     /** Not one to be chosen itself, but the way to more. */
     val opensMore: Boolean = false,
     val spoken: String = names.first(),
+    /** What a tap does, for a screen reader, where it is not choosing. */
+    val clickLabel: String? = null,
     val choose: () -> Unit
 )
 
 /** Rows of buttons that fill the place they get. */
 @Composable
-fun Choices(rows: List<List<Choice>>, openAll: (() -> Unit)? = null, openAllLabel: String? = null) =
+fun Choices(rows: List<List<Choice>>) =
     Column(Modifier.fillMaxSize().padding(CHOICE_PADDING), Arrangement.spacedBy(CHOICE_GAP)) {
         rows.forEach { row ->
             Row(Modifier.fillMaxWidth().weight(1f), Arrangement.spacedBy(CHOICE_GAP)) {
-                row.forEach { ChoiceButton(it, openAll, openAllLabel, Modifier.weight(1f)) }
+                row.forEach { ChoiceButton(it, Modifier.weight(1f)) }
             }
         }
     }
 
 @Composable
-private fun ChoiceButton(choice: Choice, openAll: (() -> Unit)?, openAllLabel: String?, modifier: Modifier) {
+private fun ChoiceButton(choice: Choice, modifier: Modifier) {
     val colours = MaterialTheme.colorScheme
     val full = if (choice.isChosen) colours.onSecondaryContainer else colours.onSurfaceVariant
     val colour = full.copy(alpha = if (choice.isAvailable) 1f else UNAVAILABLE_ALPHA)
@@ -73,12 +75,7 @@ private fun ChoiceButton(choice: Choice, openAll: (() -> Unit)?, openAllLabel: S
             .fillMaxHeight()
             .clip(Shapes.choice)
             .background(behind)
-            .combinedClickable(
-                enabled = choice.isEnabled,
-                onLongClick = openAll,
-                onLongClickLabel = openAllLabel,
-                onClick = choice.choose
-            )
+            .clickable(choice.isEnabled, choice.clickLabel, onClick = choice.choose)
             .semantics {
                 role = if (choice.opensMore) Role.Button else Role.RadioButton
                 if (!choice.opensMore) selected = choice.isChosen

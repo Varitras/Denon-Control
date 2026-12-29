@@ -110,10 +110,6 @@ fun tileName(kind: TileKind): String = stringResource(
 val TileKind.showsHdmiValues: Boolean
     get() = this in setOf(TileKind.Picture, TileKind.InAndOut, TileKind.Hdr, TileKind.ColourDepth, TileKind.NowPlaying)
 
-/** Whether holding a finger on the tile means something of its own. */
-val Tile.takesLongPress: Boolean get() = kind == TileKind.SoundMode &&
-    size.width == TileKind.SoundMode.sizes.first().width
-
 /** What a tap on the whole tile does; `null` for a tile that only shows or has buttons of its own. */
 private fun tapOf(tile: Tile, content: HomeContent): (() -> Unit)? {
     val view = content.view

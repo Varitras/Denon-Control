@@ -157,7 +157,7 @@ private fun KeyButton(key: Key, remote: Remote, wordMargin: Dp, modifier: Modifi
                 traversalIndex = key.ordinal.toFloat()
                 reason?.let { stateDescription = it }
             }
-            .takingHold(isEnabled, repeats = key.symbol != null) { press(isHeld = true) }
+            .then(if (isEnabled && key.symbol != null) Modifier.repeating { press(isHeld = true) } else Modifier)
             .then(button)
             .padding(KEY_MARGIN)
             .clip(Shapes.choice)
@@ -182,28 +182,25 @@ private fun KeyButton(key: Key, remote: Remote, wordMargin: Dp, modifier: Modifi
 }
 
 /**
- * While a finger holds the key the tile below it is not picked up, and one that [repeats] is pressed
- * again and again. Any other touch is left to the button.
+ * Has a key press itself again and again while a finger holds it; the tile below is not picked up then.
+ * A short touch is left to the button.
  */
 @Composable
-private fun Modifier.takingHold(isEnabled: Boolean, repeats: Boolean, press: () -> Unit): Modifier {
+private fun Modifier.repeating(press: () -> Unit): Modifier {
     val keys = LocalHeldKeys.current
     val pressNow by rememberUpdatedState(press)
-    return if (isEnabled) pointerInput(keys, repeats) { detectHold(keys, repeats) { pressNow() } } else this
+    return pointerInput(keys) { detectHold(keys) { pressNow() } }
 }
 
-private suspend fun PointerInputScope.detectHold(keys: HeldKeys, repeats: Boolean, press: () -> Unit) =
-    awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        keys.touched()
-        try {
-            val isHeld = staysDown(down, viewConfiguration.longPressTimeoutMillis)
-            if (isHeld && repeats) repeatUntilUp(down.id, press)
-            if (isHeld) while (currentEvent.changes.any { it.pressed }) awaitPointerEvent(PointerEventPass.Initial)
-        } finally {
-            keys.letGo()
-        }
+private suspend fun PointerInputScope.detectHold(keys: HeldKeys, press: () -> Unit) = awaitEachGesture {
+    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+    keys.touched()
+    try {
+        if (staysDown(down, viewConfiguration.longPressTimeoutMillis)) repeatUntilUp(down.id, press)
+    } finally {
+        keys.letGo()
     }
+}
 
 /** Takes the finger's further way, so that the page does not follow it and letting go is no tap. */
 private suspend fun AwaitPointerEventScope.repeatUntilUp(finger: PointerId, press: () -> Unit) {

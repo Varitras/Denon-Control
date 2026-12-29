@@ -2,6 +2,7 @@ package io.github.varitras.denoncontrol.ui.home
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -10,9 +11,13 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -110,9 +115,10 @@ class HomeScreenTest : AppScreen() {
         tap("Dirac 2: Whole room")
         screen.runOnIdle { home.load(Template.CoverAndData) }
         screen.waitForIdle()
-        screen.onNodeWithText("Pure").performScrollTo().performTouchInput { longClick() }
+        val movie = screen.onNodeWithText("Movie")
+        assertEquals("All sound modes", movie.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
+        movie.performScrollTo().performClick()
         screen.waitForIdle()
-        assertFalse(home.state.value.isArranging)
         tap("Stereo")
         assertEquals(listOf("source NET", "dirac 2", "mode MUSIC Stereo"), link.calls)
     }
@@ -228,6 +234,56 @@ class HomeScreenTest : AppScreen() {
         screen.waitForIdle()
         assertTrue(home.state.value.isArranging)
         assertEquals(emptyList<String>(), link.calls)
+    }
+
+    /** The middle of everything that can be tapped on the page, apart from the keys that repeat. */
+    private fun buttons(): List<Offset> {
+        val directions = setOf("Up", "Down", "Left", "Right")
+        val onTile = hasClickAction() and isEnabled() and
+            hasAnyAncestor(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+        return screen.onAllNodes(onTile, useUnmergedTree = true).fetchSemanticsNodes()
+            .filterNot { it.words().any(directions::contains) || it.descriptions().any(directions::contains) }
+            .map { it.boundsInRoot.center }
+    }
+
+    private fun SemanticsNode.descriptions(): List<String> =
+        config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() + children.flatMap { it.descriptions() }
+
+    @Test
+    fun `holding any tile starts the arranging, whatever button is under the finger`() {
+        showFilm()
+        val problems = mutableListOf<String>()
+        for (tile in TileKind.entries.flatMap { kind -> kind.sizes.map { Tile(kind, it) } }) {
+            screen.runOnIdle {
+                kinds.forEach(home::remove)
+                home.add(tile.kind)
+                repeat(tile.kind.sizes.indexOf(tile.size)) { home.resize(tile.kind) }
+            }
+            screen.waitForIdle()
+            val places = buttons()
+            assertTrue("$tile has nothing to tap", places.isNotEmpty())
+            for (place in places) {
+                link.calls.clear()
+                screen.onRoot().performTouchInput {
+                    down(place)
+                    advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+                    move()
+                }
+                screen.mainClock.advanceTimeBy(1_000)
+                // A sheet that opened by mistake is a second one.
+                screen.onAllNodes(isRoot()).onFirst().performTouchInput { up() }
+                screen.waitForIdle()
+                val state = home.state.value
+                if (!state.isArranging || state.sheet != null) problems += "$tile $place: no arranging, ${state.sheet}"
+                if (link.calls.isNotEmpty()) problems += "$tile $place: ${link.calls}"
+                screen.runOnIdle {
+                    home.closeSheet()
+                    home.endArranging()
+                }
+                screen.waitForIdle()
+            }
+        }
+        assertEquals(problems.joinToString("\n"), 0, problems.size)
     }
 
     @Test
