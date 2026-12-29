@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -196,13 +197,17 @@ private fun ColumnScope.WordsOnCover(content: HomeContent, playing: PlayingView,
     }
 }
 
+/** Beside one or two lines of text in a tile of one row. */
+private val LINE_PICTURE = 76.dp
+
 @Composable
 private fun PlayingLine(content: HomeContent, playing: PlayingView, heading: String) = Row(
     Modifier.fillMaxSize().padding(10.dp),
     Arrangement.spacedBy(14.dp),
     Alignment.CenterVertically
 ) {
-    CoverPicture(content, Modifier.fillMaxHeight().aspectRatio(1f, true).clip(Shapes.button), icon = 28.dp)
+    val cover = Modifier.heightIn(max = LINE_PICTURE).fillMaxHeight().aspectRatio(1f, true)
+    CoverPicture(content, cover.clip(Shapes.button), icon = 28.dp)
     Column(Modifier.weight(1f)) {
         FittingText(heading, MaterialTheme.typography.titleMedium)
         val by = byLine(content, playing).last()
@@ -458,7 +463,7 @@ private fun SourceLine(content: HomeContent, name: String) = Row(
     Box(
         Modifier
             .fillMaxHeight()
-            .width(76.dp)
+            .width(LINE_PICTURE)
             .clip(Shapes.button)
             .background(colours.surfaceContainerHighest),
         Alignment.Center

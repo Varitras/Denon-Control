@@ -237,7 +237,11 @@ private fun TileContent(tile: Tile, content: HomeContent) {
         TileKind.QuickSelect -> QuickSelectTile(content, tile.size)
 
         TileKind.Resolution ->
-            SingleValue(tileName(tile.kind), shownPicture(signal).inTile(isNarrow), isNarrow)
+            SingleValue(
+                listOf(tileName(tile.kind), stringResource(R.string.signal_picture)),
+                shownPicture(signal).inTile(isNarrow),
+                isNarrow
+            )
 
         TileKind.Hdr -> SingleValue(tileName(tile.kind), shown(signal.hdr).inTile(isNarrow), isNarrow)
 
@@ -254,7 +258,11 @@ private fun TileContent(tile: Tile, content: HomeContent) {
         )
 
         TileKind.Channels ->
-            SingleValue(tileName(tile.kind), shown(signal.channelsIn, signal.channelsOut).inTile(isNarrow), isNarrow)
+            SingleValue(
+                listOf(tileName(tile.kind), stringResource(R.string.channels_short)),
+                shown(signal.channelsIn, signal.channelsOut).inTile(isNarrow),
+                isNarrow
+            )
 
         TileKind.Sleep -> SleepTile(view.main.sleep, isNarrow)
     }

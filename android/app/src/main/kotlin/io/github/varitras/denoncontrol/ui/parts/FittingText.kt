@@ -57,13 +57,16 @@ internal fun rememberMeasurer() = rememberTextMeasurer(MEASURED_TEXTS)
 /** They stay beside their number. */
 private val UNITS = setOf("kHz", "Bit", "bit", "dB", "min")
 
+/** Where a word may go on in the next line, as in `CBL/SAT`. */
+private const val JOINTS = "-/"
+
 private class FittedText(val text: String, val style: TextStyle)
 
 private fun TextLayoutResult.isWhole(space: Constraints): Boolean {
     val text = layoutInput.text
     val lineStarts = (1 until lineCount).map(::getLineStart)
     // A word wider than the line is broken in the middle.
-    val breaksWord = lineStarts.any { start -> !text[start - 1].isWhitespace() }
+    val breaksWord = lineStarts.any { start -> !text[start - 1].isWhitespace() && text[start - 1] !in JOINTS }
     val leavesNumber = lineStarts.any { start -> text.substring(start).substringBefore(' ') in UNITS }
     return !hasVisualOverflow && size.height <= space.maxHeight && !breaksWord && !leavesNumber
 }

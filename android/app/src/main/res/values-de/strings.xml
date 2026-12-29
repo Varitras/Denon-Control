@@ -144,6 +144,7 @@
     <string name="signal_in_short">Rein</string>
     <string name="signal_out_short">Raus</string>
     <string name="sample_rate_short">Rate</string>
+    <string name="channels_short">Kan.</string>
     <string name="room_short">Raum</string>
     <string name="colour_depth_short">Tiefe</string>
     <string name="colour_space_short">Farbe</string>

@@ -101,7 +101,7 @@ class HomeTileTest {
 
     private fun looks(vararg scenes: ReceiverView): List<Look> = scenes.flatMap { scene ->
         listOf(1f, 1.3f, 2f).flatMap { fontScale ->
-            listOf(360.dp, 411.dp).flatMap { width ->
+            listOf(320.dp, 360.dp, 411.dp).flatMap { width ->
                 listOf(Locale.GERMAN, Locale.ENGLISH).flatMap { locale ->
                     listOf(true, false).map { other ->
                         // Colours and covers do not change where text is; both are seen in every size.

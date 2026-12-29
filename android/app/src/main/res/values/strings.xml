@@ -147,6 +147,7 @@
     <string name="signal_in_short">In</string>
     <string name="signal_out_short">Out</string>
     <string name="sample_rate_short">Rate</string>
+    <string name="channels_short">Ch.</string>
     <string name="room_short">Room</string>
     <string name="colour_depth_short">Depth</string>
     <string name="colour_space_short">Colour</string>

@@ -42,7 +42,7 @@ private fun ShownText.problems(within: Rect, mayEndInDots: Boolean): List<String
         widest > layout.size.width + ROUNDING || (layout.multiParagraph.didExceedMaxLines && !hasDots)
     val breaksWord = lines.toList().dropLast(1).any { line ->
         val end = layout.getLineEnd(line)
-        !text[end - 1].isWhitespace() && text[end - 1] != '-' && !text[end].isWhitespace()
+        !text[end - 1].isWhitespace() && text[end - 1] !in "-/" && !text[end].isWhitespace()
     }
     val leavesNumber = lines.drop(1).any { text.substring(layout.getLineStart(it)) in setOf("kHz", "Bit", "bit") }
     val isOutside = place.left < within.left - ROUNDING || place.top < within.top - ROUNDING ||
