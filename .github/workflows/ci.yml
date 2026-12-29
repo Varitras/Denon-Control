@@ -32,3 +32,28 @@ jobs:
         with:
           tool: cargo-audit,cargo-about@0.9
       - run: pwsh ./check.ps1 -Part ${{ matrix.part }}
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal --component clippy --target aarch64-linux-android,x86_64-linux-android
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - name: Read the versions of the Android tools
+        id: versions
+        run: sed -nE 's/^(compileSdk|ndk|cargoNdk) = "(.+)"$/\1=\2/p' android/gradle/libs.versions.toml >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9,cargo-ndk@${{ steps.versions.outputs.cargoNdk }}
+      - name: Install the Android SDK parts
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null || true
+          "$sdkmanager" "platforms;android-${{ steps.versions.outputs.compileSdk }}.0" "ndk;${{ steps.versions.outputs.ndk }}"
+      - run: pwsh ./check.ps1 -Part android
