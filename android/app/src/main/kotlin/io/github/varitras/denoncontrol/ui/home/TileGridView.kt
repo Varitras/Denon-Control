@@ -77,6 +77,7 @@ import io.github.varitras.denoncontrol.ui.theme.Sizes
 import io.github.varitras.denoncontrol.ui.theme.Spacing
 import kotlin.math.roundToInt
 import kotlin.math.sign
+import kotlinx.coroutines.delay
 
 private val LOWEST_ROW = 86.dp
 private val HIGHEST_ROW = 104.dp
@@ -114,10 +115,19 @@ private class Cells(val width: Float, val height: Float) {
         placed.find { it.covers((point.x / width).toInt(), (point.y / height).toInt()) }
 }
 
-private class TallestRoom {
-    private var height = 0.dp
+/** Milliseconds; while a page appears or the screen turns, other heights than its own pass by. */
+private const val LASTING = 500L
 
-    fun with(now: Dp): Dp = maxOf(height, now).also { height = it }
+/** The greatest height the page has had for a while, or the one [now]. */
+@Composable
+private fun tallestRoom(now: Dp, isArranging: Boolean): Dp {
+    var lasting by remember(LocalWindowInfo.current.containerSize, isArranging) { mutableStateOf(0.dp) }
+    val isTallest = now > lasting
+    LaunchedEffect(now, isTallest) {
+        delay(LASTING)
+        if (isTallest) lasting = now
+    }
+    return maxOf(now, lasting)
 }
 
 /** A tile on its way. [order] is what the page becomes when it is let go. */
@@ -149,8 +159,8 @@ fun TileGridView(
 ) = BoxWithConstraints(modifier.fillMaxSize()) {
     val density = LocalDensity.current
     // A line that comes and goes below the page takes from what is seen, not from the tiles' size.
-    val room = remember(LocalWindowInfo.current.containerSize, isArranging) { TallestRoom() }
-    val rowHeight = rowHeight(room.with(maxHeight), TileGrid.rows(remember(page.tiles) { TileGrid.place(page.tiles) }))
+    val room = tallestRoom(maxHeight, isArranging)
+    val rowHeight = rowHeight(room, TileGrid.rows(remember(page.tiles) { TileGrid.place(page.tiles) }))
     val columnWidth = (maxWidth - Spacing.page * 2 + Spacing.gap) / TileGrid.COLUMNS
     val cells = with(density) { Cells(columnWidth.toPx(), rowHeight.toPx()) }
     val viewport = with(density) { maxHeight.toPx() }

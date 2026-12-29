@@ -175,6 +175,8 @@ class FrameTest : AppScreen() {
     @Test
     fun `the tiles keep their size when the offer to allow loud appears`() {
         start(Scenes.film.run { copy(main = main.copy(volume = -1f)) })
+        // As long as the page needs to come to rest.
+        screen.mainClock.advanceTimeBy(1_000)
         val picture = screen.onNodeWithText("Picture")
         val before = picture.getUnclippedBoundsInRoot()
         screen.onNodeWithContentDescription("Volume").performTouchInput {
