@@ -222,8 +222,10 @@ pub struct ChoiceView {
 /// Why a control is greyed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum BlockReason {
-    /// The receiver has told no such value: the model lacks it, or it was not read yet.
+    /// The receiver was asked and told no such value: the model lacks it.
     NotOffered,
+    /// The value is still to come, or the receiver will turn out not to have it.
+    NotReadYet,
     /// Not taken while a Dirac filter is on.
     DiracOn,
     /// Not taken while the tone control is off.

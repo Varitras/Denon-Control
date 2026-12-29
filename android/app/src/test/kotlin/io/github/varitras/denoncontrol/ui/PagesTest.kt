@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotDisplayed
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
+import io.github.varitras.denoncontrol.core.BlockReason
 import io.github.varitras.denoncontrol.core.CommandOutcome
 import io.github.varitras.denoncontrol.core.Connection
 import io.github.varitras.denoncontrol.core.LevelControl
@@ -32,6 +34,7 @@ import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.RepeatMode
 import io.github.varitras.denoncontrol.receiver.FakeReceiverLink
 import io.github.varitras.denoncontrol.receiver.Scenes
+import io.github.varitras.denoncontrol.receiver.choice
 import io.github.varitras.denoncontrol.receiver.level
 import io.github.varitras.denoncontrol.receiver.queueItem
 import io.github.varitras.denoncontrol.settings.AccentSource
@@ -227,6 +230,26 @@ class PagesTest : AppScreen() {
         screen.onNodeWithText("High").assertIsNotEnabled()
         slider("Subwoofer").assertIsEnabled()
         screen.onNodeWithText("Audyssey is not calibrated.").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `a value that is still to come is a dash and not called missing`() {
+        val toCome = BlockReason.NOT_READ_YET
+        fun withBlock(block: BlockReason) = Scenes.film.copy(
+            sound = Scenes.film.sound.copy(
+                toneControl = null,
+                bass = level(null, block),
+                treble = level(null, block),
+                dialogueEnhancer = choice(null, block),
+                dynamicVolume = choice(null, block)
+            )
+        )
+        start(withBlock(toCome))
+        turnTo("Sound")
+        screen.onAllNodesWithText("The receiver does not offer this.").assertCountEquals(0)
+        screen.onAllNodesWithText("–").assertCountEquals(6)
+        tell(withBlock(BlockReason.NOT_OFFERED))
+        screen.onAllNodesWithText("The receiver does not offer this.").assertCountEquals(5)
     }
 
     @Test

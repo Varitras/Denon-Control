@@ -16,7 +16,8 @@ use crate::view::{Extras, view};
 
 /// More reports than this per second only cost battery.
 const REPORT_INTERVAL: Duration = Duration::from_millis(50);
-/// The core ends one mark of its snapshot, `dirac_slot_awaited`, without an event of its own.
+/// The core ends two marks of its snapshot, `details_expected` and `dirac_slot_awaited`, without an
+/// event of their own.
 const LOOK_AGAIN: Duration = Duration::from_secs(1);
 
 /// Told what the app shows. Kotlin implements it.

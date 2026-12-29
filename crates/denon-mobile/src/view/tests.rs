@@ -462,6 +462,31 @@ fn tone_levels_say_why_they_are_greyed() {
     assert_eq!(bass(None, Some(false)).block, Some(BlockReason::NotOffered));
 }
 
+/// Said too early, "not offered" stood beside controls that worked a moment later.
+#[test]
+fn a_value_still_to_come_is_not_called_missing() {
+    let blocks = |details_expected| {
+        let mut snapshot = online_with(|state| {
+            let level = ChannelLevel::from_decibels(1.0).unwrap();
+            state.audio.subwoofer_levels.insert(2, level);
+            state.audio.treble = Some(1);
+        });
+        snapshot.details_expected = details_expected;
+        let sound = shown(&snapshot).sound;
+        [
+            sound.bass.block,
+            sound.subwoofers[0].block,
+            sound.dialogue_enhancer.block,
+            sound.dynamic_volume.block,
+            sound.treble.block,
+        ]
+    };
+    let to_come = Some(BlockReason::NotReadYet);
+    assert_eq!(blocks(true), [to_come, to_come, to_come, to_come, None]);
+    let missing = Some(BlockReason::NotOffered);
+    assert_eq!(blocks(false), [missing, missing, missing, missing, None]);
+}
+
 #[test]
 fn the_center_takes_steps_until_dirac_is_on() {
     let center = |level: Option<f32>, dirac| {

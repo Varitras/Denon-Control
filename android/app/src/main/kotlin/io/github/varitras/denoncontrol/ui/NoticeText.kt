@@ -45,6 +45,7 @@ private fun refusalText(resources: Resources, reason: RefusalReason): String = w
 /** Why a control is greyed. */
 fun blockText(reason: BlockReason): Int = when (reason) {
     BlockReason.NOT_OFFERED -> R.string.blocked_not_offered
+    BlockReason.NOT_READ_YET -> R.string.refused_value_unknown
     BlockReason.DIRAC_ON -> R.string.blocked_dirac
     BlockReason.TONE_CONTROL_OFF -> R.string.blocked_tone_control
     BlockReason.NOT_FOR_THIS_SIGNAL -> R.string.blocked_signal

@@ -195,7 +195,10 @@ private fun ToneControlRow(isOn: Boolean?, content: HomeContent, modifier: Modif
     ) {
         Column(Modifier.weight(1f)) {
             Text(stringResource(R.string.tone_control), style = MaterialTheme.typography.titleMedium)
-            if (isOn == null) Reason(BlockReason.NOT_OFFERED.takeIf { content.isCurrent })
+            // Read together with the levels it switches.
+            val isToCome = content.view.sound.bass.block == BlockReason.NOT_READ_YET
+            val block = if (isToCome) BlockReason.NOT_READ_YET else BlockReason.NOT_OFFERED
+            if (isOn == null && content.isCurrent) DashOrReason(block)
         }
         Switch(isOn == true, onCheckedChange = null, enabled = isEnabled)
     }
@@ -228,22 +231,22 @@ private fun SpeakerLevels(content: HomeContent) {
 @Composable
 private fun DialogueEnhancer(enhancer: ChoiceView, content: HomeContent) {
     val names = listOf(R.string.off, R.string.enhancer_low, R.string.enhancer_medium, R.string.enhancer_high)
-    val isEnabled = content.isCurrent && enhancer.block == null
+    val block = enhancer.block
+    val isEnabled = content.isCurrent && block == null
     val choices = names.take(enhancer.choices.toInt()).mapIndexed { value, name ->
         Choice(
             listOf(stringResource(name)),
             isChosen = enhancer.value?.toInt() == value,
             isEnabled = isEnabled,
-            isAvailable = isEnabled || !content.isCurrent
+            isAvailable = isEnabled || !content.isCurrent || block == BlockReason.NOT_READ_YET
         ) { content.controls.setDialogueEnhancer(value.toUByte()) }
     }
-    val block = enhancer.block
     RowGroup(
         listOf { shape ->
             Column(shape.padding(vertical = Spacing.gap), Arrangement.spacedBy(Spacing.gap)) {
                 Column(Modifier.padding(horizontal = Spacing.page)) {
                     Text(stringResource(R.string.dialogue_enhancer), style = MaterialTheme.typography.titleMedium)
-                    Reason(block)
+                    DashOrReason(block)
                 }
                 ChoiceStrip(choices, Modifier.padding(horizontal = Spacing.gap))
             }
@@ -263,15 +266,24 @@ private fun DynamicVolumeRow(volume: ChoiceView, modifier: Modifier) {
     )
 }
 
-/** `null` while nothing is blocked, and without a connection: the page says that once for all. */
+/**
+ * `null` while nothing is blocked, without a connection, which the page says once for all, and for a
+ * value still to come, where a dash stands.
+ */
 @Composable
 private fun reasonText(block: BlockReason?): String? =
-    block?.takeUnless { it == BlockReason.OFFLINE }?.let { stringResource(blockText(it)) }
+    block?.takeUnless { it == BlockReason.OFFLINE || it == BlockReason.NOT_READ_YET }
+        ?.let { stringResource(blockText(it)) }
 
 @Composable
 internal fun Reason(block: BlockReason?) {
     reasonText(block)?.let { Quiet(it) }
 }
+
+/** For a control that shows no value of its own, where the dash would stand. */
+@Composable
+private fun DashOrReason(block: BlockReason?) =
+    if (block == BlockReason.NOT_READ_YET) Quiet(stringResource(R.string.value_unknown)) else Reason(block)
 
 @Composable
 internal fun Quiet(text: String) =

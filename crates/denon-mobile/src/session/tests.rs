@@ -2,7 +2,7 @@ use denon_core::SimulatorProfile::X3800h;
 
 use super::*;
 use crate::test_bench::{BEDROOM, Bench, LIVING_ROOM, Recorder, is_online};
-use crate::types::{Connection, Reading, ReceiverView};
+use crate::types::{BlockReason, Connection, Reading, ReceiverView};
 
 const HDR_QUERY: &str = "SSINFSIGHDR ?";
 
@@ -27,6 +27,20 @@ async fn the_reports_lead_from_connecting_to_every_value() {
     assert_eq!(view.televisions.len(), 1);
     assert!(view.has_dirac && view.zone2.is_some());
     assert_eq!(view.history.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_control_is_called_missing_only_after_the_receiver_was_asked() {
+    let bench = Bench::new(X3800h).await;
+    bench.receiver.set_unanswered(&["PSDEH ?"]);
+    bench.open(LIVING_ROOM, &bench.listener).await;
+    let block = |view: &ReceiverView| view.sound.dialogue_enhancer.block;
+    let first = bench.listener.wait_for(is_online).await;
+    assert_eq!(block(&first), Some(BlockReason::NotReadYet));
+    let asked = |view: &ReceiverView| block(view) != Some(BlockReason::NotReadYet);
+    let after = bench.listener.wait_for(asked).await;
+    assert_eq!(block(&after), Some(BlockReason::NotOffered));
+    assert_eq!(bench.sent("PSDEH ?"), 1);
 }
 
 #[tokio::test(start_paused = true)]

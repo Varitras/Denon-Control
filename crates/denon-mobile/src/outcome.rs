@@ -67,6 +67,7 @@ impl CommandOutcome {
     pub(crate) fn blocked(block: BlockReason) -> Self {
         match block {
             BlockReason::Offline => Self::NotConnected,
+            BlockReason::NotReadYet => Self::refused(RefusalReason::ValueUnknown),
             block => Self::refused(RefusalReason::Blocked { block }),
         }
     }

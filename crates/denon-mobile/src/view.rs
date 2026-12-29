@@ -239,9 +239,8 @@ fn known_category(category: &SoundModeCategory) -> Option<SoundCategory> {
 pub(crate) fn sound(snapshot: &Snapshot) -> SoundView {
     let audio = &snapshot.state.audio;
     let menu = audio.sound_mode_menu.as_ref();
-    let is_online = snapshot.connection == ConnectionState::Online;
     let level =
-        |value: Option<f32>, reason: Option<BlockReason>| block(is_online, value.is_some(), reason);
+        |value: Option<f32>, reason: Option<BlockReason>| block(snapshot, value.is_some(), reason);
     let tone_reason = (audio.tone_control == Some(false)).then_some(BlockReason::ToneControlOff);
     let tone = |value: Option<i8>| {
         let value = value.map(f32::from);
@@ -263,17 +262,20 @@ pub(crate) fn sound(snapshot: &Snapshot) -> SoundView {
         tone_control: audio.tone_control,
         bass: tone(audio.bass),
         treble: tone(audio.treble),
-        center: center(snapshot, is_online),
+        center: center(snapshot),
         subwoofers: subwoofers.collect(),
-        dialogue_enhancer: dialogue_enhancer(&snapshot.state, is_online),
-        dynamic_volume: dynamic_volume(&snapshot.state, is_online),
+        dialogue_enhancer: dialogue_enhancer(snapshot),
+        dynamic_volume: dynamic_volume(snapshot),
     }
 }
 
 /// The first reason that holds, the most general one first.
-fn block(is_online: bool, is_told: bool, reason: Option<BlockReason>) -> Option<BlockReason> {
-    if !is_online {
+fn block(snapshot: &Snapshot, is_told: bool, reason: Option<BlockReason>) -> Option<BlockReason> {
+    if snapshot.connection != ConnectionState::Online {
         return Some(BlockReason::Offline);
+    }
+    if !is_told && snapshot.details_expected {
+        return Some(BlockReason::NotReadYet);
     }
     if !is_told {
         return Some(BlockReason::NotOffered);
@@ -305,7 +307,7 @@ fn speaker_level(value: Option<f32>, steps_only: bool, block: Option<BlockReason
 
 /// Unlike the other levels, the center is offered although the receiver has not told its value: it
 /// does so only after a step.
-fn center(snapshot: &Snapshot, is_online: bool) -> LevelView {
+fn center(snapshot: &Snapshot) -> LevelView {
     let state = &snapshot.state;
     let channel = Channel::Known(KnownChannel::Center);
     let value = state.audio.channel_volumes.get(&channel);
@@ -317,7 +319,7 @@ fn center(snapshot: &Snapshot, is_online: bool) -> LevelView {
     speaker_level(
         value.map(|level| level.decibels()),
         true,
-        block(is_online, is_present, dirac),
+        block(snapshot, is_present, dirac),
     )
 }
 
@@ -335,7 +337,8 @@ fn choice_count<T>(choices: &[T]) -> u8 {
     u8::try_from(choices.len()).unwrap_or(u8::MAX)
 }
 
-fn dialogue_enhancer(state: &ReceiverState, is_online: bool) -> ChoiceView {
+fn dialogue_enhancer(snapshot: &Snapshot) -> ChoiceView {
+    let state = &snapshot.state;
     let kind = SoundDetailKind::DialogueEnhancer;
     let value = match state.audio.sound_details.get(&kind) {
         Some(SoundDetail::DialogueEnhancer(intensity)) => place_in(&Intensity::ALL, intensity),
@@ -345,7 +348,7 @@ fn dialogue_enhancer(state: &ReceiverState, is_online: bool) -> ChoiceView {
     ChoiceView {
         value,
         choices: choice_count(&Intensity::ALL),
-        block: block(is_online, value.is_some(), reason),
+        block: block(snapshot, value.is_some(), reason),
     }
 }
 
@@ -355,7 +358,8 @@ fn is_refused_now(state: &ReceiverState, kind: SoundDetailKind) -> bool {
     offer.is_some_and(|offer| *offer != Availability::Available)
 }
 
-fn dynamic_volume(state: &ReceiverState, is_online: bool) -> ChoiceView {
+fn dynamic_volume(snapshot: &Snapshot) -> ChoiceView {
+    let state = &snapshot.state;
     let value = match &state.audio.dynamic_volume {
         Some(DynamicVolumeLevel::Known(level)) => place_in(KnownDynamicVolumeLevel::ALL, level),
         _ => None,
@@ -369,7 +373,7 @@ fn dynamic_volume(state: &ReceiverState, is_online: bool) -> ChoiceView {
     ChoiceView {
         value,
         choices: choice_count(KnownDynamicVolumeLevel::ALL),
-        block: block(is_online, value.is_some(), Some(reason)),
+        block: block(snapshot, value.is_some(), Some(reason)),
     }
 }
 
