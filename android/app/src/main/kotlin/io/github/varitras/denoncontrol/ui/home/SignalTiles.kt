@@ -25,12 +25,14 @@ import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.core.HistoryEntry
 import io.github.varitras.denoncontrol.core.Reading
 import io.github.varitras.denoncontrol.core.ReceiverView
+import io.github.varitras.denoncontrol.core.SignalKind
 import io.github.varitras.denoncontrol.core.SignalView
 import io.github.varitras.denoncontrol.core.VideoValue
 import io.github.varitras.denoncontrol.ui.parts.FittingText
 import io.github.varitras.denoncontrol.ui.parts.Shown
 import io.github.varitras.denoncontrol.ui.parts.ValueRow
 import io.github.varitras.denoncontrol.ui.parts.formatNames
+import io.github.varitras.denoncontrol.ui.parts.isWithoutPicture
 import io.github.varitras.denoncontrol.ui.parts.readingText
 import io.github.varitras.denoncontrol.ui.parts.rememberMeasurer
 import io.github.varitras.denoncontrol.ui.parts.roomCorrectionNames
@@ -116,9 +118,9 @@ fun PictureTile(signal: SignalView, isLow: Boolean) {
     val title = stringResource(R.string.signal_picture)
     val picture = shownPicture(signal)
     if (isLow) return SingleValue(title, picture, isNarrow = false)
-    if (signal.hasPicture == false) {
+    if (signal.isWithoutPicture) {
         val row = ValueRow(stringResource(R.string.hdmi), stringResource(R.string.sound_only))
-        return ValueTile(title, picture, listOf(row))
+        return ValueTile(title, picture, listOf(row).filter { signal.kind == SignalKind.SOUND_ONLY })
     }
     val arriving = ValueRow(stringResource(R.string.signal_in_short), readingText(signal.resolution.input))
     // Both sides are there: one in large, the other in the first row.
@@ -150,8 +152,8 @@ private const val ROWS_IN_LOW_TABLE = 4
 fun InAndOutTile(view: ReceiverView, height: Int) {
     if (height == 1) return InAndOutLine(view.signal)
     val signal = view.signal
-    val picture = if (signal.hasPicture == false) {
-        listOf(ValueRow(stringResource(R.string.signal_picture), stringResource(R.string.no_picture)))
+    val picture = if (signal.isWithoutPicture) {
+        listOf(ValueRow(stringResource(R.string.signal_picture), shownPicture(signal).spoken))
     } else {
         pictureRows(signal)
     }
@@ -207,7 +209,7 @@ private fun InAndOutLine(signal: SignalView) = Row(
         stringResource(R.string.signal_sound) to Shown(formatNames(signal.format)),
         stringResource(R.string.sound_channels) to channels,
         stringResource(R.string.sample_rate_short) to Shown(readingText(signal.toldSampleRate)),
-        (stringResource(R.string.signal_picture) to shownPicture(signal)).takeIf { signal.hasPicture != false }
+        (stringResource(R.string.signal_picture) to shownPicture(signal)).takeUnless { signal.isWithoutPicture }
     ).forEach { (name, value) ->
         val colours = MaterialTheme.colorScheme
         Column(Modifier.weight(1f)) {

@@ -8,6 +8,7 @@ import io.github.varitras.denoncontrol.core.DiracActive
 import io.github.varitras.denoncontrol.core.DiracChoice
 import io.github.varitras.denoncontrol.core.Reading
 import io.github.varitras.denoncontrol.core.RoomCorrection
+import io.github.varitras.denoncontrol.core.SignalKind
 import io.github.varitras.denoncontrol.core.SignalView
 import io.github.varitras.denoncontrol.core.SoundCategory
 import io.github.varitras.denoncontrol.core.SourceKind
@@ -90,10 +91,15 @@ fun shown(value: VideoValue): Shown = shown(value.input, value.output)
 
 /** The arriving picture; without one the receiver may still send its own menu. */
 @Composable
-fun shownPicture(signal: SignalView): Shown = when (signal.hasPicture) {
-    false -> Shown(stringResource(R.string.no_picture))
-    else -> shown(signal.resolution)
+fun shownPicture(signal: SignalView): Shown = when (signal.kind) {
+    SignalKind.NOTHING -> Shown(stringResource(R.string.value_no_signal))
+    SignalKind.SOUND_ONLY -> Shown(stringResource(R.string.no_picture))
+    SignalKind.PICTURE, SignalKind.UNKNOWN -> shown(signal.resolution)
 }
+
+/** Known to come without one; what is still unread may turn out to have one. */
+val SignalView.isWithoutPicture: Boolean
+    get() = kind == SignalKind.NOTHING || kind == SignalKind.SOUND_ONLY
 
 /** An analogue source has no sample rate, which does not mean that no signal arrives. */
 val SignalView.toldSampleRate: Reading

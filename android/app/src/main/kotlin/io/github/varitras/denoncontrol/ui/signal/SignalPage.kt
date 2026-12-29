@@ -54,9 +54,11 @@ import io.github.varitras.denoncontrol.ui.parts.ChoiceStrip
 import io.github.varitras.denoncontrol.ui.parts.FittingText
 import io.github.varitras.denoncontrol.ui.parts.Shown
 import io.github.varitras.denoncontrol.ui.parts.formatNames
+import io.github.varitras.denoncontrol.ui.parts.isWithoutPicture
 import io.github.varitras.denoncontrol.ui.parts.readingText
 import io.github.varitras.denoncontrol.ui.parts.roomCorrectionNames
 import io.github.varitras.denoncontrol.ui.parts.shown
+import io.github.varitras.denoncontrol.ui.parts.shownPicture
 import io.github.varitras.denoncontrol.ui.parts.sourceIcon
 import io.github.varitras.denoncontrol.ui.parts.sourceName
 import io.github.varitras.denoncontrol.ui.parts.toldSampleRate
@@ -90,8 +92,8 @@ fun SignalValues(content: HomeContent, volume: VolumeState) {
 private fun PlayerStation(content: HomeContent) {
     val signal = content.view.signal
     val source = content.view.main.source
-    val picture = if (signal.hasPicture == false) {
-        listOf(StationValue(stringResource(R.string.signal_picture), Shown(stringResource(R.string.no_picture))))
+    val picture = if (signal.isWithoutPicture) {
+        listOf(StationValue(stringResource(R.string.signal_picture), shownPicture(signal)))
     } else {
         listOf(
             arriving(R.string.signal_picture, signal.resolution),
@@ -141,7 +143,7 @@ private fun ReceiverStation(content: HomeContent) {
 private fun TelevisionStations(content: HomeContent) {
     val signal = content.view.signal
     val isSent = signal.resolution.output is Reading.Value
-    val isExpected = signal.hasPicture != false && content.view.televisions.isNotEmpty()
+    val isExpected = !signal.isWithoutPicture && content.view.televisions.isNotEmpty()
     if (!isSent && !isExpected) return
     val values = listOf(
         StationValue(stringResource(R.string.signal_picture), shown(signal.resolution)),

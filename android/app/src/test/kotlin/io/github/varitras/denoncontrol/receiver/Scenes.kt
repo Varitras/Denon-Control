@@ -11,6 +11,7 @@ import io.github.varitras.denoncontrol.core.Reading
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.RepeatMode
 import io.github.varitras.denoncontrol.core.RoomCorrection
+import io.github.varitras.denoncontrol.core.SignalKind
 import io.github.varitras.denoncontrol.core.SleepView
 import io.github.varitras.denoncontrol.core.SoundCategory
 import io.github.varitras.denoncontrol.core.SoundModeChoice
@@ -139,7 +140,7 @@ object Scenes {
             ),
             signal = signal.copy(
                 format = value("Dolby Audio - DD+"),
-                hasPicture = false,
+                kind = SignalKind.SOUND_ONLY,
                 resolution = none,
                 hdr = none,
                 colourSpace = none,
@@ -148,6 +149,23 @@ object Scenes {
             ),
             headphones = Headphones.PLUGGED_IN,
             history = emptyList()
+        )
+    }
+
+    /** An HDMI source whose player is off. */
+    val playerOff: ReceiverView = film.playedBy(inputs[1]).run {
+        copy(
+            signal = signal.copy(
+                format = Reading.NoSignal,
+                sampleRate = Reading.NoSignal,
+                channelsIn = Reading.NoSignal,
+                kind = SignalKind.NOTHING,
+                resolution = none,
+                hdr = none,
+                colourSpace = none,
+                colourDepth = none,
+                colorimetry = none
+            )
         )
     }
 
@@ -201,7 +219,7 @@ object Scenes {
                 colourSpace = unknown,
                 colourDepth = unknown,
                 colorimetry = unknown,
-                hasPicture = null
+                kind = SignalKind.UNKNOWN
             )
         )
     }

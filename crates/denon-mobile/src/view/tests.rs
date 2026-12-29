@@ -116,7 +116,7 @@ fn before_anything_is_read_every_value_is_unknown() {
         colour_space: unknown.clone(),
         colour_depth: unknown.clone(),
         colorimetry: unknown,
-        has_picture: None,
+        kind: SignalKind::Unknown,
     };
     assert_eq!(view.signal, signal);
 }
@@ -641,8 +641,34 @@ fn no_placeholder_of_the_receiver_is_shown_as_a_value() {
         for (place, value) in shown.enumerate() {
             assert_eq!(value, Reading::NoSignal, "{placeholder:?} at {place}");
         }
-        assert_eq!(signal.has_picture, Some(false), "{placeholder:?}");
+        assert_eq!(signal.kind, SignalKind::Nothing, "{placeholder:?}");
     }
+}
+
+#[test]
+fn a_source_is_called_sound_only_when_it_delivers_sound() {
+    let kind = |format: Option<&str>, sample_rate: &str, resolution: Option<&str>| {
+        let signal = shown(&online_with(|state| {
+            state.signal.input_format = format.map(str::to_owned);
+            state.signal.sample_rate = Some(sample_rate.to_owned());
+            state.signal.input_resolution = resolution.map(str::to_owned);
+        }))
+        .signal;
+        (signal.kind, signal.format)
+    };
+    let no_picture = Some(NO_RESOLUTION);
+    let nothing = (SignalKind::Nothing, Reading::NoSignal);
+    let player_off = kind(Some("PCM ZERO"), NO_SAMPLE_RATE, no_picture);
+    assert_eq!(player_off, nothing);
+    assert_eq!(kind(Some("---"), NO_SAMPLE_RATE, no_picture), nothing);
+    let digital = kind(Some("PCM"), "48 kHz", no_picture);
+    assert_eq!(digital, (SignalKind::SoundOnly, text("PCM")));
+    let analogue = kind(Some("Analog"), NO_SAMPLE_RATE, no_picture);
+    assert_eq!(analogue, (SignalKind::SoundOnly, text("Analog")));
+    let silent_picture = kind(Some("PCM ZERO"), NO_SAMPLE_RATE, Some("4K60"));
+    assert_eq!(silent_picture, (SignalKind::Picture, Reading::NoSignal));
+    let unread = kind(None, NO_SAMPLE_RATE, no_picture);
+    assert_eq!(unread, (SignalKind::Unknown, Reading::Unknown));
 }
 
 #[test]
@@ -674,18 +700,25 @@ fn a_picture_is_converted_only_when_both_sides_are_known_and_differ() {
         let snapshot = online_with(|state| {
             state.signal.input_resolution = input.map(str::to_owned);
             state.signal.output_resolution = output.map(str::to_owned);
+            state.signal.input_format = Some("PCM".to_owned());
         });
         let signal = shown(&snapshot).signal;
-        (signal.resolution.is_converted, signal.has_picture)
+        (signal.resolution.is_converted, signal.kind)
     };
     assert_eq!(
         resolution(Some("1080p24"), Some("4K24")),
-        (true, Some(true))
+        (true, SignalKind::Picture)
     );
-    assert_eq!(resolution(Some("4K24"), Some("4K24")), (false, Some(true)));
+    assert_eq!(
+        resolution(Some("4K24"), Some("4K24")),
+        (false, SignalKind::Picture)
+    );
     let menu_only = resolution(Some(NO_RESOLUTION), Some("1080p50"));
-    assert_eq!(menu_only, (false, Some(false)));
-    assert_eq!(resolution(None, Some("1080p50")), (false, None));
+    assert_eq!(menu_only, (false, SignalKind::SoundOnly));
+    assert_eq!(
+        resolution(None, Some("1080p50")),
+        (false, SignalKind::Unknown)
+    );
 }
 
 #[test]

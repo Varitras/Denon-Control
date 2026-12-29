@@ -308,8 +308,19 @@ pub struct SignalView {
     pub colour_depth: VideoValue,
     /// Named only for wide colour, `BT.2020`.
     pub colorimetry: VideoValue,
-    /// Whether a picture arrives; `None` until read.
-    pub has_picture: Option<bool>,
+    pub kind: SignalKind,
+}
+
+/// What of a signal arrives, sound and picture taken together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SignalKind {
+    /// Not all of it read yet.
+    Unknown,
+    /// Neither, as from a player that is off.
+    Nothing,
+    SoundOnly,
+    /// With or without sound.
+    Picture,
 }
 
 /// One property of the picture before and after the receiver.

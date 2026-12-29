@@ -21,8 +21,8 @@ use crate::source::kind_of;
 use crate::types::{
     BlockReason, ChoiceView, Connection, DiracActive, DiracChoice, Headphones, HistoryEntry,
     LevelView, PlayingState, PlayingView, QueueItem, QuickSelectView, Reading, ReceiverView,
-    RepeatMode, RoomCorrection, SignalView, SleepView, SoundCategory, SoundModeChoice, SoundView,
-    SourceView, TelevisionView, VideoValue, VolumeScale, ZoneView,
+    RepeatMode, RoomCorrection, SignalKind, SignalView, SleepView, SoundCategory, SoundModeChoice,
+    SoundView, SourceView, TelevisionView, VideoValue, VolumeScale, ZoneView,
 };
 
 /// The step of the subwoofer levels and of the only change a channel level takes.
@@ -31,6 +31,9 @@ const LEVEL_STEP_DECIBELS: f32 = 0.5;
 const TONE_STEP_DECIBELS: f32 = 1.0;
 /// What zone 2's volume level says when the zone's volume can be changed; else it names the level.
 const ZONE2_VOLUME_VARIABLE: &str = "VAR";
+/// The sound format the receiver names while nothing arrives, then without a sample rate (X3800H,
+/// 2026-12-05).
+const SILENCE: &str = "PCM ZERO";
 /// 4K is 2160 lines: families are compared by their lines.
 const LINES_PER_K: u32 = 540;
 const K_SUFFIX: char = 'K';
@@ -496,9 +499,15 @@ pub(crate) fn signal(state: &ReceiverState) -> SignalView {
         reading(told.output_resolution.as_deref()),
     );
     let hdmi = &state.hdmi.signal;
+    let sample_rate = reading(told.sample_rate.as_deref());
+    let format = match told.input_format.as_deref() {
+        Some(SILENCE) if sample_rate == Reading::NoSignal => Reading::NoSignal,
+        format => reading(format),
+    };
     SignalView {
-        format: reading(told.input_format.as_deref()),
-        sample_rate: reading(told.sample_rate.as_deref()),
+        kind: signal_kind(&format, &resolution.input),
+        format,
+        sample_rate,
         layout: reading(layout),
         channels_in: channels_in(map, layout),
         channels_out: channels_out(map),
@@ -510,12 +519,16 @@ pub(crate) fn signal(state: &ReceiverState) -> SignalView {
         colour_space: hdmi_value(&hdmi.colour_space, &resolution, |it| colour_space_text(*it)),
         colour_depth: hdmi_value(&hdmi.depth, &resolution, |it| depth_text(*it)),
         colorimetry: hdmi_value(&hdmi.colorimetry, &resolution, |it| colorimetry_text(*it)),
-        has_picture: match resolution.input {
-            Reading::Unknown => None,
-            Reading::NoSignal => Some(false),
-            Reading::Value { .. } => Some(true),
-        },
         resolution,
+    }
+}
+
+fn signal_kind(sound: &Reading, picture: &Reading) -> SignalKind {
+    match (sound, picture) {
+        (_, Reading::Value { .. }) => SignalKind::Picture,
+        (Reading::Value { .. }, Reading::NoSignal) => SignalKind::SoundOnly,
+        (Reading::NoSignal, Reading::NoSignal) => SignalKind::Nothing,
+        (_, Reading::Unknown) | (Reading::Unknown, Reading::NoSignal) => SignalKind::Unknown,
     }
 }
 

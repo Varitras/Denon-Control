@@ -25,6 +25,7 @@ import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.core.Headphones
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.RoomCorrection
+import io.github.varitras.denoncontrol.core.SignalKind
 import io.github.varitras.denoncontrol.core.SignalView
 import io.github.varitras.denoncontrol.core.SleepView
 import io.github.varitras.denoncontrol.core.SpeakerView
@@ -38,6 +39,7 @@ import io.github.varitras.denoncontrol.ui.parts.RoomPlan
 import io.github.varitras.denoncontrol.ui.parts.SpeakerChoice
 import io.github.varitras.denoncontrol.ui.parts.Table
 import io.github.varitras.denoncontrol.ui.parts.ValueRow
+import io.github.varitras.denoncontrol.ui.parts.isWithoutPicture
 import io.github.varitras.denoncontrol.ui.parts.placedSpeakers
 import io.github.varitras.denoncontrol.ui.parts.playingText
 import io.github.varitras.denoncontrol.ui.parts.roomCorrectionNames
@@ -99,8 +101,9 @@ private fun AboutSpeakers(signal: SignalView, chosen: SpeakerView?) = Column(
 @Composable
 internal fun PictureTable(signal: SignalView) {
     val name = stringResource(R.string.signal_picture)
-    if (signal.hasPicture != false) return Table(name, pictureRows(signal))
-    Table(name, listOf(ValueRow(stringResource(R.string.hdmi), stringResource(R.string.sound_only_source))))
+    if (!signal.isWithoutPicture) return Table(name, pictureRows(signal))
+    val about = if (signal.kind == SignalKind.SOUND_ONLY) R.string.sound_only_source else R.string.value_no_signal
+    Table(name, listOf(ValueRow(stringResource(R.string.hdmi), stringResource(about))))
 }
 
 @Composable

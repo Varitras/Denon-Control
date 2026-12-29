@@ -10,6 +10,7 @@ import io.github.varitras.denoncontrol.core.PlayingView
 import io.github.varitras.denoncontrol.core.Reading
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.RoomCorrection
+import io.github.varitras.denoncontrol.core.SignalKind
 import io.github.varitras.denoncontrol.core.SignalView
 import io.github.varitras.denoncontrol.core.SleepView
 import io.github.varitras.denoncontrol.core.SoundView
@@ -52,7 +53,7 @@ private val signal = SignalView(
     colourSpace = unchanged("YCbCr 4:2:2"),
     colourDepth = unchanged("12 bit"),
     colorimetry = unchanged("BT.2020"),
-    hasPicture = true
+    kind = SignalKind.PICTURE
 )
 
 fun source(token: String, kind: SourceKind = SourceKind.PLAYER, name: String = token) = SourceView(

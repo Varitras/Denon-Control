@@ -8,8 +8,8 @@
 //!
 //! - `line <text>`: the receiver sends this line and keeps its value, as after its remote
 //! - `resolution <input> <output>`, `layout <channels>`: what it answers when asked
-//! - `scene film|game|television|music|turntable`: changes to that source with a signal that goes with
-//!   it, as also happens when the app chooses the source
+//! - `scene film|game|television|music|turntable|off`: changes to that source with a signal that goes
+//!   with it, `off` to a player that sends none, as also happens when the app chooses the source
 //! - `song <cover> <title>`, `station <cover> <title>`: what it plays; `lake.png`, `dunes.png`,
 //!   `night.png`, `-` for none, and with `slow-` before the name the picture takes 3 seconds
 //! - `queue <title>|<title>`, `progress <position> <duration>` in milliseconds
@@ -86,7 +86,7 @@ const STEREO_IN: &str = "22111111111111000000";
 const STEREO_OUT: &str = "22121111000000000000000110011000";
 
 /// The receiver has 7.1 speakers and four at the ceiling.
-const SCENES: [Scene; 5] = [
+const SCENES: [Scene; 6] = [
     Scene {
         name: "film",
         source: "MPLAY",
@@ -162,6 +162,22 @@ const SCENES: [Scene; 5] = [
         sound_mode: "Stereo",
         sound_mode_group: "MUS",
         resolution: NO_PICTURE,
+        hdr: NO_PICTURE,
+        colour_space: NO_CODES,
+        colour_depth: NO_CODES,
+        colorimetry: NO_CODES,
+    },
+    Scene {
+        name: "off",
+        source: "BD",
+        format: "PCM ZERO",
+        sample_rate: "NON",
+        layout: "2/0/.0",
+        channels: STEREO_IN,
+        speakers: STEREO_OUT,
+        sound_mode: "Stereo",
+        sound_mode_group: "MOV",
+        resolution: [NOTHING, "1080p50"],
         hdr: NO_PICTURE,
         colour_space: NO_CODES,
         colour_depth: NO_CODES,

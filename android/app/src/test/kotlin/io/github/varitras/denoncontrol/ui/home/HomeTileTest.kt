@@ -117,7 +117,7 @@ class HomeTileTest {
 
     @Test
     fun `no tile cuts anything off, in any size, language and text size`() = assertNone(
-        problems(looks(Scenes.film, Scenes.game, Scenes.television, Scenes.music, Scenes.nothing))
+        problems(looks(Scenes.film, Scenes.game, Scenes.television, Scenes.playerOff, Scenes.music, Scenes.nothing))
     )
 
     @Test
@@ -200,6 +200,20 @@ class HomeTileTest {
         val sources = words(TileKind.Sources, 4, 1, Scenes.music)
         assertEquals(listOf("CBL/SAT", "Media Player", "Game", "TV Audio", "Alle"), sources)
         assertEquals(listOf("Quelle", "HEOS"), words(TileKind.Sources, 2, 1, Scenes.music))
+    }
+
+    @Test
+    fun `a source without any signal is not called one with sound only`() {
+        screen.setContent { AllTiles(look) }
+        fun words(kind: TileKind, width: Int, height: Int) =
+            wordsOf(kind, TileSize(width, height), Scenes.playerOff).filter { it.isNotEmpty() }
+        assertEquals(listOf("Bild", "Kein Signal"), words(TileKind.Picture, 2, 2))
+        assertEquals(listOf("Media Player", "Signal", "Kein Signal"), words(TileKind.NowPlaying, 4, 4))
+        assertEquals(listOf("Media Player", "Kein Signal"), words(TileKind.NowPlaying, 4, 2))
+        assertEquals(listOf("Media Player", "Kein Signal"), words(TileKind.NowPlaying, 2, 2))
+        assertEquals(listOf("Media Player", "Kein Signal"), words(TileKind.NowPlaying, 4, 1))
+        val soundOnly = wordsOf(TileKind.NowPlaying, TileSize(4, 4), Scenes.television)
+        assertTrue("$soundOnly", "Diese Quelle liefert nur Ton" in soundOnly)
     }
 
     @Test

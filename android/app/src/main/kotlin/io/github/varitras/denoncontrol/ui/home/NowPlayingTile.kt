@@ -56,6 +56,7 @@ import io.github.varitras.denoncontrol.core.PlaybackTask
 import io.github.varitras.denoncontrol.core.PlayingState
 import io.github.varitras.denoncontrol.core.PlayingView
 import io.github.varitras.denoncontrol.core.Reading
+import io.github.varitras.denoncontrol.core.SignalKind
 import io.github.varitras.denoncontrol.core.SourceKind
 import io.github.varitras.denoncontrol.tiles.TileSize
 import io.github.varitras.denoncontrol.ui.parts.FittingText
@@ -358,7 +359,7 @@ private fun soundPart(content: HomeContent): SignalPart {
 private fun picturePart(content: HomeContent): SignalPart {
     val signal = content.view.signal
     val name = stringResource(R.string.signal_picture)
-    if (signal.hasPicture == false) {
+    if (signal.kind == SignalKind.SOUND_ONLY) {
         return SignalPart(name, shownPicture(signal), listOf(stringResource(R.string.sound_only_source)))
     }
     val told = listOf(signal.hdr, signal.colourDepth, signal.colourSpace)
@@ -368,6 +369,14 @@ private fun picturePart(content: HomeContent): SignalPart {
     // The shorter wordings leave out one value after the other from the end.
     val details = told.indices.reversed().map { told.take(it + 1).joinToString(", ") }.ifEmpty { listOf("") }
     return SignalPart(name, shownPicture(signal), details)
+}
+
+/** Said once for both when neither arrives. */
+@Composable
+private fun signalParts(content: HomeContent): List<SignalPart> {
+    if (content.view.signal.kind != SignalKind.NOTHING) return listOf(soundPart(content), picturePart(content))
+    val value = Shown(stringResource(R.string.value_no_signal))
+    return listOf(SignalPart(stringResource(R.string.signal), value, details = listOf("")))
 }
 
 @Composable
@@ -394,10 +403,10 @@ private fun SourceHeading(content: HomeContent, name: String, kind: SourceKind?)
     ) { Icon(sourceIcon(kind), null, tint = colours.primary) }
     Column(Modifier.weight(1f)) {
         FittingText(name, TileType.value)
-        val about = when (content.view.signal.hasPicture) {
-            true -> R.string.over_hdmi
-            false -> R.string.sound_only
-            null -> return@Column
+        val about = when (content.view.signal.kind) {
+            SignalKind.PICTURE -> R.string.over_hdmi
+            SignalKind.SOUND_ONLY -> R.string.sound_only
+            SignalKind.NOTHING, SignalKind.UNKNOWN -> return@Column
         }
         FittingText(stringResource(about), TileType.name, colour = colours.onSurfaceVariant)
     }
@@ -413,7 +422,7 @@ private fun LargeSignal(content: HomeContent, name: String, kind: SourceKind?) =
         val quiet = MaterialTheme.colorScheme.onSurfaceVariant
         SourceHeading(content, name, kind)
         Spacer(Modifier.height(Spacing.gap))
-        listOf(soundPart(content), picturePart(content)).forEach { part ->
+        signalParts(content).forEach { part ->
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Column(Modifier.weight(1f).fillMaxWidth(), Arrangement.Center) {
                 FittingText(part.name, MaterialTheme.typography.titleMedium, colour = quiet)
@@ -429,7 +438,7 @@ private fun SignalUnderSource(content: HomeContent, name: String, kind: SourceKi
     Column(Modifier.fillMaxSize().padding(18.dp, 14.dp)) {
         SourceHeading(content, name, kind)
         Row(Modifier.weight(1f), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            listOf(soundPart(content), picturePart(content)).forEach { part ->
+            signalParts(content).forEach { part ->
                 Column(Modifier.weight(1f)) {
                     val value = part.value
                     FittingText(value.texts, TileType.value, colour = valueColour(value), spoken = value.spoken)
@@ -447,9 +456,9 @@ private fun SourceAlone(content: HomeContent, name: String) = Column(Modifier.fi
         Icon(sourceIcon(content.view.main.source?.kind), null, Modifier.size(56.dp), tint = colours.primary)
     }
     FittingText(name, MaterialTheme.typography.titleMedium)
-    val picture = shownPicture(content.view.signal)
-    val sound = soundPart(content).value.texts.last()
-    val texts = picture.texts.map { "$sound, $it" } + sound
+    val parts = signalParts(content)
+    val sound = parts.first().value.texts.last()
+    val texts = parts.drop(1).flatMap { it.value.texts }.map { "$sound, $it" } + sound
     FittingText(texts, MaterialTheme.typography.bodyMedium, colour = colours.onSurfaceVariant)
 }
 
@@ -473,7 +482,8 @@ private fun SourceLine(content: HomeContent, name: String) = Row(
     Column(Modifier.weight(1f)) {
         FittingText(name, MaterialTheme.typography.titleMedium)
         val picture = shownPicture(content.view.signal).texts.first()
-        val texts = soundLine(content).filter { it.isNotEmpty() }.map { "$picture · $it" } + picture
+        val sounds = soundLine(content).filter { it.isNotEmpty() && content.view.signal.kind != SignalKind.NOTHING }
+        val texts = sounds.map { "$picture · $it" } + picture
         FittingText(texts, MaterialTheme.typography.bodyMedium, colour = colours.onSurfaceVariant)
     }
 }

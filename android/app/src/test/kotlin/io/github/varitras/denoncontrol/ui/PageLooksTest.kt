@@ -147,7 +147,8 @@ class PageLooksTest {
         assertEquals(problems.distinct().take(25).joinToString("\n"), 0, problems.size)
     }
 
-    private val scenes = arrayOf(Scenes.film, Scenes.game, Scenes.television, Scenes.music, Scenes.nothing)
+    private val scenes =
+        arrayOf(Scenes.film, Scenes.game, Scenes.television, Scenes.playerOff, Scenes.music, Scenes.nothing)
 
     @Test
     fun `the signal page cuts nothing off`() = assertLegible(looks(Shown.Signal, *scenes))
@@ -204,6 +205,11 @@ class PageLooksTest {
         assertTrue("Kein Bild" in words)
         assertTrue("Diese Quelle liefert nur Ton" in words)
         assertTrue(words.toString(), "Fernseher" !in words)
+        val withoutSignal = see(PageLook(scene = Scenes.playerOff)).words()
+        assertTrue("$withoutSignal", "Kein Signal" in withoutSignal)
+        for (wrong in listOf("Diese Quelle liefert nur Ton", "Kein Bild", "Fernseher")) {
+            assertTrue("$wrong in $withoutSignal", wrong !in withoutSignal)
+        }
         val none = Scenes.nothing.signal.copy(speakers = emptyList(), channelsOut = Reading.Unknown)
         assertTrue("–" in see(PageLook(scene = Scenes.nothing.copy(signal = none))).words())
     }

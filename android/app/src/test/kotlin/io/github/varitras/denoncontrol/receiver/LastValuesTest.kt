@@ -5,6 +5,7 @@ import io.github.varitras.denoncontrol.core.DiracActive
 import io.github.varitras.denoncontrol.core.DiracChoice
 import io.github.varitras.denoncontrol.core.Reading
 import io.github.varitras.denoncontrol.core.RoomCorrection
+import io.github.varitras.denoncontrol.core.SignalKind
 import io.github.varitras.denoncontrol.core.SleepView
 import io.github.varitras.denoncontrol.core.VideoValue
 import io.github.varitras.denoncontrol.core.VolumeScale
@@ -44,7 +45,7 @@ class LastValuesTest {
                 colourSpace = unknown,
                 colourDepth = unknown,
                 colorimetry = unknown,
-                hasPicture = null
+                kind = SignalKind.UNKNOWN
             ),
             hasDirac = false
         )

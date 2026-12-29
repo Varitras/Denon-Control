@@ -4,6 +4,7 @@ import io.github.varitras.denoncontrol.core.DiracActive
 import io.github.varitras.denoncontrol.core.Reading
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.RoomCorrection
+import io.github.varitras.denoncontrol.core.SignalKind
 import io.github.varitras.denoncontrol.core.SignalView
 import io.github.varitras.denoncontrol.core.SleepView
 import io.github.varitras.denoncontrol.core.SoundView
@@ -81,7 +82,7 @@ private fun SignalView.completedFrom(before: SignalView) = copy(
     colourSpace = colourSpace.or(before.colourSpace),
     colourDepth = colourDepth.or(before.colourDepth),
     colorimetry = colorimetry.or(before.colorimetry),
-    hasPicture = hasPicture ?: before.hasPicture
+    kind = if (kind == SignalKind.UNKNOWN) before.kind else kind
 )
 
 private fun Reading.or(before: Reading) = if (this == Reading.Unknown) before else this
