@@ -87,7 +87,7 @@ private fun ReceiverName(name: String, open: () -> Unit) = Row(
 }
 
 /** Of the room the name of the receiver has. */
-private const val SWITCHER_SHARE = 1.4f
+private const val SWITCHER_SHARE = 1.6f
 private val NAME_STYLE @Composable get() = MaterialTheme.typography.titleLarge
 private val PROGRESS_STYLE @Composable get() = MaterialTheme.typography.bodyMedium
 

@@ -150,7 +150,7 @@ private fun PageNames(names: List<String>, current: Int, modifier: Modifier, cho
                     .clip(Shapes.choice)
                     .background(behind)
                     .selectable(isChosen, role = Role.Tab) { choose(index) }
-                    .padding(horizontal = Spacing.gap),
+                    .padding(horizontal = Spacing.gap / 2),
                 Alignment.Center
             ) {
                 FittingText(

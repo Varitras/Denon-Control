@@ -22,6 +22,7 @@ import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.receiver.FakeReceiverLink
 import io.github.varitras.denoncontrol.receiver.Scenes
 import io.github.varitras.denoncontrol.tiles.PageId
+import io.github.varitras.denoncontrol.ui.home.textProblems
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -30,6 +31,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 private const val TURNED = "w640dp-h360dp-land-xhdpi"
+
+/** What is left where the camera lies in the screen. */
+private const val TURNED_WITH_CAMERA = "w604dp-h360dp-land-xhdpi"
 private const val TABLET = "w800dp-h1280dp-xhdpi"
 private const val TURNED_TABLET = "w1280dp-h800dp-land-xhdpi"
 
@@ -81,6 +85,20 @@ class FrameTest : AppScreen() {
         navigation("Signal").performClick()
         screen.onNodeWithText("Media Player").assertIsDisplayed()
     }
+
+    private fun assertNamesFit() {
+        start()
+        val problems = screen.onRoot(useUnmergedTree = true).fetchSemanticsNode().textProblems()
+        assertEquals(problems.toString(), 0, problems.count { "ends in dots" in it })
+    }
+
+    @Test
+    @Config(qualifiers = TURNED_WITH_CAMERA)
+    fun `on a turned phone the names of receiver and pages fit beside each other`() = assertNamesFit()
+
+    @Test
+    @Config(qualifiers = "de-$TURNED_WITH_CAMERA")
+    fun `in German, too`() = assertNamesFit()
 
     @Test
     @Config(qualifiers = TURNED)
