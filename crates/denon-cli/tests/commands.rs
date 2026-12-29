@@ -23,9 +23,9 @@ struct Run {
     stderr: String,
 }
 
-/// A full synchronisation, the menu query, the detail queries and the HDMI read round pipelined,
-/// with headroom.
-const SNAPSHOT_WITHOUT_DETAILS: std::time::Duration = std::time::Duration::from_secs(21);
+/// The early volume queries, a full synchronisation, the menu query, the detail queries and the HDMI
+/// read round pipelined: 21.04 s, with headroom. Awaited one by one the details cost 24 s more.
+const SNAPSHOT_WITHOUT_DETAILS: std::time::Duration = std::time::Duration::from_secs(24);
 
 async fn run_in(environment: Environment, arguments_after_name: &[&str]) -> Run {
     let mut all: Vec<OsString> = vec!["denon".into()];
