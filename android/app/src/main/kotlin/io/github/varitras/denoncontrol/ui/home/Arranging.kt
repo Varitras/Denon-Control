@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -101,7 +102,7 @@ fun ArrangeBar(state: HomeState, model: HomeModel, modifier: Modifier = Modifier
 @Composable
 private fun PageMenu(state: HomeState, model: HomeModel) {
     var isOpen by remember { mutableStateOf(false) }
-    var isRenaming by remember { mutableStateOf(false) }
+    var isRenaming by rememberSaveable { mutableStateOf(false) }
     Box {
         IconButton({ isOpen = true }) { Icon(Icons.Rounded.MoreVert, stringResource(R.string.page_menu)) }
         DropdownMenu(isOpen, { isOpen = false }, shape = Shapes.button) {

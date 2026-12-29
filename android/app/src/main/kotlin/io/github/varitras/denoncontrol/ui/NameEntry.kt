@@ -11,6 +11,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -64,7 +65,11 @@ fun NameDialog(entry: NameEntry, title: String, label: String, usual: String? = 
 /** Ready to type: the old name is selected, so that the first letter takes its place. */
 @Composable
 internal fun NameField(entry: NameEntry, label: String, usual: String? = null) {
-    var field by remember { mutableStateOf(TextFieldValue(entry.name, TextRange(0, entry.name.length))) }
+    var field by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(entry.name, TextRange(0, entry.name.length)))
+    }
+    // On a turned phone the entry is a new one.
+    LaunchedEffect(entry) { if (field.text != entry.name) entry.type(field.text) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(focus) { focus.requestFocus() }
     OutlinedTextField(

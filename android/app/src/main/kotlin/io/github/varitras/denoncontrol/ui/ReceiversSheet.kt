@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,14 +55,14 @@ class ReceiversActions(
 /** All saved receivers, [current] is the one shown. A dialog about one takes the place of the list. */
 @Composable
 fun ReceiversSheet(devices: List<Device>, current: String?, actions: ReceiversActions, close: () -> Unit) {
-    var renamed by remember { mutableStateOf<Device?>(null) }
-    var removed by remember { mutableStateOf<Device?>(null) }
-    val toRename = renamed
-    val toRemove = removed
+    var renamed by rememberSaveable { mutableStateOf<String?>(null) }
+    var removed by rememberSaveable { mutableStateOf<String?>(null) }
+    val toRename = devices.find { it.name == renamed }
+    val toRemove = devices.find { it.name == removed }
     when {
         toRename != null -> RenameDialog(toRename, actions.rename, close)
         toRemove != null -> RemoveDialog(toRemove, devices.size == 1, { actions.remove(toRemove.name) }, close)
-        else -> DeviceList(devices, current, actions, { renamed = it }, { removed = it }, close)
+        else -> DeviceList(devices, current, actions, { renamed = it.name }, { removed = it.name }, close)
     }
 }
 

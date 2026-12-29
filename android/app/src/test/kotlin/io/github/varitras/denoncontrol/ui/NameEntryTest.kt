@@ -1,7 +1,9 @@
 package io.github.varitras.denoncontrol.ui
 
+import androidx.compose.runtime.remember
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performImeAction
@@ -89,5 +91,19 @@ class NameEntryTest {
         screen.waitForIdle()
         assertEquals(listOf("Attic"), saved)
         assertTrue(isClosed)
+    }
+
+    @Test
+    fun `a name begun stays when the phone is turned`() {
+        val tester = StateRestorationTester(screen)
+        lateinit var entry: NameEntry
+        tester.setContent {
+            entry = remember { entry() }
+            NameField(entry, "New name")
+        }
+        screen.onNode(hasSetTextAction()).performTextInput("Attic")
+        tester.emulateSavedInstanceStateRestore()
+        screen.onNodeWithText("Attic").assertIsDisplayed()
+        assertEquals("Attic", entry.name)
     }
 }
