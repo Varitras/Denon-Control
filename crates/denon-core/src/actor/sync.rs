@@ -7,6 +7,7 @@ use denon_protocol::{QueryTarget, Zone};
 /// Firmware comes first: its multi-line answer must be complete before the round ends, and
 /// the identity it completes exists by then. Queries the model does not support (zone 2,
 /// Dirac) are refused by the encoder and skipped.
+/// What a person looks for first follows: the round takes seconds, and every answer shows at once.
 pub(super) const SYNCHRONISATION_QUERIES: [QueryTarget; 38] = [
     QueryTarget::Firmware,
     QueryTarget::SystemPower,
@@ -16,6 +17,14 @@ pub(super) const SYNCHRONISATION_QUERIES: [QueryTarget; 38] = [
     QueryTarget::MainSource,
     QueryTarget::SoundMode,
     QueryTarget::SoundModeCategory,
+    QueryTarget::SampleRate,
+    QueryTarget::ChannelLayout,
+    QueryTarget::InputChannels,
+    QueryTarget::ActiveSpeakers,
+    QueryTarget::Resolution,
+    QueryTarget::SourceNames,
+    QueryTarget::SourceUsage,
+    QueryTarget::DiracSlot,
     QueryTarget::Zone2,
     QueryTarget::Mute(Zone::Zone2),
     QueryTarget::Sleep(Zone::Main),
@@ -36,16 +45,8 @@ pub(super) const SYNCHRONISATION_QUERIES: [QueryTarget; 38] = [
     QueryTarget::AutoStandby,
     QueryTarget::OnScreenMenu,
     QueryTarget::Zone2QuickSelect,
-    QueryTarget::DiracSlot,
     QueryTarget::DiracSlots,
     QueryTarget::DiracLayoutChanges,
-    QueryTarget::SampleRate,
-    QueryTarget::ChannelLayout,
-    QueryTarget::InputChannels,
-    QueryTarget::ActiveSpeakers,
-    QueryTarget::Resolution,
-    QueryTarget::SourceNames,
-    QueryTarget::SourceUsage,
 ];
 
 /// What a one-shot command needs: the power state it is refused on, and the volume of each

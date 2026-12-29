@@ -32,6 +32,8 @@ const LAST_QUERY_OF_THE_ROUND: &str = "SSPRS ?";
 const LAST_ONLINE_READ: &str = "MNZST?";
 /// Sent every 10 s, so it can fall between the lines a test counts.
 const RESOLUTION_POLL_QUERY: &str = "SSINFSIGRES ?";
+/// Longer than an answer waits before something is asked again because of it.
+const QUIET: Duration = Duration::from_secs(3);
 /// Simulated time; generous because synchronisation alone takes a few seconds of it.
 const EVENT_DEADLINE: Duration = Duration::from_secs(60);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -127,10 +129,10 @@ async fn start_online(
     (receiver, handle, events)
 }
 
-/// Online and past the Telnet reads that follow going online (the sound mode menu query, then
-/// the detail queries, the last of which is `LAST_ONLINE_READ`, then the first HDMI read round,
-/// whose later queries depend on its answers), so a test can count the lines its own command
-/// sends.
+/// Online and past the Telnet reads that follow going online: the first HDMI read round, whose
+/// later queries depend on its answers, the detail queries, the last of which is
+/// `LAST_ONLINE_READ`, and what their answers ask for again. A test can then count the lines its
+/// own command sends.
 async fn start_online_settled(
     profile: SimulatorProfile,
 ) -> (
@@ -155,7 +157,26 @@ async fn start_online_settled(
         snapshot.hdmi_read.offered != HdmiOffered::Unknown
     })
     .await;
+    wait_until_quiet(&receiver).await;
     (receiver, handle, events)
+}
+
+/// Until the receiver was asked nothing but the resolution for `QUIET`.
+async fn wait_until_quiet(receiver: &SimulatedReceiver) {
+    let deadline = Instant::now() + EVENT_DEADLINE;
+    loop {
+        let last_sent = receiver
+            .sent_lines()
+            .into_iter()
+            .filter(|(_, line)| line != RESOLUTION_POLL_QUERY)
+            .map(|(sent_at, _)| sent_at)
+            .next_back();
+        if last_sent.is_none_or(|sent_at| sent_at.elapsed() >= QUIET) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the reads never ended");
+        tokio::time::sleep(SIMULATOR_INTERVAL).await;
+    }
 }
 
 /// Whether the filters are at risk is asked once per connection, and only where there is Dirac.
@@ -2679,8 +2700,8 @@ async fn first_sound_detail_reports_read_availability_once() {
     .await;
     tokio::time::sleep(Duration::from_secs(5)).await;
     assert_eq!(receiver.app_command_reads(AVAILABILITY_COMMAND), 0);
-    // One round before and one after the details, each asking for both masks.
-    assert!(mask_queries_sent(&receiver) <= 2 * MASK_QUERIES.len());
+    // Two rounds while the HDMI values are read and one after the details, each for both masks.
+    assert!(mask_queries_sent(&receiver) <= 3 * MASK_QUERIES.len());
 }
 
 /// On a model read over the web.
@@ -3413,7 +3434,11 @@ async fn the_first_equalizer_set_without_an_answer_ends_the_call() {
     };
     assert_eq!(cut_short, Err(expected));
     assert_eq!(told_curves(&handle, &FIRST_FOUR), [Some(0); 4]);
-    assert_eq!(sent(&receiver).last().map(String::as_str), Some(front_left));
+    let lines = sent(&receiver);
+    let last_sent = lines
+        .iter()
+        .rfind(|line| line.as_str() != RESOLUTION_POLL_QUERY);
+    assert_eq!(last_sent.map(String::as_str), Some(front_left));
     receiver.set_unanswered(&[]);
     assert_eq!(handle.set_equalizer_curves(&wanted).await, Ok(true));
 }

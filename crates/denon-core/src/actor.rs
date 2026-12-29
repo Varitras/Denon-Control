@@ -2010,6 +2010,8 @@ impl Actor {
         if self.startup == Startup::Commands {
             return;
         }
+        // Ahead of the rest: HDR and colour depth are looked at, most of the details seldom.
+        self.request_hdmi_round(Instant::now());
         for kind in SoundDetailKind::ALL {
             let command = Command::Query(QueryTarget::SoundDetail(kind));
             if self.encode_for_device(&command).is_ok() {
@@ -2041,7 +2043,6 @@ impl Actor {
                 self.enqueue(command, Priority::Internal, Vec::new());
             }
         }
-        self.request_hdmi_round(Instant::now());
     }
 
     fn hdmi_wait_until(&self) -> Option<Instant> {
