@@ -310,4 +310,77 @@ class ConnectionModelTest {
         bench.settle()
         assertEquals("disconnect", bench.link.calls.last())
     }
+
+    @Test
+    fun `the next start shows the last values at once and takes no commands for them`() {
+        val before = bench(LIVING_ROOM)
+        before.enter()
+        before.link.goOnline(receiverView(volume = -33f))
+        before.settle()
+        before.model.leave()
+        before.settle()
+
+        val bench = bench(LIVING_ROOM)
+        bench.enter()
+        assertEquals(ConnectionState.Connecting, bench.connection)
+        assertEquals(-33f, bench.volume.decibels)
+        assertEquals("Media Player", bench.state.view?.main?.source?.name)
+        assertNull(bench.state.source)
+        assertFalse(bench.volume.canSet)
+
+        val empty = receiverView(Connection.Reading, volume = null)
+        bench.link.report(empty.copy(main = empty.main.copy(source = null)))
+        bench.settle()
+        assertEquals(-33f, bench.volume.decibels)
+        assertNull(bench.state.source)
+        assertFalse(bench.volume.canSet)
+        bench.link.report(receiverView(Connection.Reading, volume = -20f))
+        bench.settle()
+        assertEquals(-20f, bench.volume.decibels)
+        assertEquals("MPLAY", bench.state.source?.token)
+        assertTrue(bench.volume.canSet)
+    }
+
+    @Test
+    fun `an app ended without a word keeps the values all the same`() {
+        val bench = bench(LIVING_ROOM)
+        bench.enterOnline()
+        bench.pass(ConnectionModel.EVERYTHING_READ - 1)
+        assertNull(bench.cache.load(LIVING_ROOM))
+        bench.pass(1)
+        assertEquals(-40f, bench.cache.load(LIVING_ROOM)?.main?.volume)
+    }
+
+    @Test
+    fun `every receiver has last values of its own, and they go with it`() {
+        val bench = bench(LIVING_ROOM, CINEMA)
+        bench.enterOnline()
+        bench.model.choose(CINEMA)
+        bench.settle()
+        assertNull(bench.state.view)
+        bench.link.goOnline(receiverView(volume = -20f))
+        bench.settle()
+        bench.model.choose(LIVING_ROOM)
+        bench.settle()
+        assertEquals(-40f, bench.state.view?.main?.volume)
+
+        bench.model.rename(CINEMA, "Den") {}
+        bench.settle()
+        assertEquals(-20f, bench.cache.load("Den")?.main?.volume)
+        bench.model.remove(LIVING_ROOM)
+        bench.settle()
+        assertNull(bench.cache.load(LIVING_ROOM))
+        assertEquals("Den", bench.state.receiver)
+        assertEquals(-20f, bench.state.view?.main?.volume)
+    }
+
+    @Test
+    fun `what cannot be saved is said`() {
+        val bench = bench(LIVING_ROOM, CINEMA)
+        bench.enterOnline()
+        folder.delete()
+        bench.model.choose(CINEMA)
+        bench.settle()
+        assertEquals(Notice.SettingsNotSaved, bench.state.notice)
+    }
 }

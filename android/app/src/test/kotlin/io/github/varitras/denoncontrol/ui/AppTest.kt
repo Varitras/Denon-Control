@@ -28,6 +28,7 @@ import io.github.varitras.denoncontrol.receiver.ConnectionModel
 import io.github.varitras.denoncontrol.receiver.FakeNetwork
 import io.github.varitras.denoncontrol.receiver.FakeReceiverLink
 import io.github.varitras.denoncontrol.receiver.LocalNetworkAccess
+import io.github.varitras.denoncontrol.receiver.ViewCache
 import io.github.varitras.denoncontrol.receiver.receiverView
 import io.github.varitras.denoncontrol.settings.SettingsStore
 import io.github.varitras.denoncontrol.ui.theme.DenonControlTheme
@@ -69,6 +70,7 @@ class AppTest {
         val model = ConnectionModel(
             link,
             SettingsStore(folder.root),
+            ViewCache(folder.root, appVersion = 1),
             network,
             afterwards = CoroutineScope(Dispatchers.Unconfined),
             disk = Dispatchers.Unconfined

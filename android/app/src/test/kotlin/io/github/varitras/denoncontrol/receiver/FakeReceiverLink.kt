@@ -5,9 +5,11 @@ import io.github.varitras.denoncontrol.core.Connection
 import io.github.varitras.denoncontrol.core.Device
 import io.github.varitras.denoncontrol.core.DeviceException
 import io.github.varitras.denoncontrol.core.FoundDevice
+import io.github.varitras.denoncontrol.core.PlaybackTask
 import io.github.varitras.denoncontrol.core.ReceiverListener
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.SessionInterface
+import io.github.varitras.denoncontrol.core.SoundCategory
 import io.github.varitras.denoncontrol.core.ZoneId
 import java.lang.reflect.Proxy
 import kotlinx.coroutines.CompletableDeferred
@@ -107,18 +109,29 @@ class FakeReceiverLink(vararg names: String) :
         return outcome
     }
 
-    override suspend fun stepVolume(zone: ZoneId, up: Boolean): CommandOutcome {
-        calls += if (up) "step up" else "step down"
-        return outcome
-    }
+    override suspend fun stepVolume(zone: ZoneId, up: Boolean): CommandOutcome =
+        note(if (up) "step up" else "step down", zone)
 
-    override suspend fun setPower(zone: ZoneId, on: Boolean): CommandOutcome {
-        calls += "power $on"
-        return outcome
-    }
+    override suspend fun setPower(zone: ZoneId, on: Boolean) = note("power $on", zone)
 
-    override suspend fun setMuted(zone: ZoneId, muted: Boolean): CommandOutcome {
-        calls += "muted $muted"
+    override suspend fun setMuted(zone: ZoneId, muted: Boolean) = note("muted $muted", zone)
+
+    override suspend fun selectSource(zone: ZoneId, token: String) = note("source $token", zone)
+
+    override suspend fun quickSelect(zone: ZoneId, slot: UByte) = note("quick select $slot", zone)
+
+    override suspend fun selectSoundCategory(category: SoundCategory) = note("category $category")
+
+    override suspend fun selectSoundMode(category: SoundCategory?, name: String) = note("mode $category $name")
+
+    override suspend fun selectDiracSlot(slot: UByte?) = note("dirac $slot")
+
+    override suspend fun setSleep(zone: ZoneId, minutes: UShort?) = note("sleep $minutes", zone)
+
+    override suspend fun playback(task: PlaybackTask) = note("playback $task")
+
+    private fun note(call: String, zone: ZoneId = ZoneId.MAIN): CommandOutcome {
+        calls += if (zone == ZoneId.MAIN) call else "$call in zone 2"
         return outcome
     }
 

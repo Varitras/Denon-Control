@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import io.github.varitras.denoncontrol.receiver.ConnectionModel
 import io.github.varitras.denoncontrol.receiver.LibraryReceiverLink
 import io.github.varitras.denoncontrol.receiver.PhoneNetwork
+import io.github.varitras.denoncontrol.receiver.ViewCache
 import io.github.varitras.denoncontrol.settings.SettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,5 +17,10 @@ class DenonControlApplication : Application() {
     private val link by lazy { LibraryReceiverLink.open(this) }
     private val network by lazy { PhoneNetwork(getSystemService(ConnectivityManager::class.java)) }
 
-    fun connectionModel() = ConnectionModel(link, SettingsStore(filesDir), network, afterwards = scope)
+    private val settings by lazy { SettingsStore(filesDir) }
+    private val cache by lazy {
+        ViewCache(filesDir, appVersion = packageManager.getPackageInfo(packageName, 0).longVersionCode)
+    }
+
+    fun connectionModel() = ConnectionModel(link, settings, cache, network, afterwards = scope)
 }

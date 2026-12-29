@@ -20,7 +20,8 @@ class ModelBench(
     val network: FakeNetwork = FakeNetwork()
 ) {
     val settings = SettingsStore(directory)
-    val model = ConnectionModel(link, settings, network, CoroutineScope(dispatcher), dispatcher) {
+    val cache = ViewCache(directory, appVersion = 1)
+    val model = ConnectionModel(link, settings, cache, network, CoroutineScope(dispatcher), dispatcher) {
         dispatcher.scheduler.currentTime
     }
     val state get() = model.state.value

@@ -5,6 +5,7 @@ import io.github.varitras.denoncontrol.core.Connection
 import io.github.varitras.denoncontrol.core.Device
 import io.github.varitras.denoncontrol.core.DeviceException
 import io.github.varitras.denoncontrol.core.ReceiverView
+import io.github.varitras.denoncontrol.core.SourceView
 
 /** Where the app stands on its way to a receiver; each has its own next step for the user. */
 sealed interface ConnectionState {
@@ -54,6 +55,10 @@ data class AppState(
     val receiver: String? = null,
     /** Its last known values; those of now only while [ConnectionState.isUp]. */
     val view: ReceiverView? = null,
+    /** When [view] was told, on the clock of [ConnectionModel]. */
+    val viewAt: Long = 0,
+    /** The source as told on this connection; `null` before, while [view] still names the last known. */
+    val source: SourceView? = null,
     val setup: SetupState = SetupState(),
     /** Whether the phone is in a network where a receiver can be. */
     val hasNetwork: Boolean = true,

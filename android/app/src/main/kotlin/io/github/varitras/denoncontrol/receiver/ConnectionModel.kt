@@ -8,8 +8,12 @@ import io.github.varitras.denoncontrol.core.Connection
 import io.github.varitras.denoncontrol.core.Device
 import io.github.varitras.denoncontrol.core.DeviceException
 import io.github.varitras.denoncontrol.core.FoundDevice
+import io.github.varitras.denoncontrol.core.PlaybackTask
 import io.github.varitras.denoncontrol.core.ReceiverListener
 import io.github.varitras.denoncontrol.core.ReceiverView
+import io.github.varitras.denoncontrol.core.SoundCategory
+import io.github.varitras.denoncontrol.core.SoundModeChoice
+import io.github.varitras.denoncontrol.core.SourceView
 import io.github.varitras.denoncontrol.core.ZoneId
 import io.github.varitras.denoncontrol.settings.SettingsStore
 import java.io.IOException
@@ -36,14 +40,19 @@ import kotlinx.coroutines.withContext
 class ConnectionModel(
     private val link: ReceiverLink,
     private val settings: SettingsStore,
+    private val cache: ViewCache,
     private val network: HomeNetwork,
     private val afterwards: CoroutineScope,
     private val disk: CoroutineDispatcher = Dispatchers.IO,
     private val clock: () -> Long = SystemClock::elapsedRealtime
-) : ViewModel() {
+) : ViewModel(),
+    ReceiverControls {
     private var facts = ConnectionFacts(LocalNetworkAccess.Askable, hasNetwork = network.current.value != null)
     private var receiver: String? = null
     private var view: ReceiverView? = null
+
+    /** Told on this connection, unlike the one in [view]. */
+    private var source: SourceView? = null
     private var isAdding = false
     private var notice: Notice? = null
 
@@ -54,6 +63,7 @@ class ConnectionModel(
     private val turn = Mutex()
     private var isLoading = false
     private var leaving: Job? = null
+    private var keeping: Job? = null
 
     private val volume = VolumeControl(link, viewModelScope, clock, ::report, ::publish)
     private val setup = DeviceSetup(link, viewModelScope, ::publish, ::deviceAdded)
@@ -80,6 +90,7 @@ class ConnectionModel(
     /** The app left the front. Coming back within a moment finds the connection as it was. */
     fun leave() {
         volume.endLoud()
+        keepValues()
         leaving?.cancel()
         leaving = viewModelScope.launch {
             delay(STAYS_CONNECTED)
@@ -138,6 +149,8 @@ class ConnectionModel(
             val problem = problemOf { link.renameDevice(name, newName) }
             if (problem == null) {
                 if (receiver == name) receiver = newName.trim()
+                withContext(disk) { cache.move(name, newName.trim()) }
+                save { settings.moveReceiver(name, newName.trim()) }
                 readDevices()
                 remember()
             }
@@ -150,10 +163,16 @@ class ConnectionModel(
         if (name == receiver) listener = null
         inTurn {
             val problem = problemOf { link.removeDevice(name) }
-            if (problem != null) tell(Notice.Devices(problem))
+            if (problem == null) forget(name) else tell(Notice.Devices(problem))
             readDevices()
             if (listener == null) show(if (problem == null) facts.devices?.firstOrNull()?.name else name)
         }
+    }
+
+    private suspend fun forget(name: String) {
+        if (name == receiver) view = null
+        withContext(disk) { cache.move(name, null) }
+        save { settings.moveReceiver(name, null) }
     }
 
     /** Puts the unreadable list of receivers aside. */
@@ -165,9 +184,27 @@ class ConnectionModel(
         }
     }
 
-    fun setPower(isOn: Boolean) = command { link.setPower(ZoneId.MAIN, isOn) }
+    override fun setPower(isOn: Boolean, zone: ZoneId) = command { link.setPower(zone, isOn) }
 
-    fun setMuted(isMuted: Boolean) = command { link.setMuted(ZoneId.MAIN, isMuted) }
+    override fun setMuted(isMuted: Boolean, zone: ZoneId) = command { link.setMuted(zone, isMuted) }
+
+    override fun stepVolume(isUp: Boolean, zone: ZoneId) = command { link.stepVolume(zone, isUp) }
+
+    override fun selectSource(token: String, zone: ZoneId) = command { link.selectSource(zone, token) }
+
+    override fun quickSelect(slot: UByte) = command { link.quickSelect(ZoneId.MAIN, slot) }
+
+    override fun selectSoundCategory(category: SoundCategory) = command { link.selectSoundCategory(category) }
+
+    override fun selectSoundMode(choice: SoundModeChoice) = command {
+        link.selectSoundMode(choice.category, choice.name)
+    }
+
+    override fun selectDiracSlot(slot: UByte?) = command { link.selectDiracSlot(slot) }
+
+    override fun setSleep(minutes: Int?) = command { link.setSleep(ZoneId.MAIN, minutes?.toUShort()) }
+
+    override fun playback(task: PlaybackTask) = command { link.playback(task) }
 
     fun startVolumeDrag() = volume.startDrag()
 
@@ -220,18 +257,41 @@ class ConnectionModel(
 
     /** Leaves the receiver shown so far, if any, and connects to this one. */
     private fun show(name: String?) {
+        keepValues()
         listener = null
         receiver = name
         view = null
+        source = null
         change(facts.copy(connection = Connection.Disconnected))
-        viewModelScope.launch { remember() }
+        viewModelScope.launch {
+            name?.let { showLastValues(it) }
+            remember()
+        }
         connect()
+    }
+
+    /** Something to look at until the receiver answers. */
+    private suspend fun showLastValues(name: String) {
+        val last = withContext(disk) { cache.load(name) } ?: return
+        if (receiver != name || facts.connection == Connection.Online) return
+        view = view?.completedFrom(last) ?: last
+        change(facts)
+    }
+
+    private fun keepValues() {
+        val name = receiver ?: return
+        val last = view ?: return
+        afterwards.launch(disk) { cache.save(name, last) }
     }
 
     private suspend fun remember() {
         val name = receiver
+        save { settings.saveReceiver(name) }
+    }
+
+    private suspend fun save(write: () -> Unit) {
         try {
-            withContext(disk) { settings.saveReceiver(name) }
+            withContext(disk) { write() }
         } catch (_: IOException) {
             tell(Notice.SettingsNotSaved)
         }
@@ -268,7 +328,19 @@ class ConnectionModel(
         // Once everything was read, a gap is what the receiver really does not tell.
         val isComplete = new.connection == Connection.Online
         view = if (isComplete) new else view?.let(new::completedFrom) ?: new
+        val isUp = isComplete || new.connection == Connection.Reading
+        source = new.main.source.takeIf { isUp }
+        if (isComplete && facts.connection != Connection.Online) keepValuesSoon()
         change(facts.copy(connection = new.connection, reportedAt = clock()))
+    }
+
+    /** An app that Android ends does not hear of it. */
+    private fun keepValuesSoon() {
+        keeping?.cancel()
+        keeping = viewModelScope.launch {
+            delay(EVERYTHING_READ)
+            keepValues()
+        }
     }
 
     private fun command(task: suspend () -> CommandOutcome) {
@@ -287,7 +359,7 @@ class ConnectionModel(
         }
     }
 
-    private fun tell(new: Notice) {
+    fun tell(new: Notice) {
         notice = new
         publish()
     }
@@ -306,6 +378,8 @@ class ConnectionModel(
             devices = facts.devices.orEmpty(),
             receiver = receiver,
             view = view,
+            viewAt = facts.reportedAt,
+            source = source.takeIf { facts.state().isUp },
             setup = setup.state,
             hasNetwork = facts.hasNetwork,
             isAdding = isAdding,
@@ -321,6 +395,9 @@ class ConnectionModel(
     companion object {
         /** Milliseconds. Long enough to look something up in another app. */
         const val STAYS_CONNECTED = 10_000L
+
+        /** Milliseconds from the moment everything can be controlled until the slowest value is there. */
+        const val EVERYTHING_READ = 5_000L
     }
 }
 

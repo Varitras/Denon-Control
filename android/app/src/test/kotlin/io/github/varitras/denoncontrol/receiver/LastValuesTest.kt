@@ -1,8 +1,6 @@
 package io.github.varitras.denoncontrol.receiver
 
 import io.github.varitras.denoncontrol.core.Connection
-import io.github.varitras.denoncontrol.core.PlayingState
-import io.github.varitras.denoncontrol.core.PlayingView
 import io.github.varitras.denoncontrol.core.Reading
 import io.github.varitras.denoncontrol.core.RoomCorrection
 import io.github.varitras.denoncontrol.core.SleepView
@@ -85,23 +83,4 @@ class LastValuesTest {
         val otherSource = empty.copy(main = empty.main.copy(source = television))
         assertEquals(null, otherSource.completedFrom(playing).playing)
     }
-
-    private fun song(title: String) = PlayingView(
-        title = title,
-        artist = null,
-        album = null,
-        station = null,
-        service = null,
-        coverUrl = null,
-        state = PlayingState.PLAYING,
-        positionMs = null,
-        durationMs = null,
-        canSkip = true,
-        repeat = null,
-        shuffle = null,
-        queue = emptyList(),
-        queueTotal = 0u,
-        queueComplete = true,
-        queueStale = false
-    )
 }

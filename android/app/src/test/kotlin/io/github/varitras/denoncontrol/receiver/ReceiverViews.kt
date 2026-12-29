@@ -5,6 +5,8 @@ import io.github.varitras.denoncontrol.core.ChoiceView
 import io.github.varitras.denoncontrol.core.Connection
 import io.github.varitras.denoncontrol.core.Headphones
 import io.github.varitras.denoncontrol.core.LevelView
+import io.github.varitras.denoncontrol.core.PlayingState
+import io.github.varitras.denoncontrol.core.PlayingView
 import io.github.varitras.denoncontrol.core.Reading
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.RoomCorrection
@@ -64,6 +66,25 @@ fun isSoundOnlyInTests(kind: SourceKind) = kind in setOf(
     SourceKind.TURNTABLE,
     SourceKind.RADIO,
     SourceKind.BLUETOOTH
+)
+
+fun song(title: String) = PlayingView(
+    title = title,
+    artist = null,
+    album = null,
+    station = null,
+    service = null,
+    coverUrl = null,
+    state = PlayingState.PLAYING,
+    positionMs = null,
+    durationMs = null,
+    canSkip = true,
+    repeat = null,
+    shuffle = null,
+    queue = emptyList(),
+    queueTotal = 0u,
+    queueComplete = true,
+    queueStale = false
 )
 
 /** A receiver that is on and plays a film. */
