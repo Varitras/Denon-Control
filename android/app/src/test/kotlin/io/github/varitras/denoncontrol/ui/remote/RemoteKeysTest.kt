@@ -98,6 +98,16 @@ class RemoteKeysTest {
     }
 
     @Test
+    fun `a held direction let go where it was is not pressed once more`() {
+        show()
+        key("Down").performTouchInput { hold() }
+        waitForHold(presses = 2)
+        key("Down").performTouchInput { up() }
+        screen.waitForIdle()
+        assertEquals(List(2) { "DOWN held" }, asked)
+    }
+
+    @Test
     fun `any other key held is pressed once, when it is let go`() {
         show()
         key("Enter").performTouchInput { hold() }

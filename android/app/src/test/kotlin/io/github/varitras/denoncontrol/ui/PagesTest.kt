@@ -161,7 +161,7 @@ class PagesTest : AppScreen() {
     fun `the speakers that play are listed, then those that do not and what has none`() {
         val signal = Scenes.film.signal
         val missing = SpeakerView("SB", plays = false, present = false)
-        start(Scenes.film.copy(signal = signal.copy(speakers = signal.speakers + missing)))
+        start(Scenes.film.copy(signal = signal.copy(speakers = listOf(missing) + signal.speakers.reversed())))
         turnTo("Signal")
         screen.onNodeWithText("7.1.4, 10 of 14 playing").performScrollTo().assertIsDisplayed()
         screen.onNodeWithText("Front wide left").assertExists()

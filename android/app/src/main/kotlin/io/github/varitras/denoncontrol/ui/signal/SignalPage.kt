@@ -56,6 +56,7 @@ import io.github.varitras.denoncontrol.ui.parts.ChoiceStrip
 import io.github.varitras.denoncontrol.ui.parts.FittingText
 import io.github.varitras.denoncontrol.ui.parts.Shown
 import io.github.varitras.denoncontrol.ui.parts.formatNames
+import io.github.varitras.denoncontrol.ui.parts.inOrder
 import io.github.varitras.denoncontrol.ui.parts.isWithoutPicture
 import io.github.varitras.denoncontrol.ui.parts.readingText
 import io.github.varitras.denoncontrol.ui.parts.roomCorrectionNames
@@ -161,7 +162,7 @@ private fun TelevisionStations(content: HomeContent) {
 private fun SpeakersStation(content: HomeContent) {
     val signal = content.view.signal
     val headphones = content.view.headphones
-    val (present, missing) = signal.speakers.partition { it.present }
+    val (present, missing) = signal.speakers.inOrder().partition { it.present }
     val (playing, silent) = present.partition { it.plays }
     val count = stringResource(R.string.speakers_count, playing.size, present.size)
     val about = when {
@@ -259,11 +260,13 @@ private fun Station(
             Arrangement.spacedBy(Spacing.gap)
         ) {
             StationName(name, about, isOpen, toggle = details?.let { { isOpen = !isOpen } })
-            FlowRow(
-                Modifier.padding(start = NAME_PADDING),
-                horizontalArrangement = Arrangement.spacedBy(CHIP_GAP),
-                verticalArrangement = Arrangement.spacedBy(CHIP_GAP)
-            ) { values.forEach { ValueChip(it) } }
+            if (values.isNotEmpty()) {
+                FlowRow(
+                    Modifier.padding(start = NAME_PADDING),
+                    horizontalArrangement = Arrangement.spacedBy(CHIP_GAP),
+                    verticalArrangement = Arrangement.spacedBy(CHIP_GAP)
+                ) { values.forEach { ValueChip(it) } }
+            }
             below()
             if (isOpen && details != null) {
                 Column(Modifier.padding(start = NAME_PADDING), Arrangement.spacedBy(Spacing.gap)) { details() }
