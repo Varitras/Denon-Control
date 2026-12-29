@@ -175,6 +175,9 @@ private fun SpeakersStation(content: HomeContent) {
 private val ICON_SIDE = 44.dp
 private val LINE_WIDTH = 3.dp
 private const val TURN_MILLISECONDS = 200
+
+/** So that the name does not touch the edge of what lights up under a finger. */
+private val NAME_PADDING = 8.dp
 private const val HALF_TURN = 180f
 
 /** One stop on the way; [details] open on a tap. */
@@ -202,16 +205,19 @@ private fun Station(
         Column(
             Modifier
                 .weight(1f)
-                .padding(start = 14.dp, bottom = if (isLast) 0.dp else 14.dp)
+                .padding(start = 6.dp, bottom = if (isLast) 0.dp else 14.dp)
                 .animateContentSize(tween(TURN_MILLISECONDS)),
             Arrangement.spacedBy(Spacing.gap)
         ) {
             StationName(name, about, isOpen, toggle = details?.let { { isOpen = !isOpen } })
             FlowRow(
+                Modifier.padding(start = NAME_PADDING),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) { values.forEach { ValueChip(it) } }
-            if (isOpen) details?.invoke()
+            if (isOpen && details != null) {
+                Column(Modifier.padding(start = NAME_PADDING), Arrangement.spacedBy(Spacing.gap)) { details() }
+            }
         }
     }
 }
@@ -232,7 +238,8 @@ private fun StationName(name: String, about: String?, isOpen: Boolean, toggle: (
             .clip(Shapes.button)
             .then(button ?: Modifier)
             .semantics(mergeDescendants = true) { heading() }
-            .heightIn(min = Sizes.touch),
+            .heightIn(min = Sizes.touch)
+            .padding(start = NAME_PADDING),
         Arrangement.spacedBy(Spacing.gap),
         Alignment.CenterVertically
     ) {
