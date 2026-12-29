@@ -18,10 +18,8 @@ import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Router
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -39,12 +37,12 @@ import androidx.compose.ui.unit.dp
 import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.tiles.HomePage
 import io.github.varitras.denoncontrol.tiles.PageId
-import io.github.varitras.denoncontrol.ui.VolumeKeysReachActivity
 import io.github.varitras.denoncontrol.ui.home.pageName
 import io.github.varitras.denoncontrol.ui.parts.DetailRow
 import io.github.varitras.denoncontrol.ui.parts.PageTitle
 import io.github.varitras.denoncontrol.ui.parts.RowGroup
 import io.github.varitras.denoncontrol.ui.parts.ScrollingPage
+import io.github.varitras.denoncontrol.ui.parts.Sheet
 import io.github.varitras.denoncontrol.ui.theme.Sizes
 import io.github.varitras.denoncontrol.ui.theme.Spacing
 
@@ -107,32 +105,29 @@ private fun Entry(icon: ImageVector, name: Int, about: Int, modifier: Modifier, 
 )
 
 /** Which of the start pages to arrange; a hidden one comes back that way. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PageChoice(pages: List<HomePage>, close: () -> Unit, choose: (PageId) -> Unit) =
-    ModalBottomSheet(close, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-        VolumeKeysReachActivity()
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = Spacing.page)) {
-            Text(
-                stringResource(R.string.arrange_home),
-                Modifier.padding(horizontal = Spacing.section, vertical = Spacing.gap).semantics { heading() },
-                style = MaterialTheme.typography.titleLarge
-            )
-            pages.forEach { page ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable(role = Role.Button) { choose(page.id) }
-                        .heightIn(min = Sizes.option)
-                        .padding(horizontal = Spacing.section, vertical = Spacing.gap),
-                    Arrangement.spacedBy(Spacing.page),
-                    Alignment.CenterVertically
-                ) {
-                    Text(pageName(page), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                    if (page.isHidden) {
-                        Text(stringResource(R.string.page_hidden), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+private fun PageChoice(pages: List<HomePage>, close: () -> Unit, choose: (PageId) -> Unit) = Sheet(close) {
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = Spacing.page)) {
+        Text(
+            stringResource(R.string.arrange_home),
+            Modifier.padding(horizontal = Spacing.section, vertical = Spacing.gap).semantics { heading() },
+            style = MaterialTheme.typography.titleLarge
+        )
+        pages.forEach { page ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.Button) { choose(page.id) }
+                    .heightIn(min = Sizes.option)
+                    .padding(horizontal = Spacing.section, vertical = Spacing.gap),
+                Arrangement.spacedBy(Spacing.page),
+                Alignment.CenterVertically
+            ) {
+                Text(pageName(page), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                if (page.isHidden) {
+                    Text(stringResource(R.string.page_hidden), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
     }
+}

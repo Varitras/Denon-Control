@@ -13,14 +13,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -40,8 +36,8 @@ import androidx.compose.ui.unit.dp
 import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.core.PlayingView
 import io.github.varitras.denoncontrol.core.QueueItem
-import io.github.varitras.denoncontrol.ui.VolumeKeysReachActivity
 import io.github.varitras.denoncontrol.ui.home.HomeContent
+import io.github.varitras.denoncontrol.ui.parts.Sheet
 import io.github.varitras.denoncontrol.ui.theme.Sizes
 import io.github.varitras.denoncontrol.ui.theme.Spacing
 import io.github.varitras.denoncontrol.ui.theme.withTabularDigits
@@ -51,12 +47,9 @@ private const val READS_AHEAD = 5
 private const val NEVER = -1
 
 /** The queue, only to look at; it is read on while it is scrolled. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QueueSheet(content: HomeContent, playing: PlayingView, close: () -> Unit) {
-    val whole = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
-    ModalBottomSheet(close, sheetState = whole, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-        VolumeKeysReachActivity()
+    Sheet(close) {
         QueueHeading(playing)
         QueueList(content, playing)
     }

@@ -16,11 +16,9 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,6 +38,7 @@ import androidx.compose.ui.semantics.semantics
 import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.core.Device
 import io.github.varitras.denoncontrol.core.DeviceException
+import io.github.varitras.denoncontrol.ui.parts.Sheet
 import io.github.varitras.denoncontrol.ui.theme.Shapes
 import io.github.varitras.denoncontrol.ui.theme.Sizes
 import io.github.varitras.denoncontrol.ui.theme.Spacing
@@ -66,7 +65,6 @@ fun ReceiversSheet(devices: List<Device>, current: String?, actions: ReceiversAc
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DeviceList(
     devices: List<Device>,
@@ -76,8 +74,7 @@ private fun DeviceList(
     remove: (Device) -> Unit,
     close: () -> Unit
 ) {
-    ModalBottomSheet(close, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-        VolumeKeysReachActivity()
+    Sheet(close) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = Spacing.page)) {
             Text(
                 stringResource(R.string.receivers),

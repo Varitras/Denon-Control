@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -15,18 +17,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -42,8 +42,8 @@ import io.github.varitras.denoncontrol.core.SleepView
 import io.github.varitras.denoncontrol.core.ZoneId
 import io.github.varitras.denoncontrol.core.ZoneView
 import io.github.varitras.denoncontrol.tiles.HomeSheet
-import io.github.varitras.denoncontrol.ui.VolumeKeysReachActivity
 import io.github.varitras.denoncontrol.ui.parts.FittingText
+import io.github.varitras.denoncontrol.ui.parts.Sheet
 import io.github.varitras.denoncontrol.ui.parts.categoryName
 import io.github.varitras.denoncontrol.ui.parts.diracNames
 import io.github.varitras.denoncontrol.ui.parts.sourceIcon
@@ -57,13 +57,10 @@ private val SLEEP_MINUTES = listOf(30, 60, 90, 120)
 private const val DISABLED_ALPHA = 0.5f
 
 /** What a tile opened; [close] is called by itself after a choice. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeSheets(sheet: HomeSheet?, content: HomeContent, close: () -> Unit) {
     if (sheet == null) return
-    val whole = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
-    ModalBottomSheet(close, sheetState = whole, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-        VolumeKeysReachActivity()
+    Sheet(close) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = Spacing.page)) {
             when (sheet) {
                 is HomeSheet.Sources -> SourceList(sheet.zone, content, close)
@@ -91,21 +88,27 @@ private fun OptionRow(
     icon: ImageVector? = null,
     note: String? = null,
     choose: () -> Unit
-) = Row(
-    Modifier
-        .fillMaxWidth()
-        .heightIn(min = Sizes.option)
-        .selectable(isChosen, isEnabled, Role.RadioButton, onClick = choose)
-        .alpha(if (isEnabled) 1f else DISABLED_ALPHA)
-        .padding(horizontal = Spacing.section, vertical = Spacing.gap),
-    Arrangement.spacedBy(Spacing.page),
-    Alignment.CenterVertically
 ) {
-    RadioButton(isChosen, onClick = null)
-    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-    icon?.let { Icon(it, null, tint = quiet) }
-    Text(text, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-    note?.let { Text(it, color = quiet) }
+    val place = remember { BringIntoViewRequester() }
+    // A long list opens where its choice is.
+    LaunchedEffect(place) { if (isChosen) place.bringIntoView() }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .bringIntoViewRequester(place)
+            .heightIn(min = Sizes.option)
+            .selectable(isChosen, isEnabled, Role.RadioButton, onClick = choose)
+            .alpha(if (isEnabled) 1f else DISABLED_ALPHA)
+            .padding(horizontal = Spacing.section, vertical = Spacing.gap),
+        Arrangement.spacedBy(Spacing.page),
+        Alignment.CenterVertically
+    ) {
+        RadioButton(isChosen, onClick = null)
+        val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+        icon?.let { Icon(it, null, tint = quiet) }
+        Text(text, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        note?.let { Text(it, color = quiet) }
+    }
 }
 
 @Composable
