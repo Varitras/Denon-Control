@@ -8,11 +8,11 @@ use denon_core::{
     ConnectionState, DeviceDetail, DeviceDetailKind, DynamicVolumeLevel, HdmiTelevision,
     HeosPlayback, InOut, Intensity, KnownChannel, KnownDynamicVolumeLevel, KnownSoundMode,
     KnownSoundModeCategory, KnownSource, LEVEL_LIMIT_DECIBELS, MAXIMUM_SET_DECIBELS, MediaKind,
-    NO_RESOLUTION, NO_SAMPLE_RATE, NowPlaying, PixelDepth, PlayState, QUICK_SELECT_SLOTS,
-    RATELESS_FAMILIES, ReceiverState, Repeat, Resolution, SetupValue, SetupValueKind, SleepTimer,
-    Snapshot, SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, Source,
-    Volume, VolumeDisplay, Zone, ZoneState, is_all_zone_stereo_mode, is_directly_settable,
-    is_heos_source, menu_sound_mode, starts_all_zone_stereo,
+    NO_SAMPLE_RATE, NowPlaying, PixelDepth, PlayState, QUICK_SELECT_SLOTS, RATELESS_FAMILIES,
+    ReceiverState, Repeat, Resolution, SetupValue, SetupValueKind, SleepTimer, Snapshot,
+    SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, Source, Volume,
+    VolumeDisplay, Zone, ZoneState, is_all_zone_stereo_mode, is_directly_settable, is_heos_source,
+    menu_sound_mode, starts_all_zone_stereo,
 };
 use tokio::time::Instant;
 
@@ -461,11 +461,16 @@ fn room_correction(snapshot: &Snapshot) -> RoomCorrection {
     RoomCorrection::None
 }
 
-/// A told value, with the receiver's word for "no signal" told apart.
-fn reading(told: Option<&str>, no_signal: &str) -> Reading {
+/// The receiver writes a missing value as `---` or `NON`, and not always the one usual for its line.
+pub(crate) fn is_placeholder(value: &str) -> bool {
+    value == NO_SAMPLE_RATE || value.chars().all(|character| character == '-')
+}
+
+/// A told value, with the receiver's words for "no signal" told apart.
+fn reading(told: Option<&str>) -> Reading {
     match told {
         None => Reading::Unknown,
-        Some(value) if value == no_signal => Reading::NoSignal,
+        Some(value) if is_placeholder(value) => Reading::NoSignal,
         Some(value) => Reading::value(value),
     }
 }
@@ -482,16 +487,15 @@ pub(crate) fn signal(state: &ReceiverState) -> SignalView {
     let told = &state.signal;
     let map = state.speaker_map.as_ref();
     let layout = told.channel_layout.as_deref();
-    let plain = |value: Option<&str>| value.map_or(Reading::Unknown, Reading::value);
     let resolution = converted(
-        reading(told.input_resolution.as_deref(), NO_RESOLUTION),
-        reading(told.output_resolution.as_deref(), NO_RESOLUTION),
+        reading(told.input_resolution.as_deref()),
+        reading(told.output_resolution.as_deref()),
     );
     let hdmi = &state.hdmi.signal;
     SignalView {
-        format: plain(told.input_format.as_deref()),
-        sample_rate: reading(told.sample_rate.as_deref(), NO_SAMPLE_RATE),
-        layout: plain(layout),
+        format: reading(told.input_format.as_deref()),
+        sample_rate: reading(told.sample_rate.as_deref()),
+        layout: reading(layout),
         channels_in: channels_in(map, layout),
         channels_out: channels_out(map),
         speakers: speakers(map),
@@ -519,7 +523,7 @@ fn hdmi_value<T>(
     text: impl Fn(&T) -> String,
 ) -> VideoValue {
     let side = |value: &Option<T>, picture: &Reading| match value {
-        Some(value) => Reading::value(text(value)),
+        Some(value) => reading(Some(&text(value))),
         None if *picture == Reading::NoSignal => Reading::NoSignal,
         None => Reading::Unknown,
     };

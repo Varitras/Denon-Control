@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use denon_core::SimulatorProfile::{X3600h, X3800h};
 
 use super::*;
@@ -11,6 +13,9 @@ fn link(bench: &Bench) -> Link {
 fn refused(reason: RefusalReason) -> CommandOutcome {
     CommandOutcome::refused(reason)
 }
+
+/// Long enough to read a zone anew.
+const REREAD: Duration = Duration::from_secs(5);
 
 /// The report that shows what was set.
 async fn told(bench: &Bench, wanted: impl Fn(&ReceiverView) -> bool) {
@@ -189,6 +194,20 @@ async fn zone_2_takes_a_source_only_while_it_is_on() {
     assert_eq!(on, CommandOutcome::Confirmed);
     let select = link.select_source(Zone::Zone2, "CD").await;
     assert_eq!(select, CommandOutcome::Confirmed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn zone_2_confirms_a_volume_step() {
+    let bench = Bench::online(X3800h).await;
+    let link = link(&bench);
+    link.set_power(Zone::Zone2, true).await;
+    // Switched on, the zone may take another volume, so it is read anew first.
+    tokio::time::sleep(REREAD).await;
+    let volume = |view: &ReceiverView| view.zone2.as_ref().unwrap().volume;
+    let before = volume(&bench.view()).unwrap();
+    let step = link.step_volume(Zone::Zone2, true).await;
+    assert_eq!(step, CommandOutcome::Confirmed);
+    told(&bench, |view| volume(view) == Some(before + 1.0)).await;
 }
 
 #[tokio::test(start_paused = true)]

@@ -30,8 +30,12 @@ const ALL_ZONE_STEREO_BURST: &[&str] = &["PSDRC", "PSLFE", "PSBAS", "PSTRE", "PS
 const ON: &str = "ON";
 const OFF: &str = "OFF";
 const STANDBY: &str = "STANDBY";
-const VOLUME_UP: &str = "MVUP";
-const VOLUME_DOWN: &str = "MVDOWN";
+const VOLUME_STEPS: [(&str, Zone, bool); 4] = [
+    ("MVUP", Zone::Main, true),
+    ("MVDOWN", Zone::Main, false),
+    ("Z2UP", Zone::Zone2, true),
+    ("Z2DOWN", Zone::Zone2, false),
+];
 const EQUALIZER_SPEAKERS: &str = "SSGEQSPS";
 /// Measured 2026-12-24 on the X3800H: a graphic EQ set is echoed after 0.07-0.21 s and a query
 /// answered as fast; a long list of curves takes up to another 0.7 s.
@@ -894,8 +898,8 @@ impl TelnetState {
     }
 
     fn apply_command(&mut self, line: &str) -> Vec<String> {
-        if line == VOLUME_UP || line == VOLUME_DOWN {
-            return self.step_volume(line == VOLUME_UP);
+        if let Some((zone, up)) = volume_step(line) {
+            return self.step_volume(zone, up);
         }
         if let Some(lines) = self.step_channel_level(line) {
             return lines;
@@ -1519,20 +1523,16 @@ impl TelnetState {
         self.volume_line(zone).into_iter().collect()
     }
 
-    fn step_volume(&mut self, up: bool) -> Vec<String> {
-        let Some(current) = self.main.volume else {
+    fn step_volume(&mut self, zone: Zone, up: bool) -> Vec<String> {
+        let Some(current) = self.zone(zone).volume else {
             return Vec::new();
         };
-        if !self.main.is_on() {
+        if !self.zone(zone).is_on() {
             return Vec::new();
         }
-        let step = if up {
-            Zone::Main.volume_step_decibels()
-        } else {
-            -Zone::Main.volume_step_decibels()
-        };
+        let step = zone.volume_step_decibels() * if up { 1.0 } else { -1.0 };
         let stepped = Volume::from_decibels(current.decibels() + step).unwrap_or(current);
-        self.apply_volume(Zone::Main, stepped)
+        self.apply_volume(zone, stepped)
     }
 
     fn system_on(&self) -> bool {
@@ -1627,13 +1627,19 @@ fn told_curve(line: &str) -> Option<EqualizerCurve> {
     }
 }
 
+/// The zone whose volume `line` moves by a step, and whether that is up.
+fn volume_step(line: &str) -> Option<(Zone, bool)> {
+    let known = VOLUME_STEPS.iter().find(|(step, ..)| *step == line);
+    known.map(|(_, zone, up)| (*zone, *up))
+}
+
 /// How late the device echoes a set; `None` for an answer at once.
 fn echo_delay(line: &str) -> Option<Duration> {
     if line == SOUND_MODE_MENU_QUERY {
         return Some(SOUND_MODE_MENU_ANSWER);
     }
-    // `Z2?` parses like a zone 2 source line but is a query, answered at once.
-    if line.ends_with(QUERY_MARK) {
+    // `Z2?` and `Z2UP` parse like zone 2 source lines but are answered at once.
+    if line.ends_with(QUERY_MARK) || volume_step(line).is_some() {
         return None;
     }
     match parse_line(line.as_bytes()) {

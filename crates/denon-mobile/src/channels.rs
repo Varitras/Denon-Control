@@ -3,6 +3,7 @@
 use denon_core::{ChannelCell, ChannelPresence, SpeakerMap};
 
 use crate::types::{Reading, SpeakerView};
+use crate::view::is_placeholder;
 
 const LFE_CHANNEL: &str = "LFE";
 const SUBWOOFER: &str = "SW";
@@ -50,6 +51,9 @@ fn count(cells: &[ChannelCell]) -> Reading {
 
 /// `3/2/.1` as `5.1`. `None` for any other form.
 fn count_layout(layout: &str) -> Option<Reading> {
+    if is_placeholder(layout) {
+        return Some(Reading::NoSignal);
+    }
     let mut parts = layout.split(LAYOUT_SEPARATOR);
     let front: usize = parts.next()?.parse().ok()?;
     let surround: usize = parts.next()?.parse().ok()?;
@@ -177,7 +181,7 @@ mod tests {
             ("3/2/.1", Reading::value("5.1")),
             ("2/0/.0", Reading::value("2.0")),
             ("0/0/.0", Reading::NoSignal),
-            ("---", Reading::Unknown),
+            ("---", Reading::NoSignal),
             ("3/2/2/.1", Reading::Unknown),
         ] {
             assert_eq!(channels_in(None, Some(layout)), wanted, "{layout}");

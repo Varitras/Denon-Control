@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 
 use denon_core::{
     ChannelCell, ChannelLevel, ChannelPresence, DiracSlotState, FrameRate, HdmiOutput, HdmiRead,
-    Identity, KnownMultEqMode, MultEqMode, PlayMode, Progress, QueueEntry, QuickSelectName,
-    SoundModeMenuEntry, SourceInfo, SpeakerMap,
+    Identity, KnownMultEqMode, MultEqMode, NO_RESOLUTION, PlayMode, Progress, QueueEntry,
+    QuickSelectName, SoundModeMenuEntry, SourceInfo, SpeakerMap,
 };
 
 use super::*;
