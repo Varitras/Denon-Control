@@ -175,13 +175,38 @@ class HomeScreenTest : AppScreen() {
             up()
         }
         tile("Quick select").performTouchInput {
-            down(center)
+            down(Offset(width / 8f, height / 2f))
             up()
         }
         screen.waitForIdle()
         assertEquals(Template.Cinema.tiles, page.tiles)
         assertFalse(home.state.value.pages.canUndo)
         assertEquals(emptyList<String>(), link.calls)
+    }
+
+    @Test
+    fun `letting go of a button after holding it is no tap`() {
+        showFilm()
+        screen.onNodeWithText("Game").performTouchInput {
+            hold()
+            up()
+        }
+        screen.waitForIdle()
+        assertTrue(home.state.value.isArranging)
+        assertEquals(emptyList<String>(), link.calls)
+    }
+
+    @Test
+    fun `hiding the last of the pages leads to the first`() {
+        showFilm()
+        tap("Technical")
+        screen.runOnIdle {
+            home.startArranging()
+            home.hidePage()
+        }
+        screen.onNodeWithText("Arrange Cinema").assertIsDisplayed()
+        tap("Done")
+        screen.onNodeWithText("Cinema").assertIsSelected()
     }
 
     @Test
