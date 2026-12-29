@@ -52,7 +52,7 @@ const ECHO_POLL: Duration = Duration::from_millis(50);
 /// What stands in the recorded answers, and what the app gets instead.
 const INVENTED_NAMES: [(&str, &str); 2] =
     [("ARTIST_NAME", "Nora Vale"), ("ALBUM_TITLE", "Open Water")];
-const DIRAC_SLOTS: &str = r#"[{"index": 0, "name": "Reference"}, {"index": 1, "name": "Evening"}]"#;
+const DIRAC_SLOTS: [(&str, &str); 2] = [("OPDLSSL1NAME", "Reference"), ("OPDLSSL2NAME", "Evening")];
 const FIRST_SONGS: [&str; 4] = ["Slow River", "Paper Boats", "North Window", "Late Train"];
 
 /// The value of a signal that has none.
@@ -71,8 +71,7 @@ struct Scene {
     channels: &'static str,
     speakers: &'static str,
     sound_mode: &'static str,
-    /// The token of `MS` for that mode, and the group of modes it is listed in.
-    sound_mode_token: &'static str,
+    /// The group of modes it is listed in.
     sound_mode_group: &'static str,
     resolution: [&'static str; 2],
     hdr: [&'static str; 2],
@@ -97,7 +96,6 @@ const SCENES: [Scene; 5] = [
         channels: "22222222111111000000",
         speakers: "22222222000000000000000220022000",
         sound_mode: "Dolby Atmos",
-        sound_mode_token: "DOLBY ATMOS",
         sound_mode_group: "MOV",
         resolution: ["4K24", "4K24"],
         hdr: ["HDR10", "HDR10"],
@@ -114,7 +112,6 @@ const SCENES: [Scene; 5] = [
         channels: "22222222111111000000",
         speakers: "22222222000000000000000110011000",
         sound_mode: "Multi Ch In",
-        sound_mode_token: "MULTI CH IN",
         sound_mode_group: "GAM",
         resolution: ["1080p60", "4K60"],
         hdr: [NOTHING, NOTHING],
@@ -131,7 +128,6 @@ const SCENES: [Scene; 5] = [
         channels: "22222211111111000000",
         speakers: "22222222000000000000000220022000",
         sound_mode: "Dolby Audio - DD+ + DSurr",
-        sound_mode_token: "DOLBY AUDIO-DD+ +DSUR",
         sound_mode_group: "MOV",
         resolution: NO_PICTURE,
         hdr: NO_PICTURE,
@@ -148,7 +144,6 @@ const SCENES: [Scene; 5] = [
         channels: STEREO_IN,
         speakers: STEREO_OUT,
         sound_mode: "Stereo",
-        sound_mode_token: "STEREO",
         sound_mode_group: "MUS",
         resolution: NO_PICTURE,
         hdr: NO_PICTURE,
@@ -165,7 +160,6 @@ const SCENES: [Scene; 5] = [
         channels: STEREO_IN,
         speakers: STEREO_OUT,
         sound_mode: "Stereo",
-        sound_mode_token: "STEREO",
         sound_mode_group: "MUS",
         resolution: NO_PICTURE,
         hdr: NO_PICTURE,
@@ -184,13 +178,13 @@ const ALL_SPEAKERS: &str = "Multi Ch Stereo";
 impl Scene {
     /// The list of all modes as the receiver sends it: group, number, whether it is the one used,
     /// and name.
-    fn sound_mode_menu(&self) -> Vec<String> {
+    fn sound_mode_menu(&self) -> String {
         let own = Some(self.sound_mode).filter(|mode| *mode != STEREO);
         let grouped = SOUND_MODE_GROUPS.iter().flat_map(|group| {
             let names = [Some(STEREO), own, Some(ALL_SPEAKERS)];
             names.into_iter().flatten().map(|name| (*group, name))
         });
-        let mut lines: Vec<String> = grouped
+        let lines: Vec<String> = grouped
             .chain(PURE_SOUND_MODES)
             .enumerate()
             .map(|(index, (group, name))| {
@@ -199,8 +193,7 @@ impl Scene {
                 format!("OPSMLALL {group}{number:02}{}{name}", u8::from(is_used))
             })
             .collect();
-        lines.push("OPSMLALL END".to_owned());
-        lines
+        lines.join("\n")
     }
 
     /// Told line by line and kept for the questions that follow.
@@ -213,7 +206,6 @@ impl Scene {
             ("SSINFAISFOR", self.layout),
             ("OPINFINS", self.channels),
             ("OPINFASP", self.speakers),
-            ("SYSMI", self.sound_mode),
             ("SSINFSIGCOS", self.colour_space),
             ("SSINFSIGPIX", self.colour_depth),
             ("SSINFSIGECI", self.colorimetry),
@@ -221,11 +213,7 @@ impl Scene {
             receiver.change_in_setup_menu(name, value);
             receiver.inject_line(&format!("{name} {value}"));
         }
-        receiver.inject_line(&format!("MS{}", self.sound_mode_token));
-        receiver.inject_line(&format!("SSSMG {}", self.sound_mode_group));
-        for line in self.sound_mode_menu() {
-            receiver.inject_line(&line);
-        }
+        receiver.replace_sound_mode_menu(&self.sound_mode_menu());
         for (name, sides) in [("SSINFSIGRES", self.resolution), ("SSINFSIGHDR", self.hdr)] {
             receiver.inject_line(&format!("{name} I{}", sides[0]));
             receiver.inject_line(&format!("{name} O{}", sides[1]));
@@ -509,7 +497,9 @@ async fn main() {
     tokio::spawn(answer_sets(Arc::clone(&receiver)));
     receiver.set_heos_queue(&FIRST_SONGS);
     if profile == SimulatorProfile::X3800h {
-        receiver.replace_dirac_slots(DIRAC_SLOTS.to_owned());
+        for (value, name) in DIRAC_SLOTS {
+            receiver.change_in_setup_menu(value, name);
+        }
     }
     // Told only after a step, as by a real receiver.
     receiver.change_in_setup_menu("CVC", "50");
@@ -556,10 +546,12 @@ mod tests {
     fn the_sound_mode_list_marks_the_one_of_the_scene() {
         for scene in SCENES {
             let menu = scene.sound_mode_menu();
-            let is_used = |line: &&String| line.get(14..15) == Some("1");
-            let used: Vec<&String> = menu.iter().filter(is_used).collect();
-            assert_eq!(used.len(), 1, "{menu:?}");
-            assert!(used[0].ends_with(scene.sound_mode), "{menu:?}");
+            let used: Vec<&str> = menu
+                .lines()
+                .filter(|line| line.get(14..15) == Some("1"))
+                .collect();
+            assert_eq!(used.len(), 1, "{menu}");
+            assert!(used[0].ends_with(scene.sound_mode), "{menu}");
         }
     }
 

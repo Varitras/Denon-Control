@@ -433,6 +433,17 @@ impl TelnetSide {
         self.clients.broadcast(&encode(&[line.to_owned()]));
     }
 
+    pub(super) fn replace_sound_mode_menu(&self, list: &str) {
+        let Some(menu) = MenuModel::from_fixture(list) else {
+            return;
+        };
+        let lines = menu.announcement();
+        let mut inner = lock(&self.inner);
+        inner.state.sound_mode = Some(SoundMode::from_token(&menu.active_token()));
+        inner.state.sound_mode_menu = Some(menu);
+        self.clients.broadcast(&encode(&lines));
+    }
+
     pub(super) fn change_in_setup_menu(&self, name: &str, value: &str) {
         lock(&self.inner)
             .state

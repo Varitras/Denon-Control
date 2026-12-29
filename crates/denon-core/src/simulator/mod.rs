@@ -524,6 +524,12 @@ impl SimulatedReceiver {
         self.telnet.inject_line(line);
     }
 
+    /// Offers the sound modes of `list`, lines of `OPSMLALL` with one of them active, and tells
+    /// every client, as the receiver does when a signal of another kind arrives.
+    pub fn replace_sound_mode_menu(&self, list: &str) {
+        self.telnet.replace_sound_mode_menu(list);
+    }
+
     /// Applies `line` like `inject_line`, but tells no client yet.
     pub fn change_unseen(&self, line: &str) {
         self.telnet.change_unseen(line);
