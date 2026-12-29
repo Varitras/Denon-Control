@@ -129,7 +129,7 @@ fn a_receiver_is_found_saved_opened_and_set_from_a_plain_thread() {
     assert_eq!(set, CommandOutcome::Confirmed);
     let view = wait_for(&views, |view| view.main.volume == Some(-33.0));
     assert_eq!(view.session, number);
-    wait(bench.session.close());
+    wait(bench.session.disconnect());
     wait_for(&views, |view| view.connection == Connection::Disconnected);
     let after = wait(bench.session.set_muted(ZoneId::Main, true));
     assert_eq!(after, CommandOutcome::NotConnected);

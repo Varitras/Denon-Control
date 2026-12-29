@@ -62,8 +62,9 @@ impl Session {
     }
 
     /// Ends the connection. The listener gets one last report with `Connection::Disconnected` and
-    /// the values known so far, then none any more. Nothing happens without a connection.
-    pub async fn close(&self) {
+    /// the values known so far, then none any more. Nothing happens without a connection. Not to be
+    /// mixed up with Kotlin's own `close()` of the object, after which it cannot be used any more.
+    pub async fn disconnect(&self) {
         let engine = Arc::clone(&self.engine);
         self.on_runtime(async move { engine.close().await }).await;
     }
@@ -86,8 +87,8 @@ impl Session {
     }
 
     /// Whether volumes above `quiet_limit` may be set; without it they end in
-    /// `CommandOutcome::NeedsLoud`. The app decides when the permission ends; `open`, `close` and
-    /// `network_changed` always end it.
+    /// `CommandOutcome::NeedsLoud`. The app decides when the permission ends; `open`,
+    /// `disconnect` and `network_changed` always end it.
     pub fn set_loud_allowed(&self, allowed: bool) {
         self.engine.is_loud_allowed.store(allowed, Ordering::SeqCst);
     }
