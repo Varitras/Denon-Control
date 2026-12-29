@@ -1,8 +1,11 @@
 package io.github.varitras.denoncontrol.ui
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import io.github.varitras.denoncontrol.ui.home.pageNameEntry
 import org.junit.Assert.assertEquals
@@ -75,5 +78,16 @@ class NameEntryTest {
         screen.onNodeWithText(TAKEN).assertIsDisplayed()
         screen.onNodeWithText("Den").performTextReplacement("Den 2")
         screen.onNodeWithText(TAKEN).assertDoesNotExist()
+    }
+
+    @Test
+    fun `typing takes the place of the old name, and the keyboard's tick confirms it`() {
+        screen.setContent { NameField(entry(), "New name") }
+        screen.waitForIdle()
+        screen.onNode(hasSetTextAction()).performTextInput("Attic")
+        screen.onNode(hasSetTextAction()).performImeAction()
+        screen.waitForIdle()
+        assertEquals(listOf("Attic"), saved)
+        assertTrue(isClosed)
     }
 }

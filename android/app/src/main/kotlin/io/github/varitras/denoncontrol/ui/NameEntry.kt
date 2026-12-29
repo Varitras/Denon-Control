@@ -1,14 +1,25 @@
 package io.github.varitras.denoncontrol.ui
 
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.ui.theme.Shapes
 
@@ -50,14 +61,26 @@ fun NameDialog(entry: NameEntry, title: String, label: String, usual: String? = 
     shape = Shapes.tile
 )
 
+/** Ready to type: the old name is selected, so that the first letter takes its place. */
 @Composable
-internal fun NameField(entry: NameEntry, label: String, usual: String? = null) = OutlinedTextField(
-    entry.name,
-    entry::type,
-    label = { Text(label) },
-    placeholder = usual?.let { { Text(it) } },
-    supportingText = entry.problem?.let { { Text(it) } },
-    isError = entry.problem != null,
-    singleLine = true,
-    shape = Shapes.button
-)
+internal fun NameField(entry: NameEntry, label: String, usual: String? = null) {
+    var field by remember { mutableStateOf(TextFieldValue(entry.name, TextRange(0, entry.name.length))) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(focus) { focus.requestFocus() }
+    OutlinedTextField(
+        field,
+        {
+            if (it.text != field.text) entry.type(it.text)
+            field = if (it.text == entry.name) it else it.copy(entry.name)
+        },
+        Modifier.focusRequester(focus),
+        label = { Text(label) },
+        placeholder = usual?.let { { Text(it) } },
+        supportingText = entry.problem?.let { { Text(it) } },
+        isError = entry.problem != null,
+        singleLine = true,
+        shape = Shapes.button,
+        keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions { entry.confirm() }
+    )
+}
