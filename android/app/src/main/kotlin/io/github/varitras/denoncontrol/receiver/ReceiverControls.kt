@@ -2,6 +2,7 @@ package io.github.varitras.denoncontrol.receiver
 
 import io.github.varitras.denoncontrol.core.LevelControl
 import io.github.varitras.denoncontrol.core.PlaybackTask
+import io.github.varitras.denoncontrol.core.RemoteKey
 import io.github.varitras.denoncontrol.core.SoundCategory
 import io.github.varitras.denoncontrol.core.SoundModeChoice
 import io.github.varitras.denoncontrol.core.ZoneId
@@ -40,6 +41,12 @@ interface ReceiverControls {
     fun setSleep(minutes: Int?)
 
     fun playback(task: PlaybackTask)
+
+    /** A key of the remote control. One that is held ([isHeld]) waits for the one before to be sent. */
+    fun pressRemoteKey(key: RemoteKey, isHeld: Boolean = false)
+
+    /** The receiver's own setup menu on the TV. */
+    fun setMenuOpen(isOpen: Boolean)
 
     /** Reads on where the known part of the queue ends. */
     fun loadMoreQueue()

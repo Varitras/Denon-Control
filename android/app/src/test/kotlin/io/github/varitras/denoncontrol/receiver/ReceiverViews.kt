@@ -137,6 +137,7 @@ fun receiverView(
             dynamicVolume = lockedChoice
         ),
         signal = signal,
+        menuOpen = false,
         playing = null,
         headphones = Headphones.NONE,
         history = emptyList(),

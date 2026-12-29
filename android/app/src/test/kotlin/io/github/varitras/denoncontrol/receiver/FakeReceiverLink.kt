@@ -9,6 +9,7 @@ import io.github.varitras.denoncontrol.core.LevelControl
 import io.github.varitras.denoncontrol.core.PlaybackTask
 import io.github.varitras.denoncontrol.core.ReceiverListener
 import io.github.varitras.denoncontrol.core.ReceiverView
+import io.github.varitras.denoncontrol.core.RemoteKey
 import io.github.varitras.denoncontrol.core.SessionInterface
 import io.github.varitras.denoncontrol.core.SoundCategory
 import io.github.varitras.denoncontrol.core.ZoneId
@@ -35,6 +36,9 @@ class FakeReceiverLink(vararg names: String) :
 
     /** Milliseconds until an address answers. */
     var checkTime = 0L
+
+    /** Milliseconds until a key of the remote control is sent. */
+    var keyTime = 0L
 
     /** `open Living room`, `disconnect`, `volume -40.0` and so on, in order. */
     val calls = mutableListOf<String>()
@@ -145,6 +149,14 @@ class FakeReceiverLink(vararg names: String) :
     override suspend fun setDialogueEnhancer(value: UByte) = note("dialogue $value")
 
     override suspend fun playback(task: PlaybackTask) = note("playback $task")
+
+    override suspend fun pressRemoteKey(key: RemoteKey): CommandOutcome {
+        note("key $key")
+        delay(keyTime)
+        return outcome
+    }
+
+    override suspend fun setMenuOpen(open: Boolean) = note("menu $open")
 
     override suspend fun loadMoreQueue() = note("more queue")
 

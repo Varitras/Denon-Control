@@ -5,6 +5,7 @@ import io.github.varitras.denoncontrol.core.Connection
 import io.github.varitras.denoncontrol.core.DeviceException
 import io.github.varitras.denoncontrol.core.FoundDevice
 import io.github.varitras.denoncontrol.core.FoundStatus
+import io.github.varitras.denoncontrol.core.RemoteKey
 import io.github.varitras.denoncontrol.settings.SettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -429,6 +430,24 @@ class ConnectionModelTest {
         assertNull(bench.cache.load(LIVING_ROOM))
         assertEquals("Den", bench.state.receiver)
         assertEquals(-20f, bench.state.view?.main?.volume)
+    }
+
+    @Test
+    fun `a held key of the remote control waits for the one before, a tap does not`() {
+        val bench = bench(LIVING_ROOM)
+        bench.enterOnline()
+        bench.link.calls.clear()
+        bench.link.keyTime = 400
+        fun press(isHeld: Boolean) {
+            bench.model.pressRemoteKey(RemoteKey.DOWN, isHeld)
+            bench.settle()
+        }
+        repeat(3) { press(isHeld = true) }
+        assertEquals(listOf("key DOWN"), bench.link.calls)
+        bench.pass(400)
+        press(isHeld = true)
+        press(isHeld = false)
+        assertEquals(3, bench.link.calls.size)
     }
 
     @Test

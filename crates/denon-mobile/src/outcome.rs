@@ -37,6 +37,8 @@ pub enum RefusalReason {
     NotSupported,
     /// The value it starts from is not known, so a step could end anywhere.
     ValueUnknown,
+    /// The main zone is off, or it is not known whether it is on.
+    MainZoneOff,
     /// Zone 2 is off, and this would switch it on.
     Zone2Off,
     /// The same sound plays in all zones, which fixes the sound mode.

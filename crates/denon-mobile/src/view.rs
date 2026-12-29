@@ -67,6 +67,7 @@ pub(crate) fn view(snapshot: &Snapshot, extras: Extras) -> ReceiverView {
         sources: sources(state, has_zone2),
         sound: sound(snapshot),
         signal: signal(state),
+        menu_open: state.on_screen_menu.filter(|_| takes_remote_keys(snapshot)),
         playing: playing(state, extras.position),
         headphones: headphones(state),
         history: extras.history,
@@ -74,6 +75,11 @@ pub(crate) fn view(snapshot: &Snapshot, extras: Extras) -> ReceiverView {
         televisions: televisions(state),
         has_dirac: capabilities.is_some_and(|capabilities| capabilities.has_dirac),
     }
+}
+
+/// A main zone whose power is not known counts as off: no key is sent while unsure.
+pub(crate) fn takes_remote_keys(snapshot: &Snapshot) -> bool {
+    snapshot.connection == ConnectionState::Online && snapshot.state.main.power == Some(true)
 }
 
 fn connection(state: ConnectionState, now: Instant) -> Connection {

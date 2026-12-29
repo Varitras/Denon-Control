@@ -12,6 +12,7 @@ import io.github.varitras.denoncontrol.core.LevelControl
 import io.github.varitras.denoncontrol.core.PlaybackTask
 import io.github.varitras.denoncontrol.core.ReceiverListener
 import io.github.varitras.denoncontrol.core.ReceiverView
+import io.github.varitras.denoncontrol.core.RemoteKey
 import io.github.varitras.denoncontrol.core.SoundCategory
 import io.github.varitras.denoncontrol.core.SoundModeChoice
 import io.github.varitras.denoncontrol.core.SourceView
@@ -71,6 +72,9 @@ class ConnectionModel(
     private var isLoading = false
     private var leaving: Job? = null
     private var keeping: Job? = null
+
+    /** The key of the remote control sent last. */
+    private var remoteKey: Job? = null
 
     private val volume = VolumeControl(link, viewModelScope, clock, ::report, ::publish)
     private val setup = DeviceSetup(link, viewModelScope, ::publish, ::deviceAdded)
@@ -228,6 +232,14 @@ class ConnectionModel(
     override fun setSleep(minutes: Int?) = command { link.setSleep(ZoneId.MAIN, minutes?.toUShort()) }
 
     override fun playback(task: PlaybackTask) = command { link.playback(task) }
+
+    override fun pressRemoteKey(key: RemoteKey, isHeld: Boolean) {
+        // Else a slow line would go on after the finger is gone.
+        if (isHeld && remoteKey?.isActive == true) return
+        remoteKey = viewModelScope.launch { report(link.pressRemoteKey(key)) }
+    }
+
+    override fun setMenuOpen(isOpen: Boolean) = command { link.setMenuOpen(isOpen) }
 
     override fun loadMoreQueue() = command { link.loadMoreQueue() }
 

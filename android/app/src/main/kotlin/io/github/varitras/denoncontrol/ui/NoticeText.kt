@@ -31,6 +31,7 @@ private fun refusalText(resources: Resources, reason: RefusalReason): String = w
     RefusalReason.OutOfRange -> resources.getString(R.string.refused_out_of_range)
     RefusalReason.NotSupported -> resources.getString(R.string.refused_not_supported)
     RefusalReason.ValueUnknown -> resources.getString(R.string.refused_value_unknown)
+    RefusalReason.MainZoneOff -> resources.getString(R.string.receiver_off)
     RefusalReason.Zone2Off -> resources.getString(R.string.refused_zone2_off)
     RefusalReason.AllZoneStereoRuns -> resources.getString(R.string.refused_all_zone_stereo)
     RefusalReason.SoundModeNotReached -> resources.getString(R.string.refused_sound_mode)

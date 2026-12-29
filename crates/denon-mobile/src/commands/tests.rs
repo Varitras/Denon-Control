@@ -370,3 +370,58 @@ async fn the_player_answers_only_on_its_own_source() {
     };
     told(&bench, is_paused).await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn every_key_of_the_remote_control_sends_its_own_line() {
+    let bench = Bench::online(X3800h).await;
+    let link = link(&bench);
+    for (key, line) in [
+        (RemoteKey::Up, "MNCUP"),
+        (RemoteKey::Down, "MNCDN"),
+        (RemoteKey::Left, "MNCLT"),
+        (RemoteKey::Right, "MNCRT"),
+        (RemoteKey::Enter, "MNENT"),
+        (RemoteKey::Back, "MNRTN"),
+        (RemoteKey::Options, "MNOPT"),
+        (RemoteKey::Info, "MNINF"),
+        (RemoteKey::ChannelLevel, "MNCHL"),
+    ] {
+        let outcome = link.press_key(Command::MenuKey(key.into())).await;
+        assert_eq!(outcome, CommandOutcome::Confirmed, "{key:?}");
+        bench.wait_for_line(line, 1).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_setup_menu_is_opened_and_closed() {
+    let bench = Bench::online(X3800h).await;
+    let link = link(&bench);
+    for open in [true, false] {
+        let outcome = link.press_key(Command::OnScreenMenu { open }).await;
+        assert_eq!(outcome, CommandOutcome::Confirmed);
+        told(&bench, |view| view.menu_open == Some(open)).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_remote_control_needs_the_main_zone_on_and_a_connection() {
+    let bench = Bench::new(X3800h).await;
+    bench.open(LIVING_ROOM, &bench.listener).await;
+    let link = link(&bench);
+    let (key, menu) = (
+        Command::MenuKey(MenuKey::Enter),
+        Command::OnScreenMenu { open: true },
+    );
+    for command in [&key, &menu] {
+        let too_early = link.press_key(command.clone()).await;
+        assert_eq!(too_early, CommandOutcome::NotConnected);
+    }
+    bench.listener.wait_for(crate::test_bench::is_online).await;
+    link.set_power(Zone::Main, false).await;
+    told(&bench, |view| view.main.power == Some(false)).await;
+    for command in [&key, &menu] {
+        let in_standby = link.press_key(command.clone()).await;
+        assert_eq!(in_standby, refused(RefusalReason::MainZoneOff));
+    }
+    assert_eq!((bench.sent("MNENT"), bench.sent("MNMEN ON")), (0, 0));
+}

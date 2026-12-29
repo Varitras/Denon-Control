@@ -6,14 +6,14 @@ use std::sync::atomic::Ordering;
 
 use denon_core::{
     ChannelLevel, Command, ConnectionState, Intensity, KnownChannel, KnownSource,
-    MAXIMUM_QUIET_DECIBELS, MINIMUM_VOLUME_DECIBELS, PlaybackCommand, ReceiverHandle, Repeat,
-    SoundDetail, SoundMode, SoundModeCategory, Source, Volume, Zone, check_volume,
+    MAXIMUM_QUIET_DECIBELS, MINIMUM_VOLUME_DECIBELS, MenuKey, PlaybackCommand, ReceiverHandle,
+    Repeat, SoundDetail, SoundMode, SoundModeCategory, Source, Volume, Zone, check_volume,
 };
 
 use crate::outcome::{CommandOutcome, RefusalReason};
 use crate::session::{Engine, Session};
 use crate::types::{LevelView, RepeatMode, SoundCategory, ZoneId};
-use crate::view::{all_zone_stereo_runs, core_category, sound};
+use crate::view::{all_zone_stereo_runs, core_category, sound, takes_remote_keys};
 use crate::volume::VolumeLane;
 
 /// The highest volume in decibels that needs no permission, see `Session::set_loud_allowed`.
@@ -79,6 +79,37 @@ impl From<PlaybackTask> for PlaybackCommand {
                 RepeatMode::One => Repeat::One,
             }),
             PlaybackTask::Shuffle { on } => Self::SetShuffle(on),
+        }
+    }
+}
+
+/// The keys of the receiver's remote control that move through its on-screen menu, and the lists
+/// they open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum RemoteKey {
+    Up,
+    Down,
+    Left,
+    Right,
+    Enter,
+    Back,
+    Options,
+    Info,
+    ChannelLevel,
+}
+
+impl From<RemoteKey> for MenuKey {
+    fn from(key: RemoteKey) -> Self {
+        match key {
+            RemoteKey::Up => Self::CursorUp,
+            RemoteKey::Down => Self::CursorDown,
+            RemoteKey::Left => Self::CursorLeft,
+            RemoteKey::Right => Self::CursorRight,
+            RemoteKey::Enter => Self::Enter,
+            RemoteKey::Back => Self::Back,
+            RemoteKey::Options => Self::Options,
+            RemoteKey::Info => Self::Info,
+            RemoteKey::ChannelLevel => Self::ChannelLevel,
         }
     }
 }
@@ -202,6 +233,23 @@ impl Session {
                 Err(error) => error.into(),
             }
         })
+        .await
+    }
+
+    /// Presses a key of the remote control. Needs the main zone to be on, else it ends as
+    /// `MainZoneOff`. The receiver answers no key, so `Confirmed` only says that it was sent; while
+    /// one is held, send the next only after that.
+    pub async fn press_remote_key(&self, key: RemoteKey) -> CommandOutcome {
+        self.command(move |link| async move { link.press_key(Command::MenuKey(key.into())).await })
+            .await
+    }
+
+    /// Opens or closes the receiver's setup menu, under the conditions of `press_remote_key`. Sent
+    /// also when `ReceiverView::menu_open` says so already: the menu can close without a word.
+    pub async fn set_menu_open(&self, open: bool) -> CommandOutcome {
+        self.command(
+            move |link| async move { link.press_key(Command::OnScreenMenu { open }).await },
+        )
         .await
     }
 
@@ -379,6 +427,17 @@ impl Link {
         }
         self.tasks.volume(zone).discard();
         self.send(Command::QuickSelectRecall { zone, slot }).await
+    }
+
+    /// `command` is one of the remote control's.
+    async fn press_key(&self, command: Command) -> CommandOutcome {
+        if !self.is_online() {
+            return CommandOutcome::NotConnected;
+        }
+        if !takes_remote_keys(&self.handle.snapshot()) {
+            return CommandOutcome::refused(RefusalReason::MainZoneOff);
+        }
+        self.send(command).await
     }
 
     /// Why no sound mode can be chosen now.

@@ -107,15 +107,20 @@ impl Bench {
         lines.iter().filter(|(_, sent)| sent == line).count()
     }
 
+    /// Until `line` was sent for the time `count`.
+    pub async fn wait_for_line(&self, line: &str, count: usize) {
+        let deadline = Instant::now() + DEADLINE;
+        while self.sent(line) < count {
+            assert!(Instant::now() < deadline, "{line} never sent");
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    }
+
     /// Runs `task` and answers the `line` it sends, for what the simulator leaves unanswered.
     pub async fn answering<T>(&self, line: &str, answer: &str, task: impl Future<Output = T>) -> T {
         let before = self.sent(line);
         let echo = async {
-            let deadline = Instant::now() + DEADLINE;
-            while self.sent(line) == before {
-                assert!(Instant::now() < deadline, "{line} never sent");
-                tokio::time::sleep(POLL_INTERVAL).await;
-            }
+            self.wait_for_line(line, before + 1).await;
             self.receiver.inject_line(answer);
         };
         tokio::join!(task, echo).0

@@ -122,6 +122,23 @@ fn before_anything_is_read_every_value_is_unknown() {
 }
 
 #[test]
+fn the_menu_is_told_only_while_the_remote_control_works() {
+    let with = |connection, power, open| {
+        let mut snapshot = snapshot(connection);
+        snapshot.state.main.power = power;
+        snapshot.state.on_screen_menu = open;
+        shown(&snapshot).menu_open
+    };
+    let (online, on) = (ConnectionState::Online, Some(true));
+    assert_eq!(with(online, on, Some(true)), Some(true));
+    assert_eq!(with(online, on, Some(false)), Some(false));
+    assert_eq!(with(online, on, None), None);
+    assert_eq!(with(online, Some(false), Some(true)), None);
+    assert_eq!(with(online, None, Some(true)), None);
+    assert_eq!(with(ConnectionState::Synchronising, on, Some(true)), None);
+}
+
+#[test]
 fn a_retry_tells_how_long_it_is_away() {
     let now = Instant::now();
     let retry_at = now + Duration::from_millis(1500);

@@ -80,6 +80,7 @@
 
     <string name="not_confirmed">Der Receiver hat nicht bestätigt.</string>
     <string name="not_connected">Receiver nicht verbunden</string>
+    <string name="receiver_off">Receiver ist aus</string>
     <string name="refused_out_of_range">Wert außerhalb des Bereichs des Receivers</string>
     <string name="refused_not_supported">Vom Receiver nicht unterstützt</string>
     <string name="refused_value_unknown">Der jetzige Wert ist noch unbekannt.</string>

@@ -24,7 +24,9 @@ mod types;
 mod view;
 mod volume;
 
-pub use commands::{LevelControl, PlaybackTask, absolute_volume, minimum_volume, quiet_limit};
+pub use commands::{
+    LevelControl, PlaybackTask, RemoteKey, absolute_volume, minimum_volume, quiet_limit,
+};
 pub use covers::CoverError;
 pub use devices::{Device, DeviceError, FoundDevice, FoundStatus};
 #[cfg(feature = "test-support")]

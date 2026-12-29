@@ -75,6 +75,9 @@ pub struct ReceiverView {
     pub sources: Vec<SourceView>,
     pub sound: SoundView,
     pub signal: SignalView,
+    /// Whether the receiver's setup menu is on the TV; `None` until read, and while no key of the
+    /// remote control is taken, see `Session::press_remote_key`.
+    pub menu_open: Option<bool>,
     /// What the receiver's streaming module plays; `None` while the main zone plays another input.
     pub playing: Option<PlayingView>,
     pub headphones: Headphones,
