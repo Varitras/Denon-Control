@@ -49,4 +49,10 @@ class RoomPlanTest {
             }
         }
     }
+
+    @Test
+    fun `a plan without room has no cells, but does not fail`() {
+        val places = floor.map { placeOf(it, floor.toSet())!! }
+        for (side in listOf(0, 1, 5)) assertTrue(cellSize(places, side.dp, side.dp, 24.dp) >= 0.dp)
+    }
 }

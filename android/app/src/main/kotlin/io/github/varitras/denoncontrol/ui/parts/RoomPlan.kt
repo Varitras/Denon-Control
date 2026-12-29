@@ -81,7 +81,8 @@ private fun isAbove(label: String) = label in ABOVE_IN_THE_MIDDLE || label !in P
 
 /**
  * The largest cell, [largest] at most, with which no two of [places] touch on a plan of [width] by
- * [height] whose outermost cells end at its edge.
+ * [height] whose outermost cells end at its edge. A screen that turns passes through sizes without
+ * any room.
  */
 internal fun cellSize(places: List<Offset>, width: Dp, height: Dp, largest: Dp): Dp {
     // Two middles are (extent - cell) * distance apart, which has to be a cell and the gap.
@@ -89,7 +90,7 @@ internal fun cellSize(places: List<Offset>, width: Dp, height: Dp, largest: Dp):
     val pairs = places.flatMapIndexed { index, one -> places.drop(index + 1).map { one to it } }
     return pairs.fold(largest) { size, (one, other) ->
         min(size, maxOf(room(width, abs(one.x - other.x)), room(height, abs(one.y - other.y))))
-    }
+    }.coerceAtLeast(0.dp)
 }
 
 /** The speakers of the setup this version knows a place for. */
