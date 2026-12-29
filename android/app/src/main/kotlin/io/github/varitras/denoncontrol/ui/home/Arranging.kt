@@ -5,11 +5,20 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.MoreVert
@@ -40,6 +49,7 @@ import io.github.varitras.denoncontrol.tiles.HomePage
 import io.github.varitras.denoncontrol.tiles.HomeState
 import io.github.varitras.denoncontrol.tiles.Template
 import io.github.varitras.denoncontrol.tiles.TileKind
+import io.github.varitras.denoncontrol.ui.FrameShape
 import io.github.varitras.denoncontrol.ui.NameDialog
 import io.github.varitras.denoncontrol.ui.NameEntry
 import io.github.varitras.denoncontrol.ui.parts.FittingText
@@ -131,16 +141,33 @@ internal fun pageNameEntry(name: String?, usual: String, rename: (String) -> Uni
     close
 )
 
-/** Below the page while it is arranged: what can be put on it. */
+private val STORE_WIDTH = 232.dp
+
+/** Below the page while it is arranged, or beside it in a low frame: what can be put on it. */
 @Composable
-fun TileStore(state: HomeState, model: HomeModel, modifier: Modifier = Modifier) = Column(
-    Modifier
-        .fillMaxWidth()
-        .clip(Shapes.panel)
-        .background(MaterialTheme.colorScheme.surfaceContainer)
-        .then(modifier)
-        .padding(vertical = 14.dp)
-) {
+fun TileStore(state: HomeState, model: HomeModel, frame: FrameShape) {
+    val isBeside = frame == FrameShape.Low
+    val end = WindowInsetsSides.End + WindowInsetsSides.Bottom
+    val place = if (isBeside) {
+        Modifier
+            .fillMaxHeight()
+            .clip(Shapes.sidePanel)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(end + WindowInsetsSides.Top))
+            .width(STORE_WIDTH)
+            .verticalScroll(rememberScrollState())
+    } else {
+        Modifier
+            .fillMaxWidth()
+            .clip(Shapes.panel)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(end + WindowInsetsSides.Start))
+    }
+    Column(place.padding(vertical = 14.dp)) { StoreContent(state, model, isBeside) }
+}
+
+@Composable
+private fun StoreContent(state: HomeState, model: HomeModel, isBeside: Boolean) {
     val left = TileKind.entries.filter { kind -> kind in state.offered && state.page.tiles.none { it.kind == kind } }
     StoreHeading(stringResource(R.string.tile_add))
     if (left.isEmpty()) {
@@ -150,7 +177,7 @@ fun TileStore(state: HomeState, model: HomeModel, modifier: Modifier = Modifier)
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
-    StoreRow {
+    StoreChips(isBeside) {
         left.forEach { kind ->
             AssistChip(
                 { model.add(kind) },
@@ -160,7 +187,7 @@ fun TileStore(state: HomeState, model: HomeModel, modifier: Modifier = Modifier)
         }
     }
     StoreHeading(stringResource(R.string.template_load), Modifier.padding(top = Spacing.gap))
-    StoreRow {
+    StoreChips(isBeside) {
         Template.entries.forEach { template ->
             SuggestionChip({ model.load(template) }, { Text(templateName(template)) })
         }
@@ -174,8 +201,11 @@ private fun StoreHeading(text: String, modifier: Modifier = Modifier) = Text(
     style = MaterialTheme.typography.titleMedium
 )
 
+/** One line to scroll below the page, as many as needed beside it. */
 @Composable
-private fun StoreRow(chips: @Composable () -> Unit) = Row(
-    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Spacing.page),
-    Arrangement.spacedBy(Spacing.gap)
-) { chips() }
+private fun StoreChips(isBeside: Boolean, chips: @Composable () -> Unit) {
+    val apart = Arrangement.spacedBy(Spacing.gap)
+    val sides = Modifier.fillMaxWidth().padding(horizontal = Spacing.page)
+    if (isBeside) return FlowRow(sides, horizontalArrangement = apart) { chips() }
+    Row(Modifier.horizontalScroll(rememberScrollState()).then(sides), apart) { chips() }
+}

@@ -49,6 +49,7 @@ import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -109,6 +110,12 @@ private class Cells(val width: Float, val height: Float) {
         placed.find { it.covers((point.x / width).toInt(), (point.y / height).toInt()) }
 }
 
+private class TallestRoom {
+    private var height = 0.dp
+
+    fun with(now: Dp): Dp = maxOf(height, now).also { height = it }
+}
+
 /** A tile on its way. [order] is what the page becomes when it is let go. */
 private data class Held(
     val kind: TileKind,
@@ -137,7 +144,9 @@ fun TileGridView(
     content: @Composable (Tile, Modifier) -> Unit
 ) = BoxWithConstraints(modifier.fillMaxSize()) {
     val density = LocalDensity.current
-    val rowHeight = rowHeight(maxHeight, TileGrid.rows(remember(page.tiles) { TileGrid.place(page.tiles) }))
+    // A line that comes and goes below the page takes from what is seen, not from the tiles' size.
+    val room = remember(LocalWindowInfo.current.containerSize, isArranging) { TallestRoom() }
+    val rowHeight = rowHeight(room.with(maxHeight), TileGrid.rows(remember(page.tiles) { TileGrid.place(page.tiles) }))
     val columnWidth = (maxWidth - Spacing.page * 2 + Spacing.gap) / TileGrid.COLUMNS
     val cells = with(density) { Cells(columnWidth.toPx(), rowHeight.toPx()) }
     val viewport = with(density) { maxHeight.toPx() }

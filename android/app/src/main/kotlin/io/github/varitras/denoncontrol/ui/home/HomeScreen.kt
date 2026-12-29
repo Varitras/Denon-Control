@@ -80,10 +80,6 @@ fun HomeScreen(state: HomeState, model: HomeModel, content: HomeContent, header:
                 if (page != null && page.id != shown.page.id) model.turnTo(page.id)
             }
         }
-        if (!state.isArranging && pages.size > 1) {
-            val names = pages.map { pageName(it) }
-            PageSwitcher(names, current, Modifier.padding(horizontal = Spacing.page)) { model.turnTo(pages[it].id) }
-        }
         val actions = remember(model) {
             ArrangeActions(model::startArranging, model::remove, model::resize, model::move)
         }
@@ -123,8 +119,17 @@ private fun EmptyPage(isArranging: Boolean, arrange: () -> Unit, header: @Compos
     }
 }
 
+/** The names of the start pages; nothing while one is arranged or where there is only one. */
 @Composable
-private fun PageSwitcher(names: List<String>, current: Int, modifier: Modifier, choose: (Int) -> Unit) {
+fun PageSwitcher(state: HomeState, model: HomeModel, modifier: Modifier = Modifier) {
+    val pages = state.pages.shown
+    if (state.isArranging || pages.size < 2) return
+    val current = pages.indexOfFirst { it.id == state.page.id }
+    PageNames(pages.map { pageName(it) }, current, modifier) { model.turnTo(pages[it].id) }
+}
+
+@Composable
+private fun PageNames(names: List<String>, current: Int, modifier: Modifier, choose: (Int) -> Unit) {
     val colours = MaterialTheme.colorScheme
     Row(
         modifier

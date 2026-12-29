@@ -1,0 +1,168 @@
+package io.github.varitras.denoncontrol.ui
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
+import io.github.varitras.denoncontrol.core.CommandOutcome
+import io.github.varitras.denoncontrol.core.ReceiverView
+import io.github.varitras.denoncontrol.receiver.FakeReceiverLink
+import io.github.varitras.denoncontrol.receiver.Scenes
+import io.github.varitras.denoncontrol.tiles.PageId
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+private const val TURNED = "w640dp-h360dp-land-xhdpi"
+private const val TABLET = "w800dp-h1280dp-xhdpi"
+private const val TURNED_TABLET = "w1280dp-h800dp-land-xhdpi"
+
+/** Where volume, pages and tiles stand on screens of other shapes than an upright phone. */
+@RunWith(RobolectricTestRunner::class)
+class FrameTest : AppScreen() {
+    private val link = FakeReceiverLink(LIVING_ROOM)
+
+    private fun start(view: ReceiverView = Scenes.film) {
+        show(link)
+        screen.runOnIdle { link.report(view) }
+        screen.waitForIdle()
+        link.calls.clear()
+    }
+
+    private val whole get() = screen.onRoot().getUnclippedBoundsInRoot()
+    private val volume get() = screen.onNodeWithContentDescription("Volume").getUnclippedBoundsInRoot()
+
+    /** The part of the page the tiles scroll in. */
+    private val tiles: DpRect
+        get() {
+            val scrolls = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+            return screen.onNode(scrolls and hasAnyDescendant(hasText("Picture"))).getUnclippedBoundsInRoot()
+        }
+
+    private fun navigation(label: String) = screen.onNode(
+        hasText(label) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
+    )
+
+    @Test
+    fun `sizes lead to the shape of the frame`() {
+        assertEquals(FrameShape.Upright, frameShape(411.dp, 891.dp))
+        assertEquals(FrameShape.Upright, frameShape(800.dp, 1280.dp))
+        assertEquals("half of a divided phone", FrameShape.Upright, frameShape(411.dp, 400.dp))
+        assertEquals(FrameShape.Low, frameShape(640.dp, 360.dp))
+        assertEquals(FrameShape.Low, frameShape(891.dp, 411.dp))
+        assertEquals(FrameShape.Wide, frameShape(1280.dp, 800.dp))
+    }
+
+    @Test
+    @Config(qualifiers = TURNED)
+    fun `a turned phone leaves most of its height to the tiles`() {
+        start()
+        assertTrue("$tiles", tiles.height >= 260.dp)
+        assertTrue("the volume $volume stands beside the tiles $tiles", volume.left >= tiles.right)
+        assertTrue("the volume is upright: $volume", volume.height > volume.width)
+        val signal = navigation("Signal").getUnclippedBoundsInRoot()
+        assertTrue("the pages $signal stand on the other side", signal.right <= tiles.left)
+        navigation("Signal").performClick()
+        screen.onNodeWithText("Media Player").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = TURNED)
+    fun `on a turned phone a finger upwards is louder`() {
+        start()
+        val bar = screen.onNodeWithContentDescription("Volume")
+        bar.performTouchInput {
+            down(center)
+            repeat(10) { moveBy(Offset(0f, -height / 98f)) }
+            up()
+        }
+        screen.waitForIdle()
+        val asked = link.calls.last { it.startsWith("volume") }.substringAfter(' ').toFloat()
+        assertTrue("$asked", asked > checkNotNull(Scenes.film.main.volume))
+    }
+
+    @Test
+    @Config(qualifiers = TURNED)
+    fun `on a turned phone tiles are arranged beside what can be added`() {
+        start()
+        screen.runOnIdle { home.startArranging() }
+        screen.waitForIdle()
+        val store = screen.onNodeWithText("Load template").getUnclippedBoundsInRoot()
+        val done = screen.onNodeWithText("Done").getUnclippedBoundsInRoot()
+        assertTrue("$store beside $done", store.left > done.right)
+        screen.onNodeWithText("Data sheet").assertExists()
+    }
+
+    private fun assertCentred(bounds: DpRect) {
+        assertTrue("$bounds is too wide", bounds.width <= 600.dp)
+        // The rail stands on one side only.
+        val left = bounds.left - whole.left
+        val right = whole.right - bounds.right
+        assertTrue("$bounds in $whole", left - right in -1.dp..81.dp)
+    }
+
+    @Test
+    @Config(qualifiers = TABLET)
+    fun `on a tablet tiles and volume stay in the middle`() {
+        start()
+        assertCentred(tiles)
+        assertCentred(volume.copy(right = volume.right + 64.dp))
+    }
+
+    @Test
+    @Config(qualifiers = TURNED_TABLET)
+    fun `on a turned tablet the pages stand at the side`() {
+        start()
+        assertCentred(tiles)
+        assertTrue(navigation("Signal").getUnclippedBoundsInRoot().right <= 81.dp)
+        assertTrue("the volume stands below the tiles", volume.top >= tiles.bottom)
+    }
+
+    private fun assertMessageKeepsClear() {
+        start()
+        link.outcome = CommandOutcome.NotConfirmed
+        screen.runOnIdle { home.turnTo(PageId.Cinema) }
+        screen.onNodeWithContentDescription("Mute").performClick()
+        screen.waitForIdle()
+        val message = screen.onNodeWithText("The receiver did not confirm.").getUnclippedBoundsInRoot()
+        assertTrue("$message above the tiles $tiles", message.bottom <= tiles.top)
+        assertTrue("$message beside the volume $volume", message.bottom <= volume.top || message.right <= volume.left)
+    }
+
+    @Test
+    fun `a message covers neither the tiles nor the volume`() = assertMessageKeepsClear()
+
+    @Test
+    @Config(qualifiers = TURNED)
+    fun `nor on a turned phone`() = assertMessageKeepsClear()
+
+    @Test
+    fun `the tiles keep their size when the offer to allow loud appears`() {
+        start(Scenes.film.run { copy(main = main.copy(volume = -1f)) })
+        val picture = screen.onNodeWithText("Picture")
+        val before = picture.getUnclippedBoundsInRoot()
+        screen.onNodeWithContentDescription("Volume").performTouchInput {
+            down(centerLeft)
+            repeat(5) { moveBy(Offset(width / 20f, 0f)) }
+            up()
+        }
+        screen.onNodeWithText("Allow loud").assertIsDisplayed()
+        assertEquals(before, picture.getUnclippedBoundsInRoot())
+    }
+}

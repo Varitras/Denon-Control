@@ -167,6 +167,9 @@ object Shapes {
 
     /** What slides over the page from below. */
     val panel = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+
+    /** What stands at the end of the page. */
+    val sidePanel = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)
 }
 
 object Sizes {

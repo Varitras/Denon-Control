@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -37,6 +38,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -44,17 +46,22 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.receiver.VolumeState
+import io.github.varitras.denoncontrol.ui.parts.FittingText
 import io.github.varitras.denoncontrol.ui.theme.Shapes
 import io.github.varitras.denoncontrol.ui.theme.Sizes
 import io.github.varitras.denoncontrol.ui.theme.Spacing
@@ -73,30 +80,38 @@ class VolumeActions(
     val endDrag: () -> Unit,
     /** To this many decibels, for a screen reader. */
     val set: (Float) -> Unit,
-    val setMuted: (Boolean) -> Unit,
-    val allowLoud: () -> Unit
+    val setMuted: (Boolean) -> Unit
 )
 
 @Composable
-fun VolumeBar(volume: VolumeState, actions: VolumeActions, modifier: Modifier = Modifier) {
-    Column(modifier.alpha(if (volume.canSet) 1f else UNAVAILABLE_ALPHA)) {
-        if (volume.offersLoud) LoudOffer(actions.allowLoud)
-        Row(
-            Modifier.fillMaxWidth().height(IntrinsicSize.Min),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.gap)
-        ) {
-            Slider(volume, actions, Modifier.weight(1f))
-            MuteButton(volume, actions.setMuted)
-        }
-    }
+fun VolumeBar(volume: VolumeState, actions: VolumeActions, modifier: Modifier = Modifier) = Row(
+    modifier.alpha(if (volume.canSet) 1f else UNAVAILABLE_ALPHA).height(IntrinsicSize.Min),
+    horizontalArrangement = Arrangement.spacedBy(Spacing.gap)
+) {
+    Slider(volume, actions, Orientation.Horizontal, Modifier.weight(1f).fillMaxHeight().heightIn(min = Sizes.control))
+    MuteButton(volume, actions.setMuted, Modifier.width(56.dp).fillMaxHeight().heightIn(min = Sizes.control))
 }
 
+/** The same upright, for the side of a turned phone. */
 @Composable
-private fun LoudOffer(allow: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+fun VolumeColumn(volume: VolumeState, actions: VolumeActions, modifier: Modifier = Modifier) = Column(
+    modifier.alpha(if (volume.canSet) 1f else UNAVAILABLE_ALPHA).width(COLUMN_WIDTH),
+    Arrangement.spacedBy(Spacing.gap)
+) {
+    Slider(volume, actions, Orientation.Vertical, Modifier.weight(1f).fillMaxWidth())
+    MuteButton(volume, actions.setMuted, Modifier.fillMaxWidth().height(56.dp))
+}
+
+private val COLUMN_WIDTH = 96.dp
+
+/** Shown when the slider was stopped where louder needs permission. */
+@Composable
+fun LoudOffer(volume: VolumeState, allow: () -> Unit) {
+    if (!volume.offersLoud) return
+    Row(Modifier.fillMaxWidth().padding(horizontal = Spacing.page), verticalAlignment = Alignment.CenterVertically) {
         Text(
             stringResource(R.string.loud_reason),
-            Modifier.weight(1f),
+            Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -104,9 +119,15 @@ private fun LoudOffer(allow: () -> Unit) {
     }
 }
 
+/** How far it is filled, from the start or from below. */
+private fun Orientation.filled(size: Size, part: Float): Rect = when (this) {
+    Orientation.Horizontal -> Rect(0f, 0f, size.width * part, size.height)
+    Orientation.Vertical -> Rect(0f, size.height * (1 - part), size.width, size.height)
+}
+
 /** Moves with the finger by the way it went, so touching it changes nothing. */
 @Composable
-private fun Slider(volume: VolumeState, actions: VolumeActions, modifier: Modifier) {
+private fun Slider(volume: VolumeState, actions: VolumeActions, orientation: Orientation, modifier: Modifier) {
     val colours = MaterialTheme.colorScheme
     val isMuted = volume.isMuted == true
     val filled = if (isMuted) colours.outline else colours.primary
@@ -114,21 +135,20 @@ private fun Slider(volume: VolumeState, actions: VolumeActions, modifier: Modifi
     val part = volume.decibels?.let { ((it - volume.minimum) / SCALE_LENGTH).coerceIn(0f, 1f) } ?: 0f
     var isDragging by remember { mutableStateOf(false) }
     val shownPart = glide(part, isAtOnce = isDragging)
-    var width by remember { mutableIntStateOf(0) }
+    // Upwards is louder, and against the direction pixels are counted in.
+    var pixels by remember { mutableIntStateOf(0) }
     TickPerStep(volume.decibels, isDragging)
 
     Box(
         modifier
-            .fillMaxHeight()
-            .heightIn(min = Sizes.control)
             .clip(Shapes.tile)
             .background(colours.surfaceContainerHighest)
-            .drawBehind { drawRect(filled, size = Size(size.width * shownPart(), size.height)) }
-            .onSizeChanged { width = it.width }
+            .drawBehind { orientation.filled(size, shownPart()).let { drawRect(filled, it.topLeft, it.size) } }
+            .onSizeChanged { pixels = if (orientation == Orientation.Horizontal) it.width else -it.height }
             .volumeSemantics(volume, actions.set)
             .draggable(
-                rememberDraggableState { pixels -> if (width > 0) actions.drag(pixels / width * SCALE_LENGTH) },
-                Orientation.Horizontal,
+                rememberDraggableState { way -> if (pixels != 0) actions.drag(way / pixels * SCALE_LENGTH) },
+                orientation,
                 enabled = volume.canSet,
                 onDragStarted = {
                     isDragging = true
@@ -141,42 +161,45 @@ private fun Slider(volume: VolumeState, actions: VolumeActions, modifier: Modifi
             ),
         Alignment.Center
     ) {
-        VolumeLabel(volume, colours.onSurface)
+        VolumeLabel(volume, colours.onSurface, orientation)
         // The same words once more in the colour for the filled part, cut off where it ends.
         VolumeLabel(
             volume,
             onFilled,
+            orientation,
             Modifier.drawWithContent {
                 val content = this
-                clipRect(right = size.width * shownPart()) { content.drawContent() }
+                val room = orientation.filled(size, shownPart())
+                clipRect(room.left, room.top, room.right, room.bottom) { content.drawContent() }
             }
         )
     }
 }
 
 @Composable
-private fun VolumeLabel(volume: VolumeState, colour: Color, modifier: Modifier = Modifier) {
+private fun VolumeLabel(volume: VolumeState, colour: Color, orientation: Orientation, modifier: Modifier = Modifier) {
     val text = volumeText(volume)
     val unknown = stringResource(R.string.value_unknown)
     val main = if (volume.isMuted == true) stringResource(R.string.muted) else text?.main ?: unknown
+    val large = MaterialTheme.typography.headlineMedium.withTabularDigits
+    val small = MaterialTheme.typography.titleMedium.withTabularDigits
+    if (orientation == Orientation.Vertical) {
+        return Column(
+            modifier.fillMaxSize().padding(Spacing.gap),
+            Arrangement.Center,
+            Alignment.CenterHorizontally
+        ) {
+            FittingText(main, large, colour = colour, textAlign = TextAlign.Center)
+            FittingText(text?.other.orEmpty(), small, colour = colour, textAlign = TextAlign.Center)
+        }
+    }
     Row(
         modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = Spacing.gap),
         horizontalArrangement = Arrangement.spacedBy(Spacing.gap),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            main,
-            Modifier.weight(1f),
-            color = colour,
-            maxLines = 1,
-            style = MaterialTheme.typography.headlineMedium.withTabularDigits
-        )
-        Text(
-            text?.other.orEmpty(),
-            color = colour,
-            maxLines = 1,
-            style = MaterialTheme.typography.titleMedium.withTabularDigits
-        )
+        Text(main, Modifier.weight(1f), color = colour, maxLines = 1, style = large)
+        Text(text?.other.orEmpty(), color = colour, maxLines = 1, style = small)
     }
 }
 
@@ -202,14 +225,11 @@ private fun Modifier.volumeSemantics(volume: VolumeState, set: (Float) -> Unit):
 }
 
 @Composable
-private fun MuteButton(volume: VolumeState, setMuted: (Boolean) -> Unit) {
+private fun MuteButton(volume: VolumeState, setMuted: (Boolean) -> Unit, modifier: Modifier) {
     val colours = MaterialTheme.colorScheme
     val isMuted = volume.isMuted == true
     Box(
-        Modifier
-            .width(56.dp)
-            .fillMaxHeight()
-            .heightIn(min = Sizes.control)
+        modifier
             .clip(Shapes.tile)
             .background(if (isMuted) colours.primary else colours.surfaceContainerHighest)
             .toggleable(

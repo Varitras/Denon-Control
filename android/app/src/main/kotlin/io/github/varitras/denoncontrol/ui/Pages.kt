@@ -14,29 +14,24 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -57,12 +52,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.receiver.AppState
@@ -77,6 +78,7 @@ import io.github.varitras.denoncontrol.ui.home.HomeNavigation
 import io.github.varitras.denoncontrol.ui.home.HomeScreen
 import io.github.varitras.denoncontrol.ui.home.HomeSheets
 import io.github.varitras.denoncontrol.ui.home.LocalCoverMotion
+import io.github.varitras.denoncontrol.ui.home.PageSwitcher
 import io.github.varitras.denoncontrol.ui.home.RunningZone2
 import io.github.varitras.denoncontrol.ui.home.TileStore
 import io.github.varitras.denoncontrol.ui.home.heading
@@ -112,7 +114,6 @@ private class PagesScope(
     val navigation: Navigation,
     val status: Status?,
     val system: SystemActions,
-    val messages: SnackbarHostState,
     /** `null` until a receiver has told anything. */
     val content: HomeContent?
 ) {
@@ -123,7 +124,6 @@ private class PagesScope(
 }
 
 /** The pages with what is around them, and the player above. */
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun Pages(
     state: AppState,
@@ -137,7 +137,7 @@ fun Pages(
     val messages = remember { SnackbarHostState() }
     Notices(state.notice, messages, model::noticeShown) { model.setPower(true) }
     val content = state.view?.let { homeContent(state, it, model, home, homeModel, navigation) }
-    val scope = PagesScope(state, model, home, homeModel, navigation, status, system, messages, content)
+    val scope = PagesScope(state, model, home, homeModel, navigation, status, system, content)
     val hasTitle = content?.view?.playing?.heading != null && !scope.isStandby
     val showsPlayer = navigation.isPlayerOpen && hasTitle
     LaunchedEffect(hasTitle) { if (!hasTitle) navigation.closePlayer() }
@@ -146,19 +146,32 @@ fun Pages(
     val motion = Modifier.followingBack(home.isArranging || navigation.canGoBack) {
         if (home.isArranging) homeModel.endArranging() else navigation.back()
     }
-    SharedTransitionLayout(motion) {
+    Box(motion) {
+        PageOrPlayer(scope, showsPlayer)
+        // At the top it hides neither the volume nor what the message is about.
+        SnackbarHost(
+            messages,
+            Modifier.align(Alignment.TopCenter).safeDrawingPadding().widthIn(max = Spacing.pageWidth)
+        )
+    }
+    content?.let { HomeSheets(home.sheet, it, homeModel::closeSheet) }
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun PageOrPlayer(scope: PagesScope, showsPlayer: Boolean) {
+    SharedTransitionLayout {
         val around = rememberSaveableStateHolder()
         AnimatedContent(showsPlayer, transitionSpec = { fade(PLAYER_MILLISECONDS, PLAYER_MILLISECONDS) }) { isPlayer ->
             CompositionLocalProvider(LocalCoverMotion provides coverMotion(this@SharedTransitionLayout, this)) {
                 if (isPlayer) {
-                    content?.let { scope.Player(it) }
+                    scope.content?.let { scope.Player(it) }
                 } else {
-                    around.SaveableStateProvider(FRAME) { scope.Frame() }
+                    around.SaveableStateProvider(FRAME) { scope.PageInFrame() }
                 }
             }
         }
     }
-    content?.let { HomeSheets(home.sheet, it, homeModel::closeSheet) }
 }
 
 private fun AnimatedContentTransitionScope<*>.fade(comes: Int, goes: Int): ContentTransform =
@@ -198,38 +211,39 @@ private fun HdmiValuesOnScreen(show: (Boolean) -> Unit) = DisposableEffect(show)
 @Composable
 private fun PagesScope.Player(content: HomeContent) = Box(Modifier.safeDrawingPadding(), Alignment.TopCenter) {
     PlayerPage(content, navigation::closePlayer) { problem?.let { StatusCard(it) } }
-    SnackbarHost(messages, Modifier.align(Alignment.BottomCenter))
 }
 
-/** Volume and pages below, one page above. */
+/** Volume and pages around one page. */
 @Composable
-private fun PagesScope.Frame() {
-    val aside = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-    Scaffold(
-        bottomBar = {
-            if (home.isArranging) {
-                TileStore(home, homeModel, aside.navigationBarsPadding())
-                return@Scaffold
-            }
-            Column {
-                Centred(aside) {
-                    VolumeBar(state.volume, volumeActions(model), Modifier.padding(Spacing.page, Spacing.gap))
+private fun PagesScope.PageInFrame() {
+    val around = if (home.isArranging) {
+        Surroundings(pages = null, controls = { TileStore(home, homeModel, it) }, offer = {})
+    } else {
+        val actions = volumeActions(model)
+        Surroundings(
+            pages = {
+                if (it == FrameShape.Upright) {
+                    PageBar(navigation.page, navigation::show)
+                } else {
+                    PageRail(navigation.page, navigation::show)
                 }
-                PageBar(navigation.page, navigation::show)
-            }
-        },
-        snackbarHost = { SnackbarHost(messages) },
-        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
-    ) { padding ->
+            },
+            controls = { shape ->
+                VolumeFor(shape, { VolumeBar(state.volume, actions, it) }, { VolumeColumn(state.volume, actions, it) })
+            },
+            offer = { Centred { LoudOffer(state.volume, model::allowLoud) } }
+        )
+    }
+    Frame(around) { shape ->
         val pages = rememberSaveableStateHolder()
         AnimatedContent(
             navigation.page,
-            Modifier.fillMaxSize().padding(padding),
+            Modifier.fillMaxSize(),
             transitionSpec = { fade(COMES_MILLISECONDS, GOES_MILLISECONDS) }
         ) { page ->
             pages.SaveableStateProvider(page) {
                 when (page) {
-                    Page.Start -> StartPage()
+                    Page.Start -> StartPage(shape)
                     Page.Signal -> ValuePage(R.string.signal) { SignalValues(it, state.volume) }
                     Page.Sound -> ValuePage(R.string.nav_sound) { SoundControls(it) }
                     Page.More -> More()
@@ -246,16 +260,24 @@ private fun volumeActions(model: ConnectionModel) = remember(model) {
         drag = model::dragVolume,
         endDrag = model::endVolumeDrag,
         set = model::setVolume,
-        setMuted = model::setMuted,
-        allowLoud = model::allowLoud
+        setMuted = model::setMuted
     )
 }
 
 @Composable
-private fun PagesScope.StartPage() = Column {
-    Centred { if (home.isArranging) ArrangeBar(home, homeModel) else TopBar(state, model) }
+private fun PagesScope.StartPage(shape: FrameShape) = Column {
     // The tiles can be arranged although the receiver is off.
-    if (content == null || (isStandby && !home.isArranging)) return@Column Instead()
+    val showsTiles = content != null && (!isStandby || home.isArranging)
+    val isLow = shape == FrameShape.Low
+    Centred {
+        when {
+            home.isArranging -> ArrangeBar(home, homeModel)
+            isLow && showsTiles -> TopBar(state, model) { PageSwitcher(home, homeModel, it) }
+            else -> TopBar(state, model)
+        }
+    }
+    if (content == null || !showsTiles) return@Column Instead()
+    if (!isLow) Centred { PageSwitcher(home, homeModel, Modifier.padding(horizontal = Spacing.page)) }
     Centred {
         HomeScreen(home, homeModel, content) {
             problem?.let { StatusCard(it, Modifier.padding(bottom = Spacing.gap)) }
@@ -275,7 +297,13 @@ private fun PagesScope.Instead() {
 /** A page of values and controls, all of them greyed while they are not those of now. */
 @Composable
 private fun PagesScope.ValuePage(title: Int, show: @Composable (HomeContent) -> Unit) {
-    val header = @Composable { PageTitle(stringResource(title)) { Progress(state) } }
+    val header = @Composable {
+        PageTitle(stringResource(title)) {
+            progressText(state.connection)?.takeIf {
+                content != null
+            }?.let { Progress(stringResource(it), hasRoom = true) }
+        }
+    }
     if (content == null || isStandby) {
         return Column {
             Centred { header() }
@@ -376,12 +404,22 @@ private fun Receivers(state: AppState, model: ConnectionModel, close: () -> Unit
     ReceiversSheet(state.devices, state.receiver, actions, close)
 }
 
+/** [switcher] stands between name and power where there is no height for a line of its own. */
 @Composable
-private fun TopBar(state: AppState, model: ConnectionModel) {
+private fun TopBar(state: AppState, model: ConnectionModel, switcher: (@Composable (Modifier) -> Unit)? = null) {
     var isChoosing by rememberSaveable { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(Spacing.gap), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f)) { ReceiverName(state.receiver.orEmpty()) { isChoosing = true } }
-        Progress(state)
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val words = progressText(state.connection).takeIf { state.view != null }?.let { stringResource(it) }
+            val name = state.receiver.orEmpty()
+            val hasRoom =
+                words != null && maxWidth >= widthOf(name, NAME_STYLE) + widthOf(words, PROGRESS_STYLE) + NAME_MARGIN
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { ReceiverName(name) { isChoosing = true } }
+                if (words != null) Progress(words, hasRoom)
+            }
+        }
+        switcher?.invoke(Modifier.weight(SWITCHER_SHARE))
         PowerButton(state, model::setPower)
     }
     if (isChoosing) Receivers(state, model) { isChoosing = false }
@@ -406,22 +444,44 @@ private fun ReceiverName(name: String, open: () -> Unit) = Row(
     Icon(Icons.Rounded.ArrowDropDown, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
-/** Passes by itself, so it takes no place from the values that are there already. */
+/** Of the room the name of the receiver has. */
+private const val SWITCHER_SHARE = 1.4f
+private val NAME_STYLE @Composable get() = MaterialTheme.typography.titleLarge
+private val PROGRESS_STYLE @Composable get() = MaterialTheme.typography.bodyMedium
+
+/** The paddings around name and progress, and the arrow between them. */
+private val NAME_MARGIN = 56.dp
+
 @Composable
-private fun Progress(state: AppState) {
-    val text = when (state.connection) {
-        ConnectionState.Connecting -> R.string.connecting
-        ConnectionState.Reading -> R.string.updating
-        else -> return
+private fun widthOf(text: String, style: TextStyle): Dp {
+    val measurer = rememberTextMeasurer()
+    return with(LocalDensity.current) { measurer.measure(text, style, maxLines = 1).size.width.toDp() }
+}
+
+private fun progressText(connection: ConnectionState): Int? = when (connection) {
+    ConnectionState.Connecting -> R.string.connecting
+    ConnectionState.Reading -> R.string.updating
+    else -> null
+}
+
+/** Passes by itself, so it takes no place from the values that are there already; a sign where the words have no room. */
+@Composable
+private fun Progress(words: String, hasRoom: Boolean) {
+    if (hasRoom) {
+        return Text(
+            words,
+            Modifier.padding(horizontal = Spacing.gap),
+            style = PROGRESS_STYLE,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
-    if (state.view == null) return
-    Text(
-        stringResource(text),
-        Modifier.padding(horizontal = Spacing.gap),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
+    CircularProgressIndicator(
+        Modifier.padding(Spacing.gap).size(PROGRESS_SIGN).semantics { contentDescription = words },
+        strokeWidth = 2.dp
     )
 }
+
+private val PROGRESS_SIGN = 18.dp
 
 @Composable
 private fun PowerButton(state: AppState, setPower: (Boolean) -> Unit) {
@@ -435,20 +495,6 @@ private fun PowerButton(state: AppState, setPower: (Boolean) -> Unit) {
     ) {
         val label = if (isOn) R.string.switch_off else R.string.switch_on
         Icon(Icons.Rounded.PowerSettingsNew, stringResource(label))
-    }
-}
-
-@Composable
-private fun PageBar(current: Page, choose: (Page) -> Unit) = NavigationBar(
-    containerColor = MaterialTheme.colorScheme.surfaceContainer
-) {
-    Page.entries.forEach { page ->
-        NavigationBarItem(
-            page == current,
-            { choose(page) },
-            { Icon(page.icon, null) },
-            label = { Text(stringResource(page.label)) }
-        )
     }
 }
 
