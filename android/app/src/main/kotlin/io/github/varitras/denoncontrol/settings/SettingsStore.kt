@@ -1,64 +1,122 @@
 package io.github.varitras.denoncontrol.settings
 
+import io.github.varitras.denoncontrol.tiles.RECENT_SOURCES
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
 /**
  * What the user set up in the app, in `settings.json`. Entries of a newer version of the app stay in
- * the file. Reads and writes the disk, so not for the main thread.
+ * the file. One object per file; it is read at the first use. Reads and writes the disk, so not for
+ * the main thread, but for any other one.
  */
 class SettingsStore(directory: File) {
     private val file = File(directory, FILE)
-    private var values = JSONObject()
+    private var loaded: JSONObject? = null
+    private var wasDamaged = false
+
+    private val values: JSONObject get() = loaded ?: load().also { loaded = it }
 
     /** The name of the receiver shown last. */
+    @get:Synchronized
     val receiver: String? get() = values.optString(RECEIVER).ifEmpty { null }
 
-    /** Whether the file could be used; a damaged one is put aside and the app starts without. */
-    fun load(): Boolean {
-        values = JSONObject()
-        if (!file.exists()) return true
-        return try {
-            values = JSONObject(file.readText())
-            true
-        } catch (_: JSONException) {
-            file.renameTo(File(file.path + DAMAGED_SUFFIX))
-            false
-        } catch (_: IOException) {
-            false
-        }
+    @get:Synchronized
+    val home: HomeSettings get() = homeSettingsOf(values.optionalObject(HOME) ?: JSONObject())
+
+    /** Whether the file could not be used and the app starts without; `true` only once. */
+    @Synchronized
+    fun takeDamage(): Boolean {
+        values
+        return wasDamaged.also { wasDamaged = false }
     }
 
+    /** The tokens of the sources used last at this receiver, the newest first. */
+    @Synchronized
+    fun recentSources(receiver: String): List<String> {
+        val tokens = values.optionalObject(RECENT_SOURCES_OF)?.optionalArray(receiver) ?: return emptyList()
+        return List(tokens.length(), tokens::getString).take(RECENT_SOURCES)
+    }
+
+    @Synchronized
     @Throws(IOException::class)
     fun saveReceiver(name: String?) {
         values.put(RECEIVER, name)
         save()
     }
 
-    /** Into a new file that then takes the place of the old one, so that never half a file is left. */
+    @Synchronized
+    @Throws(IOException::class)
+    fun saveHome(home: HomeSettings) {
+        val saved = values.optionalObject(HOME) ?: JSONObject()
+        home.writeTo(saved)
+        values.put(HOME, saved)
+        save()
+    }
+
+    @Synchronized
+    @Throws(IOException::class)
+    fun saveRecentSources(receiver: String, tokens: List<String>) {
+        val saved = values.optionalObject(RECENT_SOURCES_OF) ?: JSONObject()
+        values.put(RECENT_SOURCES_OF, saved.put(receiver, JSONArray(tokens)))
+        save()
+    }
+
+    /** What belongs to the receiver [name] goes to [newName], or nowhere. */
+    @Synchronized
+    @Throws(IOException::class)
+    fun moveReceiver(name: String, newName: String?) {
+        val saved = values.optionalObject(RECENT_SOURCES_OF) ?: return
+        val tokens = saved.remove(name) ?: return
+        if (newName != null) saved.put(newName, tokens)
+        save()
+    }
+
+    private fun load(): JSONObject {
+        if (!file.exists()) return JSONObject()
+        return try {
+            JSONObject(file.readText()).also(::check)
+        } catch (_: JSONException) {
+            startAnew()
+        } catch (_: IOException) {
+            startAnew()
+        }
+    }
+
+    private fun startAnew(): JSONObject {
+        wasDamaged = true
+        try {
+            Files.move(file.toPath(), File(file.path + DAMAGED_SUFFIX).toPath(), REPLACE_EXISTING)
+        } catch (_: IOException) {
+            // Then the next save takes its place; the user hears that the settings are new either way.
+        }
+        return JSONObject()
+    }
+
+    /** Finds damage now, not in the middle of a change. */
+    @Throws(JSONException::class)
+    private fun check(saved: JSONObject) {
+        saved.optionalObject(HOME)?.let(::homeSettingsOf)
+        val sources = saved.optionalObject(RECENT_SOURCES_OF) ?: return
+        sources.keys().forEach { sources.getJSONArray(it) }
+    }
+
     private fun save() {
         values.put(FORMAT, maxOf(values.optInt(FORMAT), CURRENT_FORMAT))
-        val new = File(file.path + NEW_SUFFIX)
-        // Android's own AtomicFile only logs when taking the place fails, and the user would not know.
-        FileOutputStream(new).use { stream ->
-            stream.write(values.toString().encodeToByteArray())
-            stream.fd.sync()
-        }
-        Files.move(new.toPath(), file.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+        file.replaceText(values.toString())
     }
 
     private companion object {
         const val FILE = "settings.json"
         const val DAMAGED_SUFFIX = ".damaged"
-        const val NEW_SUFFIX = ".new"
         const val FORMAT = "format"
         const val CURRENT_FORMAT = 1
         const val RECEIVER = "receiver"
+        const val HOME = "home"
+        const val RECENT_SOURCES_OF = "recentSources"
     }
 }

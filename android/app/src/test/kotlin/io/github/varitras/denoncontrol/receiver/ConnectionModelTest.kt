@@ -247,7 +247,7 @@ class ConnectionModelTest {
         assertNull(answer)
         assertEquals("Den", bench.state.receiver)
         assertEquals(ConnectionState.Connected, bench.connection)
-        assertEquals("Den", SettingsStore(folder.root).apply { load() }.receiver)
+        assertEquals("Den", SettingsStore(folder.root).receiver)
         bench.model.rename("Den", CINEMA) { answer = it }
         bench.settle()
         assertTrue(answer is DeviceException.NameTaken)

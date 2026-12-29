@@ -193,12 +193,12 @@ class ConnectionModel(
         if (isLoading) return
         isLoading = true
         viewModelScope.launch {
-            val isUsable = withContext(disk) { settings.load() }
-            if (!isUsable) tell(Notice.SettingsReset)
+            val shownLast = withContext(disk) { settings.receiver }
+            if (withContext(disk) { settings.takeDamage() }) tell(Notice.SettingsReset)
             readDevices()
             isLoading = false
             val names = facts.devices.orEmpty().map(Device::name)
-            show(settings.receiver.takeIf { it in names } ?: names.firstOrNull())
+            show(shownLast.takeIf { it in names } ?: names.firstOrNull())
         }
     }
 
