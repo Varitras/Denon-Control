@@ -456,6 +456,8 @@ async fn main() {
     tokio::spawn(serve_covers());
     tokio::spawn(answer_sets(Arc::clone(&receiver)));
     receiver.set_heos_queue(&FIRST_SONGS);
+    // Told only after a step, as by a real receiver.
+    receiver.change_in_setup_menu("CVC", "50");
     let remote = Remote { receiver, address };
     let playing = format!("lake.png {}", FIRST_SONGS[0]);
     remote.play("song", &playing).expect("a cover and a title");
