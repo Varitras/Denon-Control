@@ -7,6 +7,7 @@ import io.github.varitras.denoncontrol.core.ZoneId
 import io.github.varitras.denoncontrol.core.ZoneView
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -16,6 +17,9 @@ data class VolumeState(
     val minimum: Float,
     /** The highest one that needs no permission. */
     val quiet: Float = 0f,
+    /** [quiet], or what the receiver takes at all where that is less. */
+    val quietMaximum: Float = quiet,
+    val step: Float = 0.5f,
     /** What the user asks for right now, else what the receiver told; `null` until read. */
     val decibels: Float? = null,
     val scale: VolumeScale = VolumeScale.ABSOLUTE,
@@ -55,12 +59,19 @@ class VolumeControl(
     private var dragged = 0f
     private var lastKeyStep = 0L
 
+    private var stepFromOutside: Job? = null
+
+    /** Where the last step from outside ended, until the receiver has told it. */
+    private var steppedTo: Float? = null
+
     val state: VolumeState
         get() {
             val shown = wanted ?: zone?.volume
             return VolumeState(
                 minimum = link.volumeLimits.minimum,
                 quiet = quiet,
+                quietMaximum = minOf(maximum, quiet),
+                step = zone?.step ?: MAIN_ZONE_STEP,
                 decibels = shown,
                 scale = scale,
                 isMuted = zone?.muted,
@@ -80,6 +91,7 @@ class VolumeControl(
         }
 
     fun follow(view: ReceiverView?, isUp: Boolean) {
+        if (!isUp || view?.main?.volume != zone?.volume) steppedTo = null
         zone = view?.main
         scale = view?.volumeScale ?: VolumeScale.ABSOLUTE
         this.isUp = isUp
@@ -129,6 +141,26 @@ class VolumeControl(
             else -> stepOnce(isUpKey)
         }
         return true
+    }
+
+    /**
+     * One step for somebody who does not see the app: never louder than what needs no permission,
+     * and none while the one before is under way, so that nothing goes on after a key was let go.
+     */
+    fun stepFromOutside(isUp: Boolean) {
+        val before = zone ?: return
+        val from = steppedTo ?: before.volume ?: return
+        val isAtEnd = if (isUp) from >= minOf(maximum, quiet) else from <= link.volumeLimits.minimum
+        if (!canSet || isAtEnd || stepFromOutside?.isActive == true) return
+        forgetWanted()
+        stepFromOutside = scope.launch {
+            val outcome = link.stepVolume(ZoneId.MAIN, isUp)
+            val isStillUntold = zone?.volume == before.volume
+            if (outcome == CommandOutcome.Confirmed && isStillUntold) {
+                steppedTo = from + if (isUp) before.step else -before.step
+            }
+            report(outcome)
+        }
     }
 
     private fun stepOnce(isUpKey: Boolean) {
@@ -205,6 +237,9 @@ class VolumeControl(
     }
 
     private companion object {
+        /** Decibels, until the receiver has told its own. */
+        const val MAIN_ZONE_STEP = 0.5f
+
         /** Milliseconds. Four steps a second leave the line to the receiver free for others. */
         const val HELD_KEY_INTERVAL = 250L
         const val HELD_KEY_STEP = 1f

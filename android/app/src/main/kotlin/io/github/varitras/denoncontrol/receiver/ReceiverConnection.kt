@@ -78,6 +78,9 @@ class ReceiverConnection(
     private var leaving: Job? = null
     private var keeping: Job? = null
 
+    /** The last tap outside the app, while it waits for the connection; a newer one takes its place. */
+    private var pending: PendingOrder? = null
+
     /** The key of the remote control sent last. */
     private var remoteKey: Job? = null
 
@@ -110,6 +113,37 @@ class ReceiverConnection(
         users.leave(user, isForGood)
         if (user == ConnectionUser.Screen) leaveScreen(isForGood)
         endWhenUnused()
+    }
+
+    /** A tap outside the app: connects for a moment, and carries out the [order] if there is one. */
+    fun tap(access: LocalNetworkAccess, order: PendingOrder?) {
+        if (order != null) pending = order
+        enter(access, ConnectionUser.Tap)
+        if (facts.connection is Connection.Waiting) reconnect()
+        leave(ConnectionUser.Tap)
+    }
+
+    /** Asks for something on a connection that is there. */
+    fun give(order: Order) {
+        pending = PendingOrder(order, receiver ?: return, clock())
+        followOrder()
+    }
+
+    private fun followOrder() {
+        val order = pending ?: return
+        val step = order.next(shown.value, clock())
+        if (step == OrderStep.Wait) return
+        pending = null
+        if (step == OrderStep.CarryOut) carryOut(order.order)
+    }
+
+    private fun carryOut(order: Order) = when (order) {
+        Order.SwitchOn -> setPower(true)
+        Order.SwitchOff -> setPower(false)
+        Order.Mute -> setMuted(true)
+        Order.Unmute -> setMuted(false)
+        Order.Louder -> stepVolumeFromOutside(isUp = true)
+        Order.Softer -> stepVolumeFromOutside(isUp = false)
     }
 
     private fun tellLostSettings() {
@@ -291,6 +325,8 @@ class ReceiverConnection(
     fun setVolume(decibels: Float) = volume.set(decibels)
 
     fun pressVolumeKey(isUp: Boolean, isHeld: Boolean): Boolean = volume.pressKey(isUp, isHeld)
+
+    fun stepVolumeFromOutside(isUp: Boolean) = volume.stepFromOutside(isUp)
 
     fun allowLoud() = volume.allowLoud()
 
@@ -485,6 +521,7 @@ class ReceiverConnection(
             notice = notice
         )
         followSetup()
+        followOrder()
     }
 
     private fun followSetup() {

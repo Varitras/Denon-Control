@@ -110,6 +110,55 @@ class VolumeControlTest {
         assertEquals("the knob at the receiver", -30f, bench.volume.decibels)
     }
 
+    private val ConnectionBench.steps get() = link.calls.filter { it.startsWith("step") }
+
+    @Test
+    fun `a key held on the lock screen steps one after the other and not a step longer`() {
+        val bench = online()
+        bench.link.stepTime = 120
+        repeat(20) {
+            bench.model.stepVolumeFromOutside(isUp = true)
+            bench.pass(KEY_REPEAT)
+        }
+        val whileHeld = bench.steps.size
+        assertTrue("$whileHeld", whileHeld in 5..8)
+        bench.pass(5_000)
+        assertEquals(whileHeld, bench.steps.size)
+    }
+
+    @Test
+    fun `steps from outside end at the quiet limit, also with loud allowed in the app`() {
+        val bench = online(volume = -0.5f)
+        bench.model.allowLoud()
+        // Twice without a report in between: the second already counts from the first.
+        repeat(2) {
+            bench.model.stepVolumeFromOutside(isUp = true)
+            bench.settle()
+        }
+        assertEquals(listOf("step up"), bench.steps)
+        bench.tell(0f)
+        bench.model.stepVolumeFromOutside(isUp = true)
+        bench.settle()
+        assertEquals(listOf("step up"), bench.steps)
+    }
+
+    @Test
+    fun `steps from outside end at the receiver's own limit`() {
+        val bench = online(volume = -20f, maximum = -20f)
+        bench.model.stepVolumeFromOutside(isUp = true)
+        bench.settle()
+        assertEquals(emptyList<String>(), bench.steps)
+    }
+
+    @Test
+    fun `a receiver above 0 dB only gets softer from outside`() {
+        val bench = online(volume = 5f)
+        bench.model.stepVolumeFromOutside(isUp = true)
+        bench.model.stepVolumeFromOutside(isUp = false)
+        bench.settle()
+        assertEquals(listOf("step down"), bench.steps)
+    }
+
     @Test
     fun `a volume the receiver did not take goes back to its own`() {
         val bench = online()

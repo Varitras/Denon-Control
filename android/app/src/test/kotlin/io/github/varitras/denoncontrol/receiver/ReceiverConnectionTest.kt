@@ -399,6 +399,70 @@ class ReceiverConnectionTest {
         assertEquals(1, bench.link.searches)
     }
 
+    private fun ConnectionBench.tap(order: Order?, receiver: String = LIVING_ROOM) {
+        val pending = order?.let { PendingOrder(it, receiver, dispatcher.scheduler.currentTime) }
+        model.tap(LocalNetworkAccess.Allowed, pending)
+        settle()
+    }
+
+    private val ConnectionBench.sent get() = link.calls.filterNot { it.startsWith("open") }
+
+    @Test
+    fun `a tap outside the app connects, carries out and lets go after half a minute`() {
+        val bench = bench(LIVING_ROOM)
+        bench.tap(Order.Mute)
+        assertEquals(emptyList<String>(), bench.sent)
+        bench.pass(1_000)
+        bench.link.goOnline()
+        bench.settle()
+        assertEquals(listOf("muted true"), bench.sent)
+        bench.pass(ConnectionUser.Tap.stays - 1_001)
+        assertEquals(listOf("muted true"), bench.sent)
+        bench.pass(1)
+        assertEquals(listOf("muted true", "disconnect"), bench.sent)
+    }
+
+    @Test
+    fun `five quick taps without a connection are one step`() {
+        val bench = bench(LIVING_ROOM)
+        repeat(5) { bench.tap(Order.Louder) }
+        bench.link.goOnline()
+        bench.pass(5_000)
+        assertEquals(listOf("step up"), bench.sent)
+    }
+
+    @Test
+    fun `a tap that never met a connection is forgotten`() {
+        val bench = bench(LIVING_ROOM, network = FakeNetwork(null))
+        bench.tap(Order.SwitchOff)
+        bench.pass(10_000)
+        bench.link.goOnline()
+        bench.settle()
+        assertEquals(emptyList<String>(), bench.sent)
+    }
+
+    @Test
+    fun `a tap meant for another receiver does nothing`() {
+        val bench = bench(LIVING_ROOM, CINEMA)
+        bench.tap(Order.SwitchOff, receiver = CINEMA)
+        bench.link.goOnline()
+        bench.settle()
+        assertEquals(emptyList<String>(), bench.sent)
+    }
+
+    @Test
+    fun `a tap tries at once instead of waiting for the next try`() {
+        val bench = bench(LIVING_ROOM)
+        bench.enter(user = ConnectionUser.LockScreen)
+        bench.link.report(waiting)
+        bench.settle()
+        bench.tap(Order.SwitchOn)
+        assertEquals(listOf("networkChanged"), bench.sent)
+        bench.link.goOnline(receiverView(power = false))
+        bench.settle()
+        assertEquals(listOf("networkChanged", "power true"), bench.sent)
+    }
+
     @Test
     fun `the connection stays until its last user has gone`() {
         val bench = bench(LIVING_ROOM)

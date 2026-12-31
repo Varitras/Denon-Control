@@ -41,6 +41,9 @@ class FakeReceiverLink(vararg names: String) :
     /** Milliseconds until an address answers. */
     var checkTime = 0L
 
+    /** Milliseconds until the receiver has taken a step of the volume. */
+    var stepTime = 0L
+
     /** Milliseconds until a connection has ended. */
     var endTime = 0L
 
@@ -129,8 +132,11 @@ class FakeReceiverLink(vararg names: String) :
         return outcome
     }
 
-    override suspend fun stepVolume(zone: ZoneId, up: Boolean): CommandOutcome =
+    override suspend fun stepVolume(zone: ZoneId, up: Boolean): CommandOutcome {
         note(if (up) "step up" else "step down", zone)
+        delay(stepTime)
+        return outcome
+    }
 
     override suspend fun setPower(zone: ZoneId, on: Boolean) = note("power $on", zone)
 
