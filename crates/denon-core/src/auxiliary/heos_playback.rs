@@ -364,7 +364,7 @@ impl Auxiliary {
         &self,
         run: impl AsyncFnOnce(&mut HeosLink) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        let _turn = self.take_turn().await?;
+        let _turn = self.take_heos_turn().await?;
         let mut link = HeosLink::connect(&self.host, self.ports.heos).await?;
         link.find_own_player(&self.host).await?;
         run(&mut link).await
@@ -377,7 +377,7 @@ impl Auxiliary {
     ) -> Result<(), Error> {
         let mut link = HeosLink::connect(&self.host, self.ports.heos).await?;
         let mut followed = {
-            let _turn = self.take_turn().await?;
+            let _turn = self.take_heos_turn().await?;
             link.register_for_events().await?;
             link.find_own_player(&self.host).await?;
             let media = unless_refused(link.now_playing().await)?.flatten();
@@ -436,11 +436,11 @@ impl Auxiliary {
     ) -> Result<(), Error> {
         let broken = match request {
             SessionRequest::Playback { command, reply } => {
-                let _turn = self.take_turn().await?;
+                let _turn = self.take_heos_turn().await?;
                 answer(reply, send_playback(link, command).await)
             }
             SessionRequest::ReadLibrary { section, reply } => {
-                let _turn = self.take_turn().await?;
+                let _turn = self.take_heos_turn().await?;
                 answer(reply, link.library_page(section).await)
             }
             SessionRequest::SendLibrary { request, reply } => {
@@ -462,7 +462,7 @@ impl Auxiliary {
                     .await?
             }
             SessionRequest::ReadQueue { reply } => {
-                let _turn = self.take_turn().await?;
+                let _turn = self.take_heos_turn().await?;
                 let read = read_queue_pages(link, 0, usize::MAX).await;
                 answer(reply, read.map(|loaded| loaded.entries))
             }
@@ -534,7 +534,7 @@ impl Auxiliary {
         updates: &mpsc::Sender<HeosUpdate>,
     ) -> Result<MutexGuard<'_, ()>, Error> {
         loop {
-            let turn = self.take_turn().await?;
+            let turn = self.take_heos_turn().await?;
             let arrived = tokio::time::timeout(Duration::ZERO, link.next_event()).await;
             let Ok(event) = arrived else {
                 return Ok(turn);
@@ -592,7 +592,7 @@ impl Auxiliary {
         followed: &mut Followed,
     ) -> Result<Vec<HeosUpdate>, Error> {
         let (loaded, media) = {
-            let _turn = self.take_turn().await?;
+            let _turn = self.take_heos_turn().await?;
             let until = followed.queue_next.max(QUEUE_PAGE_SIZE);
             let loaded = unless_refused(read_queue_pages(link, 0, until).await)?;
             (loaded, unless_refused(link.now_playing().await)?)
@@ -660,7 +660,7 @@ impl Auxiliary {
             // one's.
             PlaybackEvent::NowPlayingChanged => {
                 let media = {
-                    let _turn = self.take_turn().await?;
+                    let _turn = self.take_heos_turn().await?;
                     unless_refused(link.now_playing().await)?.flatten()
                 };
                 playback.progress = None;
@@ -678,7 +678,7 @@ impl Auxiliary {
     /// A change event names one half of the mode; with the whole unknown (the first read was
     /// refused) it is read again rather than guessed.
     async fn read_mode(&self, link: &mut HeosLink) -> Result<Option<PlayMode>, Error> {
-        let _turn = self.take_turn().await?;
+        let _turn = self.take_heos_turn().await?;
         unless_refused(link.play_mode().await)
     }
 }

@@ -29,6 +29,8 @@ pub(crate) enum QueueLoad {
     Empty,
     /// Only commands that wait behind a held source request.
     OnlyHeld,
+    /// The receiver is being read; beside that only held commands wait.
+    OnlyQueries,
     Sending,
 }
 
@@ -161,12 +163,14 @@ impl CommandQueue {
         if self.is_empty() {
             return QueueLoad::Empty;
         }
-        let only_held = self.internal.is_empty()
-            && self.application.iter().all(|queued| waits(&queued.command));
-        if only_held {
-            return QueueLoad::OnlyHeld;
+        if !self.application.iter().all(|queued| waits(&queued.command)) {
+            return QueueLoad::Sending;
         }
-        QueueLoad::Sending
+        if self.internal.is_empty() {
+            QueueLoad::OnlyHeld
+        } else {
+            QueueLoad::OnlyQueries
+        }
     }
 
     /// Holds the next send until `POWER_ON_SETTLE` after `sent_at`, the moment `PWON` went out.
