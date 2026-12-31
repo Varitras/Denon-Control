@@ -47,15 +47,19 @@ enum class Template(val tiles: List<Tile>) {
             Tile(TileKind.Channels, TileSize(2, 1))
         )
     ),
+
+    /** Without the table of the signal page. */
     Engineering(
         listOf(
-            Tile(TileKind.InAndOut, TileSize(4, 3)),
+            Tile(TileKind.Channels, TileSize(2, 1)),
+            Tile(TileKind.SampleRate, TileSize(2, 1)),
             Tile(TileKind.Resolution, TileSize(2, 1)),
             Tile(TileKind.Hdr, TileSize(1, 1)),
             Tile(TileKind.ColourDepth, TileSize(1, 1)),
             Tile(TileKind.RoomCorrection, TileSize(2, 1)),
-            Tile(TileKind.History, TileSize(2, 2)),
-            Tile(TileKind.SoundMode, TileSize(2, 1))
+            Tile(TileKind.SoundMode, TileSize(2, 1)),
+            Tile(TileKind.History, TileSize(4, 2)),
+            Tile(TileKind.Sources, TileSize(4, 1))
         )
     )
 }

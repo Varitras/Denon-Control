@@ -88,7 +88,8 @@ class HomeScreenTest : AppScreen() {
         screen.onNodeWithText("Cinema").assertIsSelected()
         tap("Technical")
         assertEquals(PageId.Engineering, page.id)
-        screen.onNodeWithText("Colorimetry").assertIsDisplayed()
+        screen.onNodeWithText("History").assertIsDisplayed()
+        screen.onNodeWithText("Colorimetry").assertDoesNotExist()
         tap("Cinema")
         screen.onRoot().performTouchInput { swipeLeft(startX = width * 0.8f, endX = width * 0.2f) }
         screen.waitForIdle()

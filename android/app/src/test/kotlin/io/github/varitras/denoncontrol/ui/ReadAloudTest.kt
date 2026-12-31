@@ -13,6 +13,7 @@ import io.github.varitras.denoncontrol.receiver.FakeReceiverLink
 import io.github.varitras.denoncontrol.receiver.Scenes
 import io.github.varitras.denoncontrol.tiles.HomeSheet
 import io.github.varitras.denoncontrol.tiles.PageId
+import io.github.varitras.denoncontrol.tiles.Template
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -113,6 +114,7 @@ class ReadAloudTest : AppScreen() {
     fun `a tile is one sentence, with its arranging as an action`() {
         start(Scenes.game)
         screen.runOnIdle { home.turnTo(PageId.Engineering) }
+        screen.runOnIdle { home.load(Template.DataSheet) }
         val words = stops().map { it.words }
         assertTrue(
             words.toString(),
