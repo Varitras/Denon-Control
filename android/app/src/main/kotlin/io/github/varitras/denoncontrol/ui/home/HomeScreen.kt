@@ -1,20 +1,12 @@
 package io.github.varitras.denoncontrol.ui.home
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -27,21 +19,14 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
 import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.tiles.HomeModel
 import io.github.varitras.denoncontrol.tiles.HomePage
 import io.github.varitras.denoncontrol.tiles.HomeState
 import io.github.varitras.denoncontrol.tiles.PageId
-import io.github.varitras.denoncontrol.ui.parts.FittingText
+import io.github.varitras.denoncontrol.ui.parts.Tabs
 import io.github.varitras.denoncontrol.ui.parts.shown
-import io.github.varitras.denoncontrol.ui.theme.Shapes
-import io.github.varitras.denoncontrol.ui.theme.Sizes
 import io.github.varitras.denoncontrol.ui.theme.Spacing
 import kotlinx.coroutines.flow.drop
 
@@ -125,41 +110,5 @@ fun PageSwitcher(state: HomeState, model: HomeModel, modifier: Modifier = Modifi
     val pages = state.pages.shown
     if (state.isArranging || pages.size < 2) return
     val current = pages.indexOfFirst { it.id == state.page.id }
-    PageNames(pages.map { pageName(it) }, current, modifier) { model.turnTo(pages[it].id) }
-}
-
-@Composable
-private fun PageNames(names: List<String>, current: Int, modifier: Modifier, choose: (Int) -> Unit) {
-    val colours = MaterialTheme.colorScheme
-    Row(
-        modifier
-            .fillMaxWidth()
-            .clip(Shapes.tile)
-            .background(colours.surfaceContainer)
-            .padding(4.dp)
-            .selectableGroup(),
-        Arrangement.spacedBy(4.dp)
-    ) {
-        names.forEachIndexed { index, name ->
-            val isChosen = index == current
-            val behind by animateColorAsState(if (isChosen) colours.secondaryContainer else Color.Transparent)
-            Box(
-                Modifier
-                    .weight(1f)
-                    .heightIn(min = Sizes.touch)
-                    .clip(Shapes.choice)
-                    .background(behind)
-                    .selectable(isChosen, role = Role.Tab) { choose(index) }
-                    .padding(horizontal = Spacing.gap / 2),
-                Alignment.Center
-            ) {
-                FittingText(
-                    name,
-                    MaterialTheme.typography.labelLarge,
-                    colour = if (isChosen) colours.onSecondaryContainer else colours.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-            }
-        }
-    }
+    Tabs(pages.map { pageName(it) }, current, modifier) { model.turnTo(pages[it].id) }
 }
