@@ -145,6 +145,17 @@ class PageLooksTest {
         assertEquals(problems.distinct().take(25).joinToString("\n"), 0, problems.size)
     }
 
+    @Test
+    fun `the signal page starts with its tables and names source and speakers there`() {
+        screen.setContent { Page(look) }
+        val words = see(PageLook()).words()
+        assertEquals(words.joinToString(), "Bild", words.first())
+        listOf("Fernseher", "macht daraus").forEach { assertTrue("$it in $words", it !in words) }
+        listOf("Quelle", "Media Player", "Lautsprecher", "Aktiv", "Center").forEach { told ->
+            assertTrue("$told not in $words", words.any { told in it })
+        }
+    }
+
     private val scenes =
         arrayOf(Scenes.film, Scenes.game, Scenes.television, Scenes.playerOff, Scenes.music, Scenes.nothing)
 
@@ -182,26 +193,25 @@ class PageLooksTest {
         screen.setContent { Page(look) }
         val words = see(PageLook(scene = Scenes.game)).words()
         for (text in listOf(
-            "Game", "Zuspieler", "macht daraus", "HDMI-Ausgang 2", "1080p60 → 4K60", "RGB → YCbCr 4:4:4",
+            "Game", "1080p60", "4K60", "RGB", "YCbCr 4:4:4",
             "AVR-X3800H", "42,5 (−37,5 dB)", "Fernseher an HDMI 1 unterstützt", "40 Gbit/s", "Bluetooth-Kopfhörer"
         )) {
             assertTrue("$text in $words", text in words)
         }
         val film = see(PageLook())
-        assertTrue("7.1.4, 10 von 14 spielen" in film.words())
-        assertTrue("Front Wide links" in film.words())
+        assertTrue(film.words().toString(), "10 von 14" in film.words())
+        assertTrue(film.words().any { "Front Wide links" in it })
     }
 
     @Test
-    fun `without a picture there is no TV on the way`() {
+    fun `without a picture the page says so`() {
         screen.setContent { Page(look) }
         val words = see(PageLook(scene = Scenes.television)).words()
-        assertTrue("Kein Bild" in words)
+        assertTrue("Bild" in words)
         assertTrue("Diese Quelle liefert nur Ton" in words)
-        assertTrue(words.toString(), "Fernseher" !in words)
         val withoutSignal = see(PageLook(scene = Scenes.playerOff)).words()
         assertTrue("$withoutSignal", "Kein Signal" in withoutSignal)
-        for (wrong in listOf("Diese Quelle liefert nur Ton", "Kein Bild", "Fernseher")) {
+        for (wrong in listOf("Diese Quelle liefert nur Ton", "Kein Bild")) {
             assertTrue("$wrong in $withoutSignal", wrong !in withoutSignal)
         }
         val none = Scenes.nothing.signal.copy(speakers = emptyList(), channelsOut = Reading.Unknown)

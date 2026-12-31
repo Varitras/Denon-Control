@@ -80,8 +80,6 @@ private fun ColorScheme.texts(): List<ColourPair> {
             ColourPair("text on what is chosen", onSecondaryContainer, secondaryContainer, TEXT_CONTRAST),
             ColourPair("words on a picture", Color.White, PictureShade.compositeOver(Color.White), TEXT_CONTRAST),
             ColourPair("text on the muted volume", surface, outline, TEXT_CONTRAST),
-            ColourPair("converted value on its tint", tertiary, convertedBackground, TEXT_CONTRAST),
-            ColourPair("quiet text on that tint", onSurfaceVariant, convertedBackground, TEXT_CONTRAST),
             ColourPair("message", inverseOnSurface, inverseSurface, TEXT_CONTRAST),
             ColourPair("button in a message", inversePrimary, inverseSurface, TEXT_CONTRAST)
         )

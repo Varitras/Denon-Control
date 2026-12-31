@@ -145,33 +145,20 @@ class PagesTest : AppScreen() {
     }
 
     @Test
-    fun `sources, sound mode and room correction open on the way of the signal`() {
-        start(Scenes.film)
-        turnTo("Signal")
-        screen.onNodeWithText("Game").assertDoesNotExist()
-        tap("Media Player")
-        tap("Game")
-        tap("Receiver", isFirst = true)
-        tapScrolled("Pure")
-        tapScrolled("Whole room")
-        assertEquals(listOf("source GAME1", "category PURE", "dirac 2"), link.calls)
-    }
-
-    @Test
     fun `the speakers that play are listed, then those that do not and what has none`() {
         val signal = Scenes.film.signal
         val missing = SpeakerView("SB", plays = false, present = false)
         start(Scenes.film.copy(signal = signal.copy(speakers = listOf(missing) + signal.speakers.reversed())))
         turnTo("Signal")
-        screen.onNodeWithText("7.1.4, 10 of 14 playing").performScrollTo().assertIsDisplayed()
-        screen.onNodeWithText("Front wide left").assertExists()
-        screen.onNodeWithText("Top front left").assertDoesNotExist()
-        val silent = "Silent: Top front left, Top front right, Top rear left, Top rear right"
-        screen.onNodeWithText(silent).assertExists()
-        screen.onNodeWithText("Channels without a speaker: Surround back").assertExists()
+        screen.onNodeWithText("10 of 14").performScrollTo().assertIsDisplayed()
+        val playing = screen.onNode(hasText("Playing") and hasText("Front wide left", substring = true))
+        playing.assertExists()
+        val silent = "Top front left, Top front right, Top rear left, Top rear right"
+        screen.onNode(hasText("Silent") and hasText(silent)).assertExists()
+        screen.onNode(hasText("Channels without a speaker") and hasText("Surround back")).assertExists()
         tell(Scenes.film.copy(headphones = Headphones.PLUGGED_IN))
         screen.onNodeWithText("Headphones plugged in").assertExists()
-        screen.onNodeWithText("Front wide left").assertDoesNotExist()
+        playing.assertDoesNotExist()
     }
 
     @Test
@@ -322,8 +309,7 @@ class PagesTest : AppScreen() {
         screen.onNodeWithText("Whole room").assertIsNotEnabled()
         slider("Bass").assertIsNotEnabled()
         screen.onNodeWithText("Tone control").assertIsNotEnabled()
-        turnTo("Signal")
-        tap("Media Player")
+        turnTo("Start")
         screen.onNodeWithText("Game").assertIsNotEnabled()
         assertEquals(emptyList<String>(), link.calls)
     }

@@ -43,7 +43,9 @@ internal fun Modifier.unspoken(): Modifier = semantics(mergeDescendants = true) 
 
 private val ROW_HEIGHT = 38.dp
 private const val DIVIDER_ALPHA = 0.5f
-private const val VALUE_LINES = 3
+
+/** Enough for the names of a dozen speakers in large type. */
+private const val VALUE_LINES = 12
 
 /** The room between columns is part of each, so that they stand in line with one value and with two. */
 private val BeforeNext = Modifier.padding(end = Spacing.gap)

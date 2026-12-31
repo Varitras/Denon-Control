@@ -7,6 +7,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -18,6 +19,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.unit.dp
 import io.github.varitras.denoncontrol.core.Connection
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.receiver.FakeReceiverLink
@@ -27,6 +29,7 @@ import io.github.varitras.denoncontrol.ui.AppScreen
 import io.github.varitras.denoncontrol.ui.LIVING_ROOM
 import io.github.varitras.denoncontrol.ui.home.textProblems
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -85,6 +88,26 @@ class RemoteSheetTest : AppScreen() {
     @Test
     @Config(qualifiers = TURNED)
     fun `on a turned phone all of it is on the screen`() {
+        start()
+        open()
+        pressEveryKey()
+        screen.onNode(hasContentDescription("Volume") and inSheet).assertIsDisplayed()
+    }
+
+    /** They used to leave more than half of the screen to the page behind them. */
+    @Test
+    fun `its keys fill most of the screen`() {
+        start()
+        open()
+        val height = key("Enter").getUnclippedBoundsInRoot().run { bottom - top }
+        assertTrue("$height", height >= 100.dp)
+        listOf("Info", "Setup").forEach { key(it).assertIsDisplayed() }
+        screen.onNode(hasContentDescription("Volume") and inSheet).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    fun `on a small phone all of it is on the screen`() {
         start()
         open()
         pressEveryKey()

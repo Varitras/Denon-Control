@@ -198,23 +198,17 @@
 
     <string name="switch_on_again">Wieder ein</string>
     <string name="switched_off">Ausgeschaltet</string>
-    <string name="collapse">Weniger anzeigen</string>
-    <string name="expand">Mehr anzeigen</string>
-    <string name="collapsed">Eingeklappt</string>
-    <string name="expanded">Ausgeklappt</string>
 
-    <string name="station_player">Zuspieler</string>
-    <string name="station_receiver_about">macht daraus</string>
-    <string name="station_television">Fernseher</string>
-    <string name="station_speakers">Lautsprecher</string>
-    <string name="hdmi_output">HDMI-Ausgang %1$d</string>
+    <string name="speakers">Lautsprecher</string>
     <string name="television_supports">Fernseher an HDMI %1$s unterstützt</string>
     <string name="resolution_up_to">Auflösung bis</string>
     <string name="data_rate_up_to">Datenrate bis</string>
     <string name="receiver_model">Modell</string>
-    <string name="speakers_count">%1$s von %2$s spielen</string>
-    <string name="speakers_silent">Ohne Ton: %1$s</string>
-    <string name="channels_without_speaker">Kanäle ohne Lautsprecher: %1$s</string>
+    <string name="speakers_count">%1$s von %2$s</string>
+    <string name="speakers_active">Aktiv</string>
+    <string name="speakers_playing">Spielen</string>
+    <string name="speakers_silent">Ohne Ton</string>
+    <string name="channels_without_speaker">Kanäle ohne Lautsprecher</string>
     <string name="speaker_left">%1$s links</string>
     <string name="speaker_right">%1$s rechts</string>
     <string name="speaker_front_wide">Front Wide</string>

@@ -111,26 +111,32 @@ val KEYS_EDGE = 6.dp
 
 /** Beside the word on a large key; a small one needs its whole width in large type. */
 private val WORD_MARGIN = 6.dp
-private val SYMBOL_SIZE = 32.dp
 
-/** The keys of the receiver's remote control, as large as the place they get; not all of them unless [isWhole]. */
+/** Where the remote control stands: how many keys it has there and how large what is on them. */
+enum class KeySize(internal val wordMargin: Dp, internal val symbol: Dp) {
+    /** The arrows with the keys around them. */
+    SmallTile(wordMargin = 0.dp, symbol = 32.dp),
+    LargeTile(WORD_MARGIN, symbol = 32.dp),
+    Sheet(WORD_MARGIN, symbol = 56.dp)
+}
+
+/** The keys of the receiver's remote control, as large as the place they get. */
 @Composable
-fun RemoteKeys(remote: Remote, isWhole: Boolean, modifier: Modifier = Modifier) =
+fun RemoteKeys(remote: Remote, size: KeySize, modifier: Modifier = Modifier) =
     Column(modifier.fillMaxSize().padding(KEYS_EDGE - KEY_MARGIN).semantics { isTraversalGroup = true }) {
-        val rows = if (isWhole) ALL_KEYS else PAD
-        val wordMargin = if (isWhole) WORD_MARGIN else 0.dp
+        val rows = if (size == KeySize.SmallTile) PAD else ALL_KEYS
         rows.forEach { row ->
             Row(Modifier.weight(1f)) {
                 row.forEach { key ->
                     val place = Modifier.weight(1f).fillMaxHeight()
-                    if (key == null) Spacer(place) else KeyButton(key, remote, wordMargin, place)
+                    if (key == null) Spacer(place) else KeyButton(key, remote, size, place)
                 }
             }
         }
     }
 
 @Composable
-private fun KeyButton(key: Key, remote: Remote, wordMargin: Dp, modifier: Modifier) {
+private fun KeyButton(key: Key, remote: Remote, size: KeySize, modifier: Modifier) {
     val colours = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
     val touches = remember { MutableInteractionSource() }
@@ -168,12 +174,12 @@ private fun KeyButton(key: Key, remote: Remote, wordMargin: Dp, modifier: Modifi
         val colour = if (isOn) colours.onPrimary else colours.onSurface
         val name = stringResource(key.label)
         if (key.symbol != null) {
-            Icon(key.symbol, name, Modifier.size(SYMBOL_SIZE), colour)
+            Icon(key.symbol, name, Modifier.size(size.symbol), colour)
         } else {
             FittingText(
                 name,
-                MaterialTheme.typography.labelLarge,
-                Modifier.padding(horizontal = wordMargin),
+                with(MaterialTheme.typography) { if (size == KeySize.Sheet) titleLarge else labelLarge },
+                Modifier.padding(horizontal = size.wordMargin),
                 colour,
                 textAlign = TextAlign.Center
             )

@@ -52,6 +52,7 @@ import io.github.varitras.denoncontrol.ui.parts.readingText
 import io.github.varitras.denoncontrol.ui.parts.shown
 import io.github.varitras.denoncontrol.ui.parts.shownPicture
 import io.github.varitras.denoncontrol.ui.parts.toldSampleRate
+import io.github.varitras.denoncontrol.ui.remote.KeySize
 import io.github.varitras.denoncontrol.ui.remote.RemoteKeys
 import io.github.varitras.denoncontrol.ui.theme.Shapes
 import io.github.varitras.denoncontrol.ui.theme.Spacing
@@ -224,7 +225,7 @@ private fun TileContent(tile: Tile, content: HomeContent) {
 
         TileKind.InAndOut -> InAndOutTile(view, tile.size.height)
 
-        TileKind.Remote -> RemoteKeys(content.remote, isWhole = !isHalf)
+        TileKind.Remote -> RemoteKeys(content.remote, if (isHalf) KeySize.SmallTile else KeySize.LargeTile)
 
         TileKind.Sources -> SourcesTile(content, isHalf)
 

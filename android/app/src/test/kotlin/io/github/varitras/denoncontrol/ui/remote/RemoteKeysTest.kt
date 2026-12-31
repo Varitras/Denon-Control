@@ -51,7 +51,7 @@ class RemoteKeysTest {
     private var isShown by mutableStateOf(true)
 
     private fun show() = screen.setContent {
-        if (isShown) RemoteKeys(Remote(block, isMenuOpen, controls), isWhole = true, Modifier.size(360.dp, 250.dp))
+        if (isShown) RemoteKeys(Remote(block, isMenuOpen, controls), KeySize.LargeTile, Modifier.size(360.dp, 250.dp))
     }
 
     private fun key(name: String) = screen.onNode((hasText(name) or hasContentDescription(name)) and hasClickAction())

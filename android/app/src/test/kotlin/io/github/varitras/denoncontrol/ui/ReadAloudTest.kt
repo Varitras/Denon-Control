@@ -135,11 +135,11 @@ class ReadAloudTest : AppScreen() {
         turnTo("Signal")
         val stops = stops().map { "$it" }
         for (stop in listOf(
-            "Game, Zuspieler [Eingeklappt, Button, heading]",
-            "Fernseher, HDMI-Ausgang 1 [heading]",
+            "Quelle, Game []",
+            "Lautsprecher [heading]",
             "Farbraum, RGB am Eingang, YCbCr 4:4:4 am Ausgang []",
             "Auflösung bis, unbekannt []",
-            "Center, Surround links []"
+            "Spielen, Center, Surround links []"
         )) {
             assertTrue("$stop in ${stops.joinToString("\n")}", stop in stops)
         }

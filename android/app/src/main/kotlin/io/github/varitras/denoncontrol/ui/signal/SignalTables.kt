@@ -3,11 +3,13 @@ package io.github.varitras.denoncontrol.ui.signal
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import io.github.varitras.denoncontrol.R
+import io.github.varitras.denoncontrol.core.Headphones
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.RoomCorrection
 import io.github.varitras.denoncontrol.core.SignalKind
 import io.github.varitras.denoncontrol.core.SignalView
 import io.github.varitras.denoncontrol.core.SleepView
+import io.github.varitras.denoncontrol.core.SpeakerView
 import io.github.varitras.denoncontrol.core.TelevisionView
 import io.github.varitras.denoncontrol.receiver.VolumeState
 import io.github.varitras.denoncontrol.ui.home.channelsRow
@@ -15,8 +17,11 @@ import io.github.varitras.denoncontrol.ui.home.pictureRows
 import io.github.varitras.denoncontrol.ui.home.soundRows
 import io.github.varitras.denoncontrol.ui.parts.Table
 import io.github.varitras.denoncontrol.ui.parts.ValueRow
+import io.github.varitras.denoncontrol.ui.parts.inOrder
 import io.github.varitras.denoncontrol.ui.parts.isWithoutPicture
 import io.github.varitras.denoncontrol.ui.parts.roomCorrectionNames
+import io.github.varitras.denoncontrol.ui.parts.sourceName
+import io.github.varitras.denoncontrol.ui.parts.speakerName
 import io.github.varitras.denoncontrol.ui.volumeText
 
 @Composable
@@ -31,6 +36,39 @@ internal fun PictureTable(signal: SignalView) {
 internal fun SoundTable(view: ReceiverView) =
     Table(stringResource(R.string.signal_sound), listOf(channelsRow(view.signal)) + soundRows(view))
 
+/** Which speakers play, which do not and which channels have none; headphones silence them all. */
+@Composable
+internal fun SpeakersTable(view: ReceiverView) {
+    val headphones = when (view.headphones) {
+        Headphones.BLUETOOTH -> stringResource(R.string.headphones_bluetooth)
+        Headphones.PLUGGED_IN -> stringResource(R.string.headphones_plugged_in)
+        Headphones.NONE -> null
+    }
+    val (present, missing) = view.signal.speakers.inOrder().partition { it.present }
+    val (playing, silent) = present.partition { it.plays }
+    val count = stringResource(R.string.speakers_count, playing.size, present.size).takeIf { present.isNotEmpty() }
+    val active = headphones ?: count ?: stringResource(R.string.value_unknown)
+    val named = if (headphones == null) {
+        listOfNotNull(
+            speakersRow(R.string.speakers_playing, playing),
+            speakersRow(R.string.speakers_silent, silent),
+            speakersRow(R.string.channels_without_speaker, missing)
+        )
+    } else {
+        emptyList()
+    }
+    Table(
+        stringResource(R.string.speakers),
+        listOf(ValueRow(stringResource(R.string.speakers_active), active)) + named
+    )
+}
+
+@Composable
+private fun speakersRow(name: Int, speakers: List<SpeakerView>): ValueRow? {
+    if (speakers.isEmpty()) return null
+    return ValueRow(stringResource(name), speakers.map { speakerName(it.label) }.joinToString())
+}
+
 @Composable
 internal fun ReceiverTable(view: ReceiverView, volume: VolumeState) {
     val unknown = stringResource(R.string.value_unknown)
@@ -41,13 +79,14 @@ internal fun ReceiverTable(view: ReceiverView, volume: VolumeState) {
         is SleepView.Minutes -> stringResource(R.string.minutes, sleep.minutes.toInt())
     }
     val rows = listOfNotNull(
+        ValueRow(stringResource(R.string.source), view.main.source?.let { sourceName(it) } ?: unknown),
         ValueRow(stringResource(R.string.receiver_model), view.model ?: unknown),
         ValueRow(stringResource(R.string.volume), loudness ?: unknown),
         ValueRow(stringResource(R.string.tile_room_correction), roomCorrectionNames(view.sound.room).first())
             .takeIf { view.sound.room != RoomCorrection.None },
         ValueRow(stringResource(R.string.sleep_timer), sleep)
     )
-    Table(stringResource(R.string.station_receiver), rows)
+    Table(stringResource(R.string.receiver_table), rows)
 }
 
 private const val RATE_UNIT = "Gbps"

@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.receiver.VolumeState
 import io.github.varitras.denoncontrol.ui.FrameShape
@@ -33,18 +34,25 @@ import io.github.varitras.denoncontrol.ui.parts.SheetTitle
 import io.github.varitras.denoncontrol.ui.theme.Sizes
 import io.github.varitras.denoncontrol.ui.theme.Spacing
 
-/** On a turned phone all rows have to fit into its height. */
+/** What the sheet needs besides its keys: status bar, handle, title, volume and navigation bar. */
+private val BESIDES_KEYS = 270.dp
+
+/** On a turned phone, where volume and keys stand side by side. */
+private val BESIDES_LOW_KEYS = 100.dp
 private val LOW_ROW = 52.dp
+
+/** On a tablet still within reach of a thumb. */
+private val HIGHEST_ROW = 120.dp
 private const val BLOCKED_ALPHA = 0.5f
 
 /** The whole remote control over any start page, with the volume, whose own bar it covers. */
 @Composable
 fun RemoteSheet(remote: Remote, volume: VolumeState, actions: VolumeActions, allowLoud: () -> Unit, close: () -> Unit) =
     Sheet(close) {
-        val window = LocalWindowInfo.current.containerSize
-        val isLow =
-            with(LocalDensity.current) { frameShape(window.width.toDp(), window.height.toDp()) } == FrameShape.Low
-        val row = if (isLow) LOW_ROW else Sizes.control
+        val window = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.toSize().toDpSize() }
+        val isLow = frameShape(window.width, window.height) == FrameShape.Low
+        val room = window.height - if (isLow) BESIDES_LOW_KEYS else BESIDES_KEYS
+        val row = (room / REMOTE_ROWS).coerceIn(if (isLow) LOW_ROW else Sizes.control, HIGHEST_ROW)
         val keys = Modifier.height(row * REMOTE_ROWS).alpha(if (remote.block == null) 1f else BLOCKED_ALPHA)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = Spacing.page)) {
             if (!isLow) SheetTitle(stringResource(R.string.remote))
@@ -61,13 +69,13 @@ fun RemoteSheet(remote: Remote, volume: VolumeState, actions: VolumeActions, all
             if (isLow) {
                 val sides = Modifier.padding(start = Spacing.page - KEYS_EDGE, end = Spacing.page)
                 Row(sides, Arrangement.spacedBy(Spacing.gap)) {
-                    RemoteKeys(remote, isWhole = true, keys.weight(1f))
+                    RemoteKeys(remote, KeySize.Sheet, keys.weight(1f))
                     VolumeColumn(volume, actions, Modifier.height(row * REMOTE_ROWS).padding(vertical = KEYS_EDGE))
                 }
                 LoudOffer(volume, allowLoud)
             } else {
                 // The keys keep some distance to the edge themselves.
-                RemoteKeys(remote, isWhole = true, keys.padding(horizontal = Spacing.page - KEYS_EDGE))
+                RemoteKeys(remote, KeySize.Sheet, keys.padding(horizontal = Spacing.page - KEYS_EDGE))
                 LoudOffer(volume, allowLoud)
                 VolumeBar(volume, actions, Modifier.fillMaxWidth().padding(Spacing.page, Spacing.gap))
             }

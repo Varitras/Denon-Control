@@ -211,26 +211,20 @@
 
     <string name="switch_on_again">On again</string>
     <string name="switched_off">Switched off</string>
-    <string name="collapse">Show less</string>
-    <string name="expand">Show more</string>
-    <string name="collapsed">Collapsed</string>
-    <string name="expanded">Expanded</string>
 
-    <string name="station_player">Player</string>
-    <string name="station_receiver" translatable="false">Receiver</string>
-    <string name="station_receiver_about">turns it into</string>
-    <string name="station_television">TV</string>
-    <string name="station_speakers">Speakers</string>
-    <string name="hdmi_output">HDMI output %1$d</string>
+    <string name="receiver_table" translatable="false">Receiver</string>
+    <string name="speakers">Speakers</string>
     <string name="television_supports">TV on HDMI %1$s supports</string>
     <string name="resolution_up_to">Resolution up to</string>
     <string name="data_rate_up_to">Data rate up to</string>
     <string name="gigabits" translatable="false">%1$s Gbit/s</string>
     <string name="receiver_model">Model</string>
     <string name="volume_both" translatable="false">%1$s (%2$s)</string>
-    <string name="speakers_count">%1$s of %2$s playing</string>
-    <string name="speakers_silent">Silent: %1$s</string>
-    <string name="channels_without_speaker">Channels without a speaker: %1$s</string>
+    <string name="speakers_count">%1$s of %2$s</string>
+    <string name="speakers_active">Active</string>
+    <string name="speakers_playing">Playing</string>
+    <string name="speakers_silent">Silent</string>
+    <string name="channels_without_speaker">Channels without a speaker</string>
     <string name="speaker_left">%1$s left</string>
     <string name="speaker_right">%1$s right</string>
     <string name="speaker_center" translatable="false">Center</string>

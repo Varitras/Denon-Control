@@ -83,7 +83,7 @@ class FrameTest : AppScreen() {
         val signal = navigation("Signal").getUnclippedBoundsInRoot()
         assertTrue("the pages $signal stand on the other side", signal.right <= tiles.left)
         navigation("Signal").performClick()
-        screen.onNodeWithText("Media Player").assertIsDisplayed()
+        screen.onNodeWithText("Picture").assertIsDisplayed()
     }
 
     private fun assertNamesFit() {
