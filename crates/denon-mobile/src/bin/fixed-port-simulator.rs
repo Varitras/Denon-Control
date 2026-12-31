@@ -82,6 +82,8 @@ struct Scene {
 
 const NO_PICTURE: [&str; 2] = [NOTHING, NOTHING];
 const NO_CODES: &str = "00";
+/// What the X3800H sends while its network player sounds; only the layout tells the channels then.
+const NO_CHANNELS: &str = "11111111111111000000";
 const STEREO_IN: &str = "22111111111111000000";
 const STEREO_OUT: &str = "22121111000000000000000110011000";
 
@@ -141,7 +143,7 @@ const SCENES: [Scene; 6] = [
         format: "PCM",
         sample_rate: "96K",
         layout: "2/0/.0",
-        channels: STEREO_IN,
+        channels: NO_CHANNELS,
         speakers: STEREO_OUT,
         sound_mode: "Stereo",
         sound_mode_group: "MUS",

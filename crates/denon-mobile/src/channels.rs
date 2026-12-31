@@ -20,6 +20,7 @@ const HEIGHT_PLACES: [(&str, [&str; 2]); 4] = [
     ("SHR", ["TMR", "SDR"]),
 ];
 const LAYOUT_SEPARATOR: char = '/';
+const NOTHING_IN_LAYOUT: &str = " /";
 const LFE_MARK: char = '.';
 
 fn is_active(cell: &&ChannelCell) -> bool {
@@ -49,9 +50,20 @@ fn count(cells: &[ChannelCell]) -> Reading {
     counted(ear_level, bass, labels.len() - ear_level - bass)
 }
 
+/// The arriving channels as the receiver writes them; without a signal it sends ` / /.0`.
+pub(crate) fn layout_reading(layout: Option<&str>) -> Reading {
+    let tells_nothing =
+        |layout: &str| is_placeholder(layout) || layout.starts_with(NOTHING_IN_LAYOUT);
+    match layout {
+        None => Reading::Unknown,
+        Some(layout) if tells_nothing(layout) => Reading::NoSignal,
+        Some(layout) => Reading::value(layout),
+    }
+}
+
 /// `3/2/.1` as `5.1`. `None` for any other form.
 fn count_layout(layout: &str) -> Option<Reading> {
-    if is_placeholder(layout) {
+    if layout_reading(Some(layout)) == Reading::NoSignal {
         return Some(Reading::NoSignal);
     }
     let mut parts = layout.split(LAYOUT_SEPARATOR);
@@ -64,12 +76,21 @@ fn count_layout(layout: &str) -> Option<Reading> {
         .then(|| counted(front + surround, bass, 0))
 }
 
-/// The arriving channels; the layout stands in on models without the grids.
-pub(crate) fn channels_in(map: Option<&SpeakerMap>, layout: Option<&str>) -> Reading {
-    if let Some(map) = map {
-        return count(&map.input_signal);
+/// The arriving channels. The layout stands in on models without the grids, and while the
+/// X3800H leaves its grid empty although it plays, as it does with network music (recorded
+/// 2026-12-19 and 2026-12-26).
+pub(crate) fn channels_in(
+    map: Option<&SpeakerMap>,
+    layout: Option<&str>,
+    has_sound: bool,
+) -> Reading {
+    let counted = map.map(|map| count(&map.input_signal));
+    let of_layout = || layout.and_then(count_layout);
+    match counted {
+        None => of_layout().unwrap_or(Reading::Unknown),
+        Some(Reading::NoSignal) if has_sound => of_layout().unwrap_or(Reading::NoSignal),
+        Some(counted) => counted,
     }
-    layout.and_then(count_layout).unwrap_or(Reading::Unknown)
 }
 
 pub(crate) fn channels_out(map: Option<&SpeakerMap>) -> Reading {
@@ -147,7 +168,7 @@ mod tests {
             "FL", "FR", "C", "SW", "SL", "SR", "TFL", "TFR", "TRL", "TRR",
         ];
         let map = map(cells(&FIVE_ONE, &["FHL"]), cells(&speakers, &["SBL"]));
-        assert_eq!(channels_in(Some(&map), None), Reading::value("5.1"));
+        assert_eq!(channels_in(Some(&map), None, true), Reading::value("5.1"));
         assert_eq!(channels_out(Some(&map)), Reading::value("5.1.4"));
     }
 
@@ -157,7 +178,7 @@ mod tests {
             cells(&["FL", "FR"], &["LFE"]),
             cells(&["FL", "FR", "SW"], &[]),
         );
-        assert_eq!(channels_in(Some(&map), None), Reading::value("2.0"));
+        assert_eq!(channels_in(Some(&map), None, true), Reading::value("2.0"));
         assert_eq!(channels_out(Some(&map)), Reading::value("2.1"));
     }
 
@@ -165,11 +186,11 @@ mod tests {
     fn a_grid_without_an_active_channel_is_no_signal_and_no_grid_is_unknown() {
         let silent = map(cells(&[], &["FL"]), cells(&[], &["FL"]));
         assert_eq!(
-            channels_in(Some(&silent), Some("3/2/.1")),
+            channels_in(Some(&silent), Some("3/2/.1"), false),
             Reading::NoSignal
         );
         assert_eq!(channels_out(Some(&silent)), Reading::NoSignal);
-        assert_eq!(channels_in(None, None), Reading::Unknown);
+        assert_eq!(channels_in(None, None, true), Reading::Unknown);
         assert_eq!(channels_out(None), Reading::Unknown);
     }
 
@@ -180,9 +201,10 @@ mod tests {
             ("2/0/.0", Reading::value("2.0")),
             ("0/0/.0", Reading::NoSignal),
             ("---", Reading::NoSignal),
+            (" / /.0", Reading::NoSignal),
             ("3/2/2/.1", Reading::Unknown),
         ] {
-            assert_eq!(channels_in(None, Some(layout)), wanted, "{layout}");
+            assert_eq!(channels_in(None, Some(layout), true), wanted, "{layout}");
         }
     }
 

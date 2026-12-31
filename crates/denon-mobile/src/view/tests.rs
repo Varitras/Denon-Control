@@ -687,6 +687,32 @@ fn a_source_is_called_sound_only_when_it_delivers_sound() {
     assert_eq!(unread, (SignalKind::Unknown, Reading::Unknown));
 }
 
+/// The X3800H leaves its grid of arriving channels empty while the network player sounds, and
+/// tells `2/0/.0` as the layout.
+#[test]
+fn network_music_shows_its_channels_although_the_grid_is_empty() {
+    let channels = |format: &str, sample_rate: &str, layout: &str| {
+        let signal = shown(&online_with(|state| {
+            state.signal.input_format = Some(format.to_owned());
+            state.signal.sample_rate = Some(sample_rate.to_owned());
+            state.signal.channel_layout = Some(layout.to_owned());
+            state.speaker_map = Some(SpeakerMap {
+                input_signal: cells(&[("FL", ChannelPresence::Inactive)]),
+                active_speakers: cells(&[("FL", ChannelPresence::Active)]),
+                skipped_entries: 0,
+            });
+        }))
+        .signal;
+        (signal.channels_in, signal.layout)
+    };
+    let music = (text("2.0"), text("2/0/.0"));
+    assert_eq!(channels("PCM", "44.1 kHz", "2/0/.0"), music);
+    let nothing = (Reading::NoSignal, Reading::NoSignal);
+    assert_eq!(channels("PCM ZERO", NO_SAMPLE_RATE, " / /.0"), nothing);
+    let left_over = (Reading::NoSignal, text("2/0/.0"));
+    assert_eq!(channels("PCM ZERO", NO_SAMPLE_RATE, "2/0/.0"), left_over);
+}
+
 #[test]
 fn channels_and_speakers_come_from_the_grids() {
     let view = shown(&online_with(|state| {

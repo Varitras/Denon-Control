@@ -16,7 +16,7 @@ use denon_core::{
 };
 use tokio::time::Instant;
 
-use crate::channels::{channels_in, channels_out, speakers};
+use crate::channels::{channels_in, channels_out, layout_reading, speakers};
 use crate::source::kind_of;
 use crate::types::{
     BlockReason, ChoiceView, Connection, DiracActive, DiracChoice, Headphones, HistoryEntry,
@@ -510,12 +510,13 @@ pub(crate) fn signal(state: &ReceiverState) -> SignalView {
         Some(SILENCE) if sample_rate == Reading::NoSignal => Reading::NoSignal,
         format => reading(format),
     };
+    let has_sound = format.is_value();
     SignalView {
         kind: signal_kind(&format, &resolution.input),
         format,
         sample_rate,
-        layout: reading(layout),
-        channels_in: channels_in(map, layout),
+        layout: layout_reading(layout),
+        channels_in: channels_in(map, layout, has_sound),
         channels_out: channels_out(map),
         speakers: speakers(map),
         hdr: hdmi_value(&hdmi.hdr, &resolution, Clone::clone),
