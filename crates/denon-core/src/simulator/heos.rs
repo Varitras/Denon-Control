@@ -6,18 +6,19 @@ use denon_protocol::{
     ADD_TO_QUEUE_COMMAND, BROWSE_COMMAND, CLEAR_QUEUE_COMMAND, ENABLE_CHANGE_EVENTS,
     GET_MUSIC_SOURCES_COMMAND, GET_NOW_PLAYING_COMMAND, GET_PLAY_MODE_COMMAND,
     GET_PLAY_STATE_COMMAND, GET_PLAYERS_COMMAND, GET_QUEUE_COMMAND, GET_SEARCH_CRITERIA_COMMAND,
-    HEOS_SCHEME, MOVE_QUEUE_ITEM_COMMAND, NOW_PLAYING_CHANGED_EVENT, PLAY_NEXT_COMMAND,
-    PLAY_PRESET_COMMAND, PLAY_PREVIOUS_COMMAND, PLAY_QUEUE_COMMAND, PLAY_STATE_CHANGED_EVENT,
-    PLAY_STREAM_COMMAND, PLAYER_ID_KEY, PROGRESS_EVENT, QUEUE_CHANGED_EVENT, QUEUE_PAGE_SIZE,
-    REGISTER_FOR_CHANGE_EVENTS_COMMAND, REMOVE_FROM_QUEUE_COMMAND, REPEAT_MODE_CHANGED_EVENT,
-    SAVE_QUEUE_COMMAND, SEARCH_COMMAND, SET_PLAY_MODE_COMMAND, SET_PLAY_STATE_COMMAND,
-    SET_SERVICE_OPTION_COMMAND, SHUFFLE_MODE_CHANGED_EVENT,
+    HEOS_SCHEME, LibrarySection, MOVE_QUEUE_ITEM_COMMAND, NOW_PLAYING_CHANGED_EVENT,
+    PLAY_NEXT_COMMAND, PLAY_PRESET_COMMAND, PLAY_PREVIOUS_COMMAND, PLAY_QUEUE_COMMAND,
+    PLAY_STATE_CHANGED_EVENT, PLAY_STREAM_COMMAND, PLAYER_ID_KEY, PROGRESS_EVENT,
+    QUEUE_CHANGED_EVENT, QUEUE_PAGE_SIZE, REGISTER_FOR_CHANGE_EVENTS_COMMAND,
+    REMOVE_FROM_QUEUE_COMMAND, REPEAT_MODE_CHANGED_EVENT, SAVE_QUEUE_COMMAND, SEARCH_COMMAND,
+    SET_PLAY_MODE_COMMAND, SET_PLAY_STATE_COMMAND, SET_SERVICE_OPTION_COMMAND,
+    SHUFFLE_MODE_CHANGED_EVENT,
 };
 use serde_json::Value;
 use tokio::net::TcpStream;
 use tokio::sync::mpsc::UnboundedSender;
 
-use super::heos_browse::BrowseModel;
+use super::heos_browse::{BrowseModel, SimulatedMusic};
 use super::heos_library::{
     HISTORY_SOURCE, INVALID_ARGUMENT, LibraryEntry, LibraryModel, NOT_LOGGED_IN, PLAYLISTS_SOURCE,
     named,
@@ -93,6 +94,7 @@ struct PlayerModel {
     playback_requests: Vec<String>,
     /// Requests per command name, for tests that count reads.
     command_counts: BTreeMap<String, usize>,
+    music_sources: Value,
     library: LibraryModel,
     browse: BrowseModel,
     library_requests: Vec<String>,
@@ -119,6 +121,7 @@ impl PlayerModel {
             reply_delay: Duration::ZERO,
             playback_requests: Vec::new(),
             command_counts: BTreeMap::new(),
+            music_sources: serde_json::from_str(MUSIC_SOURCES_RESPONSE).expect("fixture is JSON"),
             library: LibraryModel::default(),
             browse: BrowseModel::default(),
             library_requests: Vec::new(),
@@ -146,6 +149,8 @@ impl PlayerModel {
         payload.insert("station".to_owned(), Value::from(entry.name.clone()));
         payload.insert("album_id".to_owned(), Value::from(entry.id.clone()));
         payload.insert("song".to_owned(), Value::from(""));
+        let picture = entry.picture.clone().unwrap_or_default();
+        payload.insert("image_url".to_owned(), Value::from(picture));
     }
 
     fn play_song(&mut self, name: &str) {
@@ -260,6 +265,11 @@ impl HeosSide {
             .insert("type".to_owned(), Value::from(kind));
     }
 
+    pub(super) fn play_nothing(&self) {
+        lock(&self.player).now_playing["payload"] = Value::Object(serde_json::Map::new());
+        self.inject_event(&self.event(NOW_PLAYING_CHANGED_EVENT, ""));
+    }
+
     /// Plays the first song of the new queue and announces the change.
     pub(super) fn set_queue(&self, songs: &[&str]) {
         {
@@ -312,6 +322,38 @@ impl HeosSide {
 
     pub(super) fn set_playlists(&self, names: &[&str]) {
         lock(&self.player).library.playlists = named(names, "playlist-");
+    }
+
+    pub(super) fn set_library(&self, section: LibrarySection, entries: Vec<SimulatedMusic>) {
+        lock(&self.player).library.set(section, entries);
+    }
+
+    pub(super) fn set_level(
+        &self,
+        source: i64,
+        container: Option<&str>,
+        entries: Vec<SimulatedMusic>,
+    ) {
+        lock(&self.player)
+            .browse
+            .set_level(source, container, entries);
+    }
+
+    pub(super) fn set_searches(&self, source: i64, kinds: &[(i64, &str, Vec<SimulatedMusic>)]) {
+        lock(&self.player).browse.set_searches(source, kinds);
+    }
+
+    pub(super) fn set_claimed_start(&self, start: Option<usize>) {
+        lock(&self.player).browse.set_claimed_start(start);
+    }
+
+    pub(super) fn set_source_picture(&self, source: i64, url: &str) {
+        let mut player = lock(&self.player);
+        let sources = player.music_sources["payload"].as_array_mut();
+        let mut sources = sources.into_iter().flatten();
+        if let Some(listed) = sources.find(|listed| listed["sid"] == source) {
+            listed["image_url"] = Value::from(url);
+        }
     }
 
     pub(super) fn set_signed_in(&self, signed_in: bool) {
@@ -439,9 +481,7 @@ impl HeosSide {
         match command {
             GET_PLAYERS_COMMAND => Answer::reply(self.players.clone()),
             GET_NOW_PLAYING_COMMAND => Answer::reply(player.now_playing.to_string()),
-            GET_MUSIC_SOURCES_COMMAND => {
-                Answer::reply(MUSIC_SOURCES_RESPONSE.trim_end().to_owned())
-            }
+            GET_MUSIC_SOURCES_COMMAND => Answer::reply(player.music_sources.to_string()),
             REGISTER_FOR_CHANGE_EVENTS_COMMAND => {
                 Answer::reply(status_line(command, SUCCESS, query))
             }
@@ -462,7 +502,11 @@ impl HeosSide {
             SAVE_QUEUE_COMMAND => {
                 let name = unescape(field(&fields, "name"));
                 let id = format!("saved-{}", player.library.playlists.len() + 1);
-                player.library.playlists.push(LibraryEntry { name, id });
+                player.library.playlists.push(LibraryEntry {
+                    name,
+                    id,
+                    picture: None,
+                });
                 Answer::reply(status_line(command, SUCCESS, query))
             }
             PLAY_QUEUE_COMMAND
@@ -635,10 +679,15 @@ impl HeosSide {
                     .ok_or(INVALID_ARGUMENT)?;
                 player.play_station(&entry);
             }
-            PLAY_STREAM_COMMAND => player.play_station(&LibraryEntry {
-                name: unescape(field("name")),
-                id: field("mid").to_owned(),
-            }),
+            PLAY_STREAM_COMMAND => {
+                let id = unescape(field("mid"));
+                let picture = player.library.picture_of(&id);
+                player.play_station(&LibraryEntry {
+                    name: unescape(field("name")),
+                    picture: picture.or_else(|| player.browse.picture_of(&id)),
+                    id,
+                });
+            }
             ADD_TO_QUEUE_COMMAND if player.browse.knows(field("sid")) => {
                 let container = fields.get("cid").map(|id| unescape(id));
                 let media = fields.get("mid").map(|id| unescape(id));
@@ -665,7 +714,8 @@ impl HeosSide {
                     let payload = &player.now_playing["payload"];
                     let name = payload["station"].as_str().unwrap_or_default().to_owned();
                     let id = payload["album_id"].as_str().unwrap_or_default().to_owned();
-                    player.library.add_favourite(&name, &id);
+                    let picture = payload["image_url"].as_str().unwrap_or_default().to_owned();
+                    player.library.add_favourite(&name, &id, &picture);
                 }
                 REMOVE_FAVOURITE_OPTION => player.library.remove_favourite(field("mid")),
                 _ => return Err(INVALID_ARGUMENT),
@@ -898,7 +948,7 @@ mod tests {
     use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 
     use super::MUSIC_SOURCES_RESPONSE;
-    use crate::simulator::{SimulatedReceiver, SimulatorProfile};
+    use crate::simulator::{SimulatedMusic, SimulatedReceiver, SimulatorProfile};
 
     const TEST_DEADLINE: Duration = Duration::from_secs(2);
     /// No further event within this time counts as quiet.
@@ -1577,6 +1627,84 @@ mod tests {
             library_page(&after_remove, LibrarySection::Favourites),
             ["Morning"]
         );
+    }
+
+    #[tokio::test]
+    async fn a_set_level_shows_pictures_and_pages_and_can_claim_a_wrong_start() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let url = "http://192.0.2.1/lake.png";
+        receiver.set_heos_source_picture(3, url);
+        let mut level: Vec<SimulatedMusic> = (1..=119)
+            .map(|number| SimulatedMusic::song(&format!("Song {number}"), &format!("t{number}")))
+            .collect();
+        level.insert(0, SimulatedMusic::unusable("Nothing"));
+        level[100] = SimulatedMusic::album("Open Water", "a1").with_picture(url);
+        receiver.set_heos_level(3, Some("long"), level);
+        let mut client = HeosClient::connect(&receiver).await;
+        let sources = client.request("browse/get_music_sources").await;
+        let sources = denon_protocol::heos_music_source_list(&sources).expect("sources");
+        let tunein = sources.iter().find(|source| source.id == 3);
+        assert_eq!(tunein.expect("TuneIn").image_url.as_deref(), Some(url));
+        let long = denon_protocol::BrowseLocation::source(3, "TuneIn").opened(
+            denon_protocol::BrowseContainer {
+                id: "long".to_owned(),
+                name: "Long".to_owned(),
+            },
+        );
+        let request = "browse/browse?sid=3&cid=long&range=0,99";
+        let page = |reply| denon_protocol::heos_browse_page(&reply, &long).expect("page");
+        let first = page(client.request(request).await);
+        assert_eq!((first.entries.len(), first.next), (99, 100));
+        let second = page(
+            client
+                .request("browse/browse?sid=3&cid=long&range=100,199")
+                .await,
+        );
+        assert_eq!(second.entries[0].image_url.as_deref(), Some(url));
+        receiver.set_heos_page_start(Some(7));
+        assert_eq!(page(client.request(request).await).start, 7);
+    }
+
+    #[tokio::test]
+    async fn a_search_kind_finds_only_its_own() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let stations = vec![SimulatedMusic::station("Water Radio", "s1")];
+        let albums = vec![
+            SimulatedMusic::album("Open Water", "a1"),
+            SimulatedMusic::album("Paper Boats", "a2"),
+        ];
+        receiver.set_heos_searches(9, &[(4, "Station", stations), (2, "Album", albums)]);
+        let mut client = HeosClient::connect(&receiver).await;
+        let kinds = client.request("browse/get_search_criteria?sid=9").await;
+        let kinds = denon_protocol::heos_search_criteria(&kinds).expect("criteria");
+        assert_eq!(kinds.len(), 2);
+        for (kind, found) in [(4, "Water Radio"), (2, "Open Water")] {
+            let request = format!("browse/search?sid=9&search=water&scid={kind}&range=0,99");
+            let page = denon_protocol::heos_search_page(&client.request(&request).await, 9);
+            assert_eq!(names_of(&page.expect("page")), [found]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_station_brings_its_own_picture() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let url = |name: &str| format!("http://192.0.2.1/{name}.png");
+        let station = |name: &str| SimulatedMusic::station(name, name).with_picture(&url(name));
+        receiver.set_heos_library(LibrarySection::Favourites, vec![station("Morning")]);
+        receiver.set_heos_level(3, None, vec![station("Evening")]);
+        let mut client = HeosClient::connect(&receiver).await;
+        for (request, name) in [
+            ("browse/play_preset?pid=1&preset=1", "Morning"),
+            (
+                "browse/play_stream?pid=1&sid=3&mid=Evening&name=Evening",
+                "Evening",
+            ),
+        ] {
+            client.request(request).await;
+            let playing = client.request("player/get_now_playing_media?pid=1").await;
+            let media = heos_now_playing(&playing).expect("reply").expect("media");
+            assert_eq!(media.image_url, Some(url(name)));
+        }
     }
 
     #[tokio::test]

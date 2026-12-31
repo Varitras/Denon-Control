@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use denon_protocol::LibrarySection;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::OwnedWriteHalf;
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
@@ -28,6 +29,7 @@ use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Instant;
 
+pub use self::heos_browse::SimulatedMusic;
 use crate::actor::DevicePorts;
 use crate::telnet_io::{LineBuffer, LineTooLong, READ_CHUNK_LENGTH};
 
@@ -669,6 +671,37 @@ impl SimulatedReceiver {
         self.heos.set_signed_in(signed_in);
     }
 
+    /// Replaces one list of the HEOS library, pictures included.
+    pub fn set_heos_library(&self, section: LibrarySection, entries: Vec<SimulatedMusic>) {
+        self.heos.set_library(section, entries);
+    }
+
+    /// Replaces one level of a music source: its top, or what `container` holds.
+    pub fn set_heos_level(
+        &self,
+        source_id: i64,
+        container: Option<&str>,
+        entries: Vec<SimulatedMusic>,
+    ) {
+        self.heos.set_level(source_id, container, entries);
+    }
+
+    /// Replaces how `source_id` can be searched: number and name of each kind, and what it can
+    /// find (by name, without case).
+    pub fn set_heos_searches(&self, source_id: i64, kinds: &[(i64, &str, Vec<SimulatedMusic>)]) {
+        self.heos.set_searches(source_id, kinds);
+    }
+
+    /// While set, every page of a level or search claims to start there.
+    pub fn set_heos_page_start(&self, start: Option<usize>) {
+        self.heos.set_claimed_start(start);
+    }
+
+    /// The picture of a music source in the list of sources.
+    pub fn set_heos_source_picture(&self, source_id: i64, url: &str) {
+        self.heos.set_source_picture(source_id, url);
+    }
+
     /// Replaces the stations a search in `source_id` finds (by name, without case).
     pub fn set_heos_search_results(&self, source_id: i64, names: &[&str]) {
         self.heos.set_search_results(source_id, names);
@@ -692,6 +725,11 @@ impl SimulatedReceiver {
     /// Later now-playing answers name `song` instead of the fixture's title.
     pub fn set_now_playing_song(&self, song: &str) {
         self.heos.set_now_playing_song(song);
+    }
+
+    /// HEOS has no title any more, as after its start, and announces it.
+    pub fn play_nothing_on_heos(&self) {
+        self.heos.play_nothing();
     }
 
     /// Later now-playing answers name `url` as the cover.

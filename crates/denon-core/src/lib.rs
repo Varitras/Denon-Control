@@ -102,5 +102,5 @@ pub use mac::MacAddress;
 pub use pacing::{HDMI_PERIODIC, VOLUME_SEND_INTERVAL_SECONDS, VolumeThrottle};
 pub use receiver_mark::{is_receiver_key, significant_identifier};
 #[cfg(feature = "test-support")]
-pub use simulator::{SimulatedReceiver, SimulatorProfile, SsdpAnswer};
+pub use simulator::{SimulatedMusic, SimulatedReceiver, SimulatorProfile, SsdpAnswer};
 pub use volume_guard::{MAXIMUM_QUIET_DECIBELS, QuietRefusal, check_step, check_volume};
