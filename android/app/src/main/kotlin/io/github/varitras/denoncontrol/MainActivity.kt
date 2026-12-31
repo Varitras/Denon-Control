@@ -21,8 +21,10 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import io.github.varitras.denoncontrol.music.MusicModel
 import io.github.varitras.denoncontrol.receiver.ConnectionModel
 import io.github.varitras.denoncontrol.receiver.ConnectionState
 import io.github.varitras.denoncontrol.receiver.LocalNetworkPermission
@@ -38,6 +40,12 @@ class MainActivity : ComponentActivity() {
 
     private val home: HomeModel by viewModels {
         viewModelFactory { initializer { (application as DenonControlApplication).homeModel(model) } }
+    }
+
+    private val music: MusicModel by viewModels {
+        viewModelFactory {
+            initializer { (application as DenonControlApplication).musicModel(model, createSavedStateHandle()) }
+        }
     }
 
     /** The volume keys that went down for the receiver: their way up is not for the phone either. */
@@ -69,7 +77,7 @@ class MainActivity : ComponentActivity() {
             ReportDrawnWhen { state.volume.canSet }
             val pages by home.state.collectAsStateWithLifecycle()
             pages.settings?.let { settings -> LaunchedEffect(settings.brightness) { follow(settings.brightness) } }
-            App(state, model, pages, home, system)
+            App(state, model, pages, home, music, system)
             SideEffect {
                 if (state.connection != ConnectionState.Starting && pages.settings != null) hasContent = true
             }

@@ -28,6 +28,17 @@ class NavigationTest {
     }
 
     @Test
+    fun `the music closes before the player it was opened from`() {
+        val navigation = Navigation()
+        navigation.openPlayer()
+        navigation.openMusic()
+        navigation.back()
+        assertTrue(navigation.isPlayerOpen && !navigation.isMusicOpen)
+        navigation.back()
+        assertFalse(navigation.canGoBack)
+    }
+
+    @Test
     fun `a page chosen below begins at its top`() {
         val navigation = Navigation()
         navigation.show(MorePart.Appearance)
@@ -37,9 +48,11 @@ class NavigationTest {
 
     @Test
     fun `the place survives a restart of the screen`() {
-        val navigation = Navigation(Page.More, MorePart.About, isPlayerOpen = true)
+        val navigation = Navigation(Page.More, MorePart.About, isPlayerOpen = true, isMusicOpen = true)
         val saved = with(Navigation.Saver) { SaverScope { true }.save(navigation) }
-        assertEquals(navigation.place, Navigation.Saver.restore(checkNotNull(saved))?.place)
+        val restored = checkNotNull(Navigation.Saver.restore(checkNotNull(saved)))
+        assertEquals(navigation.place, restored.place)
+        assertTrue(restored.isMusicOpen)
         assertTrue(navigation.canGoBack)
     }
 }

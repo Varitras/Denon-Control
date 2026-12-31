@@ -58,6 +58,8 @@ private fun ShownText.problems(within: Rect, mayEndInDots: Boolean): List<String
 
 private fun List<ShownText>.overlaps(): List<String> = flatMapIndexed { index, one ->
     drop(index + 1).filter { other ->
+        // A field to write in has a text also while it is empty.
+        if (one.text.isEmpty() || other.text.isEmpty()) return@filter false
         // The volume is written once in each of its two colours.
         if (one.text == other.text && one.place == other.place) return@filter false
         val shared = one.place.intersect(other.place)

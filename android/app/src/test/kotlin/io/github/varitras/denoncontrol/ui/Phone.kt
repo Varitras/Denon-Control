@@ -72,6 +72,10 @@ fun contentOf(
     takesSource = takesSource,
     controls = notingControls(tapped),
     remote = Remote(RemoteBlock.of(isCurrent, view.main.power), view.menuOpen == true, notingControls(tapped)),
-    navigation = HomeNavigation(openSignal = { tapped("signal") }, openPlayer = { tapped("player") }),
+    navigation = HomeNavigation(
+        openSignal = { tapped("signal") },
+        openPlayer = { tapped("player") },
+        openMusic = { tapped("music") }
+    ),
     open = { sheet: HomeSheet -> tapped("sheet $sheet") }
 )

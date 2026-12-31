@@ -6,11 +6,19 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.performClick
 import io.github.varitras.denoncontrol.core.Headphones
+import io.github.varitras.denoncontrol.core.MusicSearchKind
+import io.github.varitras.denoncontrol.core.MusicSection
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.SpeakerView
 import io.github.varitras.denoncontrol.core.ZoneId
 import io.github.varitras.denoncontrol.receiver.FakeReceiverLink
+import io.github.varitras.denoncontrol.receiver.RADIO
 import io.github.varitras.denoncontrol.receiver.Scenes
+import io.github.varitras.denoncontrol.receiver.album
+import io.github.varitras.denoncontrol.receiver.favourite
+import io.github.varitras.denoncontrol.receiver.folder
+import io.github.varitras.denoncontrol.receiver.pageOf
+import io.github.varitras.denoncontrol.receiver.service
 import io.github.varitras.denoncontrol.tiles.HomeSheet
 import io.github.varitras.denoncontrol.tiles.PageId
 import io.github.varitras.denoncontrol.tiles.Template
@@ -91,6 +99,27 @@ class ReadAloudTest : AppScreen() {
         }
         screen.runOnIdle { home.startArranging() }
         problems += listen("arranging")
+        assertEquals(problems.joinToString("\n"), 0, problems.size)
+    }
+
+    @Test
+    fun `the music has a name, a role and room for a finger on everything`() {
+        val sections = link.music.sections
+        sections[MusicSection.FAVOURITES] = pageOf(listOf(favourite("Radio North", 1, "Jazz")), total = 130)
+        link.music.services = listOf(service("Radio", RADIO))
+        link.music.pages["Radio 0"] = pageOf(listOf(folder("Jazz"), album("Open Water")))
+        link.music.searchKinds[RADIO] = listOf(MusicSearchKind(1, "Station"), MusicSearchKind(2, "Album"))
+        start(Scenes.station)
+        turnTo("Mehr")
+        tap("Musik")
+        val problems = listen("favourites").toMutableList()
+        val favourites = stops().map { "$it" }
+        listOf("Radio North, Jazz [Button]", "Mehr zu Radio North [Button]", "+ 129 weitere []").forEach {
+            assertTrue("$it in $favourites", it in favourites)
+        }
+        tap("Dienste")
+        tap("Radio")
+        problems += listen("service")
         assertEquals(problems.joinToString("\n"), 0, problems.size)
     }
 

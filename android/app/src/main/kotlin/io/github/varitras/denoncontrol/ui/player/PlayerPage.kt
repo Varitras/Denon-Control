@@ -23,11 +23,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -80,9 +82,18 @@ private val SKIP_BUTTON = 64.dp
 /** Beside each other on a turned phone. */
 private const val COVER_SHARE = 0.42f
 
-/** What plays, over the whole screen; [state] says where the connection stands, if there is anything to say. */
+/**
+ * What plays, over the whole screen. [saveStation] makes a station a favourite, `null` while that is
+ * under way; [state] says where the connection stands, if there is anything to say.
+ */
 @Composable
-fun PlayerPage(content: HomeContent, close: () -> Unit, modifier: Modifier = Modifier, state: @Composable () -> Unit) {
+fun PlayerPage(
+    content: HomeContent,
+    close: () -> Unit,
+    saveStation: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    state: @Composable () -> Unit
+) {
     val playing = content.view.playing ?: return
     var isQueueOpen by rememberSaveable { mutableStateOf(false) }
     Column(modifier.fillMaxSize()) {
@@ -95,7 +106,8 @@ fun PlayerPage(content: HomeContent, close: () -> Unit, modifier: Modifier = Mod
                 .alpha(if (content.isPlayingCurrent) 1f else OUTDATED_ALPHA)
         ) {
             val isWide = maxWidth > maxHeight
-            if (isWide) BesideCover(content, playing) else BelowCover(content, playing)
+            val controls = @Composable { Controls(content, playing, saveStation) }
+            if (isWide) BesideCover(content, controls) else BelowCover(content, controls)
         }
     }
     if (isQueueOpen) QueueSheet(content, playing) { isQueueOpen = false }
@@ -131,29 +143,27 @@ private fun Header(content: HomeContent, playing: PlayingView, close: () -> Unit
         )
         Icon(Icons.Rounded.ArrowDropDown, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    if (playing.queueTotal > 0u) {
-        IconButton(openQueue) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, stringResource(R.string.queue)) }
-    } else {
-        Spacer(Modifier.size(48.dp))
-    }
+    IconButton(content.navigation.openMusic) { Icon(Icons.Rounded.LibraryMusic, stringResource(R.string.music)) }
+    if (playing.queueTotal == 0u) return@Row
+    IconButton(openQueue) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, stringResource(R.string.queue)) }
 }
 
 private val LARGE_ICON = Modifier.size(32.dp)
 
 @Composable
-private fun BelowCover(content: HomeContent, playing: PlayingView) = Column(
+private fun BelowCover(content: HomeContent, controls: @Composable () -> Unit) = Column(
     Modifier.fillMaxSize(),
     horizontalAlignment = Alignment.CenterHorizontally
 ) {
     Box(Modifier.weight(1f).padding(vertical = Spacing.page), Alignment.Center) {
         Cover(content, Modifier.aspectRatio(1f))
     }
-    Controls(content, playing)
+    controls()
     Spacer(Modifier.height(Spacing.section * 2))
 }
 
 @Composable
-private fun BesideCover(content: HomeContent, playing: PlayingView) = Row(
+private fun BesideCover(content: HomeContent, controls: @Composable () -> Unit) = Row(
     Modifier.fillMaxSize().padding(bottom = Spacing.page),
     Arrangement.spacedBy(Spacing.section),
     Alignment.CenterVertically
@@ -161,7 +171,7 @@ private fun BesideCover(content: HomeContent, playing: PlayingView) = Row(
     Box(Modifier.weight(COVER_SHARE).fillMaxHeight(), Alignment.Center) {
         Cover(content, Modifier.aspectRatio(1f))
     }
-    Column(Modifier.weight(1 - COVER_SHARE).verticalScroll(rememberScrollState())) { Controls(content, playing) }
+    Column(Modifier.weight(1 - COVER_SHARE).verticalScroll(rememberScrollState())) { controls() }
 }
 
 @Composable
@@ -169,20 +179,28 @@ private fun Cover(content: HomeContent, modifier: Modifier) =
     CoverPicture(content, modifier.clip(Shapes.tile), icon = 120.dp)
 
 @Composable
-private fun Controls(content: HomeContent, playing: PlayingView) = Column(
+private fun Controls(content: HomeContent, playing: PlayingView, saveStation: (() -> Unit)?) = Column(
     Modifier.fillMaxWidth().widthIn(max = Spacing.pageWidth),
     Arrangement.spacedBy(Spacing.page)
 ) {
-    Column {
-        val colours = MaterialTheme.colorScheme
-        FittingText(playing.heading.orEmpty(), MaterialTheme.typography.headlineLarge, maxLines = 2)
-        FittingText(
-            byLine(content, playing),
-            MaterialTheme.typography.bodyLarge,
-            colour = colours.onSurfaceVariant,
-            maxLines = 2
-        )
-        FittingText(soundLine(content), MaterialTheme.typography.titleMedium, colour = colours.primary)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            val colours = MaterialTheme.colorScheme
+            FittingText(playing.heading.orEmpty(), MaterialTheme.typography.headlineLarge, maxLines = 2)
+            FittingText(
+                byLine(content, playing),
+                MaterialTheme.typography.bodyLarge,
+                colour = colours.onSurfaceVariant,
+                maxLines = 2
+            )
+            FittingText(soundLine(content), MaterialTheme.typography.titleMedium, colour = colours.primary)
+        }
+        // Only a station can become a favourite, and only a station has no next title.
+        if (!playing.canSkip) {
+            IconButton({ saveStation?.invoke() }, enabled = content.isCurrent && saveStation != null) {
+                Icon(Icons.Rounded.StarOutline, stringResource(R.string.music_save_station), LARGE_ICON)
+            }
+        }
     }
     Progress(content, playing)
     Buttons(content, playing)

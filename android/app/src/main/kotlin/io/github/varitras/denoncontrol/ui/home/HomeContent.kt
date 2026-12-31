@@ -1,6 +1,7 @@
 package io.github.varitras.denoncontrol.ui.home
 
 import io.github.varitras.denoncontrol.core.ReceiverView
+import io.github.varitras.denoncontrol.core.SourceKind
 import io.github.varitras.denoncontrol.receiver.ReceiverControls
 import io.github.varitras.denoncontrol.tiles.Cover
 import io.github.varitras.denoncontrol.tiles.HomeSheet
@@ -8,7 +9,7 @@ import io.github.varitras.denoncontrol.tiles.TileKind
 import io.github.varitras.denoncontrol.ui.remote.Remote
 
 /** The pages a tile leads to. */
-class HomeNavigation(val openSignal: () -> Unit, val openPlayer: () -> Unit)
+class HomeNavigation(val openSignal: () -> Unit, val openPlayer: () -> Unit, val openMusic: () -> Unit)
 
 /** All that tiles and pages show, and whom they tell what was tapped. */
 class HomeContent(
@@ -36,4 +37,9 @@ class HomeContent(
     val open: (HomeSheet) -> Unit
 ) {
     val isPlayingCurrent get() = isCurrent && !isPlayingOld
+
+    /** HEOS is the source and has said that it plays nothing. */
+    val isWaitingForMusic: Boolean
+        get() = isPlayingCurrent && view.main.source?.kind == SourceKind.STREAMING &&
+            view.playing?.let { it.heading == null } == true
 }

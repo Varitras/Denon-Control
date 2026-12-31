@@ -297,7 +297,10 @@
     <string name="music_reading">Reading…</string>
     <string name="music_starting">Starting…</string>
     <string name="music_retry">Try again</string>
-    <string name="music_more">+ %1$d more</string>
+    <plurals name="music_more">
+        <item quantity="one">+ %1$d more</item>
+        <item quantity="other">+ %1$d more</item>
+    </plurals>
     <string name="music_no_favourites">No favourites yet</string>
     <string name="music_no_stations">No stations played yet</string>
     <string name="music_no_tracks">No tracks played yet</string>
@@ -306,9 +309,10 @@
     <string name="music_no_entries">No entries</string>
     <string name="music_no_hits">No hits</string>
     <string name="music_no_answer">HEOS does not answer</string>
-    <string name="music_signed_out">Sign in in the HEOS app</string>
-    <string name="music_service_signed_out">This service is not signed in in the HEOS app</string>
+    <string name="music_signed_out">Sign in with the HEOS app</string>
+    <string name="music_service_signed_out">Sign in to this service with the HEOS app</string>
     <string name="music_favourites_changed">The favourites have changed</string>
+    <string name="music_open">Open</string>
     <string name="music_item_menu">More about %1$s</string>
     <string name="music_play_now">Play now</string>
     <string name="music_play_next">Play next</string>
@@ -317,7 +321,7 @@
     <string name="music_remove">Remove</string>
     <string name="music_remove_question">Remove from the favourites?</string>
     <string name="music_choose_source">Choose HEOS as the source?</string>
-    <string name="music_choose_source_yes">Choose and play</string>
+    <string name="music_choose_source_yes">Choose</string>
     <string name="music_plays">Playing: %1$s</string>
     <string name="music_plays_next">Next: %1$s</string>
     <string name="music_appended">Added: %1$s</string>

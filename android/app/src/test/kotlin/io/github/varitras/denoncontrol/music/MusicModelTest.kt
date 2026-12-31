@@ -116,7 +116,7 @@ class MusicModelTest {
         act { show(MusicTab.Recent) }
         act { showRecent(MusicSection.RECENT_TRACKS) }
         act { close() }
-        assertNull(state.level)
+        assertFalse(state.isOpen)
         model = newModel()
         settle()
         act { open() }
@@ -293,9 +293,14 @@ class MusicModelTest {
         music.taskProblem = MusicException.OtherSource()
         act { play(level.items[0]) }
         act { close() }
+        newCalls()
         end.complete(Unit)
         settle()
         assertNull(state.question)
+        act { saveStation() }
+        tell(online.copy(connection = ConnectionState.Connecting))
+        tell(online)
+        assertEquals("nothing is read for it either", listOf("save station"), newCalls())
         assertNull(state.task)
     }
 

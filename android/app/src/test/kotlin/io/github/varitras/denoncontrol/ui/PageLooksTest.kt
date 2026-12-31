@@ -17,13 +17,32 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.SavedStateHandle
+import io.github.varitras.denoncontrol.core.MusicException
+import io.github.varitras.denoncontrol.core.MusicItem
+import io.github.varitras.denoncontrol.core.MusicSearchKind
+import io.github.varitras.denoncontrol.core.MusicSection
+import io.github.varitras.denoncontrol.core.MusicStep
 import io.github.varitras.denoncontrol.core.Reading
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.VolumeScale
+import io.github.varitras.denoncontrol.music.FailedRead
+import io.github.varitras.denoncontrol.music.MusicLevel
+import io.github.varitras.denoncontrol.music.MusicModel
+import io.github.varitras.denoncontrol.music.MusicPlace
+import io.github.varitras.denoncontrol.music.MusicState
+import io.github.varitras.denoncontrol.music.MusicTab
+import io.github.varitras.denoncontrol.music.Pictures
 import io.github.varitras.denoncontrol.receiver.AppState
+import io.github.varitras.denoncontrol.receiver.FakeReceiverLink
+import io.github.varitras.denoncontrol.receiver.RADIO
 import io.github.varitras.denoncontrol.receiver.Scenes
 import io.github.varitras.denoncontrol.receiver.VolumeState
+import io.github.varitras.denoncontrol.receiver.album
+import io.github.varitras.denoncontrol.receiver.favourite
+import io.github.varitras.denoncontrol.receiver.folder
 import io.github.varitras.denoncontrol.receiver.isSoundOnlyInTests
+import io.github.varitras.denoncontrol.receiver.station
 import io.github.varitras.denoncontrol.settings.HomeSettings
 import io.github.varitras.denoncontrol.settings.SettingsStore
 import io.github.varitras.denoncontrol.tiles.Covers
@@ -37,6 +56,7 @@ import io.github.varitras.denoncontrol.ui.more.AboutPage
 import io.github.varitras.denoncontrol.ui.more.AppearancePage
 import io.github.varitras.denoncontrol.ui.more.MoreActions
 import io.github.varitras.denoncontrol.ui.more.MorePage
+import io.github.varitras.denoncontrol.ui.music.MusicPage
 import io.github.varitras.denoncontrol.ui.player.PlayerPage
 import io.github.varitras.denoncontrol.ui.signal.SignalValues
 import io.github.varitras.denoncontrol.ui.sound.SoundControls
@@ -52,7 +72,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
-private enum class Shown { Signal, Sound, Player, More, Appearance, About, Standby, Volume, Arranging }
+private enum class Shown { Signal, Sound, Player, More, Appearance, About, Standby, Volume, Arranging, Music }
 
 private data class PageLook(
     val page: Shown = Shown.Signal,
@@ -61,7 +81,8 @@ private data class PageLook(
     val isDark: Boolean = true,
     val locale: Locale = Locale.GERMAN,
     val width: Dp = 411.dp,
-    val isCurrent: Boolean = true
+    val isCurrent: Boolean = true,
+    val music: MusicState = MusicState()
 )
 
 private const val PAGE = "page"
@@ -92,6 +113,10 @@ class PageLooksTest {
         )
     }
 
+    private val musicModel by lazy {
+        MusicModel(FakeReceiverLink(), MutableStateFlow(AppState(volume)), Pictures { null }, {}, SavedStateHandle())
+    }
+
     @Composable
     private fun Page(look: PageLook) = Phone(look.fontScale, look.locale, look.isDark) {
         val content = contentOf(look.scene, isCurrent = look.isCurrent)
@@ -106,10 +131,11 @@ class PageLooksTest {
     private fun Content(look: PageLook, content: HomeContent) = when (look.page) {
         Shown.Signal -> SignalValues(content, volume)
         Shown.Sound -> SoundControls(content)
-        Shown.Player -> PlayerPage(content, close = {}) {}
-        Shown.More -> MorePage(home.state.value.pages.pages, MoreActions({}, {}, {}, {}))
+        Shown.Player -> PlayerPage(content, close = {}, saveStation = {}) {}
+        Shown.More -> MorePage(home.state.value.pages.pages, MoreActions({}, {}, {}, {}, {}))
         Shown.Appearance -> AppearancePage(HomeSettings(), home, openLanguage = {}, back = {})
         Shown.About -> AboutPage(openLink = {}, openLicences = {}, back = {})
+        Shown.Music -> MusicPage(look.music, musicModel, back = {}, switchOn = null)
         Shown.Volume -> VolumeBar(volume, VolumeActions({}, {}, {}, {}, {}))
         Shown.Arranging -> ArrangeBar(home.state.value, home)
         Shown.Standby -> StatusPage(standbyStatus {}) { RunningZone2(content) }
@@ -173,6 +199,42 @@ class PageLooksTest {
 
     @Test
     fun `the player cuts nothing off`() = assertLegible(looks(Shown.Player, Scenes.music, Scenes.station))
+
+    private fun musicLooks(vararg states: MusicState) =
+        states.flatMap { state -> looks(Shown.Music, Scenes.music).map { it.copy(music = state) } }
+
+    private fun musicState(place: MusicPlace, vararg items: MusicItem) = MusicLevel(1, place, items.toList()).let {
+        MusicState(levels = listOf(it.copy(isRead = true)), isReachable = true)
+    }
+
+    private val radio = MusicPlace.Folder(listOf(MusicStep.Source(RADIO, "Radio")))
+
+    @Test
+    fun `the music cuts nothing off`() {
+        val favourites = MusicPlace.Account(MusicSection.FAVOURITES)
+        val list = musicState(favourites, favourite("Radio North", 1, "Jazz"), favourite("News", 2))
+        val folder = musicState(radio, folder("Jazz"), album("Open Water"), station("News", "Talk")).run {
+            val kinds = listOf(MusicSearchKind(1, "Station"), MusicSearchKind(2, "Album"))
+            val deeper = levels.single().copy(id = 2, next = 100u, searchKinds = kinds, readingFrom = 100u)
+            copy(tab = MusicTab.Services, levels = levels + deeper)
+        }
+        val tracks = MusicPlace.Account(MusicSection.RECENT_TRACKS)
+        val empty = musicState(tracks).copy(tab = MusicTab.Recent, recent = MusicSection.RECENT_TRACKS)
+        val failed = musicState(MusicPlace.Services).run {
+            val failure = FailedRead(MusicException.ServiceSignedOut(), 0u)
+            copy(levels = levels.map { it.copy(failure = failure) }, isReachable = false)
+        }
+        assertLegible(musicLooks(list, folder, empty, failed))
+    }
+
+    @Test
+    fun `long names of music end in dots at worst`() {
+        val name = "An uncommonly long name that nobody would ever give to anything"
+        val place = MusicPlace.Folder(listOf(MusicStep.Source(RADIO, name), MusicStep.Folder(name, name)))
+        val state = musicState(place, station(name, name), album(name), folder(name))
+        val levels = listOf(MusicLevel(2, radio)) + state.levels
+        assertLegible(musicLooks(state.copy(levels = levels)), mayEndInDots = true)
+    }
 
     @Test
     fun `the page More and what lies below it cut nothing off`() = assertLegible(

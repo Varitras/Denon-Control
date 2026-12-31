@@ -35,6 +35,7 @@ import io.github.varitras.denoncontrol.ui.theme.TileType
 import java.util.Locale
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -118,7 +119,17 @@ class HomeTileTest {
 
     @Test
     fun `no tile cuts anything off, in any size, language and text size`() = assertNone(
-        problems(looks(Scenes.film, Scenes.game, Scenes.television, Scenes.playerOff, Scenes.music, Scenes.nothing))
+        problems(
+            looks(
+                Scenes.film,
+                Scenes.game,
+                Scenes.television,
+                Scenes.playerOff,
+                Scenes.waitingForMusic,
+                Scenes.music,
+                Scenes.nothing
+            )
+        )
     )
 
     @Test
@@ -230,6 +241,18 @@ class HomeTileTest {
     }
 
     @Test
+    fun `without a title HEOS offers to choose music, once it said that it plays nothing`() {
+        screen.setContent { AllTiles(look) }
+        for ((width, height) in listOf(4 to 4, 4 to 2, 2 to 2, 4 to 1)) {
+            val words = wordsOf(TileKind.NowPlaying, TileSize(width, height), Scenes.waitingForMusic)
+            assertEquals("$width x $height", listOf("Musik auswählen", "HEOS"), words)
+        }
+        val notTold = wordsOf(TileKind.NowPlaying, TileSize(4, 1), Scenes.music.copy(playing = null))
+        assertEquals("HEOS", notTold.first())
+        assertFalse(contentOf(Scenes.waitingForMusic, isPlayingOld = true).isWaitingForMusic)
+    }
+
+    @Test
     fun `only what this connection told looks current`() {
         fun current(content: HomeContent) = TileKind.entries.filter { isCurrent(it, content) }
         val reading = contentOf(Scenes.music, isCurrent = false, takesSource = true, knowsSource = false)
@@ -273,7 +296,7 @@ class HomeTileTest {
     fun `whatever can be tapped on a tile does something`() {
         val tapped = mutableListOf<String>()
         screen.setContent { AllTiles(look, tapped::add) }
-        for (scene in listOf(Scenes.film, Scenes.television, Scenes.music, Scenes.nothing)) {
+        for (scene in listOf(Scenes.film, Scenes.television, Scenes.music, Scenes.waitingForMusic, Scenes.nothing)) {
             look = Look(scene)
             screen.waitForIdle()
             for (tile in tiles) {
@@ -285,6 +308,8 @@ class HomeTileTest {
                 }
                 val opensSignal = tile.kind in setOf(TileKind.Sound, TileKind.History)
                 if (opensSignal) assertEquals(tile.tag, listOf("signal"), tapped)
+                val opensMusic = tile.kind == TileKind.NowPlaying && scene == Scenes.waitingForMusic
+                if (opensMusic) assertEquals(tile.tag, listOf("music"), tapped)
             }
         }
     }

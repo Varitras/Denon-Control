@@ -75,7 +75,8 @@ data class MusicState(
     val tab: MusicTab = MusicTab.Favourites,
     /** Which of its two lists the tab [MusicTab.Recent] shows. */
     val recent: MusicSection = MusicSection.RECENT_STATIONS,
-    /** From the list of the tab to the one on the screen; empty while the page is closed. */
+    val isOpen: Boolean = false,
+    /** From the list of the tab to the one on the screen; they stay while the page goes from the screen. */
     val levels: List<MusicLevel> = emptyList(),
     val question: MusicQuestion? = null,
     val task: MusicTask? = null,

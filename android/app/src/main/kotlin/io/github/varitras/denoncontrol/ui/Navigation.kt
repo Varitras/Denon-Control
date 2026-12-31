@@ -40,7 +40,12 @@ enum class MorePart(val above: MorePart?) {
 
 /** Where the user is in the app. */
 @Stable
-class Navigation(page: Page = Page.Start, morePart: MorePart = MorePart.Overview, isPlayerOpen: Boolean = false) {
+class Navigation(
+    page: Page = Page.Start,
+    morePart: MorePart = MorePart.Overview,
+    isPlayerOpen: Boolean = false,
+    isMusicOpen: Boolean = false
+) {
     var page by mutableStateOf(page)
         private set
     var morePart by mutableStateOf(morePart)
@@ -50,7 +55,11 @@ class Navigation(page: Page = Page.Start, morePart: MorePart = MorePart.Overview
     var isPlayerOpen by mutableStateOf(isPlayerOpen)
         private set
 
-    val canGoBack: Boolean get() = isPlayerOpen || page != Page.Start
+    /** The music to choose from lies over everything, the player included. */
+    var isMusicOpen by mutableStateOf(isMusicOpen)
+        private set
+
+    val canGoBack: Boolean get() = isMusicOpen || isPlayerOpen || page != Page.Start
 
     fun show(page: Page) {
         this.page = page
@@ -70,10 +79,19 @@ class Navigation(page: Page = Page.Start, morePart: MorePart = MorePart.Overview
         isPlayerOpen = false
     }
 
-    /** Out of the player, up within "More", then to the start page. */
+    fun openMusic() {
+        isMusicOpen = true
+    }
+
+    fun closeMusic() {
+        isMusicOpen = false
+    }
+
+    /** Out of the music and the player, up within "More", then to the start page. */
     fun back() {
         val above = morePart.above
         when {
+            isMusicOpen -> closeMusic()
             isPlayerOpen -> closePlayer()
             page == Page.More && above != null -> show(above)
             else -> show(Page.Start)
@@ -82,9 +100,14 @@ class Navigation(page: Page = Page.Start, morePart: MorePart = MorePart.Overview
 
     companion object {
         val Saver = Saver<Navigation, List<Any>>(
-            save = { listOf(it.page.name, it.morePart.name, it.isPlayerOpen) },
-            restore = { (page, part, isPlayerOpen) ->
-                Navigation(Page.valueOf(page as String), MorePart.valueOf(part as String), isPlayerOpen as Boolean)
+            save = { listOf(it.page.name, it.morePart.name, it.isPlayerOpen, it.isMusicOpen) },
+            restore = { (page, part, isPlayerOpen, isMusicOpen) ->
+                Navigation(
+                    Page.valueOf(page as String),
+                    MorePart.valueOf(part as String),
+                    isPlayerOpen as Boolean,
+                    isMusicOpen as Boolean
+                )
             }
         )
     }

@@ -269,7 +269,10 @@
     <string name="music_reading">Wird gelesen…</string>
     <string name="music_starting">Wird gestartet…</string>
     <string name="music_retry">Erneut versuchen</string>
-    <string name="music_more">+ %1$d weitere</string>
+    <plurals name="music_more">
+        <item quantity="one">+ %1$d weiterer</item>
+        <item quantity="other">+ %1$d weitere</item>
+    </plurals>
     <string name="music_no_favourites">Noch keine Favoriten</string>
     <string name="music_no_stations">Noch keine Sender gehört</string>
     <string name="music_no_tracks">Noch keine Titel gehört</string>
@@ -281,6 +284,7 @@
     <string name="music_signed_out">In der HEOS-App anmelden</string>
     <string name="music_service_signed_out">Dieser Dienst ist in der HEOS-App nicht angemeldet</string>
     <string name="music_favourites_changed">Die Favoriten haben sich geändert</string>
+    <string name="music_open">Öffnen</string>
     <string name="music_item_menu">Mehr zu %1$s</string>
     <string name="music_play_now">Jetzt abspielen</string>
     <string name="music_play_next">Als Nächstes</string>
@@ -289,7 +293,7 @@
     <string name="music_remove">Entfernen</string>
     <string name="music_remove_question">Aus den Favoriten entfernen?</string>
     <string name="music_choose_source">HEOS als Quelle wählen?</string>
-    <string name="music_choose_source_yes">Wählen und abspielen</string>
+    <string name="music_choose_source_yes">Wählen</string>
     <string name="music_plays">Spielt: %1$s</string>
     <string name="music_plays_next">Als Nächstes: %1$s</string>
     <string name="music_appended">Angehängt: %1$s</string>

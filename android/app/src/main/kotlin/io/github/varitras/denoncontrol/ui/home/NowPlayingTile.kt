@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
@@ -49,6 +50,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.varitras.denoncontrol.R
@@ -87,6 +89,7 @@ val PlayingView.heading: String? get() = title ?: station
 fun NowPlayingTile(content: HomeContent, size: TileSize) {
     val playing = content.view.playing
     val heading = playing?.heading
+    if (content.isWaitingForMusic) return MusicOffer(content, size)
     if (playing == null || heading == null) return WithoutTitle(content, size)
     when {
         size.height >= 4 -> LargeCover(content, playing, heading)
@@ -332,6 +335,50 @@ private fun PlaybackButtons(content: HomeContent, playing: PlayingView, height: 
     }
 
 private const val MAIN_KEY_SHARE = 1.4f
+
+/** Leads to the music while HEOS has nothing to play. */
+@Composable
+private fun MusicOffer(content: HomeContent, size: TileSize) {
+    val name = content.view.main.source?.let { sourceName(it) }.orEmpty()
+    val colours = MaterialTheme.colorScheme
+    val style = MaterialTheme.typography
+    if (size.height == 1) {
+        return Row(
+            Modifier.fillMaxSize().padding(10.dp),
+            Arrangement.spacedBy(14.dp),
+            Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier
+                    .heightIn(max = LINE_PICTURE)
+                    .fillMaxHeight()
+                    .aspectRatio(1f, true)
+                    .clip(Shapes.button)
+                    .background(colours.surfaceContainerHighest),
+                Alignment.Center
+            ) { Icon(Icons.Rounded.LibraryMusic, null, Modifier.size(28.dp), tint = colours.primary) }
+            Column(Modifier.weight(1f)) {
+                FittingText(stringResource(R.string.music_choose), style.titleMedium)
+                FittingText(name, style.bodyMedium, colour = colours.onSurfaceVariant)
+            }
+        }
+    }
+    val icon = if (size.height >= 4) 96.dp else 56.dp
+    Column(
+        Modifier.fillMaxSize().padding(14.dp),
+        Arrangement.spacedBy(Spacing.gap, Alignment.CenterVertically),
+        Alignment.CenterHorizontally
+    ) {
+        Icon(Icons.Rounded.LibraryMusic, null, Modifier.size(icon), tint = colours.primary)
+        FittingText(
+            stringResource(R.string.music_choose),
+            if (size.width == 2) style.titleMedium else style.titleLarge,
+            maxLines = 2,
+            textAlign = TextAlign.Center
+        )
+        FittingText(name, style.bodyMedium, colour = colours.onSurfaceVariant)
+    }
+}
 
 // Without a title the signal takes its place: an HDMI source tells no more than that.
 

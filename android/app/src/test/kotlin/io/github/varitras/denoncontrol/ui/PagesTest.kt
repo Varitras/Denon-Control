@@ -339,7 +339,7 @@ class PagesTest : AppScreen() {
         turnTo("More")
         screen.onNodeWithText("Arrange the start page").performClick()
         screen.onNodeWithText("Cinema").assertDoesNotExist()
-        screen.onNodeWithText("Receiver not connected").assertIsDisplayed()
+        screen.onAllNodesWithText("Receiver not connected").assertCountEquals(2)
     }
 
     @Test

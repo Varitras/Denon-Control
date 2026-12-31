@@ -57,12 +57,14 @@ class MusicModel(
 
     /** Shows the tab that was open last. */
     fun open() {
-        if (current.value.levels.isEmpty()) showTab()
+        if (current.value.isOpen) return
+        current.update { it.copy(isOpen = true) }
+        showTab()
     }
 
     fun close() {
         endReads()
-        current.update { it.copy(levels = emptyList(), question = null) }
+        current.update { it.copy(isOpen = false, question = null) }
     }
 
     fun show(tab: MusicTab) {
@@ -153,6 +155,7 @@ class MusicModel(
     }
 
     private fun readIfNeverRead() {
+        if (!current.value.isOpen) return
         val level = current.value.level ?: return
         if (!level.isRead && !level.isReading) read(level, start = 0u)
     }
@@ -273,8 +276,7 @@ class MusicModel(
 
     private fun failed(task: MusicTask, problem: MusicException) {
         if (problem is MusicException.OtherSource && task is MusicTask.Play) {
-            val isOpen = current.value.levels.isNotEmpty()
-            if (isOpen) current.update { it.copy(question = MusicQuestion.ChooseSource(task)) }
+            if (current.value.isOpen) current.update { it.copy(question = MusicQuestion.ChooseSource(task)) }
             return
         }
         tell(Notice.Music(problem))
@@ -282,7 +284,7 @@ class MusicModel(
     }
 
     private fun favouritesChanged() {
-        val list = current.value.levels.firstOrNull() ?: return
+        val list = current.value.levels.firstOrNull()?.takeIf { current.value.isOpen } ?: return
         if (list.place == MusicPlace.Account(MusicSection.FAVOURITES)) read(list, start = 0u)
     }
 }
@@ -305,7 +307,7 @@ private fun servicesAsPage(services: List<MusicService>) = MusicPage(
             name = service.name,
             title = service.name,
             genre = null,
-            kind = MusicKind.FOLDER,
+            kind = MusicKind.OTHER,
             imageUrl = service.imageUrl,
             playable = false,
             opens = service.opens,

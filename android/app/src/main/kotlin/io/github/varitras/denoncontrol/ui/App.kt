@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import io.github.varitras.denoncontrol.music.MusicModel
 import io.github.varitras.denoncontrol.receiver.AppState
 import io.github.varitras.denoncontrol.receiver.ConnectionModel
 import io.github.varitras.denoncontrol.receiver.ConnectionState
@@ -19,7 +20,14 @@ import io.github.varitras.denoncontrol.ui.theme.accentOf
 import io.github.varitras.denoncontrol.ui.theme.wallpaperAccent
 
 @Composable
-fun App(state: AppState, model: ConnectionModel, home: HomeState, homeModel: HomeModel, system: SystemActions) {
+fun App(
+    state: AppState,
+    model: ConnectionModel,
+    home: HomeState,
+    homeModel: HomeModel,
+    musicModel: MusicModel,
+    system: SystemActions
+) {
     val navigation = rememberNavigation()
     Look(home, navigation) {
         val connectionActions = remember(model) {
@@ -37,7 +45,7 @@ fun App(state: AppState, model: ConnectionModel, home: HomeState, homeModel: Hom
             else -> when {
                 state.isAdding -> Setup(state, model, system, model::closeSetup)
                 home.settings == null -> Box(Modifier.fillMaxSize())
-                else -> Pages(state, model, home, homeModel, navigation, status, system)
+                else -> Pages(state, model, home, homeModel, musicModel, navigation, status, system)
             }
         }
     }

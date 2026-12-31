@@ -5,6 +5,7 @@ import io.github.varitras.denoncontrol.core.DiracActive
 import io.github.varitras.denoncontrol.core.DiracChoice
 import io.github.varitras.denoncontrol.core.Headphones
 import io.github.varitras.denoncontrol.core.HistoryEntry
+import io.github.varitras.denoncontrol.core.PlayingState
 import io.github.varitras.denoncontrol.core.QueueItem
 import io.github.varitras.denoncontrol.core.QuickSelectView
 import io.github.varitras.denoncontrol.core.Reading
@@ -199,6 +200,11 @@ object Scenes {
         playing = song(
             "The Evening Programme"
         ).copy(station = "Radio North", service = "Example Radio", canSkip = false)
+    )
+
+    /** HEOS is the source, and there is nothing it plays. */
+    val waitingForMusic: ReceiverView = music.copy(
+        playing = song("").copy(title = null, state = PlayingState.STOPPED)
     )
 
     /** Read not one value yet. */

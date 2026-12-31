@@ -117,8 +117,11 @@ private fun tapOf(tile: Tile, content: HomeContent): (() -> Unit)? {
     val isWide = tile.size.width == 4
     fun open(sheet: HomeSheet) = { content.open(sheet) }.takeIf { content.isCurrent }
     return when (tile.kind) {
-        TileKind.NowPlaying ->
-            if (view.playing?.heading != null) content.navigation.openPlayer else content.navigation.openSignal
+        TileKind.NowPlaying -> when {
+            view.playing?.heading != null -> content.navigation.openPlayer
+            content.isWaitingForMusic -> content.navigation.openMusic
+            else -> content.navigation.openSignal
+        }
 
         TileKind.Sources -> open(HomeSheet.Sources(ZoneId.MAIN)).takeUnless { isWide }
 

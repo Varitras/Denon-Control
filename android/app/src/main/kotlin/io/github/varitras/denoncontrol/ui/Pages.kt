@@ -39,8 +39,11 @@ import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.core.ReceiverView
+import io.github.varitras.denoncontrol.music.MusicModel
+import io.github.varitras.denoncontrol.music.MusicState
 import io.github.varitras.denoncontrol.receiver.AppState
 import io.github.varitras.denoncontrol.receiver.ConnectionModel
 import io.github.varitras.denoncontrol.receiver.ConnectionState
@@ -67,6 +70,7 @@ import io.github.varitras.denoncontrol.ui.more.LicenceList
 import io.github.varitras.denoncontrol.ui.more.LicencePage
 import io.github.varitras.denoncontrol.ui.more.MoreActions
 import io.github.varitras.denoncontrol.ui.more.MorePage
+import io.github.varitras.denoncontrol.ui.music.MusicPage
 import io.github.varitras.denoncontrol.ui.parts.Centred
 import io.github.varitras.denoncontrol.ui.parts.PageTitle
 import io.github.varitras.denoncontrol.ui.parts.ScrollingPage
@@ -90,6 +94,8 @@ private class PagesScope(
     val model: ConnectionModel,
     val home: HomeState,
     val homeModel: HomeModel,
+    val music: MusicState,
+    val musicModel: MusicModel,
     val navigation: Navigation,
     val status: Status?,
     val system: SystemActions,
@@ -103,13 +109,14 @@ private class PagesScope(
     val problem get() = status?.takeIf { it.steps.isNotEmpty() }
 }
 
-/** The pages with what is around them, and the player above. */
+/** The pages with what is around them; the player and the music above. */
 @Composable
 fun Pages(
     state: AppState,
     model: ConnectionModel,
     home: HomeState,
     homeModel: HomeModel,
+    musicModel: MusicModel,
     navigation: Navigation,
     status: Status?,
     system: SystemActions
@@ -117,17 +124,25 @@ fun Pages(
     val messages = remember { SnackbarHostState() }
     Notices(state.notice, messages, model::noticeShown) { model.setPower(true) }
     val content = state.view?.let { homeContent(state, it, model, home, homeModel, navigation) }
-    val scope = PagesScope(state, model, home, homeModel, navigation, status, system, messages, content)
+    val music by musicModel.state.collectAsStateWithLifecycle()
+    val scope =
+        PagesScope(state, model, home, homeModel, music, musicModel, navigation, status, system, messages, content)
     val hasTitle = content?.view?.playing?.heading != null && !scope.isStandby
-    val showsPlayer = navigation.isPlayerOpen && hasTitle
+    val shown = when {
+        navigation.isMusicOpen -> OnScreen.Music
+        navigation.isPlayerOpen && hasTitle -> OnScreen.Player
+        else -> OnScreen.Page
+    }
     LaunchedEffect(hasTitle) { if (!hasTitle) navigation.closePlayer() }
-    if (scope.showsHdmiValues && !showsPlayer) HdmiValuesOnScreen(model::showHdmiValues)
+    LaunchedEffect(navigation.isMusicOpen) { if (navigation.isMusicOpen) musicModel.open() else musicModel.close() }
+    MusicOfOneReceiver(state.receiver, navigation::closeMusic)
+    if (scope.showsHdmiValues && shown == OnScreen.Page) HdmiValuesOnScreen(model::showHdmiValues)
 
     val motion = Modifier.followingBack(home.isArranging || navigation.canGoBack) {
-        if (home.isArranging) homeModel.endArranging() else navigation.back()
+        if (home.isArranging) homeModel.endArranging() else scope.goBack()
     }
     Box(motion) {
-        PageOrPlayer(scope, showsPlayer)
+        PageOrAbove(scope, shown)
     }
     when (val sheet = home.sheet) {
         null -> Unit
@@ -144,17 +159,37 @@ fun Pages(
     }
 }
 
+private enum class OnScreen { Page, Player, Music }
+
+/** Up through the lists of the music before anything closes. */
+private fun PagesScope.goBack() {
+    if (navigation.isMusicOpen && musicModel.back()) return
+    navigation.back()
+}
+
+/** Closes the music when another receiver takes the place of the one it belongs to. */
+@Composable
+internal fun MusicOfOneReceiver(receiver: String?, close: () -> Unit) {
+    var known by rememberSaveable { mutableStateOf(receiver) }
+    LaunchedEffect(receiver) {
+        // Right after the start the name is not read yet.
+        if (receiver == null) return@LaunchedEffect
+        if (known != null && known != receiver) close()
+        known = receiver
+    }
+}
+
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-private fun PageOrPlayer(scope: PagesScope, showsPlayer: Boolean) {
+private fun PageOrAbove(scope: PagesScope, shown: OnScreen) {
     SharedTransitionLayout {
         val around = rememberSaveableStateHolder()
-        AnimatedContent(showsPlayer, transitionSpec = { fade(PLAYER_MILLISECONDS, PLAYER_MILLISECONDS) }) { isPlayer ->
+        AnimatedContent(shown, transitionSpec = { fade(PLAYER_MILLISECONDS, PLAYER_MILLISECONDS) }) { target ->
             CompositionLocalProvider(LocalCoverMotion provides coverMotion(this@SharedTransitionLayout, this)) {
-                if (isPlayer) {
-                    scope.content?.let { scope.Player(it) }
-                } else {
-                    around.SaveableStateProvider(FRAME) { scope.PageInFrame() }
+                when (target) {
+                    OnScreen.Page -> around.SaveableStateProvider(FRAME) { scope.PageInFrame() }
+                    OnScreen.Player -> scope.content?.let { scope.Player(it) }
+                    OnScreen.Music -> scope.Music()
                 }
             }
         }
@@ -197,7 +232,15 @@ private fun HdmiValuesOnScreen(show: (Boolean) -> Unit) = DisposableEffect(show)
 
 @Composable
 private fun PagesScope.Player(content: HomeContent) = Box(Modifier.safeDrawingPadding(), Alignment.TopCenter) {
-    PlayerPage(content, navigation::closePlayer) { problem?.let { StatusCard(it) } }
+    val saveStation = musicModel::saveStation.takeIf { music.task == null }
+    PlayerPage(content, navigation::closePlayer, saveStation) { problem?.let { StatusCard(it) } }
+    Messages()
+}
+
+@Composable
+private fun PagesScope.Music() = Box(Modifier.safeDrawingPadding(), Alignment.BottomCenter) {
+    val switchOn = { model.setPower(true) }.takeIf { isStandby }
+    MusicPage(music, musicModel, ::goBack, switchOn) { problem?.let { StatusCard(it) } }
     Messages()
 }
 
@@ -320,6 +363,7 @@ private fun PagesScope.More() {
             MorePart.Overview -> MorePage(
                 home.pages.pages,
                 MoreActions(
+                    openMusic = navigation::openMusic.takeIf { content != null },
                     arrange = content?.let {
                         { id ->
                             homeModel.arrangePage(id)
@@ -370,7 +414,11 @@ private fun homeContent(
     navigation: Navigation
 ): HomeContent {
     val leadsTo = remember(navigation) {
-        HomeNavigation(openSignal = { navigation.show(Page.Signal) }, openPlayer = navigation::openPlayer)
+        HomeNavigation(
+            openSignal = { navigation.show(Page.Signal) },
+            openPlayer = navigation::openPlayer,
+            openMusic = navigation::openMusic
+        )
     }
     // No tile shows the main zone's volume, and without it a finger on the slider does not have all
     // of them drawn anew.

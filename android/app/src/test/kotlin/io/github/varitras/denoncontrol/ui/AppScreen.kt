@@ -10,6 +10,9 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.lifecycle.SavedStateHandle
+import io.github.varitras.denoncontrol.music.MusicModel
+import io.github.varitras.denoncontrol.music.Pictures
 import io.github.varitras.denoncontrol.receiver.ConnectionModel
 import io.github.varitras.denoncontrol.receiver.FakeNetwork
 import io.github.varitras.denoncontrol.receiver.FakeReceiverLink
@@ -34,7 +37,9 @@ abstract class AppScreen {
     @get:Rule
     val screen = createComposeRule()
 
+    protected lateinit var connection: ConnectionModel
     protected lateinit var home: HomeModel
+    protected lateinit var music: MusicModel
     protected val asked = mutableListOf<String>()
     protected val system = SystemActions(
         askForLocalNetwork = { asked += "permission" },
@@ -58,6 +63,7 @@ abstract class AppScreen {
             afterwards = CoroutineScope(Dispatchers.Unconfined),
             disk = Dispatchers.Unconfined
         )
+        connection = model
         home = HomeModel(
             model.state,
             settings,
@@ -67,11 +73,12 @@ abstract class AppScreen {
             afterwards = CoroutineScope(Dispatchers.Unconfined),
             disk = Dispatchers.Unconfined
         )
+        music = MusicModel(link, model.state, Pictures { null }, model::tell, SavedStateHandle())
         screen.setContent {
             backPresses = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
             val state by model.state.collectAsState()
             val pages by home.state.collectAsState()
-            App(state, model, pages, home, system)
+            App(state, model, pages, home, music, system)
         }
         screen.runOnIdle { model.enter(access) }
         return model

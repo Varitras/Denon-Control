@@ -2,8 +2,11 @@ package io.github.varitras.denoncontrol
 
 import android.app.Application
 import android.net.ConnectivityManager
+import androidx.lifecycle.SavedStateHandle
 import io.github.varitras.denoncontrol.core.CoverException
 import io.github.varitras.denoncontrol.core.isSoundOnly
+import io.github.varitras.denoncontrol.music.MusicModel
+import io.github.varitras.denoncontrol.music.Pictures
 import io.github.varitras.denoncontrol.receiver.ConnectionModel
 import io.github.varitras.denoncontrol.receiver.LibraryReceiverLink
 import io.github.varitras.denoncontrol.receiver.PhoneNetwork
@@ -24,6 +27,7 @@ class DenonControlApplication : Application() {
 
     private val settings by lazy { SettingsStore(filesDir) }
     private val covers by lazy { Covers(load = ::loadCover) }
+    private val pictures by lazy { Pictures(load = ::loadCover) }
     private val cache by lazy {
         ViewCache(filesDir, appVersion = packageManager.getPackageInfo(packageName, 0).longVersionCode)
     }
@@ -34,7 +38,7 @@ class DenonControlApplication : Application() {
         scope.launch(Dispatchers.Default) { link }
     }
 
-    /** A tile without its cover shows the source; why there is none would help nobody. */
+    /** Without its picture a tile shows the source and a list the first letter; why there is none would help nobody. */
     private suspend fun loadCover(url: String): ByteArray? = try {
         link.cover(url)
     } catch (_: CoverException) {
@@ -51,4 +55,7 @@ class DenonControlApplication : Application() {
         connection::tell,
         afterwards = scope
     )
+
+    fun musicModel(connection: ConnectionModel, saved: SavedStateHandle) =
+        MusicModel(link, connection.state, pictures, connection::tell, saved)
 }
