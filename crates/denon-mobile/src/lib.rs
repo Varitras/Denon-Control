@@ -12,6 +12,7 @@ mod commands;
 mod covers;
 mod devices;
 mod history;
+mod music;
 mod network;
 mod outcome;
 mod progress;
@@ -29,6 +30,10 @@ pub use commands::{
 };
 pub use covers::CoverError;
 pub use devices::{Device, DeviceError, FoundDevice, FoundStatus};
+pub use music::{
+    MusicError, MusicItem, MusicKey, MusicKind, MusicPage, MusicSearchKind, MusicSection,
+    MusicService, MusicStep, PlayHow,
+};
 #[cfg(feature = "test-support")]
 pub use network::SimulatedNetwork;
 pub use outcome::{CommandOutcome, RefusalReason};
