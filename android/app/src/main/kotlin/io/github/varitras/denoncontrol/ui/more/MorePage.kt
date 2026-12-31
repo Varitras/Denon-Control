@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material3.Icon
@@ -44,6 +45,7 @@ import io.github.varitras.denoncontrol.ui.parts.PageTitle
 import io.github.varitras.denoncontrol.ui.parts.RowGroup
 import io.github.varitras.denoncontrol.ui.parts.ScrollingPage
 import io.github.varitras.denoncontrol.ui.parts.Sheet
+import io.github.varitras.denoncontrol.ui.parts.SwitchRow
 import io.github.varitras.denoncontrol.ui.theme.Sizes
 import io.github.varitras.denoncontrol.ui.theme.Spacing
 
@@ -55,11 +57,12 @@ class MoreActions(
     val arrange: ((PageId) -> Unit)?,
     val openAppearance: () -> Unit,
     val openReceivers: () -> Unit,
+    val setOnLockScreen: (Boolean) -> Unit,
     val openAbout: () -> Unit
 )
 
 @Composable
-fun MorePage(pages: List<HomePage>, actions: MoreActions) {
+fun MorePage(pages: List<HomePage>, isOnLockScreen: Boolean, actions: MoreActions) {
     var isChoosingPage by remember { mutableStateOf(false) }
     ScrollingPage(header = { PageTitle(stringResource(R.string.nav_more)) }) {
         RowGroup(
@@ -86,6 +89,16 @@ fun MorePage(pages: List<HomePage>, actions: MoreActions) {
                     val open = actions.openReceivers
                     Entry(Icons.Rounded.Router, R.string.receivers, R.string.receivers_about, shape, open)
                 },
+                { shape ->
+                    SwitchRow(
+                        stringResource(R.string.lock_screen),
+                        stringResource(R.string.lock_screen_about),
+                        isOnLockScreen,
+                        shape,
+                        actions.setOnLockScreen,
+                        start = { EntryIcon(Icons.Rounded.Lock) }
+                    )
+                },
                 { shape -> Entry(Icons.Rounded.Info, R.string.about, R.string.about_about, shape, actions.openAbout) }
             ),
             Modifier.padding(top = Spacing.gap)
@@ -104,13 +117,16 @@ private fun Entry(icon: ImageVector, name: Int, about: Int, modifier: Modifier, 
     modifier,
     stringResource(about),
     open,
-    start = {
-        val colours = MaterialTheme.colorScheme
-        Box(Modifier.size(42.dp).background(colours.secondaryContainer, CircleShape), Alignment.Center) {
-            Icon(icon, null, Modifier.size(22.dp), tint = colours.onSecondaryContainer)
-        }
-    }
+    start = { EntryIcon(icon) }
 )
+
+@Composable
+private fun EntryIcon(icon: ImageVector) {
+    val colours = MaterialTheme.colorScheme
+    Box(Modifier.size(42.dp).background(colours.secondaryContainer, CircleShape), Alignment.Center) {
+        Icon(icon, null, Modifier.size(22.dp), tint = colours.onSecondaryContainer)
+    }
+}
 
 /** Which of the start pages to arrange; a hidden one comes back that way. */
 @Composable

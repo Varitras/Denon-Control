@@ -85,6 +85,8 @@ class ReceiverConnection(
     /** The last tap outside the app, while it waits for the connection; a newer one takes its place. */
     private var pending: PendingOrder? = null
 
+    private val hdmiViewers = mutableSetOf<ConnectionUser>()
+
     /** The key of the remote control sent last. */
     private var remoteKey: Job? = null
 
@@ -104,6 +106,7 @@ class ReceiverConnection(
     fun enter(access: LocalNetworkAccess, user: ConnectionUser = ConnectionUser.Screen) {
         leaving?.cancel()
         users.enter(user)
+        askForHdmiValues()
         if (user == ConnectionUser.Screen) tellLostSettings()
         setAccess(access)
         publish()
@@ -115,6 +118,7 @@ class ReceiverConnection(
      */
     fun leave(user: ConnectionUser = ConnectionUser.Screen, isForGood: Boolean = false) {
         users.leave(user, isForGood)
+        askForHdmiValues()
         if (user == ConnectionUser.Screen) leaveScreen(isForGood)
         endWhenUnused()
         publish()
@@ -342,8 +346,16 @@ class ReceiverConnection(
 
     fun allowLoud() = volume.allowLoud()
 
-    /** Whether HDR, colour space or colour depth are on the screen. */
-    fun showHdmiValues(isVisible: Boolean) = link.showHdmiValues(isVisible)
+    /**
+     * Whether [user] shows HDR, colour space or colour depth. The page that does so stays when the
+     * app leaves the screen, but does not count then.
+     */
+    fun showHdmiValues(isVisible: Boolean, user: ConnectionUser = ConnectionUser.Screen) {
+        if (isVisible) hdmiViewers += user else hdmiViewers -= user
+        askForHdmiValues()
+    }
+
+    private fun askForHdmiValues() = link.showHdmiValues(hdmiViewers.any(users::isHere))
 
     fun noticeShown(shownNotice: Notice) {
         if (notice == shownNotice) notice = null

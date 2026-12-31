@@ -132,7 +132,7 @@ class PageLooksTest {
         Shown.Signal -> SignalValues(content, volume)
         Shown.Sound -> SoundControls(content)
         Shown.Player -> PlayerPage(content, close = {}, saveStation = {}) {}
-        Shown.More -> MorePage(home.state.value.pages.pages, MoreActions({}, {}, {}, {}, {}))
+        Shown.More -> MorePage(home.state.value.pages.pages, isOnLockScreen = true, MoreActions({}, {}, {}, {}, {}, {}))
         Shown.Appearance -> AppearancePage(HomeSettings(), home, openLanguage = {}, back = {})
         Shown.About -> AboutPage(openLink = {}, openLicences = {}, back = {})
         Shown.Music -> MusicPage(look.music, musicModel, back = {}, switchOn = null)

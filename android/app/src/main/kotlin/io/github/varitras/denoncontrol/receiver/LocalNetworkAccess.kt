@@ -3,6 +3,7 @@ package io.github.varitras.denoncontrol.receiver
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 
@@ -31,13 +32,19 @@ object LocalNetworkPermission {
      * looks the same as a refused one.
      */
     fun access(activity: Activity, wasAnswered: Boolean): LocalNetworkAccess {
-        val isNeeded = Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN
+        val now = accessNow(activity)
         return when {
-            !isNeeded || isGranted(activity) -> LocalNetworkAccess.Allowed
+            now == LocalNetworkAccess.Allowed -> now
             wasAnswered && !activity.shouldShowRequestPermissionRationale(NAME) -> LocalNetworkAccess.Refused
-            else -> LocalNetworkAccess.Askable
+            else -> now
         }
     }
 
-    private fun isGranted(activity: Activity) = activity.checkSelfPermission(NAME) == PackageManager.PERMISSION_GRANTED
+    /** Without a screen that could ask. */
+    fun accessNow(context: Context): LocalNetworkAccess {
+        val isNeeded = Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN
+        return if (!isNeeded || isGranted(context)) LocalNetworkAccess.Allowed else LocalNetworkAccess.Askable
+    }
+
+    private fun isGranted(context: Context) = context.checkSelfPermission(NAME) == PackageManager.PERMISSION_GRANTED
 }

@@ -29,6 +29,7 @@ import io.github.varitras.denoncontrol.ui.parts.PageTitle
 import io.github.varitras.denoncontrol.ui.parts.RowGroup
 import io.github.varitras.denoncontrol.ui.parts.ScrollingPage
 import io.github.varitras.denoncontrol.ui.parts.SectionHeading
+import io.github.varitras.denoncontrol.ui.parts.SwitchRow
 import io.github.varitras.denoncontrol.ui.theme.Sizes
 import io.github.varitras.denoncontrol.ui.theme.Spacing
 
@@ -96,19 +97,3 @@ internal fun OutsideRow(name: Int, about: Int, modifier: Modifier, open: () -> U
         val quiet = MaterialTheme.colorScheme.onSurfaceVariant
         Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, tint = quiet)
     }
-
-@Composable
-private fun SwitchRow(name: String, about: String, isOn: Boolean, modifier: Modifier, set: (Boolean) -> Unit) = Row(
-    modifier
-        .toggleable(isOn, role = Role.Switch, onValueChange = set)
-        .heightIn(min = Sizes.control)
-        .padding(Spacing.page, Spacing.gap),
-    Arrangement.spacedBy(Spacing.page),
-    Alignment.CenterVertically
-) {
-    Column(Modifier.weight(1f)) {
-        Text(name, style = MaterialTheme.typography.titleMedium)
-        Text(about, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-    }
-    Switch(isOn, onCheckedChange = null)
-}

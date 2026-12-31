@@ -477,6 +477,23 @@ class ReceiverConnectionTest {
     }
 
     @Test
+    fun `HDMI values are asked for only while somebody sees them`() {
+        val bench = bench(LIVING_ROOM)
+        bench.enterOnline()
+        bench.model.showHdmiValues(true)
+        assertTrue(bench.link.showsHdmiValues)
+        bench.enter(user = ConnectionUser.LockScreen)
+        bench.model.leave()
+        assertFalse("the page is still there, but not on the screen", bench.link.showsHdmiValues)
+        bench.model.showHdmiValues(true, ConnectionUser.LockScreen)
+        assertTrue(bench.link.showsHdmiValues)
+        bench.model.showHdmiValues(false, ConnectionUser.LockScreen)
+        assertFalse(bench.link.showsHdmiValues)
+        bench.enter()
+        assertTrue(bench.link.showsHdmiValues)
+    }
+
+    @Test
     fun `the connection stays until its last user has gone`() {
         val bench = bench(LIVING_ROOM)
         bench.enterOnline()

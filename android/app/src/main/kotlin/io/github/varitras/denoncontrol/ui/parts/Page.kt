@@ -14,17 +14,20 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -110,11 +113,38 @@ fun DetailRow(
     Alignment.CenterVertically
 ) {
     start?.invoke()
-    Column(Modifier.weight(1f)) {
-        Text(name, style = MaterialTheme.typography.titleMedium)
-        detail?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = DetailStyle) }
-    }
+    NameAndDetail(name, detail, Modifier.weight(1f))
     end?.invoke(this)
+}
+
+/** A [DetailRow] that is on or off. In large type [start] and the switch stand above the words. */
+@Composable
+fun SwitchRow(
+    name: String,
+    about: String,
+    isOn: Boolean,
+    modifier: Modifier,
+    set: (Boolean) -> Unit,
+    start: (@Composable () -> Unit)? = null
+) {
+    val row = modifier.toggleable(isOn, role = Role.Switch, onValueChange = set)
+    val switch = @Composable { Switch(isOn, onCheckedChange = null) }
+    if (start == null || LocalDensity.current.fontScale < STACKED_FROM) {
+        return DetailRow(name, row, about, start = start) { switch() }
+    }
+    Column(row.padding(Spacing.page, Spacing.gap), Arrangement.spacedBy(Spacing.gap)) {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            start()
+            switch()
+        }
+        NameAndDetail(name, about)
+    }
+}
+
+@Composable
+private fun NameAndDetail(name: String, detail: String?, modifier: Modifier = Modifier) = Column(modifier) {
+    Text(name, style = MaterialTheme.typography.titleMedium)
+    detail?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = DetailStyle) }
 }
 
 private val DetailStyle @Composable get() = MaterialTheme.typography.bodyMedium

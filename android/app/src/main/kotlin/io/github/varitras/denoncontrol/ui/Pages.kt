@@ -362,6 +362,7 @@ private fun PagesScope.More() {
         when (part) {
             MorePart.Overview -> MorePage(
                 home.pages.pages,
+                state.isOnLockScreen,
                 MoreActions(
                     openMusic = navigation::openMusic.takeIf { content != null },
                     arrange = content?.let {
@@ -372,6 +373,7 @@ private fun PagesScope.More() {
                     },
                     openAppearance = { navigation.show(MorePart.Appearance) },
                     openReceivers = { isChoosing = true },
+                    setOnLockScreen = model::setOnLockScreen,
                     openAbout = { navigation.show(MorePart.About) }
                 )
             )

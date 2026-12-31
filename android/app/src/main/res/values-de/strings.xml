@@ -322,8 +322,10 @@
     <string name="language_about">In den Einstellungen von Android</string>
 
     <string name="lock_screen">Sperrbildschirm</string>
-    <string name="lock_screen_about">Steuert den Receiver auch bei gesperrtem Handy. Hält dafür die Verbindung im Hintergrund.</string>
+    <string name="lock_screen_about">Lautstärke und Musik bei gesperrtem Handy. Hält die Verbindung im Hintergrund.</string>
     <string name="controls_end">Beenden</string>
+    <string name="controls_channel">Steuerung</string>
+    <string name="connected_to">Verbunden mit %1$s</string>
 
     <string name="about">Über die App</string>
     <string name="about_about">Version und Lizenzen</string>

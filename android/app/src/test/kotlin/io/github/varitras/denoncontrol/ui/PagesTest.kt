@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
@@ -308,6 +309,21 @@ class PagesTest : AppScreen() {
         turnTo("More")
         tap("Appearance")
         title("Appearance").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the lock screen is switched on and off on the page More`() {
+        start(Scenes.film)
+        turnTo("More")
+        val row = screen.onNodeWithText("Lock screen")
+        row.assertIsOff()
+        row.performScrollTo().performClick()
+        screen.waitForIdle()
+        row.assertIsOn()
+        assertTrue(connection.state.value.isOnLockScreen)
+        row.performClick()
+        screen.waitForIdle()
+        row.assertIsOff()
     }
 
     @Test

@@ -50,8 +50,8 @@ private const val VALUE_LINES = 12
 /** The room between columns is part of each, so that they stand in line with one value and with two. */
 private val BeforeNext = Modifier.padding(end = Spacing.gap)
 
-/** From this text size on a name has a line of its own above its values. */
-private const val STACKED_FROM = 1.5f
+/** From this text size on names have a line of their own, not beside something else. */
+internal const val STACKED_FROM = 1.5f
 
 /** All the [rows], as high as they need; what arrives stands beside what leaves. */
 @Composable

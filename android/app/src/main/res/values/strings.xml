@@ -350,8 +350,10 @@
     <string name="language_about">In Android’s settings</string>
 
     <string name="lock_screen">Lock screen</string>
-    <string name="lock_screen_about">Controls the receiver while the phone is locked. Keeps the connection in the background for it.</string>
+    <string name="lock_screen_about">Volume and music while the phone is locked. Keeps the connection in the background.</string>
     <string name="controls_end">End</string>
+    <string name="controls_channel">Controls</string>
+    <string name="connected_to">Connected to %1$s</string>
 
     <string name="about">About the app</string>
     <string name="about_about">Version and licences</string>

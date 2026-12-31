@@ -37,11 +37,12 @@ class LockScreenCardTest {
             "Paper Boats",
             "Nora Vale · Living room",
             "http://192.0.2.1/lake.png",
+            isMusic = true,
             isPlaying = true,
-            buttons
+            buttons = buttons
         )
         assertEquals(shown, card(music))
-        assertEquals(CardProgress(60_000, 180_000, at = 7), LockScreenCard.progress(state(music)))
+        assertEquals(CardProgress(60_000, 180_000, at = 7), CardProgress.of(state(music)))
     }
 
     @Test

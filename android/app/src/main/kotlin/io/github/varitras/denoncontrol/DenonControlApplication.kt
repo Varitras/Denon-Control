@@ -1,8 +1,11 @@
 package io.github.varitras.denoncontrol
 
 import android.app.Application
+import android.graphics.Bitmap
 import android.net.ConnectivityManager
 import androidx.lifecycle.SavedStateHandle
+import io.github.varitras.denoncontrol.background.ReceiverService
+import io.github.varitras.denoncontrol.background.controlsStarts
 import io.github.varitras.denoncontrol.core.CoverException
 import io.github.varitras.denoncontrol.core.isSoundOnly
 import io.github.varitras.denoncontrol.music.MusicModel
@@ -32,7 +35,21 @@ class DenonControlApplication : Application() {
         ViewCache(filesDir, appVersion = packageManager.getPackageInfo(packageName, 0).longVersionCode)
     }
 
-    val connection by lazy { ReceiverConnection(link, settings, cache, network, scope) }
+    val connection by lazy { ReceiverConnection(link, settings, cache, network, scope).also(::showOutside) }
+
+    private fun showOutside(connection: ReceiverConnection) {
+        scope.launch {
+            controlsStarts(connection.state).collect {
+                ReceiverService.start(
+                    this@DenonControlApplication,
+                    ReceiverService.showIntent(this@DenonControlApplication)
+                )
+            }
+        }
+    }
+
+    /** The picture of what plays, `null` when it did not arrive. */
+    suspend fun cover(url: String): Bitmap? = covers.get(url)?.picture
 
     /** The library is loaded while Android still prepares the screen, which waits for less of it then. */
     override fun onCreate() {
