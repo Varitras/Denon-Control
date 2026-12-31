@@ -7,6 +7,7 @@ import io.github.varitras.denoncontrol.receiver.Freshness
 import io.github.varitras.denoncontrol.receiver.Overview
 import io.github.varitras.denoncontrol.ui.freshnessText
 import io.github.varitras.denoncontrol.ui.timeText
+import io.github.varitras.denoncontrol.ui.volumeText
 
 /** What the quick setting says; [state] is one of [Tile]'s. */
 data class TileContent(val label: String, val subtitle: String, val state: Int) {
@@ -28,8 +29,12 @@ data class TileContent(val label: String, val subtitle: String, val state: Int) 
                 false -> R.string.off
                 null -> R.string.value_unknown
             }
-            val time = if (overview.freshness == Freshness.Now) null else timeText(overview, context)
-            return listOfNotNull(context.getString(power), time).joinToString(" · ")
+            val detail = when {
+                overview.freshness != Freshness.Now -> timeText(overview, context)
+                overview.isOn == true -> overview.volume?.let { volumeText(it, context.resources) }?.main
+                else -> null
+            }
+            return listOfNotNull(context.getString(power), detail).joinToString(" · ")
         }
     }
 }
