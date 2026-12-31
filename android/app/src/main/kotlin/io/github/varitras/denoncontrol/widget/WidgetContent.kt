@@ -1,12 +1,12 @@
 package io.github.varitras.denoncontrol.widget
 
 import android.content.Context
-import android.text.format.DateUtils
 import io.github.varitras.denoncontrol.R
-import io.github.varitras.denoncontrol.receiver.Freshness
 import io.github.varitras.denoncontrol.receiver.Order
 import io.github.varitras.denoncontrol.receiver.Overview
 import io.github.varitras.denoncontrol.receiver.sourceName
+import io.github.varitras.denoncontrol.ui.freshnessText
+import io.github.varitras.denoncontrol.ui.timeText
 import io.github.varitras.denoncontrol.ui.volumeText
 
 /** The words and buttons of the widget. */
@@ -46,7 +46,7 @@ data class WidgetContent(
                 isOn = overview?.isOn,
                 isMuted = overview?.isMuted == true,
                 receiver = overview?.receiver,
-                power = overview?.isOn?.let { if (it) Order.SwitchOff else Order.SwitchOn },
+                power = overview?.powerOrder,
                 mute = overview?.isMuted?.let { if (it) Order.Unmute else Order.Mute },
                 takesVolume = overview?.receiver != null && overview.isOn != false,
                 isKnown = overview != null
@@ -61,17 +61,3 @@ data class WidgetContent(
 }
 
 private fun joined(vararg parts: String?) = listOfNotNull(*parts).joinToString(" · ")
-
-/** Why the values may not be those of now; `null` when there is nothing to say. */
-fun freshnessText(overview: Overview, context: Context): String? = when (overview.freshness) {
-    Freshness.Updating -> context.getString(R.string.updating)
-    Freshness.Unreachable -> context.getString(R.string.receiver_unreachable)
-    Freshness.Now, Freshness.Earlier -> null
-}
-
-/** The time the values are from, with the day as soon as nobody keeps them up to date. */
-fun timeText(overview: Overview, context: Context): String? {
-    val day = if (overview.freshness == Freshness.Now) 0 else DateUtils.FORMAT_SHOW_WEEKDAY
-    val format = DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_ALL or day
-    return overview.at?.let { DateUtils.formatDateTime(context, it, format) }
-}

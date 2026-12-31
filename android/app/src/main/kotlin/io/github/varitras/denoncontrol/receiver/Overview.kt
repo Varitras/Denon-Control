@@ -17,6 +17,9 @@ data class Overview(
     val isMuted: Boolean? = null,
     val volume: VolumeState? = null
 ) {
+    /** What a tap on the power button asks for: the opposite of what is shown, `null` while that is unknown. */
+    val powerOrder: Order? get() = isOn?.let { if (it) Order.SwitchOff else Order.SwitchOn }
+
     companion object {
         /** `null` while the app does not know its receivers yet. */
         fun of(state: AppState, now: Long): Overview? {
