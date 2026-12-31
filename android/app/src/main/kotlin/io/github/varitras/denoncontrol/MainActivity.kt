@@ -25,7 +25,6 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.varitras.denoncontrol.music.MusicModel
-import io.github.varitras.denoncontrol.receiver.ConnectionModel
 import io.github.varitras.denoncontrol.receiver.ConnectionState
 import io.github.varitras.denoncontrol.receiver.LocalNetworkPermission
 import io.github.varitras.denoncontrol.settings.Brightness
@@ -34,19 +33,18 @@ import io.github.varitras.denoncontrol.ui.App
 import io.github.varitras.denoncontrol.ui.SystemActions
 
 class MainActivity : ComponentActivity() {
-    private val model: ConnectionModel by viewModels {
-        viewModelFactory { initializer { (application as DenonControlApplication).connectionModel() } }
-    }
+    private val app get() = application as DenonControlApplication
+    private val connection get() = app.connection
 
     private val home: HomeModel by viewModels {
-        viewModelFactory { initializer { (application as DenonControlApplication).homeModel(model) } }
+        viewModelFactory { initializer { app.homeModel() } }
     }
 
     private val music: MusicModel by viewModels {
-        viewModelFactory {
-            initializer { (application as DenonControlApplication).musicModel(model, createSavedStateHandle()) }
-        }
+        viewModelFactory { initializer { app.musicModel(createSavedStateHandle()) } }
     }
+
+    private var number = 0
 
     /** The volume keys that went down for the receiver: their way up is not for the phone either. */
     private val receiverKeys = mutableSetOf<Int>()
@@ -55,7 +53,7 @@ class MainActivity : ComponentActivity() {
     private var hasContent = false
 
     private val permissionQuestion = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
-        model.setAccess(LocalNetworkPermission.access(this, wasAnswered = true))
+        connection.setAccess(LocalNetworkPermission.access(this, wasAnswered = true))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -73,11 +71,11 @@ class MainActivity : ComponentActivity() {
         )
         keepStartScreen()
         setContent {
-            val state by model.state.collectAsStateWithLifecycle()
+            val state by connection.state.collectAsStateWithLifecycle()
             ReportDrawnWhen { state.volume.canSet }
             val pages by home.state.collectAsStateWithLifecycle()
             pages.settings?.let { settings -> LaunchedEffect(settings.brightness) { follow(settings.brightness) } }
-            App(state, model, pages, home, music, system)
+            App(state, connection, pages, home, music, system)
             SideEffect {
                 if (state.connection != ConnectionState.Starting && pages.settings != null) hasContent = true
             }
@@ -116,14 +114,25 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        model.enter(LocalNetworkPermission.access(this, wasAnswered = false))
+        number = ++newest
+        connection.enter(LocalNetworkPermission.access(this, wasAnswered = false))
     }
 
     override fun onStop() {
-        // A turned phone starts the screen anew without the user leaving.
-        if (!isChangingConfigurations) model.leave()
+        if (isLeaving) connection.leave()
         super.onStop()
     }
+
+    override fun onDestroy() {
+        if (isLeaving) connection.leave(isForGood = true)
+        super.onDestroy()
+    }
+
+    /**
+     * A turned phone starts the screen anew without the user leaving, and an app closed and opened
+     * again at once ends its old screen only after the new one is there.
+     */
+    private val isLeaving get() = !isChangingConfigurations && number == newest
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
         pressVolumeKey(keyCode, isHeld = event.repeatCount > 0) || super.onKeyDown(keyCode, event)
@@ -136,7 +145,7 @@ class MainActivity : ComponentActivity() {
         if (!isUp && keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) return false
         // A key that began with the phone's volume stays there until it is let go.
         if (isHeld && keyCode !in receiverKeys) return false
-        val isTaken = model.pressVolumeKey(isUp, isHeld)
+        val isTaken = connection.pressVolumeKey(isUp, isHeld)
         if (isTaken) receiverKeys += keyCode
         return isTaken || isHeld
     }
@@ -147,5 +156,10 @@ class MainActivity : ComponentActivity() {
         } catch (_: ActivityNotFoundException) {
             // A phone without this settings page has nothing else to offer.
         }
+    }
+
+    private companion object {
+        /** The number of the screen started last. */
+        var newest = 0
     }
 }

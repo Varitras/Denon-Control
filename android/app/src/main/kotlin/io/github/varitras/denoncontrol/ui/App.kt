@@ -9,8 +9,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import io.github.varitras.denoncontrol.music.MusicModel
 import io.github.varitras.denoncontrol.receiver.AppState
-import io.github.varitras.denoncontrol.receiver.ConnectionModel
 import io.github.varitras.denoncontrol.receiver.ConnectionState
+import io.github.varitras.denoncontrol.receiver.ReceiverConnection
 import io.github.varitras.denoncontrol.settings.AccentSource
 import io.github.varitras.denoncontrol.tiles.HomeModel
 import io.github.varitras.denoncontrol.tiles.HomeState
@@ -22,7 +22,7 @@ import io.github.varitras.denoncontrol.ui.theme.wallpaperAccent
 @Composable
 fun App(
     state: AppState,
-    model: ConnectionModel,
+    model: ReceiverConnection,
     home: HomeState,
     homeModel: HomeModel,
     musicModel: MusicModel,
@@ -52,7 +52,7 @@ fun App(
 }
 
 @Composable
-private fun Setup(state: AppState, model: ConnectionModel, system: SystemActions, close: (() -> Unit)?) = SetupPage(
+private fun Setup(state: AppState, model: ReceiverConnection, system: SystemActions, close: (() -> Unit)?) = SetupPage(
     state.setup,
     state.hasNetwork,
     SetupActions(

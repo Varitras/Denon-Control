@@ -1,8 +1,6 @@
 package io.github.varitras.denoncontrol.receiver
 
 import android.os.SystemClock
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
 import io.github.varitras.denoncontrol.core.CommandOutcome
 import io.github.varitras.denoncontrol.core.Connection
 import io.github.varitras.denoncontrol.core.Device
@@ -35,20 +33,21 @@ import kotlinx.coroutines.withContext
 
 /**
  * The only owner of the connection: which receiver, whether it is reached, and what it told last.
- * Call it on the main thread.
+ * One per app, whether it is on the screen or not: the connection stands while one of its
+ * [ConnectionUser]s needs it. Call it on the main thread, where [scope] has to run, too.
  *
- * [afterwards] outlives this model and ends its connection; [clock] counts milliseconds.
+ * [clock] counts milliseconds.
  */
-class ConnectionModel(
+class ReceiverConnection(
     private val link: ReceiverLink,
     private val settings: SettingsStore,
     private val cache: ViewCache,
     private val network: HomeNetwork,
-    private val afterwards: CoroutineScope,
+    private val scope: CoroutineScope,
     private val disk: CoroutineDispatcher = Dispatchers.IO,
     private val clock: () -> Long = SystemClock::elapsedRealtime
-) : ViewModel(),
-    ReceiverControls {
+) : ReceiverControls {
+    private val users = ConnectionUsers(clock)
     private var facts = ConnectionFacts(LocalNetworkAccess.Askable, hasNetwork = network.current.value != null)
     private var receiver: String? = null
     private var view: ReceiverView? = null
@@ -62,6 +61,9 @@ class ConnectionModel(
     /** When this connection had read what commands need. */
     private var onlineAt = 0L
     private var isAdding = false
+
+    /** The setup shown now has begun its search. */
+    private var hasSearched = false
     private var notice: Notice? = null
 
     /** Every connection has a listener of its own; a report of an earlier one is not shown. */
@@ -76,39 +78,69 @@ class ConnectionModel(
     /** The key of the remote control sent last. */
     private var remoteKey: Job? = null
 
-    private val volume = VolumeControl(link, viewModelScope, clock, ::report, ::publish)
-    private val setup = DeviceSetup(link, viewModelScope, ::publish, ::deviceAdded)
+    private val volume = VolumeControl(link, scope, clock, ::report, ::publish)
+    private val setup = DeviceSetup(link, scope, ::publish, ::deviceAdded)
 
     private val shown = MutableStateFlow(AppState(volume.state))
     val state: StateFlow<AppState> = shown.asStateFlow()
 
     init {
-        viewModelScope.launch {
+        scope.launch {
             network.current.drop(1).collect { networkChanged() }
         }
     }
 
-    override fun onCleared() {
-        if (listener != null) afterwards.launch { link.disconnect() }
-    }
-
-    /** The app came to the front, with what Android allows it now. */
-    fun enter(access: LocalNetworkAccess) {
+    /** [user] needs the connection from now on; [access] is what Android allows the app now. */
+    fun enter(access: LocalNetworkAccess, user: ConnectionUser = ConnectionUser.Screen) {
         leaving?.cancel()
+        users.enter(user)
+        if (user == ConnectionUser.Screen) tellLostSettings()
         setAccess(access)
+        publish()
     }
 
-    /** The app left the front. Coming back within a moment finds the connection as it was. */
-    fun leave() {
+    /**
+     * Whoever comes back within a moment finds the connection as it was, unless the app was closed
+     * ([isForGood]).
+     */
+    fun leave(user: ConnectionUser = ConnectionUser.Screen, isForGood: Boolean = false) {
+        users.leave(user, isForGood)
+        if (user == ConnectionUser.Screen) leaveScreen(isForGood)
+        endWhenUnused()
+    }
+
+    private fun tellLostSettings() {
+        scope.launch { if (withContext(disk) { settings.takeDamage() }) tell(Notice.SettingsReset) }
+    }
+
+    private fun leaveScreen(isForGood: Boolean) {
         volume.endLoud()
         keepValues()
+        if (!isForGood) return
+        isAdding = false
+        notice = null
+        hasSearched = false
+        // The next one to open the app may be asked again.
+        if (facts.access == LocalNetworkAccess.Refused) facts = facts.copy(access = LocalNetworkAccess.Askable)
+        setup.clear()
+    }
+
+    private fun endWhenUnused() {
         leaving?.cancel()
-        leaving = viewModelScope.launch {
-            delay(STAYS_CONNECTED)
-            listener = null
-            change(facts.copy(connection = Connection.Disconnected))
-            inTurn { link.disconnect() }
+        val remaining = users.remaining() ?: return
+        if (remaining == 0L) return end()
+        leaving = scope.launch {
+            delay(remaining)
+            end()
         }
+    }
+
+    private fun end() {
+        keepValues()
+        val wasOpen = listener != null
+        listener = null
+        change(facts.copy(connection = Connection.Disconnected))
+        if (wasOpen) inTurn { link.disconnect() }
     }
 
     fun setAccess(access: LocalNetworkAccess) {
@@ -128,7 +160,7 @@ class ConnectionModel(
     private fun networkChanged() {
         change(facts.copy(hasNetwork = network.current.value != null))
         reconnect()
-        if (isSetupShown && facts.hasNetwork) setup.search()
+        if (isSetupShown && users.isHere(ConnectionUser.Screen) && facts.hasNetwork) setup.search()
     }
 
     /** Tries at once instead of waiting for the next try. */
@@ -156,7 +188,7 @@ class ConnectionModel(
 
     /** [answer] gets what is wrong with the name, or `null` when it was taken. */
     fun rename(name: String, newName: String, answer: (DeviceException?) -> Unit) {
-        viewModelScope.launch {
+        scope.launch {
             val problem = problemOf { link.renameDevice(name, newName) }
             if (problem == null) {
                 if (receiver == name) receiver = newName.trim()
@@ -188,7 +220,7 @@ class ConnectionModel(
 
     /** Puts the unreadable list of receivers aside. */
     fun resetDevices() {
-        viewModelScope.launch {
+        scope.launch {
             val problem = problemOf { link.resetDevices() }
             if (problem != null) tell(Notice.Devices(problem))
             readDevices()
@@ -236,7 +268,7 @@ class ConnectionModel(
     override fun pressRemoteKey(key: RemoteKey, isHeld: Boolean) {
         // Else a slow line would go on after the finger is gone.
         if (isHeld && remoteKey?.isActive == true) return
-        remoteKey = viewModelScope.launch { report(link.pressRemoteKey(key)) }
+        remoteKey = scope.launch { report(link.pressRemoteKey(key)) }
     }
 
     override fun setMenuOpen(isOpen: Boolean) = command { link.setMenuOpen(isOpen) }
@@ -266,10 +298,9 @@ class ConnectionModel(
     private fun loadDevices() {
         if (isLoading) return
         isLoading = true
-        viewModelScope.launch {
+        scope.launch {
             // Together: the way back to the main thread is long while the first page is built there.
             val (shownLast, lastValues) = withContext(disk) { settings.receiver.let { it to it?.let(cache::load) } }
-            if (withContext(disk) { settings.takeDamage() }) tell(Notice.SettingsReset)
             readDevices()
             isLoading = false
             val names = facts.devices.orEmpty().map(Device::name)
@@ -286,7 +317,7 @@ class ConnectionModel(
 
     private fun deviceAdded(device: Device) {
         closeSetup()
-        viewModelScope.launch {
+        scope.launch {
             readDevices()
             // Also when it is the one shown: its address may be another now.
             show(device.name)
@@ -302,7 +333,7 @@ class ConnectionModel(
         told = null
         source = null
         change(facts.copy(connection = Connection.Disconnected))
-        viewModelScope.launch {
+        scope.launch {
             if (name != null && last == null) showLastValues(name)
             remember()
         }
@@ -320,7 +351,7 @@ class ConnectionModel(
     private fun keepValues() {
         val name = receiver ?: return
         val last = view ?: return
-        afterwards.launch(disk) { cache.save(name, last) }
+        scope.launch(disk) { cache.save(name, last) }
     }
 
     private suspend fun remember() {
@@ -338,7 +369,7 @@ class ConnectionModel(
 
     private fun connect() {
         val name = receiver ?: return
-        if (listener != null) return
+        if (listener != null || !users.isNeeded) return
         val mine = Listener()
         listener = mine
         inTurn {
@@ -354,12 +385,12 @@ class ConnectionModel(
     }
 
     private fun inTurn(work: suspend () -> Unit) {
-        viewModelScope.launch { turn.withLock { work() } }
+        scope.launch { turn.withLock { work() } }
     }
 
     private inner class Listener : ReceiverListener {
         override fun changed(view: ReceiverView) {
-            viewModelScope.launch { if (listener === this@Listener) received(view) }
+            scope.launch { if (listener === this@Listener) received(view) }
         }
     }
 
@@ -381,7 +412,7 @@ class ConnectionModel(
     /** An app that Android ends does not hear of it. */
     private fun keepValuesSoon() {
         keeping?.cancel()
-        keeping = viewModelScope.launch {
+        keeping = scope.launch {
             delay(EVERYTHING_READ)
             if (facts.connection == Connection.Online) view = told
             change(facts)
@@ -390,7 +421,7 @@ class ConnectionModel(
     }
 
     private fun command(task: suspend () -> CommandOutcome) {
-        viewModelScope.launch { report(task()) }
+        scope.launch { report(task()) }
     }
 
     private fun report(outcome: CommandOutcome) {
@@ -405,7 +436,9 @@ class ConnectionModel(
         }
     }
 
+    /** Without a screen nobody could read it, and later it would be out of date. */
     fun tell(new: Notice) {
+        if (!users.isHere(ConnectionUser.Screen)) return
         notice = new
         publish()
     }
@@ -417,7 +450,6 @@ class ConnectionModel(
     }
 
     private fun publish() {
-        val setupWasShown = isSetupShown
         shown.value = AppState(
             volume = volume.state,
             connection = facts.state(),
@@ -432,17 +464,25 @@ class ConnectionModel(
             isAdding = isAdding,
             notice = notice
         )
-        if (isSetupShown && !setupWasShown) setup.search()
-        if (!isSetupShown && setupWasShown) setup.clear()
+        followSetup()
+    }
+
+    private fun followSetup() {
+        val isDue = isSetupShown && users.isHere(ConnectionUser.Screen)
+        if (isDue && !hasSearched) {
+            hasSearched = true
+            setup.search()
+        }
+        if (!isSetupShown && hasSearched) {
+            hasSearched = false
+            setup.clear()
+        }
     }
 
     private val isSetupShown: Boolean
         get() = shown.value.isAdding || shown.value.connection == ConnectionState.NoReceiver
 
     companion object {
-        /** Milliseconds. Long enough to look something up in another app. */
-        const val STAYS_CONNECTED = 10_000L
-
         /** Milliseconds from the moment everything can be controlled until the slowest value is there. */
         const val EVERYTHING_READ = 5_000L
     }

@@ -40,27 +40,27 @@ class VolumeControlTest {
     @After
     fun resetMain() = Dispatchers.resetMain()
 
-    private fun online(volume: Float = -40f, maximum: Float = 18f): ModelBench {
-        val bench = ModelBench(FakeReceiverLink("Living room"), folder.root, dispatcher)
+    private fun online(volume: Float = -40f, maximum: Float = 18f): ConnectionBench {
+        val bench = ConnectionBench(FakeReceiverLink("Living room"), folder.root, dispatcher)
         bench.enter()
         bench.tell(volume, maximum)
         bench.link.calls.clear()
         return bench
     }
 
-    private fun ModelBench.tell(volume: Float, maximum: Float = 18f) {
+    private fun ConnectionBench.tell(volume: Float, maximum: Float = 18f) {
         link.goOnline(receiverView(volume = volume, maximum = maximum))
         settle()
     }
 
-    private fun ModelBench.drag(vararg decibels: Float) {
+    private fun ConnectionBench.drag(vararg decibels: Float) {
         model.startVolumeDrag()
         decibels.forEach(model::dragVolume)
         model.endVolumeDrag()
         settle()
     }
 
-    private fun ModelBench.hold(isUp: Boolean, milliseconds: Long) {
+    private fun ConnectionBench.hold(isUp: Boolean, milliseconds: Long) {
         model.pressVolumeKey(isUp, isHeld = false)
         pass(KEY_REPEAT_DELAY)
         repeat((milliseconds / KEY_REPEAT).toInt()) {
@@ -69,7 +69,7 @@ class VolumeControlTest {
         }
     }
 
-    private val ModelBench.volumes get() = link.calls.filter { it.startsWith("volume") }
+    private val ConnectionBench.volumes get() = link.calls.filter { it.startsWith("volume") }
 
     @Test
     fun `touching the slider changes nothing, a drag counts from the volume shown`() {
@@ -236,7 +236,7 @@ class VolumeControlTest {
 
     @Test
     fun `without a volume to set the keys stay with the phone`() {
-        val bench = ModelBench(FakeReceiverLink("Living room"), folder.root, dispatcher)
+        val bench = ConnectionBench(FakeReceiverLink("Living room"), folder.root, dispatcher)
         val press = { bench.model.pressVolumeKey(isUp = true, isHeld = false) }
         bench.enter()
         assertFalse("not connected", press())
@@ -257,7 +257,7 @@ class VolumeControlTest {
 
     @Test
     fun `an unread volume is not shown as one`() {
-        val bench = ModelBench(FakeReceiverLink("Living room"), folder.root, dispatcher)
+        val bench = ConnectionBench(FakeReceiverLink("Living room"), folder.root, dispatcher)
         bench.enter()
         assertNull(bench.volume.decibels)
         bench.drag(5f)

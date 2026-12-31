@@ -13,10 +13,10 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.SavedStateHandle
 import io.github.varitras.denoncontrol.music.MusicModel
 import io.github.varitras.denoncontrol.music.Pictures
-import io.github.varitras.denoncontrol.receiver.ConnectionModel
 import io.github.varitras.denoncontrol.receiver.FakeNetwork
 import io.github.varitras.denoncontrol.receiver.FakeReceiverLink
 import io.github.varitras.denoncontrol.receiver.LocalNetworkAccess
+import io.github.varitras.denoncontrol.receiver.ReceiverConnection
 import io.github.varitras.denoncontrol.receiver.ViewCache
 import io.github.varitras.denoncontrol.receiver.isSoundOnlyInTests
 import io.github.varitras.denoncontrol.settings.SettingsStore
@@ -37,7 +37,7 @@ abstract class AppScreen {
     @get:Rule
     val screen = createComposeRule()
 
-    protected lateinit var connection: ConnectionModel
+    protected lateinit var connection: ReceiverConnection
     protected lateinit var home: HomeModel
     protected lateinit var music: MusicModel
     protected val asked = mutableListOf<String>()
@@ -53,14 +53,14 @@ abstract class AppScreen {
         link: FakeReceiverLink,
         access: LocalNetworkAccess = LocalNetworkAccess.Allowed,
         network: FakeNetwork = FakeNetwork()
-    ): ConnectionModel {
+    ): ReceiverConnection {
         val settings = SettingsStore(folder.root)
-        val model = ConnectionModel(
+        val model = ReceiverConnection(
             link,
             settings,
             ViewCache(folder.root, appVersion = 1),
             network,
-            afterwards = CoroutineScope(Dispatchers.Unconfined),
+            CoroutineScope(Dispatchers.Main.immediate),
             disk = Dispatchers.Unconfined
         )
         connection = model

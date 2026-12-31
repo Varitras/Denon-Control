@@ -11,9 +11,9 @@ class FakeNetwork(start: Long? = 1) : HomeNetwork {
     override val current = MutableStateFlow(start)
 }
 
-/** A [ConnectionModel] whose clock is the one of [dispatcher], which has to be the main dispatcher. */
+/** A [ReceiverConnection] whose clock is the one of [dispatcher], which has to be the main dispatcher. */
 @OptIn(ExperimentalCoroutinesApi::class)
-class ModelBench(
+class ConnectionBench(
     val link: FakeReceiverLink,
     directory: File,
     private val dispatcher: TestDispatcher,
@@ -21,7 +21,7 @@ class ModelBench(
 ) {
     val settings = SettingsStore(directory)
     val cache = ViewCache(directory, appVersion = 1)
-    val model = ConnectionModel(link, settings, cache, network, CoroutineScope(dispatcher), dispatcher) {
+    val model = ReceiverConnection(link, settings, cache, network, CoroutineScope(dispatcher), dispatcher) {
         dispatcher.scheduler.currentTime
     }
     val state get() = model.state.value
@@ -36,8 +36,8 @@ class ModelBench(
         settle()
     }
 
-    fun enter(access: LocalNetworkAccess = LocalNetworkAccess.Allowed) {
-        model.enter(access)
+    fun enter(access: LocalNetworkAccess = LocalNetworkAccess.Allowed, user: ConnectionUser = ConnectionUser.Screen) {
+        model.enter(access, user)
         settle()
     }
 

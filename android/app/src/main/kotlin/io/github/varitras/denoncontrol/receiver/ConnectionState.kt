@@ -29,7 +29,7 @@ sealed interface ConnectionState {
 
     data object Connected : ConnectionState
 
-    /** Did not answer; the next try comes at [until] on the clock of [ConnectionModel]. */
+    /** Did not answer; the next try comes at [until] on the clock of [ReceiverConnection]. */
     data class Waiting(val until: Long) : ConnectionState
 
     /** Whether the values shown are those of now. */
@@ -67,7 +67,7 @@ data class AppState(
     val receiver: String? = null,
     /** Its last known values; those of now only while [ConnectionState.isUp]. */
     val view: ReceiverView? = null,
-    /** When [view] was told, on the clock of [ConnectionModel]. */
+    /** When [view] was told, on the clock of [ReceiverConnection]. */
     val viewAt: Long = 0,
     /** What [view] says is playing comes from an earlier connection, this one has not told it yet. */
     val isPlayingOld: Boolean = false,

@@ -1,12 +1,12 @@
 package io.github.varitras.denoncontrol.receiver
 
-import androidx.lifecycle.ViewModelStore
 import io.github.varitras.denoncontrol.core.Connection
 import io.github.varitras.denoncontrol.core.DeviceException
 import io.github.varitras.denoncontrol.core.FoundDevice
 import io.github.varitras.denoncontrol.core.FoundStatus
 import io.github.varitras.denoncontrol.core.RemoteKey
 import io.github.varitras.denoncontrol.settings.SettingsStore
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -32,7 +32,7 @@ private const val CINEMA = "Cinema"
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-class ConnectionModelTest {
+class ReceiverConnectionTest {
     @get:Rule
     val folder = TemporaryFolder()
 
@@ -45,7 +45,7 @@ class ConnectionModelTest {
     fun resetMain() = Dispatchers.resetMain()
 
     private fun bench(vararg names: String, network: FakeNetwork = FakeNetwork()) =
-        ModelBench(FakeReceiverLink(*names), folder.root, dispatcher, network)
+        ConnectionBench(FakeReceiverLink(*names), folder.root, dispatcher, network)
 
     private val waiting = receiverView(Connection.Waiting(5_000u))
 
@@ -143,9 +143,9 @@ class ConnectionModelTest {
         val bench = bench(LIVING_ROOM)
         bench.enterOnline()
         bench.model.leave()
-        bench.pass(ConnectionModel.STAYS_CONNECTED - 1)
+        bench.pass(ConnectionUser.Screen.stays - 1)
         bench.enter()
-        bench.pass(ConnectionModel.STAYS_CONNECTED * 2)
+        bench.pass(ConnectionUser.Screen.stays * 2)
         assertEquals(ConnectionState.Connected, bench.connection)
         assertEquals(listOf("open $LIVING_ROOM"), bench.link.calls)
     }
@@ -155,7 +155,7 @@ class ConnectionModelTest {
         val bench = bench(LIVING_ROOM)
         bench.enterOnline()
         bench.model.leave()
-        bench.pass(ConnectionModel.STAYS_CONNECTED)
+        bench.pass(ConnectionUser.Screen.stays)
         assertEquals(listOf("open $LIVING_ROOM", "disconnect"), bench.link.calls)
         bench.enter()
         assertEquals("open $LIVING_ROOM", bench.link.calls.last())
@@ -183,7 +183,7 @@ class ConnectionModelTest {
         bench.settle()
         val withoutTitle = Scenes.music.copy(playing = null)
         bench.link.goOnline(withoutTitle)
-        bench.pass(ConnectionModel.EVERYTHING_READ - 1)
+        bench.pass(ReceiverConnection.EVERYTHING_READ - 1)
         assertEquals("Paper Boats", bench.state.view?.playing?.title)
         assertTrue(bench.state.isPlayingOld)
         bench.pass(1)
@@ -364,9 +364,92 @@ class ConnectionModelTest {
     fun `closing the app for good ends the connection`() {
         val bench = bench(LIVING_ROOM)
         bench.enterOnline()
-        ViewModelStore().apply { put("model", bench.model) }.clear()
+        bench.model.leave(isForGood = true)
         bench.settle()
         assertEquals("disconnect", bench.link.calls.last())
+    }
+
+    @Test
+    fun `a closed app forgets its setup and its messages`() {
+        val bench = bench(LIVING_ROOM)
+        bench.enterOnline()
+        bench.model.openSetup()
+        bench.model.tell(Notice.StationSaved)
+        bench.settle()
+        bench.model.leave(isForGood = true)
+        assertFalse(bench.state.isAdding)
+        assertNull(bench.state.notice)
+        assertEquals(SetupState(), bench.state.setup)
+        bench.enter()
+        assertEquals("open $LIVING_ROOM", bench.link.calls.last())
+        assertEquals("only that of the setup opened before", 1, bench.link.searches)
+    }
+
+    @Test
+    fun `without the screen nothing is searched and nothing is said`() {
+        val bench = bench()
+        bench.enter(user = ConnectionUser.LockScreen)
+        assertEquals(ConnectionState.NoReceiver, bench.connection)
+        bench.network.current.value = 2
+        bench.model.tell(Notice.StationSaved)
+        bench.settle()
+        assertEquals(0, bench.link.searches)
+        assertNull(bench.state.notice)
+        bench.enter()
+        assertEquals(1, bench.link.searches)
+    }
+
+    @Test
+    fun `the connection stays until its last user has gone`() {
+        val bench = bench(LIVING_ROOM)
+        bench.enterOnline()
+        bench.enter(user = ConnectionUser.LockScreen)
+        bench.model.leave()
+        bench.pass(60_000)
+        assertEquals(ConnectionState.Connected, bench.connection)
+        assertEquals(listOf("open $LIVING_ROOM"), bench.link.calls)
+        bench.model.leave(ConnectionUser.LockScreen)
+        bench.settle()
+        assertEquals(listOf("open $LIVING_ROOM", "disconnect"), bench.link.calls)
+    }
+
+    @Test
+    fun `loud ends with the screen, also when the connection stays`() {
+        val bench = bench(LIVING_ROOM)
+        bench.enterOnline()
+        bench.enter(user = ConnectionUser.LockScreen)
+        bench.model.allowLoud()
+        assertTrue(bench.link.isLoud)
+        bench.model.leave()
+        assertFalse(bench.link.isLoud)
+        assertEquals(ConnectionState.Connected, bench.connection)
+    }
+
+    @Test
+    fun `coming back while the connection ends begins a new one after it`() {
+        val bench = bench(LIVING_ROOM)
+        bench.link.endTime = 500
+        bench.enterOnline()
+        bench.model.leave()
+        bench.pass(ConnectionUser.Screen.stays)
+        assertEquals("disconnect", bench.link.calls.last())
+        bench.enter()
+        assertEquals("the old one is still ending", "disconnect", bench.link.calls.last())
+        bench.pass(500)
+        assertEquals("open $LIVING_ROOM", bench.link.calls.last())
+        bench.link.goOnline()
+        bench.settle()
+        assertEquals(ConnectionState.Connected, bench.connection)
+    }
+
+    @Test
+    fun `damaged settings are said on the screen, not before`() {
+        File(folder.root, "settings.json").writeText("{")
+        val bench = bench(LIVING_ROOM)
+        bench.enter(user = ConnectionUser.LockScreen)
+        assertNull(bench.state.notice)
+        bench.enter()
+        assertEquals(Notice.SettingsReset, bench.state.notice)
     }
 
     @Test
@@ -403,7 +486,7 @@ class ConnectionModelTest {
     fun `an app ended without a word keeps the values all the same`() {
         val bench = bench(LIVING_ROOM)
         bench.enterOnline()
-        bench.pass(ConnectionModel.EVERYTHING_READ - 1)
+        bench.pass(ReceiverConnection.EVERYTHING_READ - 1)
         assertNull(bench.cache.load(LIVING_ROOM))
         bench.pass(1)
         assertEquals(-40f, bench.cache.load(LIVING_ROOM)?.main?.volume)

@@ -26,8 +26,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import io.github.varitras.denoncontrol.core.Connection
-import io.github.varitras.denoncontrol.receiver.ConnectionModel
 import io.github.varitras.denoncontrol.receiver.FakeReceiverLink
+import io.github.varitras.denoncontrol.receiver.ReceiverConnection
 import io.github.varitras.denoncontrol.receiver.Scenes
 import io.github.varitras.denoncontrol.settings.SettingsStore
 import io.github.varitras.denoncontrol.tiles.PageId
@@ -52,7 +52,7 @@ class HomeScreenTest : AppScreen() {
     private val page get() = home.state.value.page
     private val kinds get() = page.tiles.map { it.kind }
 
-    private fun showFilm(): ConnectionModel = show(link).also {
+    private fun showFilm(): ReceiverConnection = show(link).also {
         screen.runOnIdle { link.goOnline(Scenes.film) }
         screen.waitForIdle()
         link.calls.clear()

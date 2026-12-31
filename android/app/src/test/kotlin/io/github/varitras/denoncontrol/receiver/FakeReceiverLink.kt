@@ -41,6 +41,9 @@ class FakeReceiverLink(vararg names: String) :
     /** Milliseconds until an address answers. */
     var checkTime = 0L
 
+    /** Milliseconds until a connection has ended. */
+    var endTime = 0L
+
     /** Milliseconds until a key of the remote control is sent. */
     var keyTime = 0L
 
@@ -77,6 +80,7 @@ class FakeReceiverLink(vararg names: String) :
 
     override suspend fun disconnect() {
         calls += "disconnect"
+        delay(endTime)
     }
 
     override suspend fun networkChanged() {

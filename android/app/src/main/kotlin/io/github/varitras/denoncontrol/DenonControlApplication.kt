@@ -7,9 +7,9 @@ import io.github.varitras.denoncontrol.core.CoverException
 import io.github.varitras.denoncontrol.core.isSoundOnly
 import io.github.varitras.denoncontrol.music.MusicModel
 import io.github.varitras.denoncontrol.music.Pictures
-import io.github.varitras.denoncontrol.receiver.ConnectionModel
 import io.github.varitras.denoncontrol.receiver.LibraryReceiverLink
 import io.github.varitras.denoncontrol.receiver.PhoneNetwork
+import io.github.varitras.denoncontrol.receiver.ReceiverConnection
 import io.github.varitras.denoncontrol.receiver.ViewCache
 import io.github.varitras.denoncontrol.settings.SettingsStore
 import io.github.varitras.denoncontrol.tiles.Covers
@@ -21,7 +21,7 @@ import kotlinx.coroutines.launch
 
 /** Holds what exists once per app. */
 class DenonControlApplication : Application() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val link by lazy { LibraryReceiverLink.open(this) }
     private val network by lazy { PhoneNetwork(getSystemService(ConnectivityManager::class.java)) }
 
@@ -31,6 +31,8 @@ class DenonControlApplication : Application() {
     private val cache by lazy {
         ViewCache(filesDir, appVersion = packageManager.getPackageInfo(packageName, 0).longVersionCode)
     }
+
+    val connection by lazy { ReceiverConnection(link, settings, cache, network, scope) }
 
     /** The library is loaded while Android still prepares the screen, which waits for less of it then. */
     override fun onCreate() {
@@ -45,9 +47,7 @@ class DenonControlApplication : Application() {
         null
     }
 
-    fun connectionModel() = ConnectionModel(link, settings, cache, network, afterwards = scope)
-
-    fun homeModel(connection: ConnectionModel) = HomeModel(
+    fun homeModel() = HomeModel(
         connection.state,
         settings,
         covers,
@@ -56,6 +56,5 @@ class DenonControlApplication : Application() {
         afterwards = scope
     )
 
-    fun musicModel(connection: ConnectionModel, saved: SavedStateHandle) =
-        MusicModel(link, connection.state, pictures, connection::tell, saved)
+    fun musicModel(saved: SavedStateHandle) = MusicModel(link, connection.state, pictures, connection::tell, saved)
 }

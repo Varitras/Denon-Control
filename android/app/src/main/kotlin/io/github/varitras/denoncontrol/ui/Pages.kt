@@ -45,9 +45,9 @@ import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.music.MusicModel
 import io.github.varitras.denoncontrol.music.MusicState
 import io.github.varitras.denoncontrol.receiver.AppState
-import io.github.varitras.denoncontrol.receiver.ConnectionModel
 import io.github.varitras.denoncontrol.receiver.ConnectionState
 import io.github.varitras.denoncontrol.receiver.Notice
+import io.github.varitras.denoncontrol.receiver.ReceiverConnection
 import io.github.varitras.denoncontrol.receiver.ReceiverControls
 import io.github.varitras.denoncontrol.tiles.HomeModel
 import io.github.varitras.denoncontrol.tiles.HomeSheet
@@ -91,7 +91,7 @@ private const val OUTDATED_ALPHA = 0.5f
 /** Everything the pages show and can do. */
 private class PagesScope(
     val state: AppState,
-    val model: ConnectionModel,
+    val model: ReceiverConnection,
     val home: HomeState,
     val homeModel: HomeModel,
     val music: MusicState,
@@ -113,7 +113,7 @@ private class PagesScope(
 @Composable
 fun Pages(
     state: AppState,
-    model: ConnectionModel,
+    model: ReceiverConnection,
     home: HomeState,
     homeModel: HomeModel,
     musicModel: MusicModel,
@@ -290,7 +290,7 @@ private fun PagesScope.PageInFrame() {
 }
 
 @Composable
-private fun volumeActions(model: ConnectionModel) = remember(model) {
+private fun volumeActions(model: ReceiverConnection) = remember(model) {
     VolumeActions(
         startDrag = model::startVolumeDrag,
         drag = model::dragVolume,
@@ -408,7 +408,7 @@ private fun remoteOf(state: AppState, controls: ReceiverControls): Remote {
 private fun homeContent(
     state: AppState,
     view: ReceiverView,
-    model: ConnectionModel,
+    model: ReceiverConnection,
     home: HomeState,
     homeModel: HomeModel,
     navigation: Navigation
