@@ -1,5 +1,6 @@
 package io.github.varitras.denoncontrol.ui.player
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -19,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
@@ -44,6 +47,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
@@ -52,6 +56,8 @@ import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.core.PlaybackTask
 import io.github.varitras.denoncontrol.core.PlayingView
 import io.github.varitras.denoncontrol.core.RepeatMode
+import io.github.varitras.denoncontrol.core.ZoneId
+import io.github.varitras.denoncontrol.tiles.HomeSheet
 import io.github.varitras.denoncontrol.ui.home.CoverPicture
 import io.github.varitras.denoncontrol.ui.home.HomeContent
 import io.github.varitras.denoncontrol.ui.home.PlaybackProgress
@@ -105,12 +111,26 @@ private fun Header(content: HomeContent, playing: PlayingView, close: () -> Unit
     val source = content.view.main.source?.let { sourceName(it) }
     val names = listOfNotNull(source, playing.service).distinct()
     val style = MaterialTheme.typography.titleMedium
-    FittingText(
-        listOf(names.joinToString(" · "), names.lastOrNull().orEmpty()),
-        style,
-        Modifier.weight(1f),
-        textAlign = TextAlign.Center
-    )
+    Row(
+        Modifier
+            .weight(1f)
+            .heightIn(min = Sizes.touch)
+            .clip(Shapes.button)
+            .clickable(onClickLabel = stringResource(R.string.source_choose), role = Role.Button) {
+                content.open(HomeSheet.Sources(ZoneId.MAIN))
+            }
+            .padding(horizontal = Spacing.gap),
+        Arrangement.Center,
+        Alignment.CenterVertically
+    ) {
+        FittingText(
+            listOf(names.joinToString(" · "), names.lastOrNull().orEmpty()),
+            style,
+            Modifier.weight(1f, fill = false),
+            textAlign = TextAlign.Center
+        )
+        Icon(Icons.Rounded.ArrowDropDown, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
     if (playing.queueTotal > 0u) {
         IconButton(openQueue) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, stringResource(R.string.queue)) }
     } else {

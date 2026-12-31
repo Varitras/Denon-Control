@@ -67,6 +67,7 @@
     <string name="signal_sound">Sound</string>
     <string name="signal_picture">Picture</string>
     <string name="source">Source</string>
+    <string name="source_choose">Choose a source</string>
     <string name="sound_mode">Sound mode</string>
     <string name="sound_format">Format</string>
     <string name="sound_channels">Channels</string>

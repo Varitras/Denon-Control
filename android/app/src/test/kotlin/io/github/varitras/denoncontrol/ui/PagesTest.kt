@@ -3,6 +3,7 @@ package io.github.varitras.denoncontrol.ui
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
@@ -127,6 +128,20 @@ class PagesTest : AppScreen() {
         goBack()
         describedAs("Close the player").assertDoesNotExist()
         title(LIVING_ROOM).assertIsDisplayed()
+    }
+
+    @Test
+    fun `another source is chosen in the open player`() {
+        val chooser = SemanticsMatcher("chooses the source") {
+            it.config.getOrNull(SemanticsActions.OnClick)?.label == "Choose a source"
+        }
+        start(Scenes.music)
+        screen.runOnIdle { home.turnTo(PageId.Music) }
+        tap("Paper Boats")
+        screen.onNode(chooser).performClick()
+        tapScrolled("Game")
+        assertEquals("source GAME1", link.calls.last())
+        screen.onNodeWithText("Source").assertDoesNotExist()
     }
 
     @Test
