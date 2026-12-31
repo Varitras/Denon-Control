@@ -3,7 +3,7 @@
 
 use denon_core::{
     BrowseEntry, BrowseEntryKind, BrowseLocation, MusicSource, QueueMode, SearchCriterion,
-    is_heos_source,
+    is_heos_source, station_name_and_genre,
 };
 use eframe::egui::{
     Align, ComboBox, Id, Key, Label, Layout, Popup, TextEdit, TextStyle, TextWrapMode, Ui,
@@ -17,7 +17,6 @@ use super::library_rows::{Lead, Shelf, opens_mark, row, symbol_button};
 use super::widgets::text_field;
 use crate::model::action::ControlId;
 use crate::model::device::DeviceModel;
-use crate::model::library::station_name_and_genre;
 use crate::model::sources::{
     ReadState, SourcesClick, SourcesFailure, SourcesRead, SourcesView, offers_queue_modes,
 };

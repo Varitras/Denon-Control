@@ -19,6 +19,7 @@ mod queue;
 mod receiver_mark;
 #[cfg(feature = "test-support")]
 mod simulator;
+mod station_name;
 mod tcp_connect;
 mod telnet_io;
 mod tls;
@@ -103,4 +104,5 @@ pub use pacing::{HDMI_PERIODIC, VOLUME_SEND_INTERVAL_SECONDS, VolumeThrottle};
 pub use receiver_mark::{is_receiver_key, significant_identifier};
 #[cfg(feature = "test-support")]
 pub use simulator::{SimulatedMusic, SimulatedReceiver, SimulatorProfile, SsdpAnswer};
+pub use station_name::station_name_and_genre;
 pub use volume_guard::{MAXIMUM_QUIET_DECIBELS, QuietRefusal, check_step, check_volume};

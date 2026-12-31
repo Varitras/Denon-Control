@@ -4,6 +4,7 @@
 
 use denon_core::{
     HistoryKind, LibraryItem, LibraryItemKind, LibraryPage, LibrarySection, is_heos_source,
+    station_name_and_genre,
 };
 use eframe::egui::{
     Align, Align2, Context, Frame, Id, Label, Layout, Panel, Rect, RichText, ScrollArea, Stroke,
@@ -18,9 +19,7 @@ use super::theme::Tokens;
 use super::widgets::{dialog_notice, joined_choice, notice_line, tab};
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
-use crate::model::library::{
-    LibraryClick, LibraryFailure, LibraryQuestion, LibraryView, station_name_and_genre,
-};
+use crate::model::library::{LibraryClick, LibraryFailure, LibraryQuestion, LibraryView};
 use crate::model::sources::{SourcesRead, SourcesView};
 use crate::text::{Language, Text, tr};
 
