@@ -14,7 +14,7 @@ data class WidgetContent(
     val name: String,
     /** When the values were those of now, and why they may not be any more. */
     val status: String,
-    /** Source and time in one line; what is wrong with the values counts more than their source. */
+    /** Source and time in little room, or in place of the source, on a line of its own, what is wrong. */
     val brief: String,
     val source: String,
     val volume: String,
@@ -40,7 +40,11 @@ data class WidgetContent(
             return WidgetContent(
                 name = overview?.receiver ?: context.getString(noReceiver),
                 status = joined(word, time),
-                brief = if (overview?.receiver == null) "" else joined(word ?: source, time),
+                brief = when {
+                    overview?.receiver == null -> ""
+                    word == null -> joined(source, time)
+                    else -> listOfNotNull(word, time).joinToString("\n")
+                },
                 source = source,
                 volume = overview?.let { volumeOf(it, context) } ?: unknown,
                 isOn = overview?.isOn,

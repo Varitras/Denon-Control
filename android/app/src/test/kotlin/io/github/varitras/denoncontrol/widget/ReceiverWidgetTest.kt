@@ -84,7 +84,7 @@ class ReceiverWidgetTest {
         assertEquals("Updating… · Thu 8:05\u202fPM", content(gone.copy(isWanted = true)).status)
         val silent = gone.copy(isUnreachable = true)
         assertEquals("Not reachable · Thu 8:05\u202fPM", content(silent).status)
-        assertEquals("Not reachable · Thu 8:05\u202fPM", content(silent).brief)
+        assertEquals("Not reachable\nThu 8:05\u202fPM", content(silent).brief)
         val withoutWifi = state(connection = ConnectionState.NoWifi)
         assertEquals("Not reachable · Thu 8:05\u202fPM", content(withoutWifi).status)
     }
