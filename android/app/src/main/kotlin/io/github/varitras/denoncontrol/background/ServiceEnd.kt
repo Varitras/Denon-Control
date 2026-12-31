@@ -28,10 +28,11 @@ class ServiceEnd {
     }
 
     private fun follow(state: AppState, now: Long) {
-        val isUp = state.connection.isUp
-        lostSince = if (isUp) null else lostSince ?: now
+        // Not before everything is read: some take the connection and then say nothing.
+        val isThere = state.connection == ConnectionState.Connected
+        lostSince = if (isThere) null else lostSince ?: now
         // A receiver that cannot be reached may still be off.
-        if (!isUp) return
+        if (!isThere) return
         offSince = if (state.view?.main?.power == false) offSince ?: now else null
     }
 

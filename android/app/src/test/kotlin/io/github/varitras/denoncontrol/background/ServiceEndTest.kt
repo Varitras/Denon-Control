@@ -54,6 +54,14 @@ class ServiceEndTest {
     }
 
     @Test
+    fun `a receiver that takes the connection and then says nothing is lost all the same`() {
+        end.remaining(lost, 0)
+        val silent = on.copy(connection = ConnectionState.Reading)
+        assertEquals(MINUTE, end.remaining(silent, 4 * MINUTE))
+        assertEquals(0L, end.remaining(lost, 5 * MINUTE))
+    }
+
+    @Test
     fun `a receiver that is off counts on while it cannot be reached`() {
         end.remaining(off, 0)
         end.remaining(lost, 2 * MINUTE)

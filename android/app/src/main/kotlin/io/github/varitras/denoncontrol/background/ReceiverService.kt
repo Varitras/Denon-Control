@@ -1,7 +1,6 @@
 package io.github.varitras.denoncontrol.background
 
 import android.app.Notification
-import android.app.NotificationManager
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -174,11 +173,7 @@ class ReceiverService : Service() {
         }
         val before = shown
         val notification = notificationOf(state)
-        if (shown !=
-            before
-        ) {
-            getSystemService(NotificationManager::class.java).notify(ServiceNotification.ID, notification)
-        }
+        if (shown != before) notifications.replace(notification)
     }
 
     private fun finish() {
@@ -255,12 +250,12 @@ class ReceiverService : Service() {
         private fun intent(context: Context, action: String) =
             Intent(context, ReceiverService::class.java).setAction(action)
 
-        /** `false` when Android does not let the app start anything now. */
-        fun start(context: Context, intent: Intent): Boolean = try {
-            context.startForegroundService(intent)
-            true
-        } catch (_: IllegalStateException) {
-            false
+        fun start(context: Context, intent: Intent) {
+            try {
+                context.startForegroundService(intent)
+            } catch (_: IllegalStateException) {
+                // Android lets the app start nothing while it is out of sight; the next look at it does.
+            }
         }
     }
 }

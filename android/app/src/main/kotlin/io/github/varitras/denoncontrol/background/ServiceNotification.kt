@@ -23,14 +23,18 @@ fun openAppIntent(context: Context): PendingIntent = PendingIntent.getActivity(
 
 /** What Android wants to see while the service runs. */
 class ServiceNotification(private val context: Context) {
+    private val manager = context.getSystemService(NotificationManager::class.java)
+
     init {
         val channel = NotificationChannel(
             CHANNEL,
             context.getString(R.string.controls_channel),
             NotificationManager.IMPORTANCE_LOW
         )
-        context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        manager.createNotificationChannel(channel)
     }
+
+    fun replace(notification: Notification) = manager.notify(ID, notification)
 
     /** The controls; Android takes most of them from the [session]. */
     fun controls(card: LockScreenCard, session: MediaSession.Token): Notification {
