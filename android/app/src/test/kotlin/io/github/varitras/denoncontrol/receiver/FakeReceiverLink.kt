@@ -6,6 +6,10 @@ import io.github.varitras.denoncontrol.core.Device
 import io.github.varitras.denoncontrol.core.DeviceException
 import io.github.varitras.denoncontrol.core.FoundDevice
 import io.github.varitras.denoncontrol.core.LevelControl
+import io.github.varitras.denoncontrol.core.MusicItem
+import io.github.varitras.denoncontrol.core.MusicSection
+import io.github.varitras.denoncontrol.core.MusicStep
+import io.github.varitras.denoncontrol.core.PlayHow
 import io.github.varitras.denoncontrol.core.PlaybackTask
 import io.github.varitras.denoncontrol.core.ReceiverListener
 import io.github.varitras.denoncontrol.core.ReceiverView
@@ -159,6 +163,26 @@ class FakeReceiverLink(vararg names: String) :
     override suspend fun setMenuOpen(open: Boolean) = note("menu $open")
 
     override suspend fun loadMoreQueue() = note("more queue")
+
+    val music = FakeMusic(calls::add)
+
+    override suspend fun musicSection(section: MusicSection) = music.section(section)
+
+    override suspend fun musicSources() = music.services()
+
+    override suspend fun browseMusic(path: List<MusicStep>, start: UInt) = music.browse(path, start)
+
+    override suspend fun musicSearchKinds(sourceId: Long) = music.searchKinds[sourceId].orEmpty()
+
+    override suspend fun searchMusic(sourceId: Long, kindId: Long, text: String, start: UInt) =
+        music.search(sourceId, kindId, text, start)
+
+    override suspend fun playMusic(item: MusicItem, how: PlayHow, chooseSource: Boolean) =
+        music.carryOut("play ${item.name} $how" + if (chooseSource) " on HEOS" else "")
+
+    override suspend fun removeFavourite(item: MusicItem) = music.carryOut("remove favourite ${item.name}")
+
+    override suspend fun saveStation() = music.carryOut("save station")
 
     private fun note(call: String, zone: ZoneId = ZoneId.MAIN): CommandOutcome {
         calls += if (zone == ZoneId.MAIN) call else "$call in zone 2"

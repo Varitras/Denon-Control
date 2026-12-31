@@ -5,6 +5,8 @@ import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.core.BlockReason
 import io.github.varitras.denoncontrol.core.CommandOutcome
 import io.github.varitras.denoncontrol.core.DeviceException
+import io.github.varitras.denoncontrol.core.MusicException
+import io.github.varitras.denoncontrol.core.PlayHow
 import io.github.varitras.denoncontrol.core.RefusalReason
 import io.github.varitras.denoncontrol.receiver.Notice
 
@@ -15,6 +17,9 @@ fun noticeText(resources: Resources, notice: Notice): String? = when (notice) {
     is Notice.Devices -> deviceProblemText(resources, notice.problem)
     Notice.SettingsReset -> resources.getString(R.string.settings_reset)
     Notice.SettingsNotSaved -> resources.getString(R.string.settings_not_saved)
+    is Notice.MusicStarted -> resources.getString(startedText(notice.how), notice.title)
+    Notice.StationSaved -> resources.getString(R.string.music_saved)
+    is Notice.Music -> resources.getString(musicProblemText(notice.problem))
 }
 
 private fun outcomeText(resources: Resources, outcome: CommandOutcome): String? = when (outcome) {
@@ -41,6 +46,23 @@ private fun refusalText(resources: Resources, reason: RefusalReason): String = w
     RefusalReason.ServiceUnavailable -> resources.getString(R.string.refused_service)
     RefusalReason.ListChanged -> resources.getString(R.string.refused_list_changed)
     is RefusalReason.Failed -> resources.getString(R.string.refused_failed)
+}
+
+private fun startedText(how: PlayHow): Int = when (how) {
+    PlayHow.NOW, PlayHow.REPLACE_QUEUE -> R.string.music_plays
+    PlayHow.NEXT -> R.string.music_plays_next
+    PlayHow.AT_END -> R.string.music_appended
+}
+
+fun musicProblemText(problem: MusicException): Int = when (problem) {
+    is MusicException.NotConnected -> R.string.not_connected
+    is MusicException.NoAnswer -> R.string.music_no_answer
+    is MusicException.SignedOut -> R.string.music_signed_out
+    is MusicException.ServiceSignedOut -> R.string.music_service_signed_out
+    is MusicException.ReceiverOff -> R.string.receiver_off
+    is MusicException.Changed -> R.string.music_favourites_changed
+    is MusicException.OtherSource -> R.string.refused_not_streaming
+    is MusicException.Failed -> R.string.refused_failed
 }
 
 /** Why a control is greyed. */

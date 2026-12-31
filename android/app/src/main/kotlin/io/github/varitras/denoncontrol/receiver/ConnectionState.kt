@@ -4,6 +4,8 @@ import io.github.varitras.denoncontrol.core.CommandOutcome
 import io.github.varitras.denoncontrol.core.Connection
 import io.github.varitras.denoncontrol.core.Device
 import io.github.varitras.denoncontrol.core.DeviceException
+import io.github.varitras.denoncontrol.core.MusicException
+import io.github.varitras.denoncontrol.core.PlayHow
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.SourceView
 
@@ -47,6 +49,13 @@ sealed interface Notice {
     data object SettingsReset : Notice
 
     data object SettingsNotSaved : Notice
+
+    /** The music called [title] was started or queued. */
+    data class MusicStarted(val title: String, val how: PlayHow) : Notice
+
+    data object StationSaved : Notice
+
+    data class Music(val problem: MusicException) : Notice
 }
 
 /** All the app shows, apart from what only one screen knows. */

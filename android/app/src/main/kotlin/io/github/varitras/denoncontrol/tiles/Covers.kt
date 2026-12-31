@@ -35,12 +35,7 @@ class Covers(
     }
 
     private fun decode(file: ByteArray): Cover? {
-        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(file, 0, file.size, options)
-        val side = maxOf(options.outWidth, options.outHeight)
-        options.inSampleSize = generateSequence(1) { it * 2 }.first { side / it <= LARGEST_SIDE }
-        options.inJustDecodeBounds = false
-        val picture = BitmapFactory.decodeByteArray(file, 0, file.size, options) ?: return null
+        val picture = decodePicture(file, LARGEST_SIDE) ?: return null
         val small = picture.scale(SAMPLE_SIDE, SAMPLE_SIDE)
         val pixels = IntArray(SAMPLE_SIDE * SAMPLE_SIDE)
         small.getPixels(pixels, 0, SAMPLE_SIDE, 0, 0, SAMPLE_SIDE, SAMPLE_SIDE)
@@ -56,6 +51,16 @@ class Covers(
         /** Pixels, enough to tell the colours apart. */
         const val SAMPLE_SIDE = 32
     }
+}
+
+/** The picture in [file], halved until neither side is longer than [largestSide] pixels. */
+internal fun decodePicture(file: ByteArray, largestSide: Int): Bitmap? {
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(file, 0, file.size, options)
+    val side = maxOf(options.outWidth, options.outHeight)
+    options.inSampleSize = generateSequence(1) { it * 2 }.first { side / it <= largestSide }
+    options.inJustDecodeBounds = false
+    return BitmapFactory.decodeByteArray(file, 0, file.size, options)
 }
 
 private const val HUE_GROUPS = 12
