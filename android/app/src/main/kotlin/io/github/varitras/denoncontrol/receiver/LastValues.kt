@@ -9,6 +9,7 @@ import io.github.varitras.denoncontrol.core.SignalKind
 import io.github.varitras.denoncontrol.core.SignalView
 import io.github.varitras.denoncontrol.core.SleepView
 import io.github.varitras.denoncontrol.core.SoundView
+import io.github.varitras.denoncontrol.core.SourceView
 import io.github.varitras.denoncontrol.core.VideoValue
 import io.github.varitras.denoncontrol.core.ZoneView
 
@@ -48,12 +49,15 @@ private fun ZoneView.completedFrom(before: ZoneView) = copy(
     fixedVolume = fixedVolume ?: before.fixedVolume,
     // With the volume the main zone can be controlled, and what is shown then is that of now.
     muted = muted ?: before.muted.takeIf { volume == null },
-    source = source ?: before.source,
+    source = source?.namedFrom(before.source) ?: before.source,
     sleep = if (sleep == SleepView.Unknown) before.sleep else sleep,
     quickSelect = quickSelect ?: before.quickSelect,
     // A step from an old volume could end anywhere.
     takesCommands = takesCommands && volume != null
 )
+
+/** The receiver tells the names it gave its sources a little later than the source. */
+private fun SourceView.namedFrom(before: SourceView?) = if (name == token && before?.token == token) before else this
 
 private fun SoundView.namedFrom(before: SoundView): SoundView {
     // Without its menu the receiver tells the mode by a code in capitals.

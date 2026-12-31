@@ -160,6 +160,7 @@ class VolumeControlTest {
     @Test
     fun `steps from outside end at the receiver's own limit`() {
         val bench = online(volume = -20f, maximum = -20f)
+        assertEquals(VolumeSteps(120, 120), VolumeSteps.of(bench.volume))
         bench.model.stepVolumeFromOutside(isUp = true)
         bench.settle()
         assertEquals(emptyList<String>(), bench.steps)

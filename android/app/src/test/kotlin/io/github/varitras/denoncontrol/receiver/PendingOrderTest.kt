@@ -61,6 +61,12 @@ class PendingOrderTest {
     }
 
     @Test
+    fun `nothing is switched while the receiver takes no commands yet`() {
+        val reading = state(receiverView(Connection.Reading, takesCommands = false), ConnectionState.Reading)
+        for (order in Order.entries) assertEquals(order.name, OrderStep.Wait, next(order, reading))
+    }
+
+    @Test
     fun `a receiver that is off can be switched on, and nothing else`() {
         val off = state(receiverView(power = false), canSet = false)
         for (order in Order.entries) {

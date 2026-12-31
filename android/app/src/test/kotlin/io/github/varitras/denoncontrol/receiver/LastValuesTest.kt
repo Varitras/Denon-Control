@@ -85,6 +85,16 @@ class LastValuesTest {
     }
 
     @Test
+    fun `a source whose name is still to come has the one of before`() {
+        val nameless = before.main.source!!.copy(name = "MPLAY")
+        val now = empty.copy(main = empty.main.copy(source = nameless))
+        assertEquals(before.main.source, now.completedFrom(before).main.source)
+        val other = nameless.copy(token = "DVD", name = "DVD")
+        val changed = empty.copy(main = empty.main.copy(source = other))
+        assertEquals(other, changed.completedFrom(before).main.source)
+    }
+
+    @Test
     fun `a title is kept until the receiver names another source`() {
         val playing = before.copy(playing = song("Slow River"))
         assertEquals("Slow River", empty.completedFrom(playing).playing?.title)

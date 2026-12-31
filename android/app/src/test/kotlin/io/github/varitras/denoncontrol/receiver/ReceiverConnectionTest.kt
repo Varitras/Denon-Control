@@ -423,6 +423,15 @@ class ReceiverConnectionTest {
     }
 
     @Test
+    fun `a tap that says off never switches on`() {
+        val bench = bench(LIVING_ROOM)
+        bench.tap(Order.SwitchOff)
+        bench.link.goOnline(receiverView(power = false))
+        bench.settle()
+        assertEquals("switched off by somebody else meanwhile", listOf("power false"), bench.sent)
+    }
+
+    @Test
     fun `five quick taps without a connection are one step`() {
         val bench = bench(LIVING_ROOM)
         repeat(5) { bench.tap(Order.Louder) }
@@ -491,6 +500,29 @@ class ReceiverConnectionTest {
         assertFalse(bench.link.showsHdmiValues)
         bench.enter()
         assertTrue(bench.link.showsHdmiValues)
+    }
+
+    @Test
+    fun `the lock screen goes with the receiver chosen, renamed and removed in the app`() {
+        val bench = bench(LIVING_ROOM, CINEMA)
+        bench.enterOnline()
+        bench.enter(user = ConnectionUser.LockScreen)
+        bench.model.choose(CINEMA)
+        bench.settle()
+        bench.link.goOnline(receiverView(volume = -20f))
+        bench.model.rename(CINEMA, "Den") {}
+        bench.model.leave()
+        bench.pass(60_000)
+        assertEquals("Den", bench.state.receiver)
+        assertEquals(ConnectionState.Connected, bench.connection)
+        bench.enter()
+        bench.model.remove("Den")
+        bench.settle()
+        assertEquals(LIVING_ROOM, bench.state.receiver)
+        assertEquals("open $LIVING_ROOM", bench.link.calls.last())
+        bench.model.remove(LIVING_ROOM)
+        bench.settle()
+        assertEquals(ConnectionState.NoReceiver, bench.connection)
     }
 
     @Test
