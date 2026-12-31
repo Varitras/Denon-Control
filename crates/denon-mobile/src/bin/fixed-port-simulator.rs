@@ -14,14 +14,22 @@
 //!   `night.png`, `-` for none, and with `slow-` before the name the picture takes 3 seconds
 //! - `queue <title>|<title>`, `progress <position> <duration>` in milliseconds
 //! - `standby on|off`, `drop` (connections end and nothing answers), `back`
-//! - `sent`, `heos`: what the app sent so far, without its questions
+//! - `sent`, `heos`: what the app sent so far, without its questions; `library`: what it asked of
+//!   the music lists and what it started there
+//! - `nothing`: HEOS plays nothing any more
+//! - `account in|out`: whether somebody is signed in to HEOS
+//! - `service on|off`: whether Amazon, which nobody signed in to at first, lets the app in
+//! - `delay <milliseconds>`: how long HEOS takes for every answer; above 3000 the app gives up
+//! - `favourites <name>|<name>`: other favourites than the ones at the start, none without a name
 
 use std::io::Cursor;
 use std::net::Ipv4Addr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use denon_core::{DevicePorts, SimulatedReceiver, SimulatorProfile};
+use denon_core::{
+    DevicePorts, HistoryKind, LibrarySection, SimulatedMusic, SimulatedReceiver, SimulatorProfile,
+};
 use image::{ImageFormat, Rgb, RgbImage};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
@@ -54,6 +62,39 @@ const INVENTED_NAMES: [(&str, &str); 2] =
     [("ARTIST_NAME", "Nora Vale"), ("ALBUM_TITLE", "Open Water")];
 const DIRAC_SLOTS: [(&str, &str); 2] = [("OPDLSSL1NAME", "Reference"), ("OPDLSSL2NAME", "Evening")];
 const FIRST_SONGS: [&str; 4] = ["Slow River", "Paper Boats", "North Window", "Late Train"];
+
+const TUNEIN: i64 = 3;
+const TIDAL: i64 = 10;
+const AMAZON: i64 = 13;
+const COVERS: [&str; 3] = ["lake.png", "dunes.png", "night.png"];
+const STATIONS: [&str; 6] = [
+    "Radio North (Jazz)",
+    "Harbour FM (News)",
+    "Night Owl Radio (Electronic)",
+    "Radio South",
+    "Classic Coast (Classical)",
+    "The Long Wave Station for Everything Between Midnight and Dawn (Talk)",
+];
+const GENRES: [&str; 7] = [
+    "Blues",
+    "Classical",
+    "Electronic",
+    "Folk",
+    "Jazz",
+    "Pop",
+    "Rock",
+];
+const ALBUMS: [&str; 5] = [
+    "Open Water",
+    "Paper Boats",
+    "North Window",
+    "Tin Roof Sessions",
+    "Ferry Timetable",
+];
+const LONG_PLAYLIST: &str = "Long Drive";
+const PLAYLISTS: [&str; 3] = ["Evening", "Kitchen", LONG_PLAYLIST];
+/// More than HEOS gives out in one page.
+const LONG_PLAYLIST_LENGTH: usize = 240;
 
 /// The value of a signal that has none.
 const NOTHING: &str = "---";
@@ -239,6 +280,111 @@ impl Scene {
     }
 }
 
+fn id_of(name: &str) -> String {
+    name.to_lowercase().replace(' ', "-")
+}
+
+/// The music to choose from, with covers loaded from `address`.
+struct Shelf<'a> {
+    address: &'a str,
+}
+
+impl Shelf<'_> {
+    /// Every fifth entry has no picture.
+    fn pictured(&self, index: usize, entry: SimulatedMusic) -> SimulatedMusic {
+        if index % 5 == 3 {
+            return entry;
+        }
+        let cover = COVERS[index % COVERS.len()];
+        entry.with_picture(&cover_url(self.address, cover))
+    }
+
+    fn all(
+        &self,
+        names: &[&str],
+        entry: impl Fn(&str, &str) -> SimulatedMusic,
+    ) -> Vec<SimulatedMusic> {
+        let entries = names.iter().enumerate();
+        entries
+            .map(|(index, name)| self.pictured(index, entry(name, &id_of(name))))
+            .collect()
+    }
+
+    fn fill(&self, receiver: &SimulatedReceiver) {
+        let stations = self.all(&STATIONS, SimulatedMusic::station);
+        let songs = self.all(&FIRST_SONGS, SimulatedMusic::song);
+        let albums = self.all(&ALBUMS, SimulatedMusic::album);
+        let playlists = self.all(&PLAYLISTS, SimulatedMusic::playlist);
+        for (section, entries) in [
+            (LibrarySection::Favourites, stations[..5].to_vec()),
+            (
+                LibrarySection::History(HistoryKind::Stations),
+                stations[1..].to_vec(),
+            ),
+            (LibrarySection::History(HistoryKind::Tracks), songs.clone()),
+            (LibrarySection::Playlists, playlists.clone()),
+        ] {
+            receiver.set_heos_library(section, entries);
+        }
+        for (source, cover) in [(TUNEIN, "dunes.png"), (TIDAL, "night.png")] {
+            receiver.set_heos_source_picture(source, &cover_url(self.address, cover));
+        }
+        self.fill_radio(receiver, &stations);
+        self.fill_service(receiver, &albums, &songs, playlists);
+        receiver.set_heos_level(AMAZON, None, albums);
+    }
+
+    fn fill_radio(&self, receiver: &SimulatedReceiver, stations: &[SimulatedMusic]) {
+        let genres = GENRES.map(|genre| SimulatedMusic::folder(genre, genre));
+        for genre in GENRES {
+            receiver.set_heos_level(TUNEIN, Some(genre), stations.to_vec());
+        }
+        receiver.set_heos_level(TUNEIN, None, genres.to_vec());
+        receiver.set_heos_searches(TUNEIN, &[(4, "Station", stations.to_vec())]);
+    }
+
+    fn fill_service(
+        &self,
+        receiver: &SimulatedReceiver,
+        albums: &[SimulatedMusic],
+        songs: &[SimulatedMusic],
+        playlists: Vec<SimulatedMusic>,
+    ) {
+        let top = [
+            SimulatedMusic::folder("Albums", "albums"),
+            SimulatedMusic::folder("Playlists", "playlists"),
+            SimulatedMusic::folder("Empty Folder", "empty"),
+        ];
+        receiver.set_heos_level(TIDAL, None, top.to_vec());
+        receiver.set_heos_level(TIDAL, Some("albums"), albums.to_vec());
+        receiver.set_heos_level(TIDAL, Some("playlists"), playlists.clone());
+        for name in ALBUMS.iter().chain(&PLAYLISTS) {
+            receiver.set_heos_level(TIDAL, Some(&id_of(name)), songs.to_vec());
+        }
+        // The first page holds only what is of no use to the app.
+        let useless = |number: usize| SimulatedMusic::unusable(&format!("Not for sale {number}"));
+        let song = |number: usize| {
+            let name = format!("Track {number}");
+            self.pictured(number, SimulatedMusic::song(&name, &name))
+        };
+        let long = (1..=100)
+            .map(useless)
+            .chain((1..=LONG_PLAYLIST_LENGTH).map(song));
+        receiver.set_heos_level(TIDAL, Some(&id_of(LONG_PLAYLIST)), long.collect());
+        let artist = SimulatedMusic::artist("Nora Vale", "albums");
+        let kinds = [
+            (1, "Artist", vec![artist]),
+            (2, "Album", albums.to_vec()),
+            (3, "Playlist", playlists),
+        ];
+        receiver.set_heos_searches(TIDAL, &kinds);
+    }
+}
+
+fn cover_url(address: &str, cover: &str) -> String {
+    format!("http://{address}:{COVER_PORT}/{cover}")
+}
+
 async fn listen(port: u16) -> TcpListener {
     TcpListener::bind((Ipv4Addr::LOCALHOST, port))
         .await
@@ -409,7 +555,7 @@ impl Remote {
         let url = if cover == NO_COVER {
             String::new()
         } else {
-            format!("http://{}:{COVER_PORT}/{cover}", self.address)
+            cover_url(&self.address, cover)
         };
         self.receiver.set_heos_media_kind(kind);
         self.receiver.set_heos_image_url(&url);
@@ -432,6 +578,16 @@ impl Remote {
         let (position, duration) = (position.parse().ok()?, duration.parse().ok()?);
         self.receiver.inject_heos_progress(position, duration);
         Some(())
+    }
+
+    fn favourites(&self, names: &str) {
+        let shelf = Shelf {
+            address: &self.address,
+        };
+        let names: Vec<&str> = names.split('|').filter(|name| !name.is_empty()).collect();
+        let entries = shelf.all(&names, SimulatedMusic::station);
+        self.receiver
+            .set_heos_library(LibrarySection::Favourites, entries);
     }
 
     fn sent(&self) -> String {
@@ -462,6 +618,15 @@ impl Remote {
             }
             "back" => receiver.set_answering(true),
             "sent" => return Ok(self.sent()),
+            "nothing" => receiver.play_nothing_on_heos(),
+            "account" => receiver.set_heos_signed_in(rest == "in"),
+            "service" => receiver.set_heos_service_refusing(AMAZON, rest != "on"),
+            "delay" => {
+                let milliseconds = rest.parse().map_err(|_| "needs milliseconds")?;
+                receiver.set_heos_reply_delay(Duration::from_millis(milliseconds));
+            }
+            "favourites" => self.favourites(rest),
+            "library" => return Ok(receiver.heos_library_requests().join(";")),
             "heos" => return Ok(receiver.heos_playback_requests().join(";")),
             _ => return Err("unknown command"),
         }
@@ -514,6 +679,7 @@ async fn main() {
     tokio::spawn(serve_covers());
     tokio::spawn(answer_sets(Arc::clone(&receiver)));
     receiver.set_heos_queue(&FIRST_SONGS);
+    Shelf { address: &address }.fill(&receiver);
     if profile == SimulatorProfile::X3800h {
         for (value, name) in DIRAC_SLOTS {
             receiver.change_in_setup_menu(value, name);
@@ -548,11 +714,22 @@ mod tests {
             receiver: Arc::new(receiver),
             address: EMULATOR_HOST.to_owned(),
         };
-        for command in ["line MV40", "song night.png Late Train", "standby on"] {
+        for command in [
+            "line MV40",
+            "song night.png Late Train",
+            "standby on",
+            "nothing",
+            "account out",
+            "service on",
+            "delay 4000",
+            "favourites",
+            "favourites Radio North|Radio South",
+        ] {
             assert_eq!(remote.carry_out(command), Ok(String::new()), "{command}");
         }
         assert!(remote.carry_out("song night.png").is_err());
         assert!(remote.carry_out("dance").is_err());
+        assert!(remote.carry_out("delay long").is_err());
         assert!(remote.carry_out("scene opera").is_err());
         for scene in SCENES {
             let command = format!("scene {}", scene.name);
