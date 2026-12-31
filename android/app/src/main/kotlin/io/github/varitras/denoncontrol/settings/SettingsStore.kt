@@ -28,6 +28,10 @@ class SettingsStore(directory: File) {
     @get:Synchronized
     val home: HomeSettings get() = homeSettingsOf(values.optionalObject(HOME) ?: JSONObject())
 
+    /** Whether the receiver can be controlled from the lock screen. */
+    @get:Synchronized
+    val isOnLockScreen: Boolean get() = values.optBoolean(LOCK_SCREEN)
+
     /** Whether the file could not be used and the app starts without; `true` only once. */
     @Synchronized
     fun takeDamage(): Boolean {
@@ -46,6 +50,13 @@ class SettingsStore(directory: File) {
     @Throws(IOException::class)
     fun saveReceiver(name: String?) {
         values.put(RECEIVER, name)
+        save()
+    }
+
+    @Synchronized
+    @Throws(IOException::class)
+    fun saveOnLockScreen(isWanted: Boolean) {
+        values.put(LOCK_SCREEN, isWanted)
         save()
     }
 
@@ -117,6 +128,7 @@ class SettingsStore(directory: File) {
         const val CURRENT_FORMAT = 1
         const val RECEIVER = "receiver"
         const val HOME = "home"
+        const val LOCK_SCREEN = "lockScreen"
         const val RECENT_SOURCES_OF = "recentSources"
     }
 }

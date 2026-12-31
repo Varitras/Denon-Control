@@ -49,6 +49,7 @@ import io.github.varitras.denoncontrol.receiver.ConnectionState
 import io.github.varitras.denoncontrol.receiver.Notice
 import io.github.varitras.denoncontrol.receiver.ReceiverConnection
 import io.github.varitras.denoncontrol.receiver.ReceiverControls
+import io.github.varitras.denoncontrol.receiver.heading
 import io.github.varitras.denoncontrol.tiles.HomeModel
 import io.github.varitras.denoncontrol.tiles.HomeSheet
 import io.github.varitras.denoncontrol.tiles.HomeState
@@ -62,7 +63,6 @@ import io.github.varitras.denoncontrol.ui.home.LocalCoverMotion
 import io.github.varitras.denoncontrol.ui.home.PageSwitcher
 import io.github.varitras.denoncontrol.ui.home.RunningZone2
 import io.github.varitras.denoncontrol.ui.home.TileStore
-import io.github.varitras.denoncontrol.ui.home.heading
 import io.github.varitras.denoncontrol.ui.home.showsHdmiValues
 import io.github.varitras.denoncontrol.ui.more.AboutPage
 import io.github.varitras.denoncontrol.ui.more.AppearancePage

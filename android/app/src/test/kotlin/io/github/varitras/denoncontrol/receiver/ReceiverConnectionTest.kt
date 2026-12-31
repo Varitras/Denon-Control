@@ -464,6 +464,19 @@ class ReceiverConnectionTest {
     }
 
     @Test
+    fun `the controls on the lock screen are off at first and stay as they are set`() {
+        val bench = bench(LIVING_ROOM)
+        bench.enter()
+        assertFalse(bench.state.isOnLockScreen)
+        repeat(3) { bench.model.setOnLockScreen(it % 2 == 0) }
+        bench.settle()
+        assertTrue(bench.state.isOnLockScreen)
+        val next = bench(LIVING_ROOM)
+        next.enter()
+        assertTrue(next.state.isOnLockScreen)
+    }
+
+    @Test
     fun `the connection stays until its last user has gone`() {
         val bench = bench(LIVING_ROOM)
         bench.enterOnline()

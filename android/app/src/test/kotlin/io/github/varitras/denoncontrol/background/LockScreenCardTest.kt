@@ -1,0 +1,119 @@
+package io.github.varitras.denoncontrol.background
+
+import io.github.varitras.denoncontrol.core.PlayingState
+import io.github.varitras.denoncontrol.core.ReceiverView
+import io.github.varitras.denoncontrol.receiver.AppState
+import io.github.varitras.denoncontrol.receiver.ConnectionState
+import io.github.varitras.denoncontrol.receiver.Scenes
+import io.github.varitras.denoncontrol.receiver.VolumeState
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+
+@RunWith(RobolectricTestRunner::class)
+class LockScreenCardTest {
+    private val resources = RuntimeEnvironment.getApplication().resources
+
+    private fun state(view: ReceiverView, connection: ConnectionState = ConnectionState.Connected) =
+        AppState(VolumeState(minimum = -80f), connection, receiver = "Living room", view = view, viewAt = 7)
+
+    private fun card(
+        view: ReceiverView,
+        connection: ConnectionState = ConnectionState.Connected,
+        isScreenOn: Boolean = true
+    ) = LockScreenCard.of(state(view, connection), isScreenOn, resources)
+
+    @Test
+    fun `music has its title, its cover and the keys of a player`() {
+        val music = Scenes.music.run { copy(playing = playing?.copy(coverUrl = "http://192.0.2.1/lake.png")) }
+        val buttons =
+            listOf(CardButton.Previous, CardButton.Pause, CardButton.Next, CardButton.Mute, CardButton.End)
+        val shown = LockScreenCard(
+            "Paper Boats",
+            "Nora Vale · Living room",
+            "http://192.0.2.1/lake.png",
+            isPlaying = true,
+            buttons
+        )
+        assertEquals(shown, card(music))
+        assertEquals(CardProgress(60_000, 180_000, at = 7), LockScreenCard.progress(state(music)))
+    }
+
+    @Test
+    fun `paused music can go on`() {
+        val paused = card(Scenes.music.run { copy(playing = playing?.copy(state = PlayingState.PAUSED)) })
+        assertFalse(paused.isPlaying)
+        assertTrue(CardButton.Play in paused.buttons)
+        assertFalse(CardButton.Pause in paused.buttons)
+    }
+
+    @Test
+    fun `a station has nothing to skip and no end`() {
+        val station = card(Scenes.station)
+        assertEquals("The Evening Programme", station.title)
+        assertEquals("Radio North · Living room", station.detail)
+        assertEquals(listOf(CardButton.Pause, CardButton.Mute, CardButton.End), station.buttons)
+    }
+
+    @Test
+    fun `a film shows what arrives and has the keys of the volume`() {
+        val film = card(Scenes.film)
+        assertEquals("Dolby Atmos · 7.1 → 7.1.4", film.title)
+        assertEquals("Media Player · 4K24 HDR10 · Living room", film.detail)
+        assertNull(film.coverUrl)
+        assertTrue(film.isPlaying)
+        assertEquals(listOf(CardButton.Softer, CardButton.Louder, CardButton.Mute, CardButton.End), film.buttons)
+    }
+
+    @Test
+    fun `with the screen off nothing is named that may have changed unnoticed`() {
+        assertEquals("Media Player · 4K24 · Living room", card(Scenes.film, isScreenOn = false).detail)
+    }
+
+    @Test
+    fun `a source without a picture names none, one without a signal says so`() {
+        assertEquals("TV Audio · Living room", card(Scenes.television).detail)
+        val off = card(Scenes.playerOff)
+        assertEquals("No signal", off.title)
+        assertEquals("Media Player · Living room", off.detail)
+    }
+
+    @Test
+    fun `before the signal is read the source stands in its place`() {
+        val unread = Scenes.nothing.copy(main = Scenes.film.main)
+        assertEquals("Media Player", card(unread).title)
+        assertEquals("Living room", card(unread).detail)
+    }
+
+    @Test
+    fun `a muted receiver can be heard again`() {
+        val muted = card(Scenes.film.run { copy(main = main.copy(muted = true)) })
+        assertTrue(CardButton.Unmute in muted.buttons)
+        assertFalse(CardButton.Mute in muted.buttons)
+    }
+
+    @Test
+    fun `in standby there is nothing to press but the end`() {
+        val standby = card(Scenes.film.run { copy(main = main.copy(power = false)) })
+        assertEquals(LockScreenCard("Standby", "Living room"), standby)
+        assertEquals(listOf(CardButton.End), standby.buttons)
+    }
+
+    @Test
+    fun `without a connection no old value is shown as one of now`() {
+        val titles = listOf(
+            ConnectionState.Connecting to "Updating…",
+            ConnectionState.Reading to "Updating…",
+            ConnectionState.Waiting(until = 0) to "Receiver not reachable",
+            ConnectionState.NoWifi to "No Wi-Fi"
+        )
+        for ((connection, title) in titles) {
+            assertEquals(LockScreenCard(title, "Living room"), card(Scenes.music, connection))
+        }
+    }
+}

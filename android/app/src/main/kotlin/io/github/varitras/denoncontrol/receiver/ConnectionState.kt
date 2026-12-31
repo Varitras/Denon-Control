@@ -71,6 +71,10 @@ data class AppState(
     val viewAt: Long = 0,
     /** Until when [view] had the values of now, in milliseconds since 1970; `null` when never. */
     val valuesAt: Long? = null,
+    /** The user wants to control the receiver from the lock screen. */
+    val isOnLockScreen: Boolean = false,
+    /** The app is on the screen. */
+    val isVisible: Boolean = false,
     /** Somebody needs the connection. */
     val isWanted: Boolean = false,
     /** The receiver did not answer the last time it was tried. */

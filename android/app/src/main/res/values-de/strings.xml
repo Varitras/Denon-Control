@@ -59,6 +59,7 @@
     <string name="volume">Lautstärke</string>
     <string name="mute">Stumm</string>
     <string name="muted">Stumm</string>
+    <string name="unmute">Ton wieder an</string>
     <string name="volume_unknown">noch unbekannt</string>
     <string name="loud_reason">Lauter als 0 dB geht nur mit Erlaubnis.</string>
     <string name="loud_allow">Laut erlauben</string>
@@ -319,6 +320,11 @@
     <string name="follow_source_about">Zeigt bei reinen Tonquellen Musik, sonst Kino</string>
     <string name="language">Sprache</string>
     <string name="language_about">In den Einstellungen von Android</string>
+
+    <string name="lock_screen">Sperrbildschirm</string>
+    <string name="lock_screen_about">Steuert den Receiver auch bei gesperrtem Handy. Hält dafür die Verbindung im Hintergrund.</string>
+    <string name="controls_end">Beenden</string>
+
     <string name="about">Über die App</string>
     <string name="about_about">Version und Lizenzen</string>
     <string name="version">Version %1$s, MIT-Lizenz</string>

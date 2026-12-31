@@ -40,7 +40,7 @@ import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.receiver.AppState
 import io.github.varitras.denoncontrol.receiver.ConnectionState
 import io.github.varitras.denoncontrol.receiver.ReceiverConnection
-import io.github.varitras.denoncontrol.ui.home.heading
+import io.github.varitras.denoncontrol.receiver.heading
 import io.github.varitras.denoncontrol.ui.parts.FittingText
 import io.github.varitras.denoncontrol.ui.theme.Shapes
 import io.github.varitras.denoncontrol.ui.theme.Sizes

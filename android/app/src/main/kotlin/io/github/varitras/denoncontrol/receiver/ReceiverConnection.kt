@@ -65,6 +65,10 @@ class ReceiverConnection(
     private var onlineAt = 0L
     private var isAdding = false
 
+    /** Read on another thread when it is saved. */
+    @Volatile
+    private var isOnLockScreen = false
+
     /** The setup shown now has begun its search. */
     private var hasSearched = false
     private var notice: Notice? = null
@@ -113,6 +117,7 @@ class ReceiverConnection(
         users.leave(user, isForGood)
         if (user == ConnectionUser.Screen) leaveScreen(isForGood)
         endWhenUnused()
+        publish()
     }
 
     /** A tap outside the app: connects for a moment, and carries out the [order] if there is one. */
@@ -206,6 +211,13 @@ class ReceiverConnection(
         if (listener == null) return
         change(facts.copy(connection = Connection.Connecting))
         inTurn { link.networkChanged() }
+    }
+
+    fun setOnLockScreen(isWanted: Boolean) {
+        isOnLockScreen = isWanted
+        publish()
+        // The last of several quick changes is what every one of them saves.
+        scope.launch { save { settings.saveOnLockScreen(isOnLockScreen) } }
     }
 
     fun openSetup() {
@@ -343,7 +355,10 @@ class ReceiverConnection(
         isLoading = true
         scope.launch {
             // Together: the way back to the main thread is long while the first page is built there.
-            val (shownLast, lastValues) = withContext(disk) { settings.receiver.let { it to it?.let(cache::load) } }
+            val (shownLast, lastValues) = withContext(disk) {
+                isOnLockScreen = settings.isOnLockScreen
+                settings.receiver.let { it to it?.let(cache::load) }
+            }
             readDevices()
             isLoading = false
             val names = facts.devices.orEmpty().map(Device::name)
@@ -511,6 +526,8 @@ class ReceiverConnection(
             view = view,
             viewAt = facts.reportedAt,
             valuesAt = valuesAt,
+            isOnLockScreen = isOnLockScreen,
+            isVisible = users.isHere(ConnectionUser.Screen),
             isWanted = users.isNeeded,
             isUnreachable = isUnreachable,
             isPlayingOld = view?.playing != null && told?.playing == null,

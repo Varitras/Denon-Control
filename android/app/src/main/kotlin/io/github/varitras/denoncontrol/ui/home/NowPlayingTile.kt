@@ -60,6 +60,7 @@ import io.github.varitras.denoncontrol.core.PlayingView
 import io.github.varitras.denoncontrol.core.Reading
 import io.github.varitras.denoncontrol.core.SignalKind
 import io.github.varitras.denoncontrol.core.SourceKind
+import io.github.varitras.denoncontrol.receiver.heading
 import io.github.varitras.denoncontrol.tiles.TileSize
 import io.github.varitras.denoncontrol.ui.parts.FittingText
 import io.github.varitras.denoncontrol.ui.parts.Shown
@@ -81,9 +82,6 @@ private const val LARGEST_COVER = 0.42f
 /** About half of the tile on a small phone. */
 private val SOUND_LINE = 150.dp
 private const val PROGRESS_MILLISECONDS = 500L
-
-/** Title or station, whichever there is; `null` for a source that tells neither. */
-val PlayingView.heading: String? get() = title ?: station
 
 @Composable
 fun NowPlayingTile(content: HomeContent, size: TileSize) {

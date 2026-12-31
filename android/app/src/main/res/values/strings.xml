@@ -59,6 +59,7 @@
     <string name="volume">Volume</string>
     <string name="mute">Mute</string>
     <string name="muted">Muted</string>
+    <string name="unmute">Unmute</string>
     <string name="volume_unknown">not known yet</string>
     <string name="decibels" translatable="false">%1$s dB</string>
     <string name="loud_reason">Louder than 0 dB needs permission.</string>
@@ -347,6 +348,11 @@
     <string name="follow_source_about">Shows Music for sound only, else Cinema</string>
     <string name="language">Language</string>
     <string name="language_about">In Android’s settings</string>
+
+    <string name="lock_screen">Lock screen</string>
+    <string name="lock_screen_about">Controls the receiver while the phone is locked. Keeps the connection in the background for it.</string>
+    <string name="controls_end">End</string>
+
     <string name="about">About the app</string>
     <string name="about_about">Version and licences</string>
     <string name="app_name" translatable="false">Denon Control</string>

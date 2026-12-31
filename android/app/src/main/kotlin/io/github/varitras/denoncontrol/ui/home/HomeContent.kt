@@ -3,6 +3,7 @@ package io.github.varitras.denoncontrol.ui.home
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.SourceKind
 import io.github.varitras.denoncontrol.receiver.ReceiverControls
+import io.github.varitras.denoncontrol.receiver.heading
 import io.github.varitras.denoncontrol.tiles.Cover
 import io.github.varitras.denoncontrol.tiles.HomeSheet
 import io.github.varitras.denoncontrol.tiles.TileKind

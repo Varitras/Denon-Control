@@ -59,12 +59,12 @@ import io.github.varitras.denoncontrol.core.PlaybackTask
 import io.github.varitras.denoncontrol.core.PlayingView
 import io.github.varitras.denoncontrol.core.RepeatMode
 import io.github.varitras.denoncontrol.core.ZoneId
+import io.github.varitras.denoncontrol.receiver.heading
 import io.github.varitras.denoncontrol.tiles.HomeSheet
 import io.github.varitras.denoncontrol.ui.home.CoverPicture
 import io.github.varitras.denoncontrol.ui.home.HomeContent
 import io.github.varitras.denoncontrol.ui.home.PlaybackProgress
 import io.github.varitras.denoncontrol.ui.home.byLine
-import io.github.varitras.denoncontrol.ui.home.heading
 import io.github.varitras.denoncontrol.ui.home.playOrPause
 import io.github.varitras.denoncontrol.ui.home.playbackPosition
 import io.github.varitras.denoncontrol.ui.home.soundLine

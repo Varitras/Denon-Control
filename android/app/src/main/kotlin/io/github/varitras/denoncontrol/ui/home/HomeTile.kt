@@ -43,6 +43,7 @@ import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.core.RoomCorrection
 import io.github.varitras.denoncontrol.core.SleepView
 import io.github.varitras.denoncontrol.core.ZoneId
+import io.github.varitras.denoncontrol.receiver.heading
 import io.github.varitras.denoncontrol.tiles.HomeSheet
 import io.github.varitras.denoncontrol.tiles.Tile
 import io.github.varitras.denoncontrol.tiles.TileKind

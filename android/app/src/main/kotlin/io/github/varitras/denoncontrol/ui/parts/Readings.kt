@@ -2,6 +2,7 @@ package io.github.varitras.denoncontrol.ui.parts
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.core.DiracActive
@@ -11,9 +12,10 @@ import io.github.varitras.denoncontrol.core.RoomCorrection
 import io.github.varitras.denoncontrol.core.SignalKind
 import io.github.varitras.denoncontrol.core.SignalView
 import io.github.varitras.denoncontrol.core.SoundCategory
-import io.github.varitras.denoncontrol.core.SourceKind
 import io.github.varitras.denoncontrol.core.SourceView
 import io.github.varitras.denoncontrol.core.VideoValue
+import io.github.varitras.denoncontrol.receiver.shortFormatName
+import io.github.varitras.denoncontrol.receiver.sourceName
 import java.text.DecimalFormatSymbols
 
 private const val BIT_UNIT = " bit"
@@ -43,18 +45,11 @@ private fun valueText(text: String): String {
     }
 }
 
-private const val FAMILY_MARK = " - "
-private const val DOLBY_AUDIO = "Dolby Audio$FAMILY_MARK"
-
-/**
- * The sound format in full and in short: `Dolby Atmos - TrueHD` is above all Atmos, while in
- * `Dolby Audio - DD+` the family says nothing.
- */
+/** The sound format in full and in short. */
 @Composable
 fun formatNames(format: Reading): List<String> {
     val full = readingText(format)
-    val short = if (full.startsWith(DOLBY_AUDIO)) full.removePrefix(DOLBY_AUDIO) else full.substringBefore(FAMILY_MARK)
-    return listOf(full, short).distinct()
+    return listOf(full, shortFormatName(full)).distinct()
 }
 
 /** One value to show: [texts] from the longest to the shortest wording. */
@@ -105,16 +100,8 @@ val SignalView.isWithoutPicture: Boolean
 val SignalView.toldSampleRate: Reading
     get() = if (sampleRate == Reading.NoSignal && format is Reading.Value) Reading.Unknown else sampleRate
 
-/** The name set at the receiver, which has none for its streaming module. */
 @Composable
-fun sourceName(source: SourceView): String {
-    val isNameless = source.name == source.token
-    return when {
-        source.followsMainZone -> stringResource(R.string.source_follow_main)
-        isNameless && source.kind == SourceKind.STREAMING -> stringResource(R.string.source_streaming)
-        else -> source.name
-    }
-}
+fun sourceName(source: SourceView): String = sourceName(source, LocalResources.current)
 
 @Composable
 fun categoryName(category: SoundCategory): String = stringResource(
