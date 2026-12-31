@@ -1,9 +1,10 @@
 package io.github.varitras.denoncontrol.ui
 
+import android.content.res.Resources
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalResources
 import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.core.VolumeScale
 import io.github.varitras.denoncontrol.receiver.VolumeState
@@ -30,19 +31,32 @@ data class VolumeText(val main: String, val other: String)
 /** [minimum] is the volume at which the receiver's other scale begins; all in decibels. */
 @Composable
 fun volumeText(decibels: Float, minimum: Float, step: Float, scale: VolumeScale): VolumeText {
+    val resources = LocalResources.current
     val locale = LocalConfiguration.current.locales[0]
-    val written = remember(decibels, step, locale) { writtenNumber(decibels, step, locale) }
-    val absolute = remember(decibels, minimum, step, locale) { writtenNumber(decibels - minimum, step, locale) }
-    val relative = stringResource(R.string.decibels, written)
+    return remember(decibels, minimum, step, scale, resources, locale) {
+        volumeText(decibels, minimum, step, scale, resources)
+    }
+}
+
+private fun volumeText(
+    decibels: Float,
+    minimum: Float,
+    step: Float,
+    scale: VolumeScale,
+    resources: Resources
+): VolumeText {
+    val locale = resources.configuration.locales[0]
+    val absolute = writtenNumber(decibels - minimum, step, locale)
+    val relative = resources.getString(R.string.decibels, writtenNumber(decibels, step, locale))
     return when (scale) {
         VolumeScale.ABSOLUTE -> VolumeText(main = absolute, other = relative)
         VolumeScale.DECIBELS -> VolumeText(main = relative, other = absolute)
     }
 }
 
-/** What the main zone's volume changes by. */
-private const val MAIN_ZONE_STEP = 0.5f
-
 @Composable
 fun volumeText(volume: VolumeState): VolumeText? =
-    volume.decibels?.let { volumeText(it, volume.minimum, MAIN_ZONE_STEP, volume.scale) }
+    volume.decibels?.let { volumeText(it, volume.minimum, volume.step, volume.scale) }
+
+fun volumeText(volume: VolumeState, resources: Resources): VolumeText? =
+    volume.decibels?.let { volumeText(it, volume.minimum, volume.step, volume.scale, resources) }

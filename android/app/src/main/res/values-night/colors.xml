@@ -2,4 +2,10 @@
 <resources>
     <!-- Seen for the moment before the first frame, so the same as the surface in Theme.kt. -->
     <color name="window_background">#0F1317</color>
+    <!-- The widget is drawn by the start screen of the phone, with the colours of Theme.kt. -->
+    <color name="widget_surface">#1A2026</color>
+    <color name="widget_button">#2C353E</color>
+    <color name="widget_text">#E6EBF1</color>
+    <color name="widget_quiet">#A9B4C0</color>
+    <color name="widget_accent">#9CC3F2</color>
 </resources>

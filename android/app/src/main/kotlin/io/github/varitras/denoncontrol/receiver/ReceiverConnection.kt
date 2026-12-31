@@ -424,7 +424,7 @@ class ReceiverConnection(
 
     private fun keepValues() {
         val name = receiver ?: return
-        if (facts.state().isUp) valuesAt = wallClock()
+        if (isCurrent(facts)) valuesAt = wallClock()
         val last = KeptView(view ?: return, valuesAt ?: return)
         scope.launch(disk) { cache.save(name, last) }
     }
@@ -518,11 +518,13 @@ class ReceiverConnection(
         publish()
     }
 
+    /** Before everything is read, old values stand among the new ones. */
+    private fun isCurrent(facts: ConnectionFacts) = facts.state() == ConnectionState.Connected
+
     private fun change(new: ConnectionFacts) {
         // Also when a connection ends: until then the values were those of now.
-        val isUp = new.state().isUp
-        if (isUp || facts.state().isUp) valuesAt = wallClock()
-        if (isUp) isUnreachable = false
+        if (isCurrent(facts) || isCurrent(new)) valuesAt = wallClock()
+        if (new.state().isUp) isUnreachable = false
         if (new.connection is Connection.Waiting) isUnreachable = true
         facts = new
         volume.follow(view, new.state().isUp)

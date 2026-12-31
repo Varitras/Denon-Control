@@ -3,4 +3,10 @@
     <color name="icon_background">#474F5B</color>
     <!-- Seen for the moment before the first frame, so the same as the surface in Theme.kt. -->
     <color name="window_background">#F6F8FB</color>
+    <!-- The widget is drawn by the start screen of the phone, with the colours of Theme.kt. -->
+    <color name="widget_surface">#F6F8FB</color>
+    <color name="widget_button">#D6DEE8</color>
+    <color name="widget_text">#161B21</color>
+    <color name="widget_quiet">#4D5864</color>
+    <color name="widget_accent">#255C96</color>
 </resources>

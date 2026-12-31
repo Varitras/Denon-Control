@@ -10,17 +10,23 @@ import io.github.varitras.denoncontrol.core.CoverException
 import io.github.varitras.denoncontrol.core.isSoundOnly
 import io.github.varitras.denoncontrol.music.MusicModel
 import io.github.varitras.denoncontrol.music.Pictures
+import io.github.varitras.denoncontrol.receiver.AppState
 import io.github.varitras.denoncontrol.receiver.LibraryReceiverLink
+import io.github.varitras.denoncontrol.receiver.LocalNetworkPermission
+import io.github.varitras.denoncontrol.receiver.Overview
 import io.github.varitras.denoncontrol.receiver.PhoneNetwork
 import io.github.varitras.denoncontrol.receiver.ReceiverConnection
 import io.github.varitras.denoncontrol.receiver.ViewCache
 import io.github.varitras.denoncontrol.settings.SettingsStore
 import io.github.varitras.denoncontrol.tiles.Covers
 import io.github.varitras.denoncontrol.tiles.HomeModel
+import io.github.varitras.denoncontrol.widget.ReceiverWidget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Holds what exists once per app. */
 class DenonControlApplication : Application() {
@@ -45,6 +51,19 @@ class DenonControlApplication : Application() {
                     ReceiverService.showIntent(this@DenonControlApplication)
                 )
             }
+        }
+        scope.launch { ReceiverWidget.follow(connection.state, this@DenonControlApplication) }
+    }
+
+    /**
+     * For what Android wants to show while the app is not running: reads the receivers and their
+     * last values first, and connects to none.
+     */
+    fun withReceiverKnown(show: (AppState) -> Unit) {
+        scope.launch {
+            connection.setAccess(LocalNetworkPermission.accessNow(this@DenonControlApplication))
+            withTimeoutOrNull(READING) { connection.state.first { Overview.of(it, now = 0) != null } }
+            show(connection.state.value)
         }
     }
 
@@ -74,4 +93,9 @@ class DenonControlApplication : Application() {
     )
 
     fun musicModel(saved: SavedStateHandle) = MusicModel(link, connection.state, pictures, connection::tell, saved)
+
+    private companion object {
+        /** Milliseconds the saved receivers may take; Android lets nobody wait longer than ten seconds. */
+        const val READING = 5_000L
+    }
 }
