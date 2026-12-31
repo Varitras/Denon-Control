@@ -113,7 +113,8 @@ private fun Header(state: MusicState, model: MusicModel, back: () -> Unit, hasTa
             FittingText(titleOf(place), MaterialTheme.typography.headlineLarge, Modifier.asHeading())
             if (!isTop) Path(place?.above.orEmpty())
         }
-        if (hasTabs) MainTabs(state, model, Modifier.weight(1f))
+        // In line with the rows below.
+        if (hasTabs) MainTabs(state, model, Modifier.weight(1f).padding(horizontal = Spacing.gap))
     }
     if (!isTop) return
     Column(
