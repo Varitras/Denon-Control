@@ -21,9 +21,16 @@ class ConnectionBench(
 ) {
     val settings = SettingsStore(directory)
     val cache = ViewCache(directory, appVersion = 1)
-    val model = ReceiverConnection(link, settings, cache, network, CoroutineScope(dispatcher), dispatcher) {
-        dispatcher.scheduler.currentTime
-    }
+    val model = ReceiverConnection(
+        link,
+        settings,
+        cache,
+        network,
+        CoroutineScope(dispatcher),
+        dispatcher,
+        wallClock = { MIDNIGHT + dispatcher.scheduler.currentTime },
+        clock = { dispatcher.scheduler.currentTime }
+    )
     val state get() = model.state.value
     val connection get() = state.connection
     val volume get() = state.volume
@@ -46,5 +53,10 @@ class ConnectionBench(
         enter()
         link.goOnline()
         settle()
+    }
+
+    companion object {
+        /** When the clock of the dispatcher stood at 0, in milliseconds since 1970. */
+        const val MIDNIGHT = 1_798_000_000_000L
     }
 }

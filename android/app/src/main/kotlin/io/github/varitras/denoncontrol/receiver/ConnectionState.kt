@@ -69,6 +69,12 @@ data class AppState(
     val view: ReceiverView? = null,
     /** When [view] was told, on the clock of [ReceiverConnection]. */
     val viewAt: Long = 0,
+    /** Until when [view] had the values of now, in milliseconds since 1970; `null` when never. */
+    val valuesAt: Long? = null,
+    /** Somebody needs the connection. */
+    val isWanted: Boolean = false,
+    /** The receiver did not answer the last time it was tried. */
+    val isUnreachable: Boolean = false,
     /** What [view] says is playing comes from an earlier connection, this one has not told it yet. */
     val isPlayingOld: Boolean = false,
     /** The source as told on this connection; `null` before, while [view] still names the last known. */

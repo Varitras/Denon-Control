@@ -489,7 +489,48 @@ class ReceiverConnectionTest {
         bench.pass(ReceiverConnection.EVERYTHING_READ - 1)
         assertNull(bench.cache.load(LIVING_ROOM))
         bench.pass(1)
-        assertEquals(-40f, bench.cache.load(LIVING_ROOM)?.main?.volume)
+        assertEquals(-40f, bench.cache.load(LIVING_ROOM)?.view?.main?.volume)
+    }
+
+    @Test
+    fun `the last values have the time until which they were those of now`() {
+        val bench = bench(LIVING_ROOM)
+        bench.enterOnline()
+        bench.pass(60_000)
+        bench.model.leave()
+        bench.settle()
+        val left = ConnectionBench.MIDNIGHT + 60_000
+        assertEquals("nothing changed since, so they are still true", left, bench.cache.load(LIVING_ROOM)?.at)
+        bench.enter()
+        bench.link.report(waiting)
+        bench.settle()
+        assertEquals(left, bench.state.valuesAt)
+        assertTrue(bench.state.isUnreachable)
+        bench.pass(30_000)
+        bench.model.leave(isForGood = true)
+        bench.settle()
+        assertEquals(left, bench.state.valuesAt)
+        assertEquals(left, bench.cache.load(LIVING_ROOM)?.at)
+
+        val next = bench(LIVING_ROOM)
+        next.model.setAccess(LocalNetworkAccess.Allowed)
+        next.settle()
+        assertEquals(left, next.state.valuesAt)
+        assertFalse(next.state.isWanted)
+        assertEquals("nobody needs a connection yet", emptyList<String>(), next.link.calls)
+    }
+
+    @Test
+    fun `a receiver that never answered stays unreachable after the try`() {
+        val bench = bench(LIVING_ROOM)
+        bench.enter()
+        assertFalse(bench.state.isUnreachable)
+        bench.model.leave(isForGood = true)
+        assertTrue(bench.state.isUnreachable)
+        bench.enterOnline()
+        assertFalse(bench.state.isUnreachable)
+        bench.model.leave(isForGood = true)
+        assertFalse(bench.state.isUnreachable)
     }
 
     @Test
@@ -507,7 +548,7 @@ class ReceiverConnectionTest {
 
         bench.model.rename(CINEMA, "Den") {}
         bench.settle()
-        assertEquals(-20f, bench.cache.load("Den")?.main?.volume)
+        assertEquals(-20f, bench.cache.load("Den")?.view?.main?.volume)
         bench.model.remove(LIVING_ROOM)
         bench.settle()
         assertNull(bench.cache.load(LIVING_ROOM))

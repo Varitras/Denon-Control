@@ -36,7 +36,7 @@ import kotlinx.coroutines.withContext
  * One per app, whether it is on the screen or not: the connection stands while one of its
  * [ConnectionUser]s needs it. Call it on the main thread, where [scope] has to run, too.
  *
- * [clock] counts milliseconds.
+ * [clock] counts milliseconds, [wallClock] those since 1970.
  */
 class ReceiverConnection(
     private val link: ReceiverLink,
@@ -45,12 +45,15 @@ class ReceiverConnection(
     private val network: HomeNetwork,
     private val scope: CoroutineScope,
     private val disk: CoroutineDispatcher = Dispatchers.IO,
+    private val wallClock: () -> Long = System::currentTimeMillis,
     private val clock: () -> Long = SystemClock::elapsedRealtime
 ) : ReceiverControls {
     private val users = ConnectionUsers(clock)
     private var facts = ConnectionFacts(LocalNetworkAccess.Askable, hasNetwork = network.current.value != null)
     private var receiver: String? = null
     private var view: ReceiverView? = null
+    private var valuesAt: Long? = null
+    private var isUnreachable = false
 
     /** Told on this connection, unlike the one in [view]. */
     private var source: SourceView? = null
@@ -138,6 +141,7 @@ class ReceiverConnection(
     private fun end() {
         keepValues()
         val wasOpen = listener != null
+        if (wasOpen && !facts.state().isUp) isUnreachable = true
         listener = null
         change(facts.copy(connection = Connection.Disconnected))
         if (wasOpen) inTurn { link.disconnect() }
@@ -213,7 +217,10 @@ class ReceiverConnection(
     }
 
     private suspend fun forget(name: String) {
-        if (name == receiver) view = null
+        if (name == receiver) {
+            view = null
+            valuesAt = null
+        }
         withContext(disk) { cache.move(name, null) }
         save { settings.moveReceiver(name, null) }
     }
@@ -325,14 +332,17 @@ class ReceiverConnection(
     }
 
     /** Leaves the receiver shown so far, if any, and connects to this one, whose [last] values may be known. */
-    private fun show(name: String?, last: ReceiverView? = null) {
+    private fun show(name: String?, last: KeptView? = null) {
         keepValues()
         listener = null
+        facts = facts.copy(connection = Connection.Disconnected)
         receiver = name
-        view = last
+        view = last?.view
+        valuesAt = last?.at
+        isUnreachable = false
         told = null
         source = null
-        change(facts.copy(connection = Connection.Disconnected))
+        change(facts)
         scope.launch {
             if (name != null && last == null) showLastValues(name)
             remember()
@@ -344,13 +354,15 @@ class ReceiverConnection(
     private suspend fun showLastValues(name: String) {
         val last = withContext(disk) { cache.load(name) } ?: return
         if (receiver != name || facts.connection == Connection.Online) return
-        view = view?.completedFrom(last) ?: last
+        view = view?.completedFrom(last.view) ?: last.view
+        if (valuesAt == null) valuesAt = last.at
         change(facts)
     }
 
     private fun keepValues() {
         val name = receiver ?: return
-        val last = view ?: return
+        if (facts.state().isUp) valuesAt = wallClock()
+        val last = KeptView(view ?: return, valuesAt ?: return)
         scope.launch(disk) { cache.save(name, last) }
     }
 
@@ -444,6 +456,11 @@ class ReceiverConnection(
     }
 
     private fun change(new: ConnectionFacts) {
+        // Also when a connection ends: until then the values were those of now.
+        val isUp = new.state().isUp
+        if (isUp || facts.state().isUp) valuesAt = wallClock()
+        if (isUp) isUnreachable = false
+        if (new.connection is Connection.Waiting) isUnreachable = true
         facts = new
         volume.follow(view, new.state().isUp)
         publish()
@@ -457,6 +474,9 @@ class ReceiverConnection(
             receiver = receiver,
             view = view,
             viewAt = facts.reportedAt,
+            valuesAt = valuesAt,
+            isWanted = users.isNeeded,
+            isUnreachable = isUnreachable,
             isPlayingOld = view?.playing != null && told?.playing == null,
             source = source.takeIf { facts.state().isUp },
             setup = setup.state,

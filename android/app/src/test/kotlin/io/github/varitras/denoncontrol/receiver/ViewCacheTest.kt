@@ -27,10 +27,10 @@ class ViewCacheTest {
 
     @Test
     fun `a view comes back as it was, but nothing can be controlled`() {
-        cache().save(LIVING_ROOM, view)
+        cache().save(LIVING_ROOM, KeptView(view, at = 5))
         val kept =
             view.copy(connection = Connection.Disconnected, main = view.main.copy(takesCommands = false))
-        assertEquals(kept, cache().load(LIVING_ROOM))
+        assertEquals(KeptView(kept, at = 5), cache().load(LIVING_ROOM))
         assertNull(cache().load("Den"))
     }
 
@@ -39,14 +39,14 @@ class ViewCacheTest {
         val item = QueueItem(1, "Paper Boats", null, null, isCurrent = true)
         val entry = HistoryEntry(1u, value("PCM"), value("2.0"), value("48 kHz"), value("4K60"))
         val long = view.copy(playing = view.playing?.copy(queue = listOf(item)), history = listOf(entry))
-        cache().save(LIVING_ROOM, long)
-        val kept = cache().load(LIVING_ROOM)!!
+        cache().save(LIVING_ROOM, KeptView(long, at = 5))
+        val kept = cache().load(LIVING_ROOM)!!.view
         assertEquals(0, kept.playing!!.queue.size + kept.history.size)
     }
 
     @Test
     fun `values of another version of the app are not read`() {
-        cache().save(LIVING_ROOM, view)
+        cache().save(LIVING_ROOM, KeptView(view, at = 5))
         assertNull(cache(appVersion = 8).load(LIVING_ROOM))
     }
 
@@ -57,18 +57,18 @@ class ViewCacheTest {
             file.writeText(damaged)
             assertNull(damaged, cache().load(LIVING_ROOM))
             assertFalse(damaged, file.exists())
-            cache().save(LIVING_ROOM, view)
-            assertEquals(view.main.volume, cache().load(LIVING_ROOM)?.main?.volume)
+            cache().save(LIVING_ROOM, KeptView(view, at = 5))
+            assertEquals(view.main.volume, cache().load(LIVING_ROOM)?.view?.main?.volume)
         }
     }
 
     @Test
     fun `values go with the name of the receiver`() {
         val cache = cache()
-        cache.save(LIVING_ROOM, view)
+        cache.save(LIVING_ROOM, KeptView(view, at = 5))
         cache.move(LIVING_ROOM, "Den")
         assertNull(cache.load(LIVING_ROOM))
-        assertEquals(view.model, cache.load("Den")?.model)
+        assertEquals(view.model, cache.load("Den")?.view?.model)
         cache.move("Den", null)
         assertNull(cache.load("Den"))
     }
