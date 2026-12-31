@@ -184,7 +184,6 @@ class ReceiverConnection(
     private fun end() {
         keepValues()
         val wasOpen = listener != null
-        if (wasOpen && !facts.state().isUp) isUnreachable = true
         listener = null
         change(facts.copy(connection = Connection.Disconnected))
         if (wasOpen) inTurn { link.disconnect() }
@@ -524,8 +523,10 @@ class ReceiverConnection(
     private fun change(new: ConnectionFacts) {
         // Also when a connection ends: until then the values were those of now.
         if (isCurrent(facts) || isCurrent(new)) valuesAt = wallClock()
-        if (new.state().isUp) isUnreachable = false
-        if (new.connection is Connection.Waiting) isUnreachable = true
+        val state = new.state()
+        val isOutOfReach = state is ConnectionState.Waiting || state == ConnectionState.NoWifi
+        if (state.isUp) isUnreachable = false
+        if (isOutOfReach && users.haveNetwork) isUnreachable = true
         facts = new
         volume.follow(view, new.state().isUp)
         publish()

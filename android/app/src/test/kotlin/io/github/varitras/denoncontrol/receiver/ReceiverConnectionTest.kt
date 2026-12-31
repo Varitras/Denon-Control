@@ -615,15 +615,26 @@ class ReceiverConnectionTest {
     }
 
     @Test
-    fun `a receiver that never answered stays unreachable after the try`() {
+    fun `a receiver that did not answer stays unreachable after the try`() {
         val bench = bench(LIVING_ROOM)
-        bench.enter()
+        bench.tap(Order.SwitchOn)
         assertFalse(bench.state.isUnreachable)
-        bench.model.leave(isForGood = true)
+        bench.link.report(waiting)
+        bench.pass(ConnectionUser.Tap.stays)
+        assertFalse(bench.state.isWanted)
         assertTrue(bench.state.isUnreachable)
         bench.enterOnline()
         assertFalse(bench.state.isUnreachable)
-        bench.model.leave(isForGood = true)
+    }
+
+    @Test
+    fun `a connection Android cut after the app was left does not make the receiver unreachable`() {
+        val bench = bench(LIVING_ROOM)
+        bench.enterOnline()
+        bench.model.leave()
+        bench.pass(5_000)
+        bench.link.report(waiting)
+        bench.pass(ConnectionUser.Screen.stays)
         assertFalse(bench.state.isUnreachable)
     }
 

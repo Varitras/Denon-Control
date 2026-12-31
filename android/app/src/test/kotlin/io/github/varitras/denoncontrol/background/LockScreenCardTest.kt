@@ -110,11 +110,18 @@ class LockScreenCardTest {
         val titles = listOf(
             ConnectionState.Connecting to "Updating…",
             ConnectionState.Reading to "Updating…",
-            ConnectionState.Waiting(until = 0) to "Receiver not reachable",
             ConnectionState.NoWifi to "No Wi-Fi"
         )
         for ((connection, title) in titles) {
             assertEquals(LockScreenCard(title, "Living room"), card(Scenes.music, connection))
+        }
+    }
+
+    @Test
+    fun `a receiver out of reach stays so while it is tried again`() {
+        for (connection in listOf(ConnectionState.Waiting(until = 0), ConnectionState.Connecting)) {
+            val state = state(Scenes.music, connection).copy(isUnreachable = true)
+            assertEquals("Receiver not reachable", LockScreenCard.of(state, isScreenOn = true, resources).title)
         }
     }
 }

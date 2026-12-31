@@ -127,6 +127,21 @@ class VolumeControlTest {
     }
 
     @Test
+    fun `a step lost with its connection does not hold up the next one`() {
+        val bench = online()
+        bench.link.stepTime = 60_000
+        bench.model.stepVolumeFromOutside(isUp = true)
+        bench.settle()
+        bench.link.report(receiverView(Connection.Connecting))
+        bench.settle()
+        bench.link.stepTime = 0
+        bench.tell(-40f)
+        bench.model.stepVolumeFromOutside(isUp = true)
+        bench.settle()
+        assertEquals(listOf("step up", "step up"), bench.steps)
+    }
+
+    @Test
     fun `steps from outside end at the quiet limit, also with loud allowed in the app`() {
         val bench = online(volume = -0.5f)
         bench.model.allowLoud()

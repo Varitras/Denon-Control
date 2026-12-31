@@ -63,7 +63,7 @@ data class LockScreenCard(
         fun of(state: AppState, isScreenOn: Boolean, resources: Resources): LockScreenCard {
             val receiver = state.receiver.orEmpty()
             val view = state.view.takeIf { state.connection == ConnectionState.Connected }
-            if (view == null) return LockScreenCard(resources.getString(missing(state.connection)), receiver)
+            if (view == null) return LockScreenCard(resources.getString(missing(state)), receiver)
             if (view.main.power == false) return LockScreenCard(resources.getString(R.string.standby), receiver)
             val playing = view.playing
             val heading = playing?.heading ?: return ofSignal(view, receiver, isScreenOn, resources)
@@ -80,9 +80,12 @@ data class LockScreenCard(
 }
 
 /** Why there are no values of now. */
-private fun missing(connection: ConnectionState): Int = when (connection) {
-    is ConnectionState.Waiting -> R.string.unreachable
-    ConnectionState.NoWifi -> R.string.wifi_missing
+private fun missing(state: AppState): Int = when {
+    state.connection == ConnectionState.NoWifi -> R.string.wifi_missing
+
+    // Also while it is tried again, or the words would change every few seconds.
+    state.isUnreachable -> R.string.unreachable
+
     else -> R.string.updating
 }
 

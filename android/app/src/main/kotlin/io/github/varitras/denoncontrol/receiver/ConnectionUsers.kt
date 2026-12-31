@@ -41,5 +41,12 @@ class ConnectionUsers(private val clock: () -> Long) {
         return until.values.maxOfOrNull { it - clock() }?.coerceAtLeast(0) ?: 0
     }
 
+    /**
+     * Whether Android leaves the app its network. Some seconds after the screen has gone it does
+     * not, unless the service runs, and then a silent receiver says nothing about the receiver.
+     */
+    val haveNetwork: Boolean
+        get() = present.isNotEmpty() || (until[ConnectionUser.Tap] ?: 0) > clock()
+
     val isNeeded: Boolean get() = remaining() != 0L
 }

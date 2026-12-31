@@ -98,6 +98,8 @@ class VolumeControl(
         if (!isUp) {
             endLoud()
             forgetWanted()
+            // Its answer may never come.
+            stepFromOutside?.cancel()
         }
         if (!isDragging && isAnswered && wanted == zone?.volume) forgetWanted()
     }
