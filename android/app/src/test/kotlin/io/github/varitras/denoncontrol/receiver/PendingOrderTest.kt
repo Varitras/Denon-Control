@@ -27,7 +27,7 @@ class PendingOrderTest {
 
     @Test
     fun `a connected receiver gets every order at once`() {
-        for (order in Order.entries) assertEquals(order.name, OrderStep.CarryOut, next(order, state()))
+        for (order in Order.plain) assertEquals(order.key, OrderStep.CarryOut, next(order, state()))
     }
 
     @Test
@@ -63,15 +63,39 @@ class PendingOrderTest {
     @Test
     fun `nothing is switched while the receiver takes no commands yet`() {
         val reading = state(receiverView(Connection.Reading, takesCommands = false), ConnectionState.Reading)
-        for (order in Order.entries) assertEquals(order.name, OrderStep.Wait, next(order, reading))
+        for (order in Order.plain) assertEquals(order.key, OrderStep.Wait, next(order, reading))
     }
 
     @Test
     fun `a receiver that is off can be switched on, and nothing else`() {
         val off = state(receiverView(power = false), canSet = false)
-        for (order in Order.entries) {
+        for (order in Order.plain) {
             val isPower = order == Order.SwitchOn || order == Order.SwitchOff
-            assertEquals(order.name, if (isPower) OrderStep.CarryOut else OrderStep.Drop, next(order, off))
+            assertEquals(order.key, if (isPower) OrderStep.CarryOut else OrderStep.Drop, next(order, off))
         }
+    }
+
+    private val television = Order.ChooseSource("TV")
+
+    @Test
+    fun `a source is chosen on a receiver that is on`() {
+        assertEquals(OrderStep.CarryOut, next(television, state()))
+        assertEquals(OrderStep.Drop, next(television, state(), after = 10_000))
+        assertEquals(OrderStep.Drop, next(television, state(receiver = "Cinema")))
+        val old = receiverView(Connection.Reading, takesCommands = false)
+        assertEquals(OrderStep.Wait, next(television, state(old, ConnectionState.Reading)))
+    }
+
+    @Test
+    fun `a source never switches a receiver on`() {
+        assertEquals(OrderStep.Drop, next(television, state(receiverView(power = false))))
+        assertEquals("nobody knows yet", OrderStep.Wait, next(television, state(receiverView(power = null))))
+    }
+
+    @Test
+    fun `every order comes back from its key`() {
+        for (order in Order.plain + television) assertEquals(order, Order.of(order.key))
+        assertEquals(null, Order.of("something else"))
+        assertEquals(null, Order.of(null))
     }
 }

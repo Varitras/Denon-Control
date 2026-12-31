@@ -113,10 +113,11 @@ class ReceiverService : Service() {
     private fun tap(intent: Intent) {
         val now = SystemClock.elapsedRealtime()
         end.tapped(now)
-        val order = Order.entries.find { it.name == intent.identifier }
+        val order = Order.of(intent.identifier)
         val receiver = intent.getStringExtra(EXTRA_RECEIVER)
         val pending = if (order == null || receiver == null) null else PendingOrder(order, receiver, now)
         connection.tap(LocalNetworkPermission.accessNow(this), pending)
+        connection.showHdmiValues(isScreenOn, ConnectionUser.Tap)
     }
 
     private fun press(button: CardButton) = when (button) {
@@ -145,6 +146,7 @@ class ReceiverService : Service() {
     private fun screenWentOn() {
         isScreenOn = true
         follow(state)
+        connection.showHdmiValues(!isEnding, ConnectionUser.Tap)
         if (session == null) return
         connection.showHdmiValues(true, ConnectionUser.LockScreen)
         // Nobody tells a sleeping phone that the connection has ended.
@@ -154,6 +156,7 @@ class ReceiverService : Service() {
     private fun screenWentOff() {
         isScreenOn = false
         sleep.screenWentOff()
+        connection.showHdmiValues(false, ConnectionUser.Tap)
         connection.showHdmiValues(false, ConnectionUser.LockScreen)
         follow(state)
     }
@@ -180,6 +183,7 @@ class ReceiverService : Service() {
         isEnding = true
         waitingForEnd?.cancel()
         leaveLockScreen()
+        connection.showHdmiValues(false, ConnectionUser.Tap)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf(lastStart)
     }
@@ -242,7 +246,7 @@ class ReceiverService : Service() {
 
         /** Connects for a moment; without an [order] only to see how things are. */
         fun tapIntent(context: Context, order: Order?, receiver: String?): Intent =
-            intent(context, ACTION_TAP).setIdentifier(order?.name).putExtra(EXTRA_RECEIVER, receiver)
+            intent(context, ACTION_TAP).setIdentifier(order?.key).putExtra(EXTRA_RECEIVER, receiver)
 
         fun pressIntent(context: Context, button: CardButton): Intent =
             intent(context, ACTION_PRESS).setIdentifier(button.name)

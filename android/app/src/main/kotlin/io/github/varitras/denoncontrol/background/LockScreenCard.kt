@@ -6,15 +6,13 @@ import androidx.annotation.StringRes
 import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.core.PlayingState
 import io.github.varitras.denoncontrol.core.PlayingView
-import io.github.varitras.denoncontrol.core.Reading
 import io.github.varitras.denoncontrol.core.ReceiverView
-import io.github.varitras.denoncontrol.core.SignalKind
-import io.github.varitras.denoncontrol.core.SignalView
-import io.github.varitras.denoncontrol.core.VideoValue
 import io.github.varitras.denoncontrol.receiver.AppState
 import io.github.varitras.denoncontrol.receiver.ConnectionState
+import io.github.varitras.denoncontrol.receiver.channelsText
+import io.github.varitras.denoncontrol.receiver.formatText
 import io.github.varitras.denoncontrol.receiver.heading
-import io.github.varitras.denoncontrol.receiver.shortFormatName
+import io.github.varitras.denoncontrol.receiver.pictureText
 import io.github.varitras.denoncontrol.receiver.sourceName
 
 enum class CardButton(@param:DrawableRes val icon: Int, @param:StringRes val label: Int) {
@@ -99,8 +97,8 @@ private fun mute(view: ReceiverView) = if (view.main.muted == true) CardButton.U
 /** An HDMI source tells no title, so what arrives takes its place. */
 private fun ofSignal(view: ReceiverView, receiver: String, isScreenOn: Boolean, resources: Resources): LockScreenCard {
     val source = view.main.source?.let { sourceName(it, resources) }
-    val sound = soundLine(view.signal, resources)
-    val picture = pictureText(view.signal, isScreenOn)
+    val sound = formatText(view.signal, resources)?.let { joined(it, channelsText(view.signal, resources)) }
+    val picture = pictureText(view.signal, hasLiveHdmi = isScreenOn)
     return LockScreenCard(
         title = sound ?: source ?: receiver,
         detail = joined(source.takeIf { sound != null }, picture, receiver),
@@ -108,29 +106,6 @@ private fun ofSignal(view: ReceiverView, receiver: String, isScreenOn: Boolean, 
         buttons = listOf(CardButton.Softer, CardButton.Louder, mute(view), CardButton.End)
     )
 }
-
-/** `Dolby Atmos · 7.1 → 7.1.4`. */
-private fun soundLine(signal: SignalView, resources: Resources): String? {
-    if (signal.format == Reading.NoSignal) return resources.getString(R.string.value_no_signal)
-    val format = signal.format.text?.let(::shortFormatName) ?: return null
-    val arriving = signal.channelsIn.text
-    val leaving = signal.channelsOut.text
-    val isChanged = arriving != null && leaving != null && arriving != leaving
-    val channels =
-        if (isChanged) resources.getString(R.string.value_converted, arriving, leaving) else arriving ?: leaving
-    return joined(format, channels)
-}
-
-/** `4K24 HDR10`. HDR may have changed unnoticed while nobody looked. */
-private fun pictureText(signal: SignalView, isScreenOn: Boolean): String? {
-    if (signal.kind == SignalKind.NOTHING || signal.kind == SignalKind.SOUND_ONLY) return null
-    val resolution = shownSide(signal.resolution) ?: return null
-    return listOfNotNull(resolution, shownSide(signal.hdr).takeIf { isScreenOn }).joinToString(" ")
-}
-
-private fun shownSide(value: VideoValue): String? = value.output.text ?: value.input.text
-
-private val Reading.text: String? get() = (this as? Reading.Value)?.text
 
 private const val BETWEEN = " · "
 

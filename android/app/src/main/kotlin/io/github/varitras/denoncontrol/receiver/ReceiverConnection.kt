@@ -153,6 +153,7 @@ class ReceiverConnection(
         Order.Unmute -> setMuted(false)
         Order.Louder -> stepVolumeFromOutside(isUp = true)
         Order.Softer -> stepVolumeFromOutside(isUp = false)
+        is Order.ChooseSource -> selectSource(order.token)
     }
 
     private fun tellLostSettings() {
@@ -182,6 +183,7 @@ class ReceiverConnection(
     }
 
     private fun end() {
+        askForHdmiValues()
         keepValues()
         val wasOpen = listener != null
         listener = null
@@ -352,9 +354,12 @@ class ReceiverConnection(
     fun showHdmiValues(isVisible: Boolean, user: ConnectionUser = ConnectionUser.Screen) {
         if (isVisible) hdmiViewers += user else hdmiViewers -= user
         askForHdmiValues()
+        publish()
     }
 
-    private fun askForHdmiValues() = link.showHdmiValues(hdmiViewers.any(users::isHere))
+    private val hasHdmiViewer get() = hdmiViewers.any(users::isWatching)
+
+    private fun askForHdmiValues() = link.showHdmiValues(hasHdmiViewer)
 
     fun noticeShown(shownNotice: Notice) {
         if (notice == shownNotice) notice = null
@@ -545,6 +550,7 @@ class ReceiverConnection(
             isVisible = users.isHere(ConnectionUser.Screen),
             isWanted = users.isNeeded,
             isUnreachable = isUnreachable,
+            hasLiveHdmi = isCurrent(facts) && hasHdmiViewer,
             isPlayingOld = view?.playing != null && told?.playing == null,
             source = source.takeIf { facts.state().isUp },
             setup = setup.state,

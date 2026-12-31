@@ -79,6 +79,8 @@ data class AppState(
     val isWanted: Boolean = false,
     /** The receiver did not answer the last time it was tried. */
     val isUnreachable: Boolean = false,
+    /** HDR and the other HDMI values are kept up to date; else they may have changed unnoticed. */
+    val hasLiveHdmi: Boolean = false,
     /** What [view] says is playing comes from an earlier connection, this one has not told it yet. */
     val isPlayingOld: Boolean = false,
     /** The source as told on this connection; `null` before, while [view] still names the last known. */

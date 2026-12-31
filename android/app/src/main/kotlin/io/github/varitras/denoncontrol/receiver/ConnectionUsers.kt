@@ -24,6 +24,11 @@ class ConnectionUsers(private val clock: () -> Long) {
 
     fun isHere(user: ConnectionUser) = user in present
 
+    /** Whether [user] is here or, after a tap, still waits to see what became of it. */
+    fun isWatching(user: ConnectionUser) = isHere(user) || (user == ConnectionUser.Tap && isTapFresh)
+
+    private val isTapFresh get() = (until[ConnectionUser.Tap] ?: 0) > clock()
+
     fun enter(user: ConnectionUser) {
         present += user
         until -= user
@@ -46,7 +51,7 @@ class ConnectionUsers(private val clock: () -> Long) {
      * not, unless the service runs, and then a silent receiver says nothing about the receiver.
      */
     val haveNetwork: Boolean
-        get() = present.isNotEmpty() || (until[ConnectionUser.Tap] ?: 0) > clock()
+        get() = present.isNotEmpty() || isTapFresh
 
     val isNeeded: Boolean get() = remaining() != 0L
 }

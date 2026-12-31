@@ -432,6 +432,27 @@ class ReceiverConnectionTest {
     }
 
     @Test
+    fun `a source tapped outside the app is chosen once the receiver is there`() {
+        val bench = bench(LIVING_ROOM)
+        bench.tap(Order.ChooseSource("GAME1"))
+        bench.tap(Order.ChooseSource("TV"))
+        bench.link.goOnline()
+        bench.settle()
+        assertEquals("the last one only", listOf("source TV"), bench.sent)
+    }
+
+    @Test
+    fun `a source tapped on an old widget leaves a receiver off that is off by now`() {
+        val bench = bench(LIVING_ROOM)
+        bench.tap(Order.ChooseSource("TV"))
+        bench.link.goOnline(receiverView(power = false))
+        bench.settle()
+        bench.link.goOnline()
+        bench.settle()
+        assertEquals(emptyList<String>(), bench.sent)
+    }
+
+    @Test
     fun `five quick taps without a connection are one step`() {
         val bench = bench(LIVING_ROOM)
         repeat(5) { bench.tap(Order.Louder) }
@@ -523,6 +544,20 @@ class ReceiverConnectionTest {
         bench.model.remove(LIVING_ROOM)
         bench.settle()
         assertEquals(ConnectionState.NoReceiver, bench.connection)
+    }
+
+    @Test
+    fun `after a tap HDMI values are asked for as long as the tap counts`() {
+        val bench = bench(LIVING_ROOM)
+        bench.tap(null)
+        bench.model.showHdmiValues(true, ConnectionUser.Tap)
+        bench.link.goOnline()
+        bench.settle()
+        assertTrue(bench.link.showsHdmiValues)
+        assertTrue(bench.state.hasLiveHdmi)
+        bench.pass(ConnectionUser.Tap.stays)
+        assertFalse(bench.link.showsHdmiValues)
+        assertFalse(bench.state.hasLiveHdmi)
     }
 
     @Test
