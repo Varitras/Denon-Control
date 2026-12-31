@@ -548,7 +548,7 @@ class ReceiverConnection(
             valuesAt = valuesAt,
             isOnLockScreen = isOnLockScreen,
             isVisible = users.isHere(ConnectionUser.Screen),
-            isWanted = users.isNeeded,
+            isWanted = users.haveNetwork,
             isUnreachable = isUnreachable,
             hasLiveHdmi = isCurrent(facts) && hasHdmiViewer,
             isPlayingOld = view?.playing != null && told?.playing == null,

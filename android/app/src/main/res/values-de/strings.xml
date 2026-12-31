@@ -331,6 +331,7 @@
     <string name="receiver_unreachable">Nicht erreichbar</string>
     <string name="widget_about">Lautstärke, Stumm und Ein/Aus auf dem Startbildschirm</string>
     <string name="widget_look">Jetzigen Stand lesen</string>
+    <string name="chosen">gewählt</string>
 
     <string name="about">Über die App</string>
     <string name="about_about">Version und Lizenzen</string>

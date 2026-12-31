@@ -18,7 +18,7 @@ class ReceiverTile : TileService() {
     private var watching: CoroutineScope? = null
 
     override fun onStartListening() {
-        app.withReceiverKnown {}
+        app.withReceiverKnown { _, _ -> }
         watching = CoroutineScope(Dispatchers.Main.immediate).also { scope ->
             scope.launch { app.connection.state.collect(::show) }
         }

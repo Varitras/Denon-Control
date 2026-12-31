@@ -1,9 +1,11 @@
 package io.github.varitras.denoncontrol.widget
 
 import android.content.Context
+import android.content.res.Configuration
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.RemoteViews
 import android.widget.TextView
 import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.core.ReceiverView
@@ -61,7 +63,10 @@ class ReceiverWidgetTest {
             isWanted = true
         )
 
-    private fun content(state: AppState) = WidgetContent.of(Overview.of(state, now = EVENING), context)
+    private fun content(state: AppState, vararg recent: String) = content(state, recent.asList())
+
+    private fun content(state: AppState, recent: List<String>) =
+        WidgetContent.of(Overview.of(state, now = EVENING), recent, context)
 
     private fun off(view: ReceiverView) = view.copy(main = view.main.copy(power = false))
 
@@ -69,7 +74,7 @@ class ReceiverWidgetTest {
     fun `a connected receiver is shown with the time of now`() {
         val content = content(state())
         assertEquals("Living room", content.name)
-        assertEquals("9:05\u202fPM", content.status)
+        assertEquals("Living room · 9:05\u202fPM", content.origin)
         assertEquals("Media Player · 9:05\u202fPM", content.brief)
         assertEquals("40.0", content.volume)
         assertEquals(Order.SwitchOff, content.power)
@@ -80,13 +85,13 @@ class ReceiverWidgetTest {
     @Test
     fun `values of before name their day and time and what is going on`() {
         val gone = state(connection = ConnectionState.Connecting).copy(isWanted = false)
-        assertEquals("Thu 8:05\u202fPM", content(gone).status)
-        assertEquals("Updating… · Thu 8:05\u202fPM", content(gone.copy(isWanted = true)).status)
+        assertEquals("Living room · Thu 8:05\u202fPM", content(gone).origin)
+        assertEquals("Living room · Updating… · Thu 8:05\u202fPM", content(gone.copy(isWanted = true)).origin)
         val silent = gone.copy(isUnreachable = true)
-        assertEquals("Not reachable · Thu 8:05\u202fPM", content(silent).status)
+        assertEquals("Living room · Not reachable · Thu 8:05\u202fPM", content(silent).origin)
         assertEquals("Not reachable\nThu 8:05\u202fPM", content(silent).brief)
         val withoutWifi = state(connection = ConnectionState.NoWifi)
-        assertEquals("Not reachable · Thu 8:05\u202fPM", content(withoutWifi).status)
+        assertEquals("Living room · Not reachable · Thu 8:05\u202fPM", content(withoutWifi).origin)
     }
 
     @Test
@@ -109,8 +114,10 @@ class ReceiverWidgetTest {
         val content = content(updated)
         assertEquals("Living room", content.name)
         assertEquals("–", content.volume)
-        assertEquals("–", content.source)
-        assertEquals("", content.status)
+        assertEquals("–", content.headline)
+        assertEquals(emptyList<SourceButton>(), content.sources)
+        assertFalse(content.takesSource)
+        assertEquals("Living room", content.origin)
         assertNull(content.power)
         assertNull(content.mute)
     }
@@ -124,35 +131,37 @@ class ReceiverWidgetTest {
         assertFalse(widget(content, height = 60).find(R.id.widget_power).isEnabled)
     }
 
-    private fun widget(content: WidgetContent, height: Int, layout: Int = R.layout.widget_small): View {
-        val density = context.resources.displayMetrics.density
-        val parent = FrameLayout(context)
-        val view = views(context, content, layout).apply(context, parent)
+    private val density = context.resources.displayMetrics.density
+
+    private fun laidOut(views: RemoteViews, height: Int, context: Context = this.context): View {
+        val view = views.apply(context, FrameLayout(context))
         fun exactly(dp: Int) = View.MeasureSpec.makeMeasureSpec((dp * density).toInt(), View.MeasureSpec.EXACTLY)
-        view.measure(exactly(320), exactly(height))
+        view.measure(exactly(330), exactly(height))
         view.layout(0, 0, view.measuredWidth, view.measuredHeight)
         return view
     }
 
+    private fun widget(content: WidgetContent, height: Int) = laidOut(smallViews(context, content), height)
+
+    private fun large(content: WidgetContent, height: Int = 200, hasSources: Boolean = true) =
+        laidOut(largeViews(context, content, hasSources), height)
+
     private fun View.find(id: Int): View = findViewById(id)
 
-    private fun View.texts(): List<String> = when (this) {
-        is TextView -> listOf(text.toString())
-        is ViewGroup -> (0 until childCount).flatMap { getChildAt(it).texts() }
-        else -> emptyList()
-    }
+    private fun View.texts() = textViews().map { it.text.toString() }.filter(String::isNotEmpty)
 
     @Test
     fun `it shows as much as it has room for`() {
         val content = content(state())
         assertEquals(listOf("Living room", "40.0", "Media Player · 9:05\u202fPM"), widget(content, height = 60).texts())
-        val large = listOf("Living room", "9:05\u202fPM", "40.0", "Media Player")
-        assertEquals(large, widget(content, height = 150, R.layout.widget_large).texts())
+        val top = listOf("Dolby Atmos", "7.1 → 7.1.4 · 4K24", "Living room · 9:05\u202fPM")
+        assertEquals(top + "40.0", large(content, height = 136, hasSources = false).texts())
+        val sources = listOf("CBL/SAT", "Media Player", "Game", "TV Audio")
+        assertEquals(top + sources + "40.0", large(content).texts())
     }
 
     @Test
     fun `every button is big enough and says what it does`() {
-        val density = context.resources.displayMetrics.density
         val widget = widget(content(state()), height = 64)
         val names = mapOf(
             R.id.widget_power to "Switch off",
@@ -165,6 +174,88 @@ class ReceiverWidgetTest {
             assertEquals(name, button.contentDescription)
             assertTrue(name, minOf(button.width, button.height) >= 48 * density)
         }
+    }
+
+    @Test
+    fun `the large one names HDR only while it is that of now`() {
+        assertEquals("7.1 → 7.1.4 · 4K24 HDR10", content(state().copy(hasLiveHdmi = true)).facts)
+        assertEquals("7.1 → 7.1.4 · 4K24", content(state()).facts)
+    }
+
+    @Test
+    fun `the large one says what plays, that nothing arrives, or that the receiver is off`() {
+        fun title(view: ReceiverView) = content(state(view)).run { headline to facts }
+        assertEquals("Paper Boats" to "Nora Vale", title(Scenes.music))
+        assertEquals("The Evening Programme" to "Radio North", title(Scenes.station))
+        assertEquals("No signal" to "", title(Scenes.playerOff))
+        assertEquals("Standby" to "", title(off(Scenes.film)))
+        assertEquals("–", content(state(off(Scenes.film))).level)
+    }
+
+    @Test
+    fun `it offers the sources the start page of the app offers`() {
+        val content = content(state(), "PHONO", "NET")
+        assertEquals(listOf("CBL/SAT", "Media Player", "HEOS", "Phono"), content.sources.map { it.name })
+        assertEquals("Media Player", content.sources.single { it.isChosen }.name)
+        assertEquals(Order.ChooseSource("NET"), content.sources[2].order)
+    }
+
+    @Test
+    fun `a source chosen at the receiver itself is among them at once`() {
+        val phono = Scenes.film.run { copy(main = main.copy(source = sources.last())) }
+        val content = content(state(phono), "SAT/CBL", "MPLAY", "GAME1", "TV")
+        assertEquals("Phono", content.sources.single { it.isChosen }.name)
+    }
+
+    @Test
+    fun `sources are locked unless the receiver is known to be on`() {
+        for (power in listOf(false, null)) {
+            val view = Scenes.film.run { copy(main = main.copy(power = power)) }
+            val button = large(content(state(view))).find(R.id.widget_source_1)
+            assertFalse("$power", button.isEnabled)
+            assertFalse("$power", button.hasOnClickListeners())
+            assertTrue("$power", button.alpha < 1f)
+        }
+        val button = large(content(state())).find(R.id.widget_source_1)
+        assertTrue(button.isEnabled && button.hasOnClickListeners())
+    }
+
+    @Test
+    fun `a receiver with two sources has two buttons`() {
+        val two = Scenes.film.run { copy(sources = sources.take(2)) }
+        val widget = large(content(state(two)))
+        assertEquals(View.VISIBLE, widget.find(R.id.widget_source_2).visibility)
+        assertEquals(View.GONE, widget.find(R.id.widget_source_3).visibility)
+    }
+
+    @Test
+    fun `nothing is cut off in the least height, also in large type`() {
+        val configuration = Configuration(context.resources.configuration).apply { fontScale = 2f }
+        val largeType = context.createConfigurationContext(configuration)
+        val shown = content(state().copy(hasLiveHdmi = true, isWanted = true, connection = ConnectionState.NoWifi))
+        for (on in listOf(context, largeType)) {
+            for ((height, hasSources) in listOf(136 to false, 196 to true)) {
+                val widget = laidOut(largeViews(on, shown, hasSources), height, on)
+                widget.textViews().forEach { text ->
+                    val layout = text.layout
+                    val room = text.height - text.paddingTop - text.paddingBottom
+                    assertTrue("${text.text} is too high in $height", layout.height <= room)
+                    val isShortened = (0 until layout.lineCount).any { layout.getEllipsisCount(it) > 0 }
+                    assertFalse("${text.text} is shortened in $height", isShortened)
+                }
+            }
+        }
+        val widget = large(shown, height = 196)
+        for (id in listOf(R.id.widget_power, R.id.widget_source_1, R.id.widget_louder)) {
+            assertTrue(minOf(widget.find(id).width, widget.find(id).height) >= 48 * density)
+        }
+    }
+
+    private fun View.textViews(): List<TextView> = when {
+        visibility != View.VISIBLE -> emptyList()
+        this is TextView -> listOf(this)
+        this is ViewGroup -> (0 until childCount).flatMap { getChildAt(it).textViews() }
+        else -> emptyList()
     }
 
     @Test

@@ -75,7 +75,7 @@ data class AppState(
     val isOnLockScreen: Boolean = false,
     /** The app is on the screen. */
     val isVisible: Boolean = false,
-    /** Somebody needs the connection. */
+    /** Somebody waits for the connection, not only the moment after the app has left the screen. */
     val isWanted: Boolean = false,
     /** The receiver did not answer the last time it was tried. */
     val isUnreachable: Boolean = false,

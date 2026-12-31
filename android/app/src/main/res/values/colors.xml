@@ -9,4 +9,5 @@
     <color name="widget_text">#161B21</color>
     <color name="widget_quiet">#4D5864</color>
     <color name="widget_accent">#255C96</color>
+    <color name="widget_on_accent">#FFFFFF</color>
 </resources>

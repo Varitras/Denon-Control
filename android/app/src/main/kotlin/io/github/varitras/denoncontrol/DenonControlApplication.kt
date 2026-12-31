@@ -26,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Holds what exists once per app. */
@@ -52,20 +53,25 @@ class DenonControlApplication : Application() {
                 )
             }
         }
-        scope.launch { ReceiverWidget.follow(connection.state, this@DenonControlApplication) }
+        scope.launch { ReceiverWidget.follow(connection.state, ::recentSources, this@DenonControlApplication) }
     }
 
     /**
      * For what Android wants to show while the app is not running: reads the receivers and their
      * last values first, and connects to none.
      */
-    fun withReceiverKnown(show: (AppState) -> Unit) {
+    fun withReceiverKnown(show: (AppState, recentSources: List<String>) -> Unit) {
         scope.launch {
             connection.setAccess(LocalNetworkPermission.accessNow(this@DenonControlApplication))
             withTimeoutOrNull(READING) { connection.state.first { Overview.of(it, now = 0) != null } }
-            show(connection.state.value)
+            val state = connection.state.value
+            show(state, recentSources(state.receiver))
         }
     }
+
+    /** The tokens of the sources used last at [receiver], the newest first. */
+    private suspend fun recentSources(receiver: String?): List<String> =
+        withContext(Dispatchers.IO) { receiver?.let(settings::recentSources).orEmpty() }
 
     /** The picture of what plays, `null` when it did not arrive. */
     suspend fun cover(url: String): Bitmap? = covers.get(url)?.picture

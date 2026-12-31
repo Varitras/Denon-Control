@@ -359,6 +359,7 @@
     <string name="receiver_unreachable">Not reachable</string>
     <string name="widget_about">Volume, mute and power on the start screen</string>
     <string name="widget_look">Read the present state</string>
+    <string name="chosen">chosen</string>
 
     <string name="about">About the app</string>
     <string name="about_about">Version and licences</string>

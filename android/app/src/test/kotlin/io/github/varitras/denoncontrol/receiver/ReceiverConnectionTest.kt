@@ -699,6 +699,7 @@ class ReceiverConnectionTest {
         val bench = bench(LIVING_ROOM)
         bench.enterOnline()
         bench.model.leave()
+        assertFalse("nobody waits for new values", bench.state.isWanted)
         bench.pass(5_000)
         bench.link.report(waiting)
         bench.pass(ConnectionUser.Screen.stays)

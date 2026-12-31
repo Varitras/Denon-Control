@@ -1,5 +1,7 @@
 package io.github.varitras.denoncontrol.receiver
 
+import io.github.varitras.denoncontrol.core.PlayingView
+import io.github.varitras.denoncontrol.core.SignalView
 import io.github.varitras.denoncontrol.core.SourceView
 
 enum class Freshness { Now, Updating, Unreachable, Earlier }
@@ -15,7 +17,13 @@ data class Overview(
     val isOn: Boolean? = null,
     val source: SourceView? = null,
     val isMuted: Boolean? = null,
-    val volume: VolumeState? = null
+    val volume: VolumeState? = null,
+    val signal: SignalView? = null,
+    /** HDR is that of now. */
+    val hasLiveHdmi: Boolean = false,
+    val playing: PlayingView? = null,
+    /** All the receiver has; empty while unknown. */
+    val sources: List<SourceView> = emptyList()
 ) {
     /** What a tap on the power button asks for: the opposite of what is shown, `null` while that is unknown. */
     val powerOrder: Order? get() = isOn?.let { if (it) Order.SwitchOff else Order.SwitchOn }
@@ -34,7 +42,11 @@ data class Overview(
                 isOn = main?.power,
                 source = main?.source,
                 isMuted = main?.muted,
-                volume = state.volume.takeIf { it.decibels != null }
+                volume = state.volume.takeIf { it.decibels != null },
+                signal = state.view?.signal,
+                hasLiveHdmi = state.hasLiveHdmi,
+                playing = state.view?.playing,
+                sources = state.view?.sources.orEmpty()
             )
         }
 
