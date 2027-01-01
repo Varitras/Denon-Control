@@ -191,6 +191,19 @@ class SettingsStoreTest {
     }
 
     @Test
+    fun `whose the volume keys are is kept, a word of a newer version means the receiver's`() {
+        assertEquals(VolumeKeys.Always, store().volumeKeys)
+        for (keys in VolumeKeys.entries) {
+            store().saveVolumeKeys(keys)
+            assertEquals(keys, store().volumeKeys)
+        }
+        file.writeText("""{"volumeKeys": "on Sundays"}""")
+        val store = store()
+        assertEquals(VolumeKeys.Always, store.volumeKeys)
+        assertFalse(store.takeDamage())
+    }
+
+    @Test
     fun `a file that cannot be written is an error, not silence`() {
         val store = store()
         store.home

@@ -31,6 +31,7 @@ import io.github.varitras.denoncontrol.settings.Brightness
 import io.github.varitras.denoncontrol.tiles.HomeModel
 import io.github.varitras.denoncontrol.ui.App
 import io.github.varitras.denoncontrol.ui.SystemActions
+import io.github.varitras.denoncontrol.ui.VolumeKeyPresses
 
 class MainActivity : ComponentActivity() {
     private val app get() = application as DenonControlApplication
@@ -48,8 +49,7 @@ class MainActivity : ComponentActivity() {
     private var isNewStart = true
     private var number = 0
 
-    /** The volume keys that went down for the receiver: their way up is not for the phone either. */
-    private val receiverKeys = mutableSetOf<Int>()
+    private val volumeKeys = VolumeKeyPresses { isUp, isHeld -> connection.pressVolumeKey(isUp, isHeld) }
 
     /** Until then Android's start screen stays, with the app's icon on it. */
     private var hasContent = false
@@ -141,20 +141,10 @@ class MainActivity : ComponentActivity() {
     private val isLeaving get() = !isChangingConfigurations && number == newest
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
-        pressVolumeKey(keyCode, isHeld = event.repeatCount > 0) || super.onKeyDown(keyCode, event)
+        volumeKeys.down(keyCode, isHeld = event.repeatCount > 0) || super.onKeyDown(keyCode, event)
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
-        receiverKeys.remove(keyCode) || super.onKeyUp(keyCode, event)
-
-    private fun pressVolumeKey(keyCode: Int, isHeld: Boolean): Boolean {
-        val isUp = keyCode == KeyEvent.KEYCODE_VOLUME_UP
-        if (!isUp && keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) return false
-        // A key that began with the phone's volume stays there until it is let go.
-        if (isHeld && keyCode !in receiverKeys) return false
-        val isTaken = connection.pressVolumeKey(isUp, isHeld)
-        if (isTaken) receiverKeys += keyCode
-        return isTaken || isHeld
-    }
+        volumeKeys.up(keyCode) || super.onKeyUp(keyCode, event)
 
     private fun open(intent: Intent) {
         try {

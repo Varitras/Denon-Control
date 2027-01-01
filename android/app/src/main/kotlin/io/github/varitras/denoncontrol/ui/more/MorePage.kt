@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
@@ -30,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -39,13 +41,17 @@ import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.core.SettingId
 import io.github.varitras.denoncontrol.core.SettingView
 import io.github.varitras.denoncontrol.receiver.ReceiverControls
+import io.github.varitras.denoncontrol.settings.VolumeKeys
 import io.github.varitras.denoncontrol.tiles.HomePage
 import io.github.varitras.denoncontrol.tiles.PageId
 import io.github.varitras.denoncontrol.ui.home.pageName
+import io.github.varitras.denoncontrol.ui.parts.Choice
+import io.github.varitras.denoncontrol.ui.parts.ChoiceGrid
 import io.github.varitras.denoncontrol.ui.parts.DetailRow
 import io.github.varitras.denoncontrol.ui.parts.Note
 import io.github.varitras.denoncontrol.ui.parts.PageTitle
 import io.github.varitras.denoncontrol.ui.parts.RowGroup
+import io.github.varitras.denoncontrol.ui.parts.STACKED_FROM
 import io.github.varitras.denoncontrol.ui.parts.ScrollingPage
 import io.github.varitras.denoncontrol.ui.parts.SectionHeading
 import io.github.varitras.denoncontrol.ui.parts.Sheet
@@ -62,6 +68,7 @@ class MoreActions(
     val openAppearance: () -> Unit,
     val openReceivers: () -> Unit,
     val setOnLockScreen: (Boolean) -> Unit,
+    val setVolumeKeys: (VolumeKeys) -> Unit,
     val openAbout: () -> Unit
 )
 
@@ -76,7 +83,13 @@ class DeviceSettings(
 )
 
 @Composable
-fun MorePage(pages: List<HomePage>, isOnLockScreen: Boolean, device: DeviceSettings?, actions: MoreActions) {
+fun MorePage(
+    pages: List<HomePage>,
+    isOnLockScreen: Boolean,
+    volumeKeys: VolumeKeys,
+    device: DeviceSettings?,
+    actions: MoreActions
+) {
     var isChoosingPage by remember { mutableStateOf(false) }
     ScrollingPage(header = { PageTitle(stringResource(R.string.nav_more)) }) {
         RowGroup(
@@ -108,6 +121,7 @@ fun MorePage(pages: List<HomePage>, isOnLockScreen: Boolean, device: DeviceSetti
                         start = { EntryIcon(Icons.Rounded.Lock) }
                     )
                 },
+                { shape -> VolumeKeysRow(volumeKeys, shape, actions.setVolumeKeys) },
                 { shape -> Entry(Icons.Rounded.Info, R.string.about, R.string.about_about, shape, actions.openAbout) }
             ),
             Modifier.padding(top = Spacing.gap)
@@ -120,6 +134,35 @@ fun MorePage(pages: List<HomePage>, isOnLockScreen: Boolean, device: DeviceSetti
         actions.arrange?.invoke(it)
     }
 }
+
+@Composable
+private fun VolumeKeysRow(chosen: VolumeKeys, modifier: Modifier, choose: (VolumeKeys) -> Unit) =
+    Column(modifier.padding(bottom = Spacing.gap)) {
+        val title = stringResource(R.string.volume_keys)
+        val icon = @Composable { EntryIcon(Icons.AutoMirrored.Rounded.VolumeUp) }
+        // Large words need the whole width, as in a row with a switch.
+        val isStacked = LocalDensity.current.fontScale >= STACKED_FROM
+        if (isStacked) Box(Modifier.padding(start = Spacing.page, top = Spacing.gap)) { icon() }
+        DetailRow(title, Modifier, stringResource(R.string.volume_keys_about), start = icon.takeUnless { isStacked })
+        ChoiceGrid(
+            VolumeKeys.entries.map { keys ->
+                val name = stringResource(
+                    when (keys) {
+                        VolumeKeys.Always -> R.string.volume_keys_always
+                        VolumeKeys.InApp -> R.string.volume_keys_in_app
+                        VolumeKeys.Never -> R.string.volume_keys_never
+                    }
+                )
+                Choice(
+                    listOf(name),
+                    isChosen = keys == chosen,
+                    isEnabled = true,
+                    spoken = stringResource(R.string.setting_option, title, name)
+                ) { choose(keys) }
+            },
+            Modifier.padding(horizontal = Spacing.gap)
+        )
+    }
 
 private val OF_THE_DEVICE = setOf(
     SettingId.DIMMER,

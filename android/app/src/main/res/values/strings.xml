@@ -416,6 +416,11 @@
 
     <string name="lock_screen">Lock screen</string>
     <string name="lock_screen_about">Volume, music and sources while the phone is locked. Keeps the connection in the background.</string>
+    <string name="volume_keys">The volume keys set the receiver</string>
+    <string name="volume_keys_about">“Always” counts while locked and in other apps, too. Without it Android’s own slider for the receiver is missing there.</string>
+    <string name="volume_keys_always">Always</string>
+    <string name="volume_keys_in_app">In the app only</string>
+    <string name="volume_keys_never">Never</string>
     <string name="quick_controls">Lock screen controls</string>
     <string name="open_app">Open the app</string>
     <string name="controls_end">End</string>

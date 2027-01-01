@@ -9,6 +9,16 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
+/** Where the phone's volume keys set the receiver; elsewhere they are the phone's. [key] is the name in the settings. */
+enum class VolumeKeys(val key: String) {
+    /** Also while the phone is locked and in other apps, as long as the controls for it are there. */
+    Always("always"),
+
+    /** In the app and in its controls over the lock screen. */
+    InApp("inApp"),
+    Never("never")
+}
+
 /**
  * What the user set up in the app, in `settings.json`. Entries of a newer version of the app stay in
  * the file. One object per file; it is read at the first use. Reads and writes the disk, so not for
@@ -31,6 +41,11 @@ class SettingsStore(directory: File) {
     /** Whether the receiver can be controlled from the lock screen. */
     @get:Synchronized
     val isOnLockScreen: Boolean get() = values.optBoolean(LOCK_SCREEN)
+
+    /** Whose the phone's volume keys are. */
+    @get:Synchronized
+    val volumeKeys: VolumeKeys
+        get() = VolumeKeys.entries.find { it.key == values.optString(VOLUME_KEYS) } ?: VolumeKeys.Always
 
     /** Whether the file could not be used and the app starts without; `true` only once. */
     @Synchronized
@@ -57,6 +72,13 @@ class SettingsStore(directory: File) {
     @Throws(IOException::class)
     fun saveOnLockScreen(isWanted: Boolean) {
         values.put(LOCK_SCREEN, isWanted)
+        save()
+    }
+
+    @Synchronized
+    @Throws(IOException::class)
+    fun saveVolumeKeys(keys: VolumeKeys) {
+        values.put(VOLUME_KEYS, keys.key)
         save()
     }
 
@@ -129,6 +151,7 @@ class SettingsStore(directory: File) {
         const val RECEIVER = "receiver"
         const val HOME = "home"
         const val LOCK_SCREEN = "lockScreen"
+        const val VOLUME_KEYS = "volumeKeys"
         const val RECENT_SOURCES_OF = "recentSources"
     }
 }

@@ -372,6 +372,11 @@
 
     <string name="lock_screen">Sperrbildschirm</string>
     <string name="lock_screen_about">Lautstärke, Musik und Quellen bei gesperrtem Handy. Hält die Verbindung im Hintergrund.</string>
+    <string name="volume_keys">Lautstärketasten stellen den Receiver</string>
+    <string name="volume_keys_about">„Immer“ gilt auch gesperrt und in anderen Apps. Ohne das fehlt dort Androids eigener Regler für den Receiver.</string>
+    <string name="volume_keys_always">Immer</string>
+    <string name="volume_keys_in_app">Nur in der App</string>
+    <string name="volume_keys_never">Nie</string>
     <string name="quick_controls">Steuerung auf dem Sperrbildschirm</string>
     <string name="open_app">App öffnen</string>
     <string name="controls_end">Beenden</string>

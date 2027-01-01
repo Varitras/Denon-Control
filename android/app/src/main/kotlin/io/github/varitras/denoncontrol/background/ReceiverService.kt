@@ -18,7 +18,6 @@ import io.github.varitras.denoncontrol.receiver.ConnectionUser
 import io.github.varitras.denoncontrol.receiver.LocalNetworkPermission
 import io.github.varitras.denoncontrol.receiver.Order
 import io.github.varitras.denoncontrol.receiver.PendingOrder
-import io.github.varitras.denoncontrol.receiver.VolumeSteps
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -175,7 +174,7 @@ class ReceiverService : Service() {
                 followNow()
             }
         }
-        session?.setVolume(VolumeSteps.of(state.volume))
+        session?.setVolume(state.sessionVolume)
         pace.due()
     }
 
@@ -206,7 +205,7 @@ class ReceiverService : Service() {
         val card = LockScreenCard.of(state, isScreenOn, resources)
         followCover(card.coverUrl)
         session.show(card, cover ?: calmSurface, TitleProgress.of(state))
-        session.setVolume(VolumeSteps.of(state.volume))
+        session.setVolume(state.sessionVolume)
         shown = card
         return notifications.controls(card, session.token)
     }

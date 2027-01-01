@@ -2,6 +2,7 @@ package io.github.varitras.denoncontrol.receiver
 
 import io.github.varitras.denoncontrol.core.CommandOutcome
 import io.github.varitras.denoncontrol.core.Connection
+import io.github.varitras.denoncontrol.settings.VolumeKeys
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -108,6 +109,48 @@ class VolumeControlTest {
         bench.tell(-32f)
         bench.tell(-30f)
         assertEquals("the knob at the receiver", -30f, bench.volume.decibels)
+    }
+
+    private fun ConnectionBench.press(): Pair<Boolean, Boolean> {
+        val isTakenInApp = model.pressVolumeKey(isUp = true, isHeld = false)
+        settle()
+        val isTakenOnCard = model.pressVolumeKeyOverLockScreen(isUp = true)
+        settle()
+        return isTakenInApp to isTakenOnCard
+    }
+
+    @Test
+    fun `the volume keys are the receiver's where the user wants it`() {
+        val bench = online()
+        assertEquals("as it comes", true to true, bench.press())
+        assertEquals(VolumeSteps(80, 160), bench.state.sessionVolume)
+        bench.model.setVolumeKeys(VolumeKeys.InApp)
+        assertEquals(true to true, bench.press())
+        assertNull("the phone's while locked and in other apps", bench.state.sessionVolume)
+        bench.link.calls.clear()
+        bench.model.setVolumeKeys(VolumeKeys.Never)
+        assertEquals(false to false, bench.press())
+        assertNull(bench.state.sessionVolume)
+        assertEquals(emptyList<String>(), bench.link.calls)
+        bench.model.setVolumeKeys(VolumeKeys.Always)
+        assertEquals("at once", VolumeSteps(80, 160), bench.state.sessionVolume)
+    }
+
+    @Test
+    fun `whose the volume keys are is known at the next start`() {
+        online().run {
+            model.setVolumeKeys(VolumeKeys.Never)
+            settle()
+        }
+        assertEquals(VolumeKeys.Never, online().state.volumeKeys)
+    }
+
+    @Test
+    fun `over the lock screen a receiver that takes no volume leaves the keys to the phone`() {
+        val bench = online()
+        bench.link.goOnline(receiverView(power = false))
+        bench.settle()
+        assertFalse(bench.model.pressVolumeKeyOverLockScreen(isUp = true))
     }
 
     private val ConnectionBench.steps get() = link.calls.filter { it.startsWith("step") }

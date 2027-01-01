@@ -17,6 +17,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.varitras.denoncontrol.DenonControlApplication
 import io.github.varitras.denoncontrol.MainActivity
 import io.github.varitras.denoncontrol.receiver.Order
+import io.github.varitras.denoncontrol.ui.VolumeKeyPresses
 import io.github.varitras.denoncontrol.ui.theme.DenonControlTheme
 import io.github.varitras.denoncontrol.ui.volumeActions
 
@@ -31,6 +32,8 @@ class QuickControlsActivity : ComponentActivity() {
 
     /** Android's own question for the code lies over this one and is no reason to close. */
     private var isUnlocking = false
+
+    private val volumeKeys = VolumeKeyPresses { isUp, _ -> connection.pressVolumeKeyOverLockScreen(isUp) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,23 +62,12 @@ class QuickControlsActivity : ComponentActivity() {
         if (!isChangingConfigurations && !isUnlocking) finish()
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        val isUp = isVolumeKey(keyCode) ?: return super.onKeyDown(keyCode, event)
-        if (!connection.state.value.volume.canSet) return super.onKeyDown(keyCode, event)
-        connection.stepVolumeFromOutside(isUp)
-        return true
-    }
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
+        volumeKeys.down(keyCode, isHeld = event.repeatCount > 0) || super.onKeyDown(keyCode, event)
 
     /** Android would show its slider over the one that is here. */
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
-        (isVolumeKey(keyCode) != null && connection.state.value.volume.canSet) || super.onKeyUp(keyCode, event)
-
-    /** Whether it is the one for louder, `null` for any other key. */
-    private fun isVolumeKey(keyCode: Int): Boolean? = when (keyCode) {
-        KeyEvent.KEYCODE_VOLUME_UP -> true
-        KeyEvent.KEYCODE_VOLUME_DOWN -> false
-        else -> null
-    }
+        volumeKeys.up(keyCode) || super.onKeyUp(keyCode, event)
 
     private fun unlockAndOpenApp() {
         if (!keyguard.isKeyguardLocked) return openApp()

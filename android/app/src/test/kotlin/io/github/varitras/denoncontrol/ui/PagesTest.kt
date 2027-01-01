@@ -37,6 +37,7 @@ import io.github.varitras.denoncontrol.settings.AccentSource
 import io.github.varitras.denoncontrol.settings.Brightness
 import io.github.varitras.denoncontrol.settings.OpeningPage
 import io.github.varitras.denoncontrol.settings.SettingsStore
+import io.github.varitras.denoncontrol.settings.VolumeKeys
 import io.github.varitras.denoncontrol.tiles.PageId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -241,6 +242,20 @@ class PagesTest : AppScreen() {
         row.performClick()
         screen.waitForIdle()
         row.assertIsOff()
+    }
+
+    @Test
+    fun `whose the volume keys are is chosen on the page More`() {
+        start(Scenes.film)
+        turnTo("More")
+        val name = "The volume keys set the receiver"
+        describedAs("$name, Always").performScrollTo().assertIsSelected()
+        for ((choice, keys) in listOf("In the app only" to VolumeKeys.InApp, "Never" to VolumeKeys.Never)) {
+            describedAs("$name, $choice").performScrollTo().performClick()
+            screen.waitForIdle()
+            describedAs("$name, $choice").assertIsSelected()
+            assertEquals(keys, SettingsStore(folder.root).volumeKeys)
+        }
     }
 
     @Test

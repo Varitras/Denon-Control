@@ -19,6 +19,7 @@ import io.github.varitras.denoncontrol.core.SoundModeChoice
 import io.github.varitras.denoncontrol.core.VolumeScale
 import io.github.varitras.denoncontrol.core.ZoneId
 import io.github.varitras.denoncontrol.settings.SettingsStore
+import io.github.varitras.denoncontrol.settings.VolumeKeys
 import java.io.IOException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -69,6 +70,10 @@ class ReceiverConnection(
     /** Read on another thread when it is saved. */
     @Volatile
     private var isOnLockScreen = false
+
+    /** As [isOnLockScreen]. */
+    @Volatile
+    private var volumeKeys = VolumeKeys.Always
 
     /** The setup shown now has begun its search. */
     private var hasSearched = false
@@ -231,6 +236,12 @@ class ReceiverConnection(
         scope.launch { save { settings.saveOnLockScreen(isOnLockScreen) } }
     }
 
+    fun setVolumeKeys(wanted: VolumeKeys) {
+        volumeKeys = wanted
+        publish()
+        scope.launch { save { settings.saveVolumeKeys(volumeKeys) } }
+    }
+
     fun openSetup() {
         isAdding = true
         publish()
@@ -363,7 +374,16 @@ class ReceiverConnection(
 
     fun setVolume(decibels: Float) = volume.set(decibels)
 
-    fun pressVolumeKey(isUp: Boolean, isHeld: Boolean): Boolean = volume.pressKey(isUp, isHeld)
+    /** `false` when the key is the phone's. */
+    fun pressVolumeKey(isUp: Boolean, isHeld: Boolean): Boolean =
+        volumeKeys != VolumeKeys.Never && volume.pressKey(isUp, isHeld)
+
+    /** In the controls over the lock screen; `false` when the key is the phone's. */
+    fun pressVolumeKeyOverLockScreen(isUp: Boolean): Boolean {
+        if (volumeKeys == VolumeKeys.Never || !volume.state.canSet) return false
+        stepVolumeFromOutside(isUp)
+        return true
+    }
 
     fun stepVolumeFromOutside(isUp: Boolean) = volume.stepFromOutside(isUp)
 
@@ -409,6 +429,7 @@ class ReceiverConnection(
             // Together: the way back to the main thread is long while the first page is built there.
             val (shownLast, lastValues) = withContext(disk) {
                 isOnLockScreen = settings.isOnLockScreen
+                volumeKeys = settings.volumeKeys
                 settings.receiver.let { it to it?.let(cache::load) }
             }
             readDevices()
@@ -579,6 +600,7 @@ class ReceiverConnection(
             viewAt = facts.reportedAt,
             valuesAt = valuesAt,
             isOnLockScreen = isOnLockScreen,
+            volumeKeys = volumeKeys,
             hasLockScreenControls = users.isHere(ConnectionUser.LockScreen),
             isVisible = users.isHere(ConnectionUser.Screen),
             isWanted = users.haveNetwork,

@@ -49,6 +49,7 @@ import io.github.varitras.denoncontrol.receiver.isSoundOnlyInTests
 import io.github.varitras.denoncontrol.receiver.station
 import io.github.varitras.denoncontrol.settings.HomeSettings
 import io.github.varitras.denoncontrol.settings.SettingsStore
+import io.github.varitras.denoncontrol.settings.VolumeKeys
 import io.github.varitras.denoncontrol.tiles.Covers
 import io.github.varitras.denoncontrol.tiles.HomeModel
 import io.github.varitras.denoncontrol.tiles.HomePages
@@ -169,8 +170,9 @@ class PageLooksTest {
         Shown.More -> MorePage(
             home.state.value.pages.pages,
             isOnLockScreen = true,
+            VolumeKeys.Always,
             DeviceSettings(look.scene.settings, look.isCurrent, problem = null, content.controls),
-            MoreActions({}, {}, {}, {}, {})
+            MoreActions({}, {}, {}, {}, {}, {})
         )
 
         Shown.Appearance -> AppearancePage(look.settings, home, openLanguage = {}, back = {})

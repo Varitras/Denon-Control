@@ -8,6 +8,7 @@ import io.github.varitras.denoncontrol.core.MusicException
 import io.github.varitras.denoncontrol.core.PlayHow
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.SourceView
+import io.github.varitras.denoncontrol.settings.VolumeKeys
 
 /** Where the app stands on its way to a receiver; each has its own next step for the user. */
 sealed interface ConnectionState {
@@ -73,6 +74,8 @@ data class AppState(
     val valuesAt: Long? = null,
     /** The user wants to control the receiver from the lock screen. */
     val isOnLockScreen: Boolean = false,
+    /** Where the phone's volume keys set the receiver. */
+    val volumeKeys: VolumeKeys = VolumeKeys.Always,
     /** The controls for it are there. */
     val hasLockScreenControls: Boolean = false,
     /** The app is on the screen. */
@@ -111,7 +114,11 @@ data class AppState(
             return told.takeIf { isEnough || connection == ConnectionState.Connected }
         }
 
-    /** The same for the [volume]. */
+    /** What Android gives its volume keys to outside the app; `null` leaves them to the phone. */
+    val sessionVolume: VolumeSteps?
+        get() = if (volumeKeys == VolumeKeys.Always) VolumeSteps.of(volume) else null
+
+    /** As [now], for the [volume]. */
     val volumeNow: VolumeState
         get() {
             val main = told?.main

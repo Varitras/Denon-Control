@@ -444,6 +444,7 @@ private fun PagesScope.More() {
             MorePart.Overview -> MorePage(
                 home.pages.ofTiles,
                 state.isOnLockScreen,
+                state.volumeKeys,
                 content?.let { deviceSettings(it) },
                 MoreActions(
                     arrange = content?.let {
@@ -455,6 +456,7 @@ private fun PagesScope.More() {
                     openAppearance = { navigation.show(MorePart.Appearance) },
                     openReceivers = { isChoosing = true },
                     setOnLockScreen = model::setOnLockScreen,
+                    setVolumeKeys = model::setVolumeKeys,
                     openAbout = { navigation.show(MorePart.About) }
                 )
             )
