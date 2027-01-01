@@ -107,6 +107,7 @@ fun receiverView(
     return ReceiverView(
         session = 1u,
         connection = connection,
+        everythingRead = connection == Connection.Online,
         model = "AVR-X3800H",
         volumeScale = VolumeScale.ABSOLUTE,
         main = ZoneView(

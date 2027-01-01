@@ -502,6 +502,19 @@ fn tone_levels_say_why_they_are_greyed() {
     assert_eq!(bass(None, Some(false)).block, Some(BlockReason::NotOffered));
 }
 
+#[test]
+fn everything_is_read_once_online_with_nothing_still_expected() {
+    let read = |change: fn(&mut Snapshot)| {
+        let mut snapshot = online();
+        change(&mut snapshot);
+        shown(&snapshot).everything_read
+    };
+    assert!(read(|_| {}));
+    assert!(!read(|it| it.details_expected = true));
+    assert!(!read(|it| it.speaker_map_expected = true));
+    assert!(!read(|it| it.connection = ConnectionState::Synchronising));
+}
+
 /// Said too early, "not offered" stood beside controls that worked a moment later.
 #[test]
 fn a_value_still_to_come_is_not_called_missing() {

@@ -86,6 +86,14 @@ impl Session {
         self.engine.shows_hdmi.send_replace(visible);
     }
 
+    /// Whether the app is on the screen, where settings can be looked at that no card or widget
+    /// shows. Without it they are not read when a connection goes online, and as soon as it is
+    /// there they are, once per connection; `ReceiverView::everything_read` tells when that is done.
+    /// They are wanted at first. Holds for every later connection, too.
+    pub fn show_details(&self, visible: bool) {
+        self.engine.show_details(visible);
+    }
+
     /// Whether volumes above `quiet_limit` may be set; without it they end in
     /// `CommandOutcome::NeedsLoud`. The app decides when the permission ends; `open`,
     /// `disconnect` and `network_changed` always end it.
@@ -164,6 +172,8 @@ pub(crate) struct Engine {
     pub histories: Mutex<HashMap<String, History>>,
     pub is_loud_allowed: AtomicBool,
     shows_hdmi: watch::Sender<bool>,
+    /// Held while it is passed on, or an older wish could arrive after a newer one.
+    shows_details: Mutex<bool>,
 }
 
 /// The open connection.
@@ -206,6 +216,7 @@ impl Engine {
             histories: Mutex::new(HashMap::new()),
             is_loud_allowed: AtomicBool::new(false),
             shows_hdmi: watch::Sender::new(false),
+            shows_details: Mutex::new(true),
         }
     }
 
@@ -217,6 +228,22 @@ impl Engine {
     pub fn tasks(&self) -> Option<Arc<Tasks>> {
         let active = locked(&self.active);
         active.as_ref().map(|active| Arc::clone(&active.tasks))
+    }
+
+    pub fn show_details(&self, visible: bool) {
+        let mut shows_details = locked(&self.shows_details);
+        *shows_details = visible;
+        if let Some(tasks) = self.tasks() {
+            tasks.handle.want_details(visible);
+        }
+    }
+
+    /// For a connection that has just begun.
+    fn pass_on_details_wish(&self) {
+        let shows_details = locked(&self.shows_details);
+        if let Some(tasks) = self.tasks() {
+            tasks.handle.want_details(*shows_details);
+        }
     }
 
     pub fn is_open(&self, device_name: &str) -> bool {
@@ -300,6 +327,7 @@ impl Engine {
             follower: tokio::spawn(follower.run(events)),
             delivery,
         });
+        self.pass_on_details_wish();
     }
 
     pub async fn close(&self) {

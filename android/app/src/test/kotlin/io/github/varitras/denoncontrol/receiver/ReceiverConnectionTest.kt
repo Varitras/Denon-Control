@@ -1,10 +1,13 @@
 package io.github.varitras.denoncontrol.receiver
 
+import io.github.varitras.denoncontrol.core.BlockReason
 import io.github.varitras.denoncontrol.core.Connection
 import io.github.varitras.denoncontrol.core.DeviceException
 import io.github.varitras.denoncontrol.core.FoundDevice
 import io.github.varitras.denoncontrol.core.FoundStatus
 import io.github.varitras.denoncontrol.core.RemoteKey
+import io.github.varitras.denoncontrol.core.SoundCategory
+import io.github.varitras.denoncontrol.core.SoundModeChoice
 import io.github.varitras.denoncontrol.core.VolumeScale
 import io.github.varitras.denoncontrol.settings.SettingsStore
 import java.io.File
@@ -183,11 +186,12 @@ class ReceiverConnectionTest {
         bench.link.report(Scenes.music.copy(connection = Connection.Connecting))
         bench.settle()
         val withoutTitle = Scenes.music.copy(playing = null)
-        bench.link.goOnline(withoutTitle)
-        bench.pass(ReceiverConnection.EVERYTHING_READ - 1)
+        bench.link.goOnline(withoutTitle, isEverythingRead = false)
+        bench.settle()
         assertEquals("Paper Boats", bench.state.view?.playing?.title)
         assertTrue(bench.state.isPlayingOld)
-        bench.pass(1)
+        bench.link.goOnline(withoutTitle)
+        bench.settle()
         assertNull("a gap that stays is one", bench.state.view?.playing)
         assertFalse(bench.state.isPlayingOld)
         bench.link.goOnline(Scenes.music)
@@ -692,11 +696,96 @@ class ReceiverConnectionTest {
     @Test
     fun `an app ended without a word keeps the values all the same`() {
         val bench = bench(LIVING_ROOM)
-        bench.enterOnline()
-        bench.pass(ReceiverConnection.EVERYTHING_READ - 1)
-        assertNull(bench.cache.load(LIVING_ROOM))
-        bench.pass(1)
+        bench.enter()
+        bench.link.goOnline(isEverythingRead = false)
+        bench.pass(60_000)
+        assertNull("there may be more to keep", bench.cache.load(LIVING_ROOM))
+        bench.link.goOnline()
+        bench.settle()
         assertEquals(-40f, bench.cache.load(LIVING_ROOM)?.view?.main?.volume)
+    }
+
+    /** What the library tells of [Scenes.film] while nobody asks it for the details. */
+    private val cardOnly = Scenes.film.run {
+        copy(
+            main = main.copy(volume = -20f),
+            zone2 = zone2?.copy(fixedVolume = null),
+            sound = sound.copy(
+                mode = "DOLBY ATMOS",
+                category = null,
+                menu = listOf(SoundModeChoice(category = null, "STEREO", active = false)),
+                center = level(null, stepsOnly = true),
+                dialogueEnhancer = choice(null, BlockReason.NOT_READ_YET)
+            ),
+            quickSelects = quickSelects.map { it.copy(name = null) },
+            televisions = emptyList()
+        )
+    }
+    private val everything = Scenes.film.run {
+        copy(zone2 = zone2?.copy(fixedVolume = true), quickSelects = Scenes.game.quickSelects)
+    }
+
+    @Test
+    fun `half a minute after a tap leaves none of the last values out`() {
+        val before = bench(LIVING_ROOM)
+        before.enter()
+        before.link.goOnline(everything)
+        before.settle()
+        before.model.leave(isForGood = true)
+        before.settle()
+
+        val bench = bench(LIVING_ROOM)
+        bench.tap(Order.Louder)
+        bench.link.goOnline(cardOnly, isEverythingRead = false)
+        bench.pass(ConnectionUser.Tap.stays)
+        assertEquals("disconnect", bench.link.calls.last())
+        val kept = bench.cache.load(LIVING_ROOM)!!.view
+        assertEquals("what was told is the newer", -20f, kept.main.volume)
+        val sound = everything.sound
+        assertEquals(sound.mode to sound.menu, kept.sound.mode to kept.sound.menu)
+        assertEquals(sound.dialogueEnhancer.value, kept.sound.dialogueEnhancer.value)
+        assertEquals(everything.quickSelects, kept.quickSelects)
+        assertEquals(everything.televisions, kept.televisions)
+        assertEquals(everything.signal, kept.signal)
+        assertEquals("the app shows them at once", kept.sound, bench.state.view?.sound)
+    }
+
+    @Test
+    fun `opened after a short reading the app has no gap and calls nothing missing`() {
+        val bench = bench(LIVING_ROOM)
+        bench.enter()
+        bench.link.goOnline(everything)
+        bench.settle()
+        bench.enter(user = ConnectionUser.LockScreen)
+        bench.model.leave()
+        bench.model.reconnect()
+        bench.link.goOnline(cardOnly, isEverythingRead = false)
+        bench.pass(60_000)
+        bench.enter()
+        val sound = bench.state.view!!.sound
+        assertEquals(everything.sound.mode to SoundCategory.MOVIE, sound.mode to sound.category)
+        assertEquals(everything.sound.menu, sound.menu)
+        assertEquals(everything.quickSelects, bench.state.view?.quickSelects)
+        assertEquals("a setting of the receiver", true, bench.state.view?.zone2?.fixedVolume)
+        assertNull("an old value does not stand as one of now", sound.dialogueEnhancer.value)
+        assertEquals(BlockReason.NOT_READ_YET, sound.dialogueEnhancer.block)
+        val now = everything.copy(quickSelects = Scenes.film.quickSelects)
+        bench.link.goOnline(now)
+        bench.settle()
+        assertEquals("the names were taken away meanwhile", now.quickSelects, bench.state.view?.quickSelects)
+    }
+
+    @Test
+    fun `details are wanted only while the app is on the screen`() {
+        val bench = bench(LIVING_ROOM)
+        bench.tap(null)
+        assertFalse(bench.link.showsDetails)
+        bench.enter(user = ConnectionUser.LockScreen)
+        assertFalse(bench.link.showsDetails)
+        bench.enter()
+        assertTrue(bench.link.showsDetails)
+        bench.model.leave()
+        assertFalse("also while the connection still waits for it to come back", bench.link.showsDetails)
     }
 
     @Test

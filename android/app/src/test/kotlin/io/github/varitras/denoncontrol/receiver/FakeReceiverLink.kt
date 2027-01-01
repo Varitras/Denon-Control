@@ -59,14 +59,16 @@ class FakeReceiverLink(vararg names: String) :
     var volumeAnswers: MutableList<CompletableDeferred<CommandOutcome>>? = null
     var isLoud = false
     var showsHdmiValues = false
+    var showsDetails = true
 
     /** Reports every volume it takes, as a receiver does. */
     var tellsVolume = false
 
     fun report(view: ReceiverView) = listeners.last().changed(view)
 
-    /** The usual way up: everything read. */
-    fun goOnline(view: ReceiverView = receiverView()) = report(view.copy(connection = Connection.Online))
+    /** The usual way up: everything read, unless [isEverythingRead] says that some is still to come. */
+    fun goOnline(view: ReceiverView = receiverView(), isEverythingRead: Boolean = true) =
+        report(view.copy(connection = Connection.Online, everythingRead = isEverythingRead))
 
     override suspend fun devices(): List<Device> {
         devicesProblem?.let { throw it }
@@ -205,6 +207,10 @@ class FakeReceiverLink(vararg names: String) :
 
     override fun showHdmiValues(visible: Boolean) {
         showsHdmiValues = visible
+    }
+
+    override fun showDetails(visible: Boolean) {
+        showsDetails = visible
     }
 
     companion object {

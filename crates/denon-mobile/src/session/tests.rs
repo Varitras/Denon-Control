@@ -179,6 +179,53 @@ async fn a_receiver_that_does_not_answer_is_waited_for() {
     bench.listener.wait_for(is_online).await;
 }
 
+const DIALOGUE_ENHANCER_QUERY: &str = "PSDEH ?";
+
+/// Nothing a card shows is missing, and nothing else is called missing.
+#[tokio::test(start_paused = true)]
+async fn details_are_left_out_while_the_app_is_not_on_the_screen() {
+    let bench = Bench::new(X3800h).await;
+    bench.engine.show_details(false);
+    bench.open(LIVING_ROOM, &bench.listener).await;
+    bench.listener.wait_for(is_online).await;
+    tokio::time::sleep(seconds(20)).await;
+    assert_eq!(bench.sent(DIALOGUE_ENHANCER_QUERY), 0);
+    let view = bench.view();
+    assert!(!view.everything_read);
+    assert!(view.signal.channels_out.is_value() && !view.history.is_empty());
+    let block = view.sound.dialogue_enhancer.block;
+    assert_eq!(block, Some(BlockReason::NotReadYet));
+    bench.engine.show_details(true);
+    let view = bench.listener.wait_for(|view| view.everything_read).await;
+    assert_ne!(
+        view.sound.dialogue_enhancer.block,
+        Some(BlockReason::NotReadYet)
+    );
+    assert_eq!(bench.sent(DIALOGUE_ENHANCER_QUERY), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_wish_for_details_outlives_a_network_change_and_another_receiver() {
+    let bench = Bench::online(X3800h).await;
+    assert!(bench.view().everything_read);
+    assert_eq!(bench.sent(DIALOGUE_ENHANCER_QUERY), 1);
+    bench.engine.show_details(false);
+    let connects = |view: &ReceiverView| view.connection == Connection::Reading;
+    bench.engine.reconnect().await;
+    bench.listener.wait_for(connects).await;
+    bench.listener.wait_for(is_online).await;
+    bench.open(BEDROOM, &bench.listener).await;
+    bench.listener.wait_for(connects).await;
+    bench.listener.wait_for(is_online).await;
+    tokio::time::sleep(seconds(20)).await;
+    assert_eq!(bench.sent(DIALOGUE_ENHANCER_QUERY), 1);
+    bench.engine.show_details(true);
+    bench.engine.reconnect().await;
+    bench.listener.wait_for(connects).await;
+    bench.listener.wait_for(|view| view.everything_read).await;
+    assert_eq!(bench.sent(DIALOGUE_ENHANCER_QUERY), 2);
+}
+
 #[tokio::test(start_paused = true)]
 async fn hdmi_values_are_read_again_only_while_they_are_shown() {
     let bench = Bench::online(X3800h).await;

@@ -52,14 +52,15 @@ class ReceiverConnection(
     private var facts = ConnectionFacts(LocalNetworkAccess.Askable, hasNetwork = network.current.value != null)
     private var receiver: String? = null
     private var view: ReceiverView? = null
+
+    /** All that is known of it, now or from before; what is kept for the next start. */
+    private var last: ReceiverView? = null
     private var valuesAt: Long? = null
     private var isUnreachable = false
 
     /** The last report as it came, without what stands in [view] from an earlier connection. */
     private var told: ReceiverView? = null
 
-    /** When this connection had read what commands need. */
-    private var onlineAt = 0L
     private var isAdding = false
 
     /** Read on another thread when it is saved. */
@@ -77,7 +78,6 @@ class ReceiverConnection(
     private val turn = Mutex()
     private var isLoading = false
     private var leaving: Job? = null
-    private var keeping: Job? = null
 
     /** The last tap outside the app, while it waits for the connection; a newer one takes its place. */
     private var pending: PendingOrder? = null
@@ -103,6 +103,7 @@ class ReceiverConnection(
     fun enter(access: LocalNetworkAccess, user: ConnectionUser = ConnectionUser.Screen) {
         leaving?.cancel()
         users.enter(user)
+        askForDetails()
         askForHdmiValues()
         if (user == ConnectionUser.Screen) tellLostSettings()
         setAccess(access)
@@ -115,6 +116,7 @@ class ReceiverConnection(
      */
     fun leave(user: ConnectionUser = ConnectionUser.Screen, isForGood: Boolean = false) {
         users.leave(user, isForGood)
+        askForDetails()
         askForHdmiValues()
         if (user == ConnectionUser.Screen) leaveScreen(isForGood)
         endWhenUnused()
@@ -267,6 +269,7 @@ class ReceiverConnection(
     private suspend fun forget(name: String) {
         if (name == receiver) {
             view = null
+            last = null
             valuesAt = null
         }
         withContext(disk) { cache.move(name, null) }
@@ -359,6 +362,9 @@ class ReceiverConnection(
 
     private val hasHdmiViewer get() = hdmiViewers.any(users::isWatching)
 
+    /** Nobody else shows them, and they are most of what there is to read. */
+    private fun askForDetails() = link.showDetails(users.isHere(ConnectionUser.Screen))
+
     private fun askForHdmiValues() = link.showHdmiValues(hasHdmiViewer)
 
     fun noticeShown(shownNotice: Notice) {
@@ -398,19 +404,19 @@ class ReceiverConnection(
         }
     }
 
-    /** Leaves the receiver shown so far, if any, and connects to this one, whose [last] values may be known. */
-    private fun show(name: String?, last: KeptView? = null) {
+    /** Leaves the receiver shown so far, if any, and connects to this one, whose last values may be known. */
+    private fun show(name: String?, kept: KeptView? = null) {
         keepValues()
         listener = null
         facts = facts.copy(connection = Connection.Disconnected)
         receiver = name
-        view = last?.view
-        valuesAt = last?.at
+        last = kept?.view
+        valuesAt = kept?.at
         isUnreachable = false
         told = null
         change(facts)
         scope.launch {
-            if (name != null && last == null) showLastValues(name)
+            if (name != null && kept == null) showLastValues(name)
             remember()
         }
         connect()
@@ -418,18 +424,18 @@ class ReceiverConnection(
 
     /** Something to look at until the receiver answers. */
     private suspend fun showLastValues(name: String) {
-        val last = withContext(disk) { cache.load(name) } ?: return
+        val kept = withContext(disk) { cache.load(name) } ?: return
         if (receiver != name || facts.connection == Connection.Online) return
-        view = view?.completedFrom(last.view) ?: last.view
-        if (valuesAt == null) valuesAt = last.at
+        last = last?.filledFrom(kept.view) ?: kept.view
+        if (valuesAt == null) valuesAt = kept.at
         change(facts)
     }
 
     private fun keepValues() {
         val name = receiver ?: return
         if (isCurrent(facts)) valuesAt = wallClock()
-        val last = KeptView(view ?: return, valuesAt ?: return)
-        scope.launch(disk) { cache.save(name, last) }
+        val kept = KeptView(last ?: return, valuesAt ?: return)
+        scope.launch(disk) { cache.save(name, kept) }
     }
 
     private suspend fun remember() {
@@ -474,30 +480,20 @@ class ReceiverConnection(
 
     private fun received(new: ReceiverView) {
         val isOnline = new.connection == Connection.Online
-        if (isOnline && facts.connection != Connection.Online) {
-            onlineAt = clock()
-            keepValuesSoon()
-        }
-        val written = view?.let(new::writtenAs) ?: new
+        val before = last
+        val written = before?.let(new::writtenAs) ?: new
         // Asked and not told, so the usual one has to do.
         val scale = written.volumeScale ?: VolumeScale.ABSOLUTE.takeIf { isOnline }
         val now = written.copy(volumeScale = scale)
-        told = now
         // Once everything was read, a name or title missing is one the receiver really does not tell.
-        val isComplete = isOnline && clock() - onlineAt >= EVERYTHING_READ
-        view = if (isComplete) now else view?.let(now::completedFrom) ?: now
+        val isComplete = now.everythingRead || before == null
+        val wasComplete = told?.everythingRead == true
+        told = now
+        view = if (isComplete) now else before.let(now::completedFrom)
+        last = if (isComplete) now else before.let(now::filledFrom)
         change(facts.copy(connection = new.connection, reportedAt = clock()))
-    }
-
-    /** An app that Android ends does not hear of it. */
-    private fun keepValuesSoon() {
-        keeping?.cancel()
-        keeping = scope.launch {
-            delay(EVERYTHING_READ)
-            if (facts.connection == Connection.Online) view = told
-            change(facts)
-            keepValues()
-        }
+        // An app that Android ends does not hear of it.
+        if (now.everythingRead && !wasComplete) keepValues()
     }
 
     private fun command(task: suspend () -> CommandOutcome) {
@@ -534,6 +530,7 @@ class ReceiverConnection(
         if (state.isUp) isUnreachable = false
         if (isOutOfReach && users.haveNetwork) isUnreachable = true
         facts = new
+        if (new.connection != Connection.Online) view = last
         volume.follow(view, new.state().isUp)
         publish()
     }
@@ -578,11 +575,6 @@ class ReceiverConnection(
 
     private val isSetupShown: Boolean
         get() = shown.value.isAdding || shown.value.connection == ConnectionState.NoReceiver
-
-    companion object {
-        /** Milliseconds from the moment everything can be controlled until the slowest value is there. */
-        const val EVERYTHING_READ = 5_000L
-    }
 }
 
 /** What went wrong with the saved receivers, `null` when nothing did. */

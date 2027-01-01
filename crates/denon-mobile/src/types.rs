@@ -64,6 +64,10 @@ pub struct ReceiverView {
     /// The number `Session::open` returned. Drop a report with a lower number than the last `open`.
     pub session: u64,
     pub connection: Connection,
+    /// Every value was asked for on this connection, so one that is missing now is one the receiver
+    /// does not tell. Comes some seconds after `Online`, and only while or after
+    /// `Session::show_details(true)` is set.
+    pub everything_read: bool,
     /// The receiver's model, for example `AVR-X3800H`; `None` until it was read.
     pub model: Option<String>,
     /// `None` until read: the same volume would be another number in the other scale.

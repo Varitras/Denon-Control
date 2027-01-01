@@ -167,4 +167,20 @@ class LastValuesTest {
         val other = now.copy(sound = now.sound.copy(mode = "STEREO", room = dirac("Chair", DiracActive.Off)))
         assertEquals(other.sound, other.completedFrom(last).sound)
     }
+
+    @Test
+    fun `another sound mode leaves the old list without a mark, and no old signal`() {
+        val film = Scenes.film
+        val now = film.copy(
+            connection = Connection.Online,
+            main = film.main.copy(quickSelect = null),
+            sound = film.sound.copy(mode = "STEREO", category = null, menu = emptyList()),
+            signal = film.signal.copy(hdr = VideoValue(Reading.Unknown, Reading.Unknown, isConverted = false))
+        )
+        val kept = now.filledFrom(film)
+        assertEquals("STEREO" to null, kept.sound.mode to kept.sound.category)
+        assertEquals(film.sound.menu.map { it.copy(active = false) }, kept.sound.menu)
+        assertEquals(now.signal, kept.signal)
+        assertEquals("none is in use", null, kept.main.quickSelect)
+    }
 }

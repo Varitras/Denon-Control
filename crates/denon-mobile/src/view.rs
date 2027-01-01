@@ -57,6 +57,7 @@ pub(crate) fn view(snapshot: &Snapshot, extras: Extras) -> ReceiverView {
     ReceiverView {
         session: extras.session,
         connection: connection(snapshot.connection, extras.now),
+        everything_read: everything_read(snapshot),
         model: identity.map(|identity| identity.model.clone()),
         volume_scale: state.main.volume_display.map(|display| match display {
             VolumeDisplay::Relative => VolumeScale::Decibels,
@@ -75,6 +76,11 @@ pub(crate) fn view(snapshot: &Snapshot, extras: Extras) -> ReceiverView {
         televisions: televisions(state),
         has_dirac: capabilities.is_some_and(|capabilities| capabilities.has_dirac),
     }
+}
+
+fn everything_read(snapshot: &Snapshot) -> bool {
+    let is_expected = snapshot.details_expected || snapshot.speaker_map_expected;
+    snapshot.connection == ConnectionState::Online && !is_expected
 }
 
 /// A main zone whose power is not known counts as off: no key is sent while unsure.
