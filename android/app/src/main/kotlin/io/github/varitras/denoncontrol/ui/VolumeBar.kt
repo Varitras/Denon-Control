@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
 import io.github.varitras.denoncontrol.R
+import io.github.varitras.denoncontrol.receiver.ReceiverConnection
 import io.github.varitras.denoncontrol.receiver.VolumeState
 import io.github.varitras.denoncontrol.ui.parts.FittingText
 import io.github.varitras.denoncontrol.ui.theme.Shapes
@@ -88,6 +89,17 @@ class VolumeActions(
     val set: (Float) -> Unit,
     val setMuted: (Boolean) -> Unit
 )
+
+@Composable
+fun volumeActions(model: ReceiverConnection) = remember(model) {
+    VolumeActions(
+        startDrag = model::startVolumeDrag,
+        drag = model::dragVolume,
+        endDrag = model::endVolumeDrag,
+        set = model::setVolume,
+        setMuted = model::setMuted
+    )
+}
 
 @Composable
 fun VolumeBar(volume: VolumeState, actions: VolumeActions, modifier: Modifier = Modifier) {

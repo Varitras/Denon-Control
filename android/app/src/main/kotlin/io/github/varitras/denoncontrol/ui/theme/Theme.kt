@@ -256,15 +256,16 @@ private val AppTypography by lazy(::typography)
 fun colourScheme(isDark: Boolean, accent: Accent? = null): ColorScheme =
     if (isDark) darkColours(accent ?: BlueOnDark) else lightColours(accent ?: BlueOnLight)
 
-/** [accent] in place of the app's own blue. */
+/** [accent] in place of the app's own blue, [background] in place of the usual one. */
 @Composable
 fun DenonControlTheme(
     isDark: Boolean = isSystemInDarkTheme(),
     accent: Accent? = null,
+    background: Color? = null,
     content: @Composable () -> Unit
 ) {
     val colours = colourScheme(isDark, accent)
     MaterialTheme(colorScheme = colours, typography = AppTypography) {
-        Surface(color = colours.surface, contentColor = colours.onSurface, content = content)
+        Surface(color = background ?: colours.surface, contentColor = colours.onSurface, content = content)
     }
 }

@@ -9,11 +9,13 @@ import io.github.varitras.denoncontrol.core.PlayingView
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.receiver.AppState
 import io.github.varitras.denoncontrol.receiver.ConnectionState
+import io.github.varitras.denoncontrol.receiver.VolumeState
 import io.github.varitras.denoncontrol.receiver.channelsText
 import io.github.varitras.denoncontrol.receiver.formatText
 import io.github.varitras.denoncontrol.receiver.heading
 import io.github.varitras.denoncontrol.receiver.pictureText
 import io.github.varitras.denoncontrol.receiver.sourceName
+import io.github.varitras.denoncontrol.ui.volumeText
 
 enum class CardButton(@param:DrawableRes val icon: Int, @param:StringRes val label: Int) {
     Previous(R.drawable.action_previous, R.string.previous),
@@ -35,8 +37,13 @@ data class LockScreenCard(
     /** Whether something is on, be it music or a film. */
     val isPlaying: Boolean = false,
     /** In the order Android gives them their places. */
-    val buttons: List<CardButton> = listOf(CardButton.End)
+    val buttons: List<CardButton> = listOf(CardButton.End),
+    /** In words, or that it is muted; `null` while there is none of now. */
+    val volume: String? = null
 ) {
+    /** What stands below the title. */
+    val line: String get() = joined(volume, detail)
+
     companion object {
         /** [isScreenOn]: whether values can be named that the receiver tells only when asked. */
         fun of(state: AppState, isScreenOn: Boolean, resources: Resources): LockScreenCard {
@@ -45,17 +52,29 @@ data class LockScreenCard(
             if (view == null) return LockScreenCard(resources.getString(missing(state)), receiver)
             if (view.main.power == false) return LockScreenCard(resources.getString(R.string.standby), receiver)
             val playing = view.playing
-            val heading = playing?.heading ?: return ofSignal(view, receiver, isScreenOn, resources)
-            return LockScreenCard(
-                title = heading,
-                detail = joined(playing.artist ?: playing.station.takeIf { it != heading }, receiver),
-                coverUrl = playing.coverUrl,
-                isPlaying = playing.state == PlayingState.PLAYING,
-                buttons = musicButtons(playing) + mute(view) + CardButton.End
-            )
+            val heading = playing?.heading
+            val card = if (heading == null) {
+                ofSignal(view, receiver, isScreenOn, resources)
+            } else {
+                ofMusic(view, playing, heading, receiver)
+            }
+            return card.copy(volume = volumeWords(state.volume, resources))
         }
     }
 }
+
+private fun volumeWords(volume: VolumeState, resources: Resources): String? {
+    if (volume.isMuted == true) return resources.getString(R.string.muted)
+    return volumeText(volume, resources)?.let { resources.getString(R.string.volume_at, it.main) }
+}
+
+private fun ofMusic(view: ReceiverView, playing: PlayingView, heading: String, receiver: String) = LockScreenCard(
+    title = heading,
+    detail = joined(playing.artist ?: playing.station.takeIf { it != heading }, receiver),
+    coverUrl = playing.coverUrl,
+    isPlaying = playing.state == PlayingState.PLAYING,
+    buttons = musicButtons(playing) + mute(view) + CardButton.End
+)
 
 /** Why there are no values of now. */
 private fun missing(state: AppState): Int = when {

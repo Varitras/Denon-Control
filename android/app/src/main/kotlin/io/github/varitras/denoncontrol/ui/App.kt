@@ -73,5 +73,5 @@ private fun Look(home: HomeState, navigation: Navigation, content: @Composable (
     val hue = home.cover?.hue?.takeIf { isWanted }
     val ofCover = remember(hue, isDark) { hue?.let { accentOf(it, isDark) } }
     val usual = if (home.settings?.accent == AccentSource.Wallpaper) wallpaperAccent(isDark) else null
-    DenonControlTheme(isDark, ofCover ?: usual, content)
+    DenonControlTheme(isDark, ofCover ?: usual, content = content)
 }

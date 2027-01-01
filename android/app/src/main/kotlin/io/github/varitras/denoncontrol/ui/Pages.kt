@@ -290,17 +290,6 @@ private fun PagesScope.PageInFrame() {
 }
 
 @Composable
-private fun volumeActions(model: ReceiverConnection) = remember(model) {
-    VolumeActions(
-        startDrag = model::startVolumeDrag,
-        drag = model::dragVolume,
-        endDrag = model::endVolumeDrag,
-        set = model::setVolume,
-        setMuted = model::setMuted
-    )
-}
-
-@Composable
 private fun PagesScope.StartPage(shape: FrameShape) = Column {
     // The tiles can be arranged although the receiver is off.
     val showsTiles = content != null && (!isStandby || home.isArranging)

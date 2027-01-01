@@ -2,6 +2,7 @@ package io.github.varitras.denoncontrol.background
 
 import io.github.varitras.denoncontrol.core.PlayingState
 import io.github.varitras.denoncontrol.core.ReceiverView
+import io.github.varitras.denoncontrol.core.VolumeScale
 import io.github.varitras.denoncontrol.receiver.AppState
 import io.github.varitras.denoncontrol.receiver.ConnectionState
 import io.github.varitras.denoncontrol.receiver.Scenes
@@ -121,5 +122,28 @@ class LockScreenCardTest {
             val state = state(Scenes.music, connection).copy(isUnreachable = true)
             assertEquals("Receiver not reachable", LockScreenCard.of(state, isScreenOn = true, resources).title)
         }
+    }
+
+    private val volume = VolumeState(minimum = -80f, decibels = -34.5f)
+
+    private fun cardAt(volume: VolumeState, view: ReceiverView = Scenes.film) =
+        LockScreenCard.of(state(view).copy(volume = volume), isScreenOn = true, resources)
+
+    @Test
+    fun `the volume stands before the rest, in the scale of the receiver`() {
+        val film = cardAt(volume)
+        assertEquals("Volume 45.5", film.volume)
+        assertEquals("Volume 45.5 · Media Player · 4K24 HDR10 · Living room", film.line)
+        assertEquals("Volume \u221234.5 dB", cardAt(volume.copy(scale = VolumeScale.DECIBELS)).volume)
+        assertEquals("Muted", cardAt(volume.copy(isMuted = true)).volume)
+    }
+
+    @Test
+    fun `no volume is named that is not one of now`() {
+        assertNull(cardAt(volume, Scenes.film.run { copy(main = main.copy(power = false)) }).volume)
+        val lost = state(Scenes.film, ConnectionState.Connecting).copy(volume = volume)
+        val card = LockScreenCard.of(lost, isScreenOn = true, resources)
+        assertNull(card.volume)
+        assertEquals("Living room", card.line)
     }
 }

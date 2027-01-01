@@ -60,6 +60,7 @@
     <string name="mute">Mute</string>
     <string name="muted">Muted</string>
     <string name="unmute">Unmute</string>
+    <string name="volume_at">Volume %1$s</string>
     <string name="volume_unknown">not known yet</string>
     <string name="decibels" translatable="false">%1$s dB</string>
     <string name="loud_reason">Louder than 0 dB needs permission.</string>
@@ -348,7 +349,9 @@
     <string name="language_about">In Android’s settings</string>
 
     <string name="lock_screen">Lock screen</string>
-    <string name="lock_screen_about">Volume and music while the phone is locked. Keeps the connection in the background.</string>
+    <string name="lock_screen_about">Volume, music and sources while the phone is locked. Keeps the connection in the background.</string>
+    <string name="quick_controls">Lock screen controls</string>
+    <string name="open_app">Open the app</string>
     <string name="controls_end">End</string>
     <string name="controls_channel">Controls</string>
     <string name="connected_to">Connected to %1$s</string>

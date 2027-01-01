@@ -3,4 +3,10 @@
     <style name="Theme.DenonControl" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/window_background</item>
     </style>
+
+    <!-- Lies over the lock screen, which stays visible behind it. -->
+    <style name="Theme.DenonControl.OverLockScreen">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
 </resources>

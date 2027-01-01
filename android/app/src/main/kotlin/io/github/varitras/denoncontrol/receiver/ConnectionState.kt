@@ -73,6 +73,8 @@ data class AppState(
     val valuesAt: Long? = null,
     /** The user wants to control the receiver from the lock screen. */
     val isOnLockScreen: Boolean = false,
+    /** The controls for it are there. */
+    val hasLockScreenControls: Boolean = false,
     /** The app is on the screen. */
     val isVisible: Boolean = false,
     /** Somebody waits for the connection, not only the moment after the app has left the screen. */

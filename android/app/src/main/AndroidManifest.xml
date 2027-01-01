@@ -37,6 +37,16 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".quickcontrols.QuickControlsActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="@string/quick_controls"
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.DenonControl.OverLockScreen" />
+
         <service
             android:name=".background.ReceiverService"
             android:exported="false"

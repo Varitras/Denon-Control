@@ -550,6 +550,7 @@ class ReceiverConnection(
             viewAt = facts.reportedAt,
             valuesAt = valuesAt,
             isOnLockScreen = isOnLockScreen,
+            hasLockScreenControls = users.isHere(ConnectionUser.LockScreen),
             isVisible = users.isHere(ConnectionUser.Screen),
             isWanted = users.haveNetwork,
             isUnreachable = isUnreachable,

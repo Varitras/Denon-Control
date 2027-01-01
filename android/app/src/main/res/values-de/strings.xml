@@ -60,6 +60,7 @@
     <string name="mute">Stumm</string>
     <string name="muted">Stumm</string>
     <string name="unmute">Ton wieder an</string>
+    <string name="volume_at">Lautstärke %1$s</string>
     <string name="volume_unknown">noch unbekannt</string>
     <string name="loud_reason">Lauter als 0 dB geht nur mit Erlaubnis.</string>
     <string name="loud_allow">Laut erlauben</string>
@@ -320,7 +321,9 @@
     <string name="language_about">In den Einstellungen von Android</string>
 
     <string name="lock_screen">Sperrbildschirm</string>
-    <string name="lock_screen_about">Lautstärke und Musik bei gesperrtem Handy. Hält die Verbindung im Hintergrund.</string>
+    <string name="lock_screen_about">Lautstärke, Musik und Quellen bei gesperrtem Handy. Hält die Verbindung im Hintergrund.</string>
+    <string name="quick_controls">Steuerung auf dem Sperrbildschirm</string>
+    <string name="open_app">App öffnen</string>
     <string name="controls_end">Beenden</string>
     <string name="controls_channel">Steuerung</string>
     <string name="connected_to">Verbunden mit %1$s</string>

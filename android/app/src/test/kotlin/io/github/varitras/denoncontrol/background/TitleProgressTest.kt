@@ -1,0 +1,47 @@
+package io.github.varitras.denoncontrol.background
+
+import io.github.varitras.denoncontrol.core.PlayingState
+import io.github.varitras.denoncontrol.core.PlayingView
+import io.github.varitras.denoncontrol.receiver.AppState
+import io.github.varitras.denoncontrol.receiver.ConnectionState
+import io.github.varitras.denoncontrol.receiver.Scenes
+import io.github.varitras.denoncontrol.receiver.VolumeState
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class TitleProgressTest {
+    private val music = AppState(
+        VolumeState(minimum = -80f),
+        ConnectionState.Connected,
+        view = Scenes.music,
+        viewAt = 7
+    )
+
+    private fun playing(change: PlayingView.() -> PlayingView) =
+        TitleProgress.of(music.copy(view = Scenes.music.run { copy(playing = playing?.change()) }))
+
+    @Test
+    fun `a title goes on from where it was told, and stands still while paused`() {
+        val running = TitleProgress(position = 60_000, duration = 180_000, at = 7, isRunning = true)
+        assertEquals(running, TitleProgress.of(music))
+        assertEquals(running.copy(isRunning = false), playing { copy(state = PlayingState.PAUSED) })
+    }
+
+    @Test
+    fun `there is none for a source that does not tell how long and where`() {
+        assertNull(playing { copy(durationMs = null) })
+        assertNull(playing { copy(durationMs = 0u) })
+        assertNull(playing { copy(positionMs = null) })
+        assertNull("nothing plays", playing { copy(title = null, station = null) })
+        assertNull(TitleProgress.of(music.copy(view = Scenes.station)))
+        assertNull(TitleProgress.of(music.copy(view = Scenes.film)))
+    }
+
+    @Test
+    fun `there is none from an earlier time`() {
+        assertNull(TitleProgress.of(music.copy(isPlayingOld = true)))
+        assertNull(TitleProgress.of(music.copy(connection = ConnectionState.Reading)))
+        assertNull(TitleProgress.of(music.copy(view = Scenes.music.run { copy(main = main.copy(power = false)) })))
+    }
+}

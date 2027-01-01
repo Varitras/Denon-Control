@@ -42,6 +42,7 @@ class ReceiverService : Service() {
     private val end = ServiceEnd()
     private val sleep = SleepWatch(running = SystemClock::elapsedRealtime, awake = SystemClock::uptimeMillis)
     private val notifications by lazy { ServiceNotification(this) }
+    private val pace = Pace(scope, SystemClock::elapsedRealtime, BETWEEN_NOTIFICATIONS, ::showNewest)
 
     private var following: Job? = null
     private var waitingForEnd: Job? = null
@@ -174,6 +175,11 @@ class ReceiverService : Service() {
                 followNow()
             }
         }
+        session?.setVolume(VolumeSteps.of(state.volume))
+        pace.due()
+    }
+
+    private fun showNewest() {
         val before = shown
         val notification = notificationOf(state)
         if (shown != before) notifications.replace(notification)
@@ -182,6 +188,7 @@ class ReceiverService : Service() {
     private fun finish() {
         isEnding = true
         waitingForEnd?.cancel()
+        pace.cancel()
         leaveLockScreen()
         connection.showHdmiValues(false, ConnectionUser.Tap)
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -198,9 +205,8 @@ class ReceiverService : Service() {
         val session = session ?: enterLockScreen()
         val card = LockScreenCard.of(state, isScreenOn, resources)
         followCover(card.coverUrl)
-        val volume = VolumeSteps.of(state.volume)
-        session.show(card, cover ?: calmSurface, volume)
-        session.setVolume(volume)
+        session.show(card, cover ?: calmSurface, TitleProgress.of(state))
+        session.setVolume(VolumeSteps.of(state.volume))
         shown = card
         return notifications.controls(card, session.token)
     }
@@ -246,6 +252,9 @@ class ReceiverService : Service() {
         private const val ACTION_TAP = "tap"
         private const val ACTION_PRESS = "press"
         private const val EXTRA_RECEIVER = "receiver"
+
+        /** Milliseconds; Android takes five a second. */
+        private const val BETWEEN_NOTIFICATIONS = 250L
 
         /** Brings the controls to the lock screen. */
         fun showIntent(context: Context): Intent = intent(context, ACTION_SHOW)

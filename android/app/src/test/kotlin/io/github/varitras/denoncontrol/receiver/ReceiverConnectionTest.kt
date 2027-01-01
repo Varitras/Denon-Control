@@ -569,8 +569,10 @@ class ReceiverConnectionTest {
         bench.pass(60_000)
         assertEquals(ConnectionState.Connected, bench.connection)
         assertEquals(listOf("open $LIVING_ROOM"), bench.link.calls)
+        assertTrue(bench.state.hasLockScreenControls)
         bench.model.leave(ConnectionUser.LockScreen)
         bench.settle()
+        assertFalse("what lies over the lock screen closes with them", bench.state.hasLockScreenControls)
         assertEquals(listOf("open $LIVING_ROOM", "disconnect"), bench.link.calls)
     }
 

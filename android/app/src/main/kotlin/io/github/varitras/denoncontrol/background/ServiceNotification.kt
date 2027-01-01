@@ -11,6 +11,7 @@ import android.media.session.MediaSession
 import android.os.Build
 import io.github.varitras.denoncontrol.MainActivity
 import io.github.varitras.denoncontrol.R
+import io.github.varitras.denoncontrol.quickcontrols.QuickControlsActivity
 import io.github.varitras.denoncontrol.receiver.AppState
 
 /** Opens the app. */
@@ -18,6 +19,14 @@ fun openAppIntent(context: Context): PendingIntent = PendingIntent.getActivity(
     context,
     0,
     Intent(context, MainActivity::class.java),
+    PendingIntent.FLAG_IMMUTABLE
+)
+
+/** Opens the controls over the lock screen, which lead on to the app while the phone is not locked. */
+private fun openControlsIntent(context: Context): PendingIntent = PendingIntent.getActivity(
+    context,
+    0,
+    Intent(context, QuickControlsActivity::class.java),
     PendingIntent.FLAG_IMMUTABLE
 )
 
@@ -41,7 +50,8 @@ class ServiceNotification(private val context: Context) {
         val style = Notification.MediaStyle().setMediaSession(session)
         val builder = builder()
             .setContentTitle(card.title)
-            .setContentText(card.detail)
+            .setContentText(card.line)
+            .setContentIntent(openControlsIntent(context))
             .setCategory(Notification.CATEGORY_TRANSPORT)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         // From Android 13 on the buttons come from the session as well.

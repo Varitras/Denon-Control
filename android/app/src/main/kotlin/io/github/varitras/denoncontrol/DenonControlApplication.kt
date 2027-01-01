@@ -70,7 +70,7 @@ class DenonControlApplication : Application() {
     }
 
     /** The tokens of the sources used last at [receiver], the newest first. */
-    private suspend fun recentSources(receiver: String?): List<String> =
+    suspend fun recentSources(receiver: String?): List<String> =
         withContext(Dispatchers.IO) { receiver?.let(settings::recentSources).orEmpty() }
 
     /** The picture of what plays, `null` when it did not arrive. */
