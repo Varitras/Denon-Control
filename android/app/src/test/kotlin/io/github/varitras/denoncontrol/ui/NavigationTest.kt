@@ -47,6 +47,12 @@ class NavigationTest {
     }
 
     @Test
+    fun `a page that no longer exists gives way to the start page`() {
+        val restored = Navigation.Saver.restore(listOf("Signal", "Overview", false))
+        assertEquals(Triple(Page.Start, MorePart.Overview, false), restored?.place)
+    }
+
+    @Test
     fun `the place survives a restart of the screen`() {
         val navigation = Navigation(Page.More, MorePart.About, isPlayerOpen = true)
         val saved = with(Navigation.Saver) { SaverScope { true }.save(navigation) }

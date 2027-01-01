@@ -69,7 +69,7 @@ private fun templateName(template: Template): String = when (template) {
     Template.DataSheet -> stringResource(R.string.template_data_sheet)
     Template.Cinema -> stringResource(R.string.page_cinema)
     Template.Music -> stringResource(R.string.page_music)
-    Template.Engineering -> stringResource(R.string.page_engineering)
+    Template.Engineering -> stringResource(R.string.template_engineering)
 }
 
 /** Above the page while it is arranged. */
@@ -115,7 +115,7 @@ private fun PageMenu(state: HomeState, model: HomeModel) {
                 }
             )
             Entry(stringResource(R.string.page_rename)) { isRenaming = true }
-            if (state.pages.shown.size > 1) Entry(stringResource(R.string.page_hide), model::hidePage)
+            if (state.pages.canHide(state.page.id)) Entry(stringResource(R.string.page_hide), model::hidePage)
             state.pages.pages.filter(HomePage::isHidden).forEach { page ->
                 Entry(stringResource(R.string.page_show, pageName(page))) { model.showPage(page.id) }
             }

@@ -238,6 +238,13 @@ private fun signalNames(entry: HistoryEntry): List<String> {
     return full + sounds.last() + formats.last()
 }
 
+/** For a table, which has room for the full wording; the newest comes first. */
+@Composable
+internal fun historyRows(history: List<HistoryEntry>): List<ValueRow> {
+    val format = rememberTimeFormat()
+    return history.take(MOST_ENTRIES).map { ValueRow(format.timeOf(it), signalNames(it).first()) }
+}
+
 @Composable
 fun HistoryTile(history: List<HistoryEntry>, isWide: Boolean) {
     val colours = MaterialTheme.colorScheme
@@ -269,7 +276,7 @@ private const val MOST_ENTRIES = 5
 private fun HistoryLine(entry: HistoryEntry, isWide: Boolean, what: TextStyle, time: TextStyle) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val format = rememberTimeFormat()
-    val at = format.format(Instant.ofEpochMilli(entry.atUnixMs.toLong()).atZone(ZoneId.systemDefault()))
+    val at = format.timeOf(entry)
     if (!isWide) {
         return Column {
             FittingText(signalNames(entry), what)
@@ -287,6 +294,9 @@ private fun HistoryLine(entry: HistoryEntry, isWide: Boolean, what: TextStyle, t
         FittingText(signalNames(entry), what, Modifier.weight(1f))
     }
 }
+
+private fun DateTimeFormatter.timeOf(entry: HistoryEntry): String =
+    format(Instant.ofEpochMilli(entry.atUnixMs.toLong()).atZone(ZoneId.systemDefault()))
 
 /** Formats a time of day to the second, on a clock of 24 or 12 hours as set on the phone. */
 @Composable

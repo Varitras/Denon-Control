@@ -109,10 +109,10 @@
 
     <string name="page_cinema">Cinema</string>
     <string name="page_music">Music</string>
-    <string name="page_engineering">Technical</string>
     <string name="template_cover_and_data">Cover and data</string>
     <string name="template_large_cover">Large cover</string>
     <string name="template_data_sheet">Data sheet</string>
+    <string name="template_engineering">Technical</string>
     <string name="arrange_home">Arrange the start page</string>
     <string name="arrange_page">Arrange %1$s</string>
     <string name="arrange_hint">Hold and drag to move</string>

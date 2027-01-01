@@ -3,6 +3,7 @@ package io.github.varitras.denoncontrol.ui.signal
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import io.github.varitras.denoncontrol.R
+import io.github.varitras.denoncontrol.core.HistoryEntry
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.RoomCorrection
 import io.github.varitras.denoncontrol.core.SignalKind
@@ -11,6 +12,7 @@ import io.github.varitras.denoncontrol.core.SleepView
 import io.github.varitras.denoncontrol.core.TelevisionView
 import io.github.varitras.denoncontrol.receiver.VolumeState
 import io.github.varitras.denoncontrol.ui.home.channelsRow
+import io.github.varitras.denoncontrol.ui.home.historyRows
 import io.github.varitras.denoncontrol.ui.home.pictureRows
 import io.github.varitras.denoncontrol.ui.home.soundRows
 import io.github.varitras.denoncontrol.ui.parts.Table
@@ -51,6 +53,10 @@ internal fun ReceiverTable(view: ReceiverView, volume: VolumeState) {
     )
     Table(stringResource(R.string.receiver_table), rows)
 }
+
+@Composable
+internal fun HistoryTable(history: List<HistoryEntry>) =
+    Table(stringResource(R.string.tile_history), historyRows(history), ifEmpty = stringResource(R.string.history_empty))
 
 private const val RATE_UNIT = "Gbps"
 

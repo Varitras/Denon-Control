@@ -48,7 +48,7 @@ enum class Template(val tiles: List<Tile>) {
         )
     ),
 
-    /** Without the table of the signal page. */
+    /** What the signal page shows in tables, as tiles. */
     Engineering(
         listOf(
             Tile(TileKind.Channels, TileSize(2, 1)),

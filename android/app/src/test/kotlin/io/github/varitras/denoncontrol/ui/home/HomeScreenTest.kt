@@ -86,15 +86,30 @@ class HomeScreenTest : AppScreen() {
     fun `the pages are switched above and by swiping`() {
         showFilm()
         screen.onNodeWithText("Cinema").assertIsSelected()
-        tap("Technical")
-        assertEquals(PageId.Engineering, page.id)
-        screen.onNodeWithText("History").assertIsDisplayed()
-        screen.onNodeWithText("Colorimetry").assertDoesNotExist()
+        tap("Signal")
+        assertEquals(PageId.Signal, page.id)
+        screen.onNodeWithText("Colorimetry").assertIsDisplayed()
+        screen.onNodeWithText("History").performScrollTo().assertIsDisplayed()
         tap("Cinema")
         screen.onRoot().performTouchInput { swipeLeft(startX = width * 0.8f, endX = width * 0.2f) }
         screen.waitForIdle()
         assertEquals(PageId.Music, page.id)
         screen.onNodeWithText("Music").assertIsSelected()
+        screen.onRoot().performTouchInput { swipeLeft(startX = width * 0.8f, endX = width * 0.2f) }
+        screen.waitForIdle()
+        assertEquals(PageId.Signal, page.id)
+    }
+
+    @Test
+    fun `holding the signal page arranges nothing`() {
+        showFilm()
+        tap("Signal")
+        screen.onNodeWithText("Colorimetry").performTouchInput {
+            hold()
+            up()
+        }
+        screen.waitForIdle()
+        assertFalse(home.state.value.isArranging)
     }
 
     @Test
@@ -213,7 +228,7 @@ class HomeScreenTest : AppScreen() {
         screen.mainClock.advanceTimeBy(1_000)
         assertFalse(home.state.value.isArranging)
         assertEquals(listOf("key DOWN", "key DOWN", "key DOWN"), link.calls)
-        screen.runOnIdle { home.turnTo(PageId.Engineering) }
+        screen.runOnIdle { home.turnTo(PageId.Signal) }
         screen.waitForIdle()
         screen.mainClock.advanceTimeBy(1_000)
         val pressed = link.calls.size
@@ -288,16 +303,20 @@ class HomeScreenTest : AppScreen() {
     }
 
     @Test
-    fun `hiding the last of the pages leads to the first`() {
+    fun `hiding the last page of tiles leads to the first`() {
         showFilm()
-        tap("Technical")
+        tap("Music")
         screen.runOnIdle {
             home.startArranging()
             home.hidePage()
         }
         screen.onNodeWithText("Arrange Cinema").assertIsDisplayed()
+        screen.onNodeWithContentDescription("More for this page").performClick()
+        screen.onNodeWithText("Rename page").assertIsDisplayed()
+        screen.onNodeWithText("Hide page").assertDoesNotExist()
+        tap("Show “Music”")
         tap("Done")
-        screen.onNodeWithText("Cinema").assertIsSelected()
+        screen.onNodeWithText("Music").assertIsSelected()
     }
 
     @Test

@@ -98,6 +98,10 @@ abstract class AppScreen {
 
     private var backPresses: OnBackPressedDispatcher? = null
 
+    /** Whether back stays in the app. */
+    protected val leadsBack: Boolean
+        get() = screen.runOnIdle { checkNotNull(backPresses).hasEnabledCallbacks() }
+
     protected fun goBack() {
         screen.runOnIdle { checkNotNull(backPresses).onBackPressed() }
         screen.waitForIdle()

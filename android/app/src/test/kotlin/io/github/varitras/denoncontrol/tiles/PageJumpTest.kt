@@ -39,11 +39,11 @@ class PageJumpTest {
     @Test
     fun `a change that finds the page in use is not made up for later`() {
         for (busy in listOf(
-            onCinema.copy(page = PageId.Engineering),
+            onCinema.copy(page = PageId.Signal),
             onCinema.copy(isArranging = true),
             onCinema.copy(isChoosing = true),
             onCinema.copy(isWanted = false),
-            onCinema.copy(shown = listOf(PageId.Cinema, PageId.Engineering))
+            onCinema.copy(shown = listOf(PageId.Cinema, PageId.Signal))
         )) {
             jump.follow(film, busy)
             assertEquals("$busy", null, jump.follow(turntable, busy))

@@ -191,6 +191,58 @@ class HomeModelTest {
     }
 
     @Test
+    fun `the signal page is not arranged, from wherever it is tried`() {
+        val model = model()
+        model.turnTo(PageId.Signal)
+        val before = model.state.value
+        model.startArranging()
+        model.arrangePage(PageId.Signal)
+        model.add(TileKind.Sleep)
+        model.load(Template.Cinema)
+        model.rename("Values")
+        model.hidePage()
+        assertEquals(before, model.state.value)
+    }
+
+    @Test
+    fun `back from the signal leads to the page of tiles before it`() {
+        val model = model()
+        assertFalse(model.back())
+        model.turnTo(PageId.Music)
+        assertFalse(model.back())
+        model.turnTo(PageId.Signal)
+        model.turnTo(PageId.Signal)
+        assertTrue(model.back())
+        assertEquals(PageId.Music, model.page.id)
+    }
+
+    @Test
+    fun `back from the signal leads to the first page while the one before is unknown or hidden`() {
+        model().turnTo(PageId.Signal)
+        settle()
+        val restarted = model()
+        assertEquals(PageId.Signal, restarted.page.id)
+        assertTrue(restarted.back())
+        assertEquals(PageId.Cinema, restarted.page.id)
+
+        restarted.hidePage()
+        restarted.turnTo(PageId.Signal)
+        assertTrue(restarted.back())
+        assertEquals(PageId.Music, restarted.page.id)
+    }
+
+    @Test
+    fun `back from the signal counts as a turn of the user's own`() {
+        val model = model()
+        report(app(film))
+        model.turnTo(PageId.Signal)
+        dispatcher.scheduler.advanceTimeBy(PageJump.AFTER_TURNING)
+        model.back()
+        report(app(turntable))
+        assertEquals(PageId.Cinema, model.page.id)
+    }
+
+    @Test
     fun `a hidden page gives way and comes back on the screen`() {
         val model = model()
         model.hidePage()

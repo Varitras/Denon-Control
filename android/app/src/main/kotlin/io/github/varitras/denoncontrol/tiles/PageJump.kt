@@ -43,7 +43,7 @@ class PageJump(private val isSoundOnly: (SourceKind) -> Boolean, private val clo
     private fun isFree(conditions: JumpConditions): Boolean {
         val hasJustTurned = turnedAt?.let { clock() - it < AFTER_TURNING } ?: false
         val isBusy = conditions.isArranging || conditions.isChoosing || hasJustTurned
-        return conditions.isWanted && !isBusy && conditions.page != PageId.Engineering
+        return conditions.isWanted && !isBusy && conditions.page.hasTiles
     }
 
     companion object {

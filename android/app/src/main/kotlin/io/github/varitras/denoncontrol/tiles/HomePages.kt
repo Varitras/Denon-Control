@@ -1,10 +1,16 @@
 package io.github.varitras.denoncontrol.tiles
 
-/** The start pages, in the order they are swiped through. [key] is the name in the settings. */
-enum class PageId(val key: String, val template: Template) {
+/**
+ * The start pages, in the order they are swiped through. [key] is the name in the settings, [template]
+ * what a page of tiles comes with; `null` for one that is always the same.
+ */
+enum class PageId(val key: String, val template: Template?) {
     Cinema("cinema", Template.Cinema),
     Music("music", Template.Music),
-    Engineering("engineering", Template.Engineering)
+    Signal("signal", template = null);
+
+    /** Only such a page can be arranged, renamed and hidden. */
+    val hasTiles: Boolean get() = template != null
 }
 
 /** A tile this version does not know: as it was saved, at its place among the others. */
@@ -12,7 +18,7 @@ data class ForeignTile(val index: Int, val saved: String)
 
 data class HomePage(
     val id: PageId,
-    val tiles: List<Tile> = id.template.tiles,
+    val tiles: List<Tile> = id.template?.tiles.orEmpty(),
     /** The user's own name; `null` for the usual one. */
     val name: String? = null,
     val isHidden: Boolean = false,
@@ -28,6 +34,9 @@ data class HomePages(
     private val before: HomePages? = null
 ) {
     val shown: List<HomePage> get() = pages.filterNot(HomePage::isHidden)
+
+    /** Those that can be arranged. */
+    val ofTiles: List<HomePage> get() = pages.filter { it.id.hasTiles }
     val canUndo: Boolean get() = before != null
 
     operator fun get(id: PageId): HomePage = pages.first { it.id == id }
@@ -59,11 +68,15 @@ data class HomePages(
 
     fun show(id: PageId) = change(id) { it.copy(isHidden = false) }
 
-    /** The last page stays. */
-    fun hide(id: PageId): HomePages {
-        val isLast = shown.size == 1
-        return if (isLast) this else change(id) { it.copy(isHidden = true) }
-    }
+    /** The last page of tiles stays. */
+    fun canHide(id: PageId): Boolean = id.hasTiles && pages.filterNot { it.id == id }.showTiles()
+
+    fun hide(id: PageId): HomePages = if (canHide(id)) change(id) { it.copy(isHidden = true) } else this
+
+    /** Another version may have saved every page of tiles as hidden; they come back then. */
+    fun reachable(): HomePages = if (pages.showTiles()) this else HomePages(pages.map { it.copy(isHidden = false) })
+
+    private fun List<HomePage>.showTiles() = any { it.id.hasTiles && !it.isHidden }
 
     fun undo(): HomePages = before ?: this
 
@@ -76,7 +89,7 @@ data class HomePages(
      */
     fun fittedTo(offered: Set<TileKind>, id: PageId): HomePages {
         val fitted = pages.map { page ->
-            val isAsItCame = page.id == id && page.tiles == page.id.template.tiles
+            val isAsItCame = page.id == id && page.tiles == page.id.template?.tiles
             if (isAsItCame) page.copy(tiles = page.tiles.filter { it.kind in offered }) else page
         }
         return if (fitted == pages) this else copy(pages = fitted)
@@ -86,6 +99,7 @@ data class HomePages(
         change(id) { it.copy(tiles = change(it.tiles)) }
 
     private fun change(id: PageId, change: (HomePage) -> HomePage): HomePages {
+        if (!id.hasTiles) return this
         val changed = pages.map { if (it.id == id) change(it) else it }
         return if (changed == pages) this else HomePages(changed, before = this)
     }

@@ -3,7 +3,6 @@ package io.github.varitras.denoncontrol.ui
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Cable
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -26,7 +25,6 @@ import kotlinx.coroutines.launch
 enum class Page(val icon: ImageVector, val label: Int) {
     Start(Icons.Rounded.Dashboard, R.string.nav_start),
     Library(Icons.Rounded.LibraryMusic, R.string.library),
-    Signal(Icons.Rounded.Cable, R.string.signal),
     Sound(Icons.Rounded.GraphicEq, R.string.nav_sound),
     More(Icons.Rounded.Menu, R.string.nav_more)
 }
@@ -91,9 +89,10 @@ class Navigation(page: Page = Page.Start, morePart: MorePart = MorePart.Overview
     companion object {
         val Saver = Saver<Navigation, List<Any>>(
             save = { listOf(it.page.name, it.morePart.name, it.isPlayerOpen) },
+            // A page an older version had may be gone.
             restore = { (page, part, isPlayerOpen) ->
                 Navigation(
-                    Page.valueOf(page as String),
+                    Page.entries.find { it.name == page } ?: Page.Start,
                     MorePart.valueOf(part as String),
                     isPlayerOpen as Boolean
                 )

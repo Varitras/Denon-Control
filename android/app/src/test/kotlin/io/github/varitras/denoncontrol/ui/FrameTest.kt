@@ -86,10 +86,8 @@ class FrameTest : AppScreen() {
         assertTrue("$tiles", tiles.height >= 260.dp)
         assertTrue("the volume $volume stands beside the tiles $tiles", volume.left >= tiles.right)
         assertTrue("the volume is upright: $volume", volume.height > volume.width)
-        val signal = navigation("Signal").getUnclippedBoundsInRoot()
-        assertTrue("the pages $signal stand on the other side", signal.right <= tiles.left)
-        navigation("Signal").performClick()
-        screen.onNodeWithText("Picture").assertIsDisplayed()
+        val library = navigation("Library").getUnclippedBoundsInRoot()
+        assertTrue("the pages $library stand on the other side", library.right <= tiles.left)
     }
 
     private fun assertNamesFit() {
@@ -154,7 +152,7 @@ class FrameTest : AppScreen() {
     fun `on a turned tablet the pages stand at the side`() {
         start()
         assertCentred(tiles)
-        assertTrue(navigation("Signal").getUnclippedBoundsInRoot().right <= 81.dp)
+        assertTrue(navigation("Library").getUnclippedBoundsInRoot().right <= 81.dp)
         assertTrue("the volume stands below the tiles", volume.top >= tiles.bottom)
     }
 
@@ -163,7 +161,7 @@ class FrameTest : AppScreen() {
         screen.runOnIdle { link.report(Scenes.film) }
         screen.waitForIdle()
         val isTab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
-        val problems = listOf("Start", "Bibliothek", "Signal", "Klang", "Mehr").flatMap { name ->
+        val problems = listOf("Start", "Bibliothek", "Klang", "Mehr").flatMap { name ->
             screen.onNode(hasText(name) and hasAnyAncestor(isTab), useUnmergedTree = true)
                 .fetchSemanticsNode().textProblems()
         }

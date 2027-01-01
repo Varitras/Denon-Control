@@ -106,10 +106,10 @@
 
     <string name="page_cinema">Kino</string>
     <string name="page_music">Musik</string>
-    <string name="page_engineering">Technik</string>
     <string name="template_cover_and_data">Cover und Daten</string>
     <string name="template_large_cover">Großes Cover</string>
     <string name="template_data_sheet">Messblatt</string>
+    <string name="template_engineering">Technik</string>
     <string name="arrange_home">Startseite einrichten</string>
     <string name="arrange_page">%1$s einrichten</string>
     <string name="arrange_hint">Halten und ziehen verschiebt</string>

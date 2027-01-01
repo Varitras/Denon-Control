@@ -87,11 +87,29 @@ class HomePagesTest {
     }
 
     @Test
-    fun `the last page cannot be hidden`() {
-        val one = pages.hide(PageId.Cinema).hide(PageId.Engineering)
-        assertEquals(listOf(PageId.Music), one.shown.map { it.id })
+    fun `the last page of tiles cannot be hidden`() {
+        assertTrue(pages.canHide(PageId.Music))
+        val one = pages.hide(PageId.Cinema)
+        assertEquals(listOf(PageId.Music, PageId.Signal), one.shown.map { it.id })
+        assertFalse(one.canHide(PageId.Music))
         assertSame(one, one.hide(PageId.Music))
-        assertEquals(listOf(PageId.Cinema, PageId.Music), one.show(PageId.Cinema).shown.map { it.id })
+        assertEquals(PageId.entries, one.show(PageId.Cinema).shown.map { it.id })
+    }
+
+    @Test
+    fun `the signal page stays as it is`() {
+        val signal = PageId.Signal
+        assertFalse(pages.canHide(signal))
+        for (change in listOf(
+            pages.hide(signal),
+            pages.rename(signal, "Values"),
+            pages.add(signal, TileKind.Sleep),
+            pages.load(signal, Template.Cinema, everything),
+            pages.fittedTo(emptySet(), signal)
+        )) {
+            assertSame(pages, change)
+        }
+        assertEquals(listOf(PageId.Cinema, PageId.Music), pages.ofTiles.map { it.id })
     }
 
     @Test

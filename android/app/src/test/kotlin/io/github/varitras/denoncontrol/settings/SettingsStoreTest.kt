@@ -38,7 +38,7 @@ class SettingsStoreTest {
             .move(PageId.Cinema, TileKind.Sleep, 0)
             .load(PageId.Music, Template.CoverAndData, TileKind.entries.toSet())
             .rename(PageId.Music, "Vinyl")
-            .hide(PageId.Engineering)
+            .hide(PageId.Cinema)
             .settled(),
         page = PageId.Music,
         followsSource = false,
@@ -66,7 +66,7 @@ class SettingsStoreTest {
 
     @Test
     fun `arranged pages come back as they were, without the way to undo`() {
-        store().saveHome(arranged.copy(pages = arranged.pages.show(PageId.Engineering).hide(PageId.Engineering)))
+        store().saveHome(arranged.copy(pages = arranged.pages.show(PageId.Cinema).hide(PageId.Cinema)))
         assertEquals(arranged, store().home)
     }
 
@@ -158,6 +158,27 @@ class SettingsStoreTest {
         val hidden = PageId.entries.joinToString { """{"id": "${it.key}", "hidden": true, "tiles": []}""" }
         file.writeText("""{"home": {"pages": [$hidden]}}""")
         assertEquals(PageId.entries, store().home.pages.shown.map { it.id })
+    }
+
+    @Test
+    fun `both pages of tiles hidden come back, whatever else was shown`() {
+        val hidden = listOf("cinema", "music").joinToString { """{"id": "$it", "hidden": true, "tiles": []}""" }
+        file.writeText("""{"home": {"pages": [$hidden, {"id": "engineering", "tiles": []}], "page": "engineering"}}""")
+        val store = store()
+        assertEquals(PageId.entries, store.home.pages.shown.map { it.id })
+        assertEquals(PageId.Cinema, store.home.page)
+        assertFalse(store.takeDamage())
+    }
+
+    @Test
+    fun `of the signal page only is saved that it was shown`() {
+        file.writeText("""{"home": {"pages": [{"id": "signal", "hidden": true, "tiles": []}]}}""")
+        val store = store()
+        assertEquals(HomePages(), store.home.pages)
+        file.delete()
+        store().saveHome(HomeSettings(page = PageId.Signal))
+        assertEquals(PageId.Signal, store().home.page)
+        assertEquals(setOf("cinema", "music"), saved.getJSONObject("home").getJSONArray("pages").byId().keys)
     }
 
     @Test

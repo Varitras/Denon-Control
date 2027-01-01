@@ -40,53 +40,60 @@ fun usualPageName(id: PageId): String = stringResource(
     when (id) {
         PageId.Cinema -> R.string.page_cinema
         PageId.Music -> R.string.page_music
-        PageId.Engineering -> R.string.page_engineering
+        PageId.Signal -> R.string.signal
     }
 )
 
-/** The start pages beside one another, [header] above the tiles of each. */
+/** The start pages beside one another: [header] above the tiles of each, and [signal] as the page of that name. */
 @Composable
-fun HomeScreen(state: HomeState, model: HomeModel, content: HomeContent, header: @Composable () -> Unit) =
-    Column(Modifier.fillMaxSize()) {
-        val pages = state.pages.shown
-        val current = pages.indexOfFirst { it.id == state.page.id }
-        val pager = rememberPagerState(current) { pages.size }
-        val shown by rememberUpdatedState(state)
-        LaunchedEffect(current, pages.size) {
-            if (pager.settledPage != current || pager.targetPage != current) {
-                pager.animateScrollToPage(current, animationSpec = tween(TURN_MILLISECONDS))
-            }
+fun HomeScreen(
+    state: HomeState,
+    model: HomeModel,
+    content: HomeContent,
+    signal: @Composable () -> Unit,
+    header: @Composable () -> Unit
+) = Column(Modifier.fillMaxSize()) {
+    val pages = state.pages.shown
+    val current = pages.indexOfFirst { it.id == state.page.id }
+    val pager = rememberPagerState(current) { pages.size }
+    val shown by rememberUpdatedState(state)
+    LaunchedEffect(current, pages.size) {
+        if (pager.settledPage != current || pager.targetPage != current) {
+            pager.animateScrollToPage(current, animationSpec = tween(TURN_MILLISECONDS))
         }
-        LaunchedEffect(pager) {
-            snapshotFlow { pager.settledPage }.drop(1).collect { settled ->
-                // While a page is arranged nobody swipes; the pager moves when one is hidden or shown.
-                if (shown.isArranging) return@collect
-                val page = shown.pages.shown.getOrNull(settled)
-                if (page != null && page.id != shown.page.id) model.turnTo(page.id)
-            }
+    }
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.settledPage }.drop(1).collect { settled ->
+            // While a page is arranged nobody swipes; the pager moves when one is hidden or shown.
+            if (shown.isArranging) return@collect
+            val page = shown.pages.shown.getOrNull(settled)
+            if (page != null && page.id != shown.page.id) model.turnTo(page.id)
         }
-        val actions = remember(model) {
-            ArrangeActions(model::startArranging, model::remove, model::resize, model::move)
-        }
-        HorizontalPager(
-            pager,
-            Modifier.weight(1f).padding(top = Spacing.gap),
-            userScrollEnabled = !state.isArranging
-        ) { index ->
-            val page = pages.getOrNull(index) ?: return@HorizontalPager
-            // While two pages are to be seen, only the cover of one can lead to the player.
-            val motion = LocalCoverMotion.current.takeIf { page.id == state.page.id } ?: { Modifier }
-            CompositionLocalProvider(LocalCoverMotion provides motion) {
-                if (page.tiles.isEmpty()) {
-                    EmptyPage(state.isArranging, model::startArranging, header)
-                } else {
-                    TileGridView(page, state.isArranging, actions, header = header) { tile, modifier ->
-                        HomeTile(tile, content, state.isArranging, modifier)
-                    }
+    }
+    val actions = remember(model) {
+        ArrangeActions(model::startArranging, model::remove, model::resize, model::move)
+    }
+    HorizontalPager(
+        pager,
+        Modifier.weight(1f).padding(top = Spacing.gap),
+        userScrollEnabled = !state.isArranging
+    ) { index ->
+        val page = pages.getOrNull(index) ?: return@HorizontalPager
+        // While two pages are to be seen, only the cover of one can lead to the player.
+        val motion = LocalCoverMotion.current.takeIf { page.id == state.page.id } ?: { Modifier }
+        CompositionLocalProvider(LocalCoverMotion provides motion) {
+            when {
+                !page.id.hasTiles -> signal()
+
+                page.tiles.isEmpty() -> EmptyPage(state.isArranging, model::startArranging, header)
+
+                else -> TileGridView(page, state.isArranging, actions, header = header) { tile, modifier ->
+                    HomeTile(tile, content, state.isArranging, modifier)
                 }
             }
         }
     }
+}
 
 @Composable
 private fun EmptyPage(isArranging: Boolean, arrange: () -> Unit, header: @Composable () -> Unit) = Column(
@@ -104,11 +111,11 @@ private fun EmptyPage(isArranging: Boolean, arrange: () -> Unit, header: @Compos
     }
 }
 
-/** The names of the start pages; nothing while one is arranged or where there is only one. */
+/** The names of the start pages; nothing while one is arranged. */
 @Composable
 fun PageSwitcher(state: HomeState, model: HomeModel, modifier: Modifier = Modifier) {
     val pages = state.pages.shown
-    if (state.isArranging || pages.size < 2) return
+    if (state.isArranging) return
     val current = pages.indexOfFirst { it.id == state.page.id }
     Tabs(pages.map { pageName(it) }, current, modifier) { model.turnTo(pages[it].id) }
 }

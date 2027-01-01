@@ -75,7 +75,7 @@ class ReadAloudTest : AppScreen() {
         screen.runOnIdle { home.turnTo(PageId.Music) }
         problems += listen("music")
         tell(Scenes.film)
-        for (page in listOf("Bibliothek", "Signal", "Klang", "Mehr")) {
+        for (page in listOf("Bibliothek", "Klang", "Mehr")) {
             turnTo(page)
             problems += listen(page)
         }
@@ -145,8 +145,10 @@ class ReadAloudTest : AppScreen() {
     @Test
     fun `a tile is one sentence, with its arranging as an action`() {
         start(Scenes.game)
-        screen.runOnIdle { home.turnTo(PageId.Engineering) }
-        screen.runOnIdle { home.load(Template.DataSheet) }
+        screen.runOnIdle {
+            home.turnTo(PageId.Music)
+            home.load(Template.DataSheet)
+        }
         val words = stops().map { it.words }
         assertTrue(
             words.toString(),

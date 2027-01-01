@@ -60,11 +60,11 @@ private fun TileSize.asText() = "${width}x$height"
 internal fun homeSettingsOf(saved: JSONObject): HomeSettings {
     val usual = HomeSettings()
     val savedPages = saved.optionalArray(PAGES)?.objects.orEmpty().associateBy { it.getString(ID) }
-    val pages = usual.pages.pages.map { page -> savedPages[page.id.key]?.let { pageOf(page.id, it) } ?: page }
-    // All of them hidden can only come from a newer version, whose further pages are not known here.
-    val reachable = if (pages.all(HomePage::isHidden)) pages.map { it.copy(isHidden = false) } else pages
+    val pages = usual.pages.pages.map { page ->
+        savedPages[page.id.key]?.takeIf { page.id.hasTiles }?.let { pageOf(page.id, it) } ?: page
+    }
     return HomeSettings(
-        pages = HomePages(reachable),
+        pages = HomePages(pages).reachable(),
         page = PageId.entries.find { it.key == saved.optString(PAGE) } ?: usual.page,
         followsSource = saved.optBoolean(FOLLOWS_SOURCE, usual.followsSource),
         takesCoverColour = saved.optBoolean(TAKES_COVER_COLOUR, usual.takesCoverColour),
@@ -92,7 +92,7 @@ private fun pageOf(id: PageId, saved: JSONObject): HomePage {
 internal fun HomeSettings.writeTo(saved: JSONObject) {
     val before = saved.optJSONArray(PAGES)?.objects.orEmpty()
     val known = PageId.entries.map { it.key }
-    val written = pages.pages.map { page ->
+    val written = pages.ofTiles.map { page ->
         val entry = before.find { it.getString(ID) == page.id.key } ?: JSONObject()
         entry.put(ID, page.id.key).put(NAME, page.name).put(IS_HIDDEN, page.isHidden).put(TILES, tilesOf(page))
     }

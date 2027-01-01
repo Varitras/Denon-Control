@@ -90,6 +90,9 @@ class HomeModel(
 
     private var receiver: String? = null
     private var source: String? = null
+
+    /** The page of tiles shown last. */
+    private var tilesBefore: PageId? = null
     private var coverAt: String? = null
     private var isUp = false
     private var loadingCover: Job? = null
@@ -108,11 +111,22 @@ class HomeModel(
         show(id)
     }
 
+    /** From the signal to the page of tiles shown before it; `false` on such a page. */
+    fun back(): Boolean {
+        if (current.value.page.id.hasTiles) return false
+        val shown = current.value.pages.shown
+        turnTo((shown.find { it.id == tilesBefore } ?: shown.first()).id)
+        return true
+    }
+
     fun openSheet(sheet: HomeSheet) = current.update { it.copy(sheet = sheet) }
 
     fun closeSheet() = current.update { it.copy(sheet = null) }
 
-    fun startArranging() = current.update { it.copy(isArranging = true, sheet = null) }
+    fun startArranging() {
+        if (!current.value.page.id.hasTiles) return
+        current.update { it.copy(isArranging = true, sheet = null) }
+    }
 
     fun endArranging() {
         change { it.copy(pages = it.pages.settled()) }
@@ -141,6 +155,7 @@ class HomeModel(
 
     /** Turns to the page and arranges it, one that was hidden, too. */
     fun arrangePage(id: PageId) {
+        if (!id.hasTiles) return
         showPage(id)
         jump.turned()
         startArranging()
@@ -156,7 +171,11 @@ class HomeModel(
 
     fun undo() = change { it.copy(pages = it.pages.undo()) }
 
-    private fun show(id: PageId) = change { it.copy(page = id) }
+    private fun show(id: PageId) {
+        val before = current.value.page.id
+        if (before.hasTiles) tilesBefore = before
+        change { it.copy(page = id) }
+    }
 
     /** Changes the page shown, as it is shown. */
     private fun arrange(edit: HomePages.(PageId) -> HomePages) {

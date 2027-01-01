@@ -70,7 +70,7 @@ class PagesTest : AppScreen() {
         link.calls.clear()
     }
 
-    /** One of the four pages in the bar below. */
+    /** One of the four pages in the bar below, or of the start pages. */
     private fun turnTo(page: String) {
         screen.onNode(hasText(page) and isSelectable()).performClick()
         screen.waitForIdle()
@@ -114,7 +114,7 @@ class PagesTest : AppScreen() {
         val last = "TV on HDMI 2 supports"
         screen.onNodeWithText(last).performScrollTo().assertIsDisplayed()
         turnTo("Sound")
-        turnTo("Signal")
+        turnTo("Start")
         screen.onNodeWithText(last).assertIsDisplayed()
     }
 
@@ -122,15 +122,41 @@ class PagesTest : AppScreen() {
     fun `tiles lead to the signal and to the player, and back`() {
         start(Scenes.film)
         tap("Dolby Atmos")
-        title("Signal").assertIsDisplayed()
+        screen.onNodeWithText("Colorimetry").assertIsDisplayed()
+        goBack()
+        screen.onNodeWithText("Cinema").assertIsSelected()
+        assertFalse("back leaves the app from here", leadsBack)
+        screen.runOnIdle { home.turnTo(PageId.Music) }
         tell(Scenes.music)
-        turnTo("Start")
         tap("Paper Boats")
         describedAs("Close the player").assertIsDisplayed()
         describedAs("Volume").assertDoesNotExist()
         goBack()
         describedAs("Close the player").assertDoesNotExist()
         title(LIVING_ROOM).assertIsDisplayed()
+    }
+
+    @Test
+    fun `back leaves the app while the start pages cannot be seen`() {
+        start(Scenes.film)
+        turnTo("Signal")
+        assertTrue(leadsBack)
+        tell(standby(Scenes.film))
+        assertFalse(leadsBack)
+    }
+
+    @Test
+    fun `what arrived before stands below the tables, five at most`() {
+        val entry = Scenes.film.history.first()
+        fun withHistory(size: Int) = Scenes.film.copy(
+            history = List(size) { entry.copy(atUnixMs = entry.atUnixMs + (it * 60_000).toULong()) }
+        )
+        start(withHistory(0))
+        turnTo("Signal")
+        screen.onNodeWithText("No change yet").performScrollTo().assertIsDisplayed()
+        tell(withHistory(7))
+        screen.onNodeWithText("No change yet").assertDoesNotExist()
+        screen.onAllNodes(hasText(":", substring = true) and hasText("Dolby", substring = true)).assertCountEquals(5)
     }
 
     @Test
@@ -153,11 +179,12 @@ class PagesTest : AppScreen() {
         assertTrue("the picture is on the cinema page", link.showsHdmiValues)
         turnTo("Sound")
         assertFalse(link.showsHdmiValues)
-        turnTo("Signal")
-        assertTrue(link.showsHdmiValues)
         turnTo("Start")
-        assertTrue(link.showsHdmiValues)
         turnTo("Signal")
+        assertTrue(link.showsHdmiValues)
+        turnTo("Sound")
+        assertFalse(link.showsHdmiValues)
+        turnTo("Start")
         tell(standby(Scenes.film))
         assertFalse(link.showsHdmiValues)
     }
@@ -299,6 +326,7 @@ class PagesTest : AppScreen() {
         screen.onNodeWithText("Audyssey MultEQ").performScrollTo().performClick()
         screen.onNodeWithText("Not calibrated").assertIsDisplayed()
         screen.onNodeWithText("Can be changed at the receiver only").assertExists()
+        turnTo("Start")
         turnTo("Signal")
         tap("Receiver", isFirst = true)
         assertEquals(emptyList<String>(), link.calls)
@@ -307,7 +335,7 @@ class PagesTest : AppScreen() {
     @Test
     fun `in standby every page of values offers to switch on, and a running zone 2 stays usable`() {
         start(standby(Scenes.film))
-        for (page in listOf("Library", "Signal", "Sound", "Start")) {
+        for (page in listOf("Library", "Sound", "Start")) {
             turnTo(page)
             screen.onNodeWithText("Standby").assertIsDisplayed()
             tap("Switch on")
@@ -316,7 +344,7 @@ class PagesTest : AppScreen() {
             screen.runOnIdle { home.closeSheet() }
             screen.waitForIdle()
         }
-        assertEquals(List(4) { listOf("power true", "step up in zone 2") }.flatten(), link.calls)
+        assertEquals(List(3) { listOf("power true", "step up in zone 2") }.flatten(), link.calls)
         tell(standby(Scenes.television))
         screen.onNodeWithText("Zone 2").assertDoesNotExist()
         turnTo("More")
@@ -344,7 +372,7 @@ class PagesTest : AppScreen() {
         start(Scenes.film)
         tell(Scenes.film.copy(connection = Connection.Waiting(60_000u)))
         link.calls.clear()
-        for (page in listOf("Start", "Library", "Signal", "Sound")) {
+        for (page in listOf("Signal", "Library", "Sound")) {
             turnTo(page)
             screen.onNodeWithText("Receiver not reachable").assertIsDisplayed()
             screen.onNodeWithText("Try now").assertIsEnabled()
@@ -354,6 +382,8 @@ class PagesTest : AppScreen() {
         slider("Bass").assertIsNotEnabled()
         screen.onNodeWithText("Tone control").assertIsNotEnabled()
         turnTo("Start")
+        turnTo("Cinema")
+        screen.onNodeWithText("Receiver not reachable").assertIsDisplayed()
         screen.onNodeWithText("Game").assertIsNotEnabled()
         assertEquals(emptyList<String>(), link.calls)
     }
@@ -361,7 +391,7 @@ class PagesTest : AppScreen() {
     @Test
     fun `before a receiver answers for the first time every page says so`() {
         show(link)
-        for (page in listOf("Start", "Library", "Signal", "Sound")) {
+        for (page in listOf("Start", "Library", "Sound")) {
             turnTo(page)
             screen.onNodeWithText("Connecting…").assertIsDisplayed()
         }
@@ -490,6 +520,7 @@ class PagesTest : AppScreen() {
         turnTo("More")
         tap("Arrange the start page")
         screen.onNodeWithText("hidden").assertIsDisplayed()
+        screen.onNodeWithText("Signal").assertDoesNotExist()
         tap("Cinema")
         screen.onNodeWithText("Arrange Cinema").assertIsDisplayed()
         tap("Done")

@@ -53,6 +53,7 @@ import io.github.varitras.denoncontrol.receiver.heading
 import io.github.varitras.denoncontrol.tiles.HomeModel
 import io.github.varitras.denoncontrol.tiles.HomeSheet
 import io.github.varitras.denoncontrol.tiles.HomeState
+import io.github.varitras.denoncontrol.tiles.PageId
 import io.github.varitras.denoncontrol.tiles.ValueSheet
 import io.github.varitras.denoncontrol.ui.home.ArrangeBar
 import io.github.varitras.denoncontrol.ui.home.HomeContent
@@ -141,9 +142,7 @@ fun Pages(
     LaunchedEffect(showsLibrary) { if (showsLibrary) musicModel.open() else musicModel.close() }
     if (scope.showsHdmiValues && shown == OnScreen.Page) HdmiValuesOnScreen(model::showHdmiValues)
 
-    val motion = Modifier.followingBack(home.isArranging || navigation.canGoBack) {
-        if (home.isArranging) homeModel.endArranging() else scope.goBack()
-    }
+    val motion = Modifier.followingBack(scope.canGoBack, scope::goBack)
     Box(motion) {
         PageOrAbove(scope, shown)
     }
@@ -165,11 +164,21 @@ fun Pages(
 
 private enum class OnScreen { Page, Player }
 
+/** The start page of the signal is to be seen, from which back leads to one of tiles. */
+private val PagesScope.showsSignal: Boolean
+    get() = showsValues && navigation.page == Page.Start && !navigation.isPlayerOpen && !home.page.id.hasTiles
+
+private val PagesScope.canGoBack: Boolean get() = home.isArranging || navigation.canGoBack || showsSignal
+
 /** Up through the lists of the library before the page is left. */
 private fun PagesScope.goBack() {
     val showsLists = showsValues && navigation.page == Page.Library && !navigation.isPlayerOpen
-    if (showsLists && musicModel.back()) return
-    navigation.back()
+    when {
+        home.isArranging -> homeModel.endArranging()
+        showsLists && musicModel.back() -> Unit
+        showsSignal -> homeModel.back()
+        else -> navigation.back()
+    }
 }
 
 /** The page chosen once more goes to its top. */
@@ -216,8 +225,7 @@ private fun coverMotion(
 
 private val PagesScope.showsHdmiValues: Boolean
     get() = showsValues && when (navigation.page) {
-        Page.Start -> home.page.tiles.any { it.kind.showsHdmiValues }
-        Page.Signal -> true
+        Page.Start -> home.page.id == PageId.Signal || home.page.tiles.any { it.kind.showsHdmiValues }
         Page.Library, Page.Sound, Page.More -> false
     }
 
@@ -267,11 +275,11 @@ private fun PagesScope.PageInFrame() {
             Modifier.fillMaxSize(),
             transitionSpec = { fade(COMES_MILLISECONDS, GOES_MILLISECONDS) }
         ) { page ->
-            pages.SaveableStateProvider(page) {
+            // By its name: what an older version saved may belong to a page that is gone.
+            pages.SaveableStateProvider(page.name) {
                 when (page) {
                     Page.Start -> StartPage(shape)
                     Page.Library -> LibraryPage(shape)
-                    Page.Signal -> ValuePage(R.string.signal) { SignalValues(it, state.volume) }
                     Page.Sound -> ValuePage(R.string.nav_sound) { SoundControls(it) }
                     Page.More -> More()
                 }
@@ -297,7 +305,8 @@ private fun PagesScope.StartPage(shape: FrameShape) = Column {
     if (content == null || !showsTiles) return@Column Instead()
     if (!isLow) Centred { PageSwitcher(home, homeModel, Modifier.padding(horizontal = Spacing.page)) }
     Centred {
-        HomeScreen(home, homeModel, content) {
+        val signal = @Composable { Values(content, header = {}) { SignalValues(content, state.volume) } }
+        HomeScreen(home, homeModel, content, signal) {
             problem?.let { StatusCard(it, Modifier.padding(bottom = Spacing.gap)) }
         }
     }
@@ -344,14 +353,18 @@ private fun PagesScope.WithoutValues(title: Int) = Column {
 @Composable
 private fun PagesScope.ValuePage(title: Int, show: @Composable (HomeContent) -> Unit) {
     if (content == null || isStandby) return WithoutValues(title)
-    ScrollingPage(header = { Title(title) }) {
+    Values(content, header = { Title(title) }) { show(content) }
+}
+
+@Composable
+private fun PagesScope.Values(content: HomeContent, header: @Composable () -> Unit, show: @Composable () -> Unit) =
+    ScrollingPage(header) {
         problem?.let { StatusCard(it) }
         Column(
             Modifier.alpha(if (content.isCurrent) 1f else OUTDATED_ALPHA),
             Arrangement.spacedBy(Spacing.gap)
-        ) { show(content) }
+        ) { show() }
     }
-}
 
 @Composable
 private fun PagesScope.More() {
@@ -361,7 +374,7 @@ private fun PagesScope.More() {
     parts.SaveableStateProvider(part) {
         when (part) {
             MorePart.Overview -> MorePage(
-                home.pages.pages,
+                home.pages.ofTiles,
                 state.isOnLockScreen,
                 MoreActions(
                     arrange = content?.let {
@@ -414,9 +427,9 @@ private fun homeContent(
     homeModel: HomeModel,
     navigation: Navigation
 ): HomeContent {
-    val leadsTo = remember(navigation) {
+    val leadsTo = remember(navigation, homeModel) {
         HomeNavigation(
-            openSignal = { navigation.show(Page.Signal) },
+            openSignal = { homeModel.turnTo(PageId.Signal) },
             openPlayer = navigation::openPlayer,
             openLibrary = navigation::openLibrary
         )

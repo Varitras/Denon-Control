@@ -53,9 +53,9 @@ private val BeforeNext = Modifier.padding(end = Spacing.gap)
 /** From this text size on names have a line of their own, not beside something else. */
 internal const val STACKED_FROM = 1.5f
 
-/** All the [rows], as high as they need; what arrives stands beside what leaves. */
+/** All the [rows], as high as they need; what arrives stands beside what leaves. Without any it says [ifEmpty]. */
 @Composable
-fun Table(title: String, rows: List<ValueRow>, modifier: Modifier = Modifier) = Column(
+fun Table(title: String, rows: List<ValueRow>, modifier: Modifier = Modifier, ifEmpty: String? = null) = Column(
     modifier
         .fillMaxWidth()
         .clip(Shapes.tile)
@@ -77,6 +77,7 @@ fun Table(title: String, rows: List<ValueRow>, modifier: Modifier = Modifier) = 
     } else {
         heading(Modifier.padding(bottom = 4.dp))
     }
+    if (rows.isEmpty() && ifEmpty != null) FittingText(ifEmpty, TileType.table, maxLines = 2)
     rows.forEachIndexed { index, row ->
         if (index > 0) HorizontalDivider(color = colours.outlineVariant.copy(alpha = DIVIDER_ALPHA))
         TableRow(row, isStacked)
