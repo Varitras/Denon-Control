@@ -215,18 +215,16 @@
     <string name="switched_off">Switched off</string>
 
     <string name="receiver_table" translatable="false">Receiver</string>
-    <string name="speakers">Speakers</string>
     <string name="television_supports">TV on HDMI %1$s supports</string>
     <string name="resolution_up_to">Resolution up to</string>
     <string name="data_rate_up_to">Data rate up to</string>
     <string name="gigabits" translatable="false">%1$s Gbit/s</string>
     <string name="receiver_model">Model</string>
     <string name="volume_both" translatable="false">%1$s (%2$s)</string>
-    <string name="speakers_count">%1$s of %2$s</string>
-    <string name="speakers_active">Active</string>
-    <string name="speakers_playing">Playing</string>
-    <string name="speakers_silent">Silent</string>
-    <string name="channels_without_speaker">Channels without a speaker</string>
+    <string name="input_signal">Input signal</string>
+    <string name="active_speakers">Active speakers</string>
+    <string name="channels_active">Active: %1$s</string>
+    <string name="channels_none_active">None active</string>
     <string name="speaker_left">%1$s left</string>
     <string name="speaker_right">%1$s right</string>
     <string name="speaker_center" translatable="false">Center</string>

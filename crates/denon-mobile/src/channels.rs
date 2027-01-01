@@ -2,7 +2,7 @@
 
 use denon_core::{ChannelCell, ChannelPresence, SpeakerMap};
 
-use crate::types::{Reading, SpeakerView};
+use crate::types::{GridCellView, Reading};
 use crate::view::is_placeholder;
 
 const LFE_CHANNEL: &str = "LFE";
@@ -11,16 +11,12 @@ const SUBWOOFER: &str = "SW";
 const EAR_LEVEL: [&str; 11] = [
     "FL", "FR", "C", "SL", "SR", "SBL", "SBR", "SB", "FWL", "FWR", "EXT",
 ];
-/// Speakers above that can stand for a channel under another name. The receiver shows one speaker
-/// per place, and the signal knows only the first name of each.
-const HEIGHT_PLACES: [(&str, [&str; 2]); 4] = [
-    ("FHL", ["TFL", "FDL"]),
-    ("FHR", ["TFR", "FDR"]),
-    ("SHL", ["TML", "SDL"]),
-    ("SHR", ["TMR", "SDR"]),
-];
+/// As wide are both grids of the info screen.
+const GRID_COLUMNS: u8 = 5;
 const LAYOUT_SEPARATOR: char = '/';
 const NOTHING_IN_LAYOUT: &str = " /";
+const STEREO_LAYOUT: &str = "2/0/.0";
+const STEREO_CHANNELS: [&str; 2] = ["FL", "FR"];
 const LFE_MARK: char = '.';
 
 fn is_active(cell: &&ChannelCell) -> bool {
@@ -97,42 +93,37 @@ pub(crate) fn channels_out(map: Option<&SpeakerMap>) -> Reading {
     map.map_or(Reading::Unknown, |map| count(&map.active_speakers))
 }
 
-/// Whether the arriving channel `channel` belongs to the speaker `speaker`.
-fn is_for(channel: &str, speaker: &str) -> bool {
-    let stands_above = HEIGHT_PLACES
-        .iter()
-        .any(|(place, others)| *place == channel && others.contains(&speaker));
-    let shares_back = match channel {
-        "SB" => matches!(speaker, "SBL" | "SBR"),
-        "SBL" | "SBR" => speaker == "SB",
-        _ => false,
-    };
-    let is_bass = channel == LFE_CHANNEL && speaker == SUBWOOFER;
-    channel == speaker || stands_above || shares_back || is_bass
+/// The grid of arriving channels. Where the receiver marks none although it plays stereo, as with
+/// network music, both front channels are the ones that arrive.
+pub(crate) fn arriving(
+    map: &SpeakerMap,
+    layout: Option<&str>,
+    has_sound: bool,
+) -> Vec<GridCellView> {
+    let mut arriving = grid(&map.input_signal);
+    let names_none = !arriving.iter().any(|cell| cell.is_active);
+    if names_none && has_sound && layout == Some(STEREO_LAYOUT) {
+        for cell in &mut arriving {
+            cell.is_active = STEREO_CHANNELS.contains(&cell.label.as_str());
+        }
+    }
+    arriving
 }
 
-/// The speakers of the setup, then the arriving channels that have none.
-pub(crate) fn speakers(map: Option<&SpeakerMap>) -> Vec<SpeakerView> {
-    let Some(map) = map else {
-        return Vec::new();
-    };
-    let arriving = active_labels(&map.input_signal);
-    let present = map.active_speakers.iter().map(|cell| SpeakerView {
-        label: cell.label.to_owned(),
-        plays: is_active(&cell),
-        present: true,
-    });
-    let has_speaker = |channel: &str| {
-        let mut speakers = map.active_speakers.iter();
-        speakers.any(|cell| is_for(channel, cell.label))
-    };
-    let without_speaker = arriving.iter().filter(|channel| !has_speaker(channel));
-    let absent = without_speaker.map(|channel| SpeakerView {
-        label: (*channel).to_owned(),
-        plays: false,
-        present: false,
-    });
-    present.chain(absent).collect()
+/// The cells as the info screen lays them out, line by line.
+pub(crate) fn grid(cells: &[ChannelCell]) -> Vec<GridCellView> {
+    let mut grid: Vec<GridCellView> = cells
+        .iter()
+        .filter(|cell| cell.column < GRID_COLUMNS)
+        .map(|cell| GridCellView {
+            label: cell.label.to_owned(),
+            row: cell.row,
+            column: cell.column,
+            is_active: is_active(&cell),
+        })
+        .collect();
+    grid.sort_by_key(|cell| (cell.row, cell.column));
+    grid
 }
 
 #[cfg(test)]
@@ -209,29 +200,29 @@ mod tests {
     }
 
     #[test]
-    fn a_channel_finds_its_speaker_under_another_name() {
-        let input = cells(&["FL", "LFE", "FHL", "SBL"], &[]);
-        let speakers = cells(&["FL", "SW", "TFL"], &["SB", "SL"]);
-        let plan = super::speakers(Some(&map(input, speakers)));
-        let part = |label: &str| {
-            let place = plan.iter().find(|place| place.label == label).unwrap();
-            (place.plays, place.present)
+    fn a_grid_keeps_the_places_of_the_info_screen() {
+        let cell = |label, row, column, presence| ChannelCell {
+            label,
+            index: 0,
+            row,
+            column,
+            presence,
         };
-        assert_eq!(part("SW"), (true, true));
-        assert_eq!(part("TFL"), (true, true));
-        assert_eq!(part("SB"), (false, true));
-        assert_eq!(part("SL"), (false, true));
-        assert_eq!(plan.len(), 5, "no channel is listed twice: {plan:?}");
-    }
-
-    #[test]
-    fn a_channel_without_a_speaker_is_listed_as_absent() {
-        let plan = super::speakers(Some(&map(cells(&["FL", "SL"], &[]), cells(&["FL"], &[]))));
-        let absent = SpeakerView {
-            label: "SL".to_owned(),
-            plays: false,
-            present: false,
-        };
-        assert_eq!(plan.last(), Some(&absent));
+        let cells = [
+            cell("SL", 2, 1, ChannelPresence::Inactive),
+            cell("FR", 1, 3, ChannelPresence::Active),
+            cell("FL", 1, 1, ChannelPresence::Active),
+            cell("X", 1, GRID_COLUMNS, ChannelPresence::Active),
+        ];
+        let shown: Vec<_> = grid(&cells)
+            .into_iter()
+            .map(|cell| (cell.label, cell.row, cell.column, cell.is_active))
+            .collect();
+        let wanted = [
+            ("FL".to_owned(), 1, 1, true),
+            ("FR".to_owned(), 1, 3, true),
+            ("SL".to_owned(), 2, 1, false),
+        ];
+        assert_eq!(shown, wanted);
     }
 }

@@ -109,6 +109,7 @@ fn before_anything_is_read_every_value_is_unknown() {
         layout: Reading::Unknown,
         channels_in: Reading::Unknown,
         channels_out: Reading::Unknown,
+        arriving: Vec::new(),
         speakers: Vec::new(),
         resolution: unknown.clone(),
         hdr: unknown.clone(),
@@ -697,19 +698,27 @@ fn network_music_shows_its_channels_although_the_grid_is_empty() {
             state.signal.sample_rate = Some(sample_rate.to_owned());
             state.signal.channel_layout = Some(layout.to_owned());
             state.speaker_map = Some(SpeakerMap {
-                input_signal: cells(&[("FL", ChannelPresence::Inactive)]),
+                input_signal: cells(&[
+                    ("FL", ChannelPresence::Inactive),
+                    ("C", ChannelPresence::Inactive),
+                    ("FR", ChannelPresence::Inactive),
+                ]),
                 active_speakers: cells(&[("FL", ChannelPresence::Active)]),
                 skipped_entries: 0,
             });
         }))
         .signal;
-        (signal.channels_in, signal.layout)
+        let arriving = signal.arriving.iter().filter(|cell| cell.is_active);
+        let arriving: Vec<_> = arriving.map(|cell| cell.label.clone()).collect();
+        (signal.channels_in, signal.layout, arriving.join(" "))
     };
-    let music = (text("2.0"), text("2/0/.0"));
+    let music = (text("2.0"), text("2/0/.0"), "FL FR".to_owned());
     assert_eq!(channels("PCM", "44.1 kHz", "2/0/.0"), music);
-    let nothing = (Reading::NoSignal, Reading::NoSignal);
+    let nothing = (Reading::NoSignal, Reading::NoSignal, String::new());
     assert_eq!(channels("PCM ZERO", NO_SAMPLE_RATE, " / /.0"), nothing);
-    let left_over = (Reading::NoSignal, text("2/0/.0"));
+    let film = (text("5.1"), text("3/2/.1"), String::new());
+    assert_eq!(channels("PCM", "48 kHz", "3/2/.1"), film);
+    let left_over = (Reading::NoSignal, text("2/0/.0"), String::new());
     assert_eq!(channels("PCM ZERO", NO_SAMPLE_RATE, "2/0/.0"), left_over);
 }
 
@@ -732,6 +741,7 @@ fn channels_and_speakers_come_from_the_grids() {
     }));
     assert_eq!(view.signal.channels_in, text("2.0"));
     assert_eq!(view.signal.channels_out, text("2.1"));
+    assert_eq!(view.signal.arriving.len(), 2);
     assert_eq!(view.signal.speakers.len(), 4);
 }
 

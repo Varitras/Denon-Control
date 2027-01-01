@@ -46,6 +46,7 @@ private val signal = SignalView(
     layout = value("3/4/.1"),
     channelsIn = value("7.1"),
     channelsOut = value("7.1.4"),
+    arriving = emptyList(),
     speakers = emptyList(),
     resolution = VideoValue(value("1080p24"), value("4K24"), isConverted = true),
     hdr = unchanged("HDR10"),

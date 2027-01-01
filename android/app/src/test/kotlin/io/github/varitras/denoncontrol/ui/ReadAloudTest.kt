@@ -5,11 +5,11 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.performClick
+import io.github.varitras.denoncontrol.core.GridCellView
 import io.github.varitras.denoncontrol.core.Headphones
 import io.github.varitras.denoncontrol.core.MusicSearchKind
 import io.github.varitras.denoncontrol.core.MusicSection
 import io.github.varitras.denoncontrol.core.ReceiverView
-import io.github.varitras.denoncontrol.core.SpeakerView
 import io.github.varitras.denoncontrol.core.ZoneId
 import io.github.varitras.denoncontrol.receiver.FakeReceiverLink
 import io.github.varitras.denoncontrol.receiver.RADIO
@@ -160,17 +160,19 @@ class ReadAloudTest : AppScreen() {
 
     @Test
     fun `the tables and the speakers of the signal page speak for themselves`() {
-        val speakers = listOf("C", "SL").map { SpeakerView(it, plays = true, present = true) }
+        val speakers = listOf("C" to true, "SL" to true, "SR" to false).mapIndexed { column, (label, isActive) ->
+            GridCellView(label, 0u, column.toUByte(), isActive)
+        }
         val signal = Scenes.game.signal.copy(speakers = speakers)
         start(Scenes.game.copy(headphones = Headphones.NONE, signal = signal))
         turnTo("Signal")
         val stops = stops().map { "$it" }
         for (stop in listOf(
             "Quelle, Game []",
-            "Lautsprecher [heading]",
+            "Aktive Lautsprecher [heading]",
             "Farbraum, RGB am Eingang, YCbCr 4:4:4 am Ausgang []",
             "Auflösung bis, unbekannt []",
-            "Spielen, Center, Surround links []"
+            "Aktiv: Center, Surround links []"
         )) {
             assertTrue("$stop in ${stops.joinToString("\n")}", stop in stops)
         }

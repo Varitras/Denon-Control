@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
@@ -21,6 +22,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -33,9 +35,9 @@ import io.github.varitras.denoncontrol.core.Connection
 import io.github.varitras.denoncontrol.core.Headphones
 import io.github.varitras.denoncontrol.core.LevelControl
 import io.github.varitras.denoncontrol.core.PlaybackTask
+import io.github.varitras.denoncontrol.core.Reading
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.RepeatMode
-import io.github.varitras.denoncontrol.core.SpeakerView
 import io.github.varitras.denoncontrol.receiver.FakeReceiverLink
 import io.github.varitras.denoncontrol.receiver.Scenes
 import io.github.varitras.denoncontrol.receiver.choice
@@ -161,20 +163,31 @@ class PagesTest : AppScreen() {
     }
 
     @Test
-    fun `the speakers that play are listed, then those that do not and what has none`() {
-        val signal = Scenes.film.signal
-        val missing = SpeakerView("SB", plays = false, present = false)
-        start(Scenes.film.copy(signal = signal.copy(speakers = listOf(missing) + signal.speakers.reversed())))
+    fun `channels and speakers stand where the receiver shows them`() {
+        start(Scenes.film)
         turnTo("Signal")
-        screen.onNodeWithText("10 of 14").performScrollTo().assertIsDisplayed()
-        val playing = screen.onNode(hasText("Playing") and hasText("Front wide left", substring = true))
-        playing.assertExists()
-        val silent = "Top front left, Top front right, Top rear left, Top rear right"
-        screen.onNode(hasText("Silent") and hasText(silent)).assertExists()
-        screen.onNode(hasText("Channels without a speaker") and hasText("Surround back")).assertExists()
+        screen.onNodeWithText("Input signal").performScrollTo().assertIsDisplayed()
+        screen.onNodeWithText("Active speakers").performScrollTo().assertIsDisplayed()
+        fun place(label: String) =
+            screen.onAllNodesWithText(label, useUnmergedTree = true).onLast().getUnclippedBoundsInRoot()
+        val (left, center, right) = listOf("FL", "C", "FR").map(::place)
+        assertTrue("$left $center $right", left.right < center.left && center.right < right.left)
+        assertEquals(left.top, right.top)
+        assertTrue(place("SW").bottom < left.top)
+        val isInLine = place("SW").run { this.left < left.right && this.right > left.left }
+        assertTrue("the subwoofer stands above the left speaker", isInLine)
         tell(Scenes.film.copy(headphones = Headphones.PLUGGED_IN))
         screen.onNodeWithText("Headphones plugged in").assertExists()
-        playing.assertDoesNotExist()
+    }
+
+    @Test
+    fun `a signal whose channels are only counted shows no grid`() {
+        val signal = Scenes.film.signal
+        start(Scenes.film.copy(signal = signal.copy(channelsIn = Reading.Value("2.0"), arriving = emptyList())))
+        turnTo("Signal")
+        screen.onAllNodesWithText("LFE", useUnmergedTree = true).assertCountEquals(0)
+        screen.onNodeWithText("Input signal").performScrollTo().assertIsDisplayed()
+        assertTrue(screen.onAllNodesWithText("2.0").fetchSemanticsNodes().isNotEmpty())
     }
 
     @Test

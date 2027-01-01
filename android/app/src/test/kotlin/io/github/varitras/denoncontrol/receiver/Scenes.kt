@@ -3,6 +3,7 @@ package io.github.varitras.denoncontrol.receiver
 import io.github.varitras.denoncontrol.core.BlockReason
 import io.github.varitras.denoncontrol.core.DiracActive
 import io.github.varitras.denoncontrol.core.DiracChoice
+import io.github.varitras.denoncontrol.core.GridCellView
 import io.github.varitras.denoncontrol.core.Headphones
 import io.github.varitras.denoncontrol.core.HistoryEntry
 import io.github.varitras.denoncontrol.core.PlayingState
@@ -18,7 +19,6 @@ import io.github.varitras.denoncontrol.core.SoundCategory
 import io.github.varitras.denoncontrol.core.SoundModeChoice
 import io.github.varitras.denoncontrol.core.SourceKind
 import io.github.varitras.denoncontrol.core.SourceView
-import io.github.varitras.denoncontrol.core.SpeakerView
 import io.github.varitras.denoncontrol.core.TelevisionView
 import io.github.varitras.denoncontrol.core.VideoValue
 
@@ -27,9 +27,30 @@ private val unknown = VideoValue(Reading.Unknown, Reading.Unknown, isConverted =
 
 fun converted(from: String, to: String) = VideoValue(value(from), value(to), isConverted = true)
 
+private fun cell(label: String, row: Int, column: Int, isActive: Boolean) =
+    GridCellView(label, row.toUByte(), column.toUByte(), isActive)
+
+private val arriving = listOf(
+    cell("FHL", 0, 0, isActive = false),
+    cell("LFE", 0, 1, isActive = true),
+    cell("FHR", 0, 4, isActive = false),
+    cell("FL", 1, 1, isActive = true),
+    cell("C", 1, 2, isActive = true),
+    cell("FR", 1, 3, isActive = true),
+    cell("SL", 2, 1, isActive = true),
+    cell("SR", 2, 3, isActive = true)
+)
+
 private val speakers = listOf(
-    "FL", "C", "FR", "SW", "SL", "SR", "SBL", "SBR", "FWL", "FWR", "TFL", "TFR", "TRL", "TRR"
-).map { SpeakerView(it, plays = !it.startsWith("T"), present = true) }
+    cell("TFL", 0, 0, isActive = false),
+    cell("SW", 0, 1, isActive = true),
+    cell("TFR", 0, 4, isActive = false),
+    cell("FWL", 1, 0, isActive = true),
+    cell("FL", 1, 1, isActive = true),
+    cell("C", 1, 2, isActive = true),
+    cell("FR", 1, 3, isActive = true),
+    cell("FWR", 1, 4, isActive = true)
+)
 
 private fun history(vararg entries: Pair<String, String>) = entries.mapIndexed { index, (format, resolution) ->
     HistoryEntry(
@@ -90,6 +111,7 @@ object Scenes {
             signal = signal.copy(
                 format = value("Dolby Atmos - TrueHD"),
                 resolution = unchanged("4K24"),
+                arriving = arriving,
                 speakers = speakers
             ),
             history = history(

@@ -3,6 +3,7 @@ package io.github.varitras.denoncontrol.receiver
 import io.github.varitras.denoncontrol.core.Connection
 import io.github.varitras.denoncontrol.core.DiracActive
 import io.github.varitras.denoncontrol.core.DiracChoice
+import io.github.varitras.denoncontrol.core.GridCellView
 import io.github.varitras.denoncontrol.core.Reading
 import io.github.varitras.denoncontrol.core.RoomCorrection
 import io.github.varitras.denoncontrol.core.SignalKind
@@ -55,6 +56,16 @@ class LastValuesTest {
     fun `a connection that has read nothing shows the last values and takes no commands`() {
         val expected = before.copy(connection = Connection.Reading, main = before.main.copy(takesCommands = false))
         assertEquals(expected, empty.completedFrom(before))
+    }
+
+    @Test
+    fun `channels that are only counted do not leave those of the film before`() {
+        val film = Scenes.film.copy(connection = Connection.Reading)
+        val music = film.copy(signal = film.signal.copy(channelsIn = value("2.0"), arriving = emptyList()))
+        assertEquals(emptyList<GridCellView>(), music.completedFrom(film).signal.arriving)
+        val unread = film.copy(signal = empty.signal)
+        assertEquals(film.signal.arriving, unread.completedFrom(film).signal.arriving)
+        assertEquals(film.signal.speakers, unread.completedFrom(film).signal.speakers)
     }
 
     @Test

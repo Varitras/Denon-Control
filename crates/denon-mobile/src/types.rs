@@ -296,9 +296,10 @@ pub struct SignalView {
     pub channels_in: Reading,
     /// The speakers playing, counted the same way.
     pub channels_out: Reading,
-    /// Every speaker of the receiver's setup and every arriving channel without one. Empty until
-    /// read.
-    pub speakers: Vec<SpeakerView>,
+    /// The channels a signal can have. Empty until read.
+    pub arriving: Vec<GridCellView>,
+    /// The speakers of the receiver's setup. Empty until read.
+    pub speakers: Vec<GridCellView>,
     pub resolution: VideoValue,
     /// `Unknown` also for a picture without HDR: the receiver then names nothing. Like the three
     /// values below it is only up to date while `show_hdmi_values(true)` is set.
@@ -333,17 +334,19 @@ pub struct VideoValue {
     pub is_converted: bool,
 }
 
-/// A speaker, or an arriving channel without one.
+/// One channel or speaker, at its place on the receiver's own info screen.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct SpeakerView {
+pub struct GridCellView {
     /// The receiver's letters: `FL`, `C`, `FR`, `FWL`/`FWR`, `SL`/`SR`, `SBL`/`SB`/`SBR`, `SW`, and
     /// above `FHL`, `TFL`, `FDL`, `SHL`, `TML`, `SDL`, `RHL`, `TRL`, `BDL` (each also with `R`),
-    /// `CH`, `TS`. Without a speaker also `LFE` and `EXT`, channels that only a signal has.
+    /// `CH`, `TS`. Only a signal has `LFE` and `EXT`.
     pub label: String,
-    /// The receiver sends sound to this speaker.
-    pub plays: bool,
-    /// Part of the receiver's speaker setup.
-    pub present: bool,
+    /// Counted from the top, 0 first.
+    pub row: u8,
+    /// Counted from the left, 0 to 4.
+    pub column: u8,
+    /// The channel arrives, or the speaker plays.
+    pub is_active: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]

@@ -177,7 +177,7 @@ class PageLooksTest {
         val words = see(PageLook()).words()
         assertEquals(words.joinToString(), "Bild", words.first())
         listOf("Fernseher", "macht daraus").forEach { assertTrue("$it in $words", it !in words) }
-        listOf("Quelle", "Media Player", "Lautsprecher", "Aktiv", "Center").forEach { told ->
+        listOf("Quelle", "Media Player", "Eingangssignal", "Aktive Lautsprecher", "LFE", "SW").forEach { told ->
             assertTrue("$told not in $words", words.any { told in it })
         }
     }
@@ -261,8 +261,7 @@ class PageLooksTest {
             assertTrue("$text in $words", text in words)
         }
         val film = see(PageLook())
-        assertTrue(film.words().toString(), "10 von 14" in film.words())
-        assertTrue(film.words().any { "Front Wide links" in it })
+        assertTrue(film.words().toString(), "FWL" in film.words())
     }
 
     @Test
