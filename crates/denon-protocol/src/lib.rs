@@ -68,7 +68,7 @@ pub use dirac::{DiracChannel, DiracSlot, parse_dirac_slots};
 pub use equalizer::{
     EQUALIZER_BAND_HERTZ, EQUALIZER_STEP_TENTHS, EQUALIZER_TENTHS, EqualizerBands, EqualizerCurve,
     EqualizerSpeakers, EqualizerTarget, EqualizerTargets, SpeakerCurves, equalizer_decibels,
-    equalizer_targets,
+    equalizer_targets, takes_equalizer_curves,
 };
 pub use hdmi_diagnostics::{HdmiList, LastInputTest, offers_hdmi_diagnostics};
 pub use hdmi_info::{

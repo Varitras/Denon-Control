@@ -3504,18 +3504,34 @@ async fn the_graphic_eq_read_tells_what_was_left_unanswered() {
     assert_eq!(handle.read_graphic_eq().await.expect("read"), []);
 }
 
-/// Sets of the curves were tried on the X3800H only.
+/// The X3600H lists the curves in the same form, and the front pair was set there (2027-01-01).
 #[tokio::test(start_paused = true)]
-async fn the_older_receiver_gets_no_equalizer_set() {
+async fn the_older_receiver_takes_equalizer_curves() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3600h).await;
+    let expected = [
+        SetupQuery::EqualizerSpeakers,
+        SetupQuery::EqualizerCurvesOfEach,
+    ];
+    let answered = handle.read_graphic_eq().await.expect("read");
+    assert_eq!(answered, expected.map(equalizer_query));
+    for (target, tenths) in [(EqualizerTarget::All, 10), (FRONT, 15), (FRONT_LEFT, 20)] {
+        let wanted = curve(target, tenths);
+        let set = handle.send(Command::SetEqualizerCurve(wanted)).await;
+        assert!(set.is_ok_and(|set| set.sent), "{target:?}");
+        let held = handle.snapshot().state.speaker_curves(target);
+        let held = held.and_then(|told| told.common());
+        assert_eq!(held, Some(wanted.tenths), "{target:?}");
+    }
+}
+
+/// Which speakers a curve is for was set on the X3800H only.
+#[tokio::test(start_paused = true)]
+async fn the_older_receiver_is_not_told_which_speakers_a_curve_is_for() {
     let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3600h).await;
     let before = sent(&receiver).len();
-    for command in [
-        Command::SetEqualizerCurve(curve(FRONT, 10)),
-        setup_set(SetupValueKind::EqualizerSpeakers, "ALL"),
-    ] {
-        let refused = handle.send(command).await;
-        assert!(matches!(refused, Err(Error::Unsupported(_))), "{refused:?}");
-    }
+    let speakers = setup_set(SetupValueKind::EqualizerSpeakers, "ALL");
+    let refused = handle.send(speakers).await;
+    assert!(matches!(refused, Err(Error::Unsupported(_))), "{refused:?}");
     let sets: Vec<String> = sent(&receiver)
         .split_off(before)
         .into_iter()

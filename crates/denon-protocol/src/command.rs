@@ -141,8 +141,8 @@ pub enum Command {
         kind: SetupValueKind,
         value: String,
     },
-    /// One curve of the graphic EQ, on the AVC-X3800H only. Each kind was echoed while in use, one
-    /// for a left and right pair with the EQ off too (2026-12-24).
+    /// One curve of the graphic EQ, see `takes_equalizer_curves`. Each kind was echoed by the X3800H
+    /// while in use, one for a left and right pair with the EQ off too (2026-12-24).
     SetEqualizerCurve(EqualizerCurve),
     /// Whether the trigger output is on with this zone, HDMI output or source; on the AVC-X3800H
     /// only.

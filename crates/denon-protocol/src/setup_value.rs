@@ -579,7 +579,7 @@ const SETTABLE_LEVEL_DIGITS: usize = 2;
 /// for either.
 const MODEL_WITH_OTHER_SPELLINGS: &str = "AVR-X3600H";
 
-/// The only model whose Video Select and graphic EQ curves were set (2026-12-24), whose HDMI
+/// The only model whose Video Select and choice of graphic EQ speakers were set (2026-12-24), whose HDMI
 /// diagnostics were run (2026-12-25) and whose trigger, pass-through and ARC were set (2026-12-26).
 const MODEL_WITH_TRIED_SETS: &str = "AVC-X3800H";
 pub(crate) const VIDEO_SELECT_OFF: &str = "OFF";

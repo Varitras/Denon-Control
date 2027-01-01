@@ -314,7 +314,7 @@ impl TelnetSide {
             let real_limit = inner.state.maximum_volume_line();
             self.follow_with_volume_limits(pair, real_limit);
         }
-        if inner.state.curves_follow_equalizer_speakers && is_of_the_graphic_eq(&line) {
+        if is_of_the_graphic_eq(&line) {
             self.send_equalizer_lines(&mut inner, lines);
             return;
         }
@@ -790,16 +790,19 @@ impl TelnetState {
         Some(self.static_answer(TRIGGER_PREFIX))
     }
 
-    /// Measured 2026-12-24: a curve is echoed, the setting also sends the list it names. Never
-    /// tried on the X3600H.
+    /// Measured 2026-12-24: a curve is echoed, the setting also sends the list it names. On the X3600H
+    /// (2027-01-01) the curve of the front pair was echoed; the setting was never tried there.
     fn apply_equalizer(&mut self, setup: &SetupLine, line: &str) -> Option<Vec<String>> {
         let (name, _) = line.rsplit_once(' ')?;
         let prefix = format!("{name} ");
         let is_known = !self.static_answer(&prefix).is_empty();
-        if !self.curves_follow_equalizer_speakers || !is_known {
+        if !is_known {
             return None;
         }
         if setup.kind == SetupValueKind::EqualizerSpeakers {
+            if !self.curves_follow_equalizer_speakers {
+                return None;
+            }
             self.replace_static(&prefix, line);
             return Some(self.equalizer_answer());
         }

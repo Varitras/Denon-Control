@@ -3,6 +3,7 @@
 
 use std::ops::RangeInclusive;
 
+use crate::Capabilities;
 use crate::change::KnownChannel;
 use crate::setup_value::{SetupLine, SetupValueKind};
 use crate::speaker_setup::CrossoverGroup;
@@ -124,6 +125,16 @@ impl EqualizerTarget {
     pub(crate) fn has_a_curve(self) -> bool {
         !matches!(self, Self::Channel(channel) if CHANNELS_WITHOUT_A_CURVE.contains(&channel))
     }
+}
+
+/// The models whose curves were set: the X3800H in every way (2026-12-24), the X3600H for the front
+/// pair, its lists in the same form (2027-01-01).
+const MODELS_WITH_TRIED_CURVES: [&str; 2] = ["AVC-X3800H", "AVR-X3600H"];
+
+/// Whether the receiver takes a curve. Which speakers its own menu sets a curve for is another
+/// setting, see `is_settable_setup_value`, and no curve needs it.
+pub fn takes_equalizer_curves(capabilities: Option<&Capabilities>) -> bool {
+    capabilities.is_some_and(|receiver| MODELS_WITH_TRIED_CURVES.contains(&receiver.model.as_str()))
 }
 
 /// The values of one curve in tenths of a decibel, in the order of `EQUALIZER_BAND_HERTZ`.

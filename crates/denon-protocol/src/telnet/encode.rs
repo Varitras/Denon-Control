@@ -5,13 +5,13 @@ use super::parse::{FIRST_SUBWOOFER, OFF, ON, SOURCE_DELETED, SOURCE_IN_USE, STAN
 use crate::change::{KnownSoundModeCategory, KnownSource, SoundMode, Source, StateChange, Zone};
 use crate::command::{Command, MenuKey, QueryTarget};
 use crate::device_detail::SETTABLE_DEVICE_DETAILS;
-use crate::equalizer::{EQUALIZER_TENTHS, EqualizerCurve, equalizer_decibels, is_on_a_step};
+use crate::equalizer::{
+    EQUALIZER_TENTHS, EqualizerCurve, equalizer_decibels, is_on_a_step, takes_equalizer_curves,
+};
 use crate::hdmi_diagnostics::offers_hdmi_diagnostics;
 use crate::hdmi_info::{HdmiOutput, HdmiSignalField, HdmiTelevisionField};
 use crate::level::LEVEL_ZERO;
-use crate::setup_value::{
-    SetupQuery, is_settable_setup_value, set_form, set_line, takes_tried_sets,
-};
+use crate::setup_value::{SetupQuery, is_settable_setup_value, set_form, set_line};
 use crate::sound_detail::SETTABLE_SOUND_DETAILS;
 use crate::sound_mode_menu::is_directly_settable;
 use crate::source_setup::ConnectorKind;
@@ -801,7 +801,7 @@ fn equalizer_curve(
     curve: &EqualizerCurve,
     capabilities: Option<&Capabilities>,
 ) -> Result<String, ProtocolError> {
-    if !takes_tried_sets(capabilities) {
+    if !takes_equalizer_curves(capabilities) {
         return Err(unsupported(NOT_SETTABLE));
     }
     if !curve.target.has_a_curve() {
