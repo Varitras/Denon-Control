@@ -93,7 +93,7 @@ class DeviceSettingsTest : AppScreen() {
         start(film)
         openMore()
         described("Sound through, Headphones only").performScrollTo().assertIsNotEnabled()
-        screen.onNodeWithText("Works only while the Bluetooth transmitter is on").assertExists()
+        screen.onNodeWithText("Works only while “Bluetooth headphones” is on").assertExists()
     }
 
     @Test

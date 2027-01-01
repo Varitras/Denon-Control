@@ -102,7 +102,7 @@ fun DetailRow(
     detail: String? = null,
     open: (() -> Unit)? = null,
     start: (@Composable () -> Unit)? = null,
-    isEnabled: Boolean = true,
+    isGreyed: Boolean = false,
     end: (@Composable RowScope.() -> Unit)? = null
 ) = Row(
     modifier
@@ -114,11 +114,12 @@ fun DetailRow(
     Alignment.CenterVertically
 ) {
     start?.invoke()
-    NameAndDetail(name, detail, isEnabled, Modifier.weight(1f))
+    NameAndDetail(name, detail, isGreyed, Modifier.weight(1f))
     end?.invoke(this)
 }
 
-/** A [DetailRow] that is on or off; [about] says why not while it is not [isEnabled]. In large type [start] and the switch stand above the words. */
+/** A [DetailRow] that is on or off; [about] says why not while it is not [isEnabled]. Where the page greys all
+ * of it already, it is not [isGreyed] by itself. In large type [start] and the switch stand above the words. */
 @Composable
 fun SwitchRow(
     name: String,
@@ -127,25 +128,26 @@ fun SwitchRow(
     modifier: Modifier,
     set: (Boolean) -> Unit,
     start: (@Composable () -> Unit)? = null,
-    isEnabled: Boolean = true
+    isEnabled: Boolean = true,
+    isGreyed: Boolean = !isEnabled
 ) {
     val row = modifier.toggleable(isOn, isEnabled, Role.Switch, onValueChange = set)
     val switch = @Composable { Switch(isOn, onCheckedChange = null, enabled = isEnabled) }
     if (start == null || LocalDensity.current.fontScale < STACKED_FROM) {
-        return DetailRow(name, row, about, start = start, isEnabled = isEnabled) { switch() }
+        return DetailRow(name, row, about, start = start, isGreyed = isGreyed) { switch() }
     }
     Column(row.padding(Spacing.page, Spacing.gap), Arrangement.spacedBy(Spacing.gap)) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             start()
             switch()
         }
-        NameAndDetail(name, about, isEnabled)
+        NameAndDetail(name, about, isGreyed)
     }
 }
 
 @Composable
-private fun NameAndDetail(name: String, detail: String?, isEnabled: Boolean, modifier: Modifier = Modifier) =
+private fun NameAndDetail(name: String, detail: String?, isGreyed: Boolean, modifier: Modifier = Modifier) =
     Column(modifier) {
-        Text(name, Modifier.greyedUnless(isEnabled), style = MaterialTheme.typography.titleMedium)
+        Text(name, Modifier.greyedUnless(!isGreyed), style = MaterialTheme.typography.titleMedium)
         detail?.let { Quiet(it) }
     }

@@ -83,7 +83,8 @@ private fun ToneControlRow(isOn: Boolean?, content: HomeContent, modifier: Modif
         isOn == true,
         modifier,
         content.controls::setToneControl,
-        isEnabled = content.isCurrent && isOn != null
+        isEnabled = content.isCurrent && isOn != null,
+        isGreyed = content.isCurrent && isOn == null
     )
 }
 

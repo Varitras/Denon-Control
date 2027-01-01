@@ -106,7 +106,7 @@
     <string name="blocked_mult_eq">Geht nur bei ausgeschaltetem MultEQ</string>
     <string name="blocked_equalizer_dirac">Geht nur bei ausgeschaltetem Dirac</string>
     <string name="blocked_dynamic_eq">Geht nur bei eingeschaltetem Dynamic EQ</string>
-    <string name="blocked_bluetooth">Geht nur bei eingeschaltetem Bluetooth-Sender</string>
+    <string name="blocked_bluetooth">Geht nur, wenn „Bluetooth-Kopfhörer“ ein ist</string>
     <string name="blocked_headphones">Geht nur mit eingestecktem Kopfhörer</string>
     <string name="blocked_main_zone">Geht nur bei eingeschalteter Hauptzone</string>
 

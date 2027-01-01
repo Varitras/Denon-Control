@@ -57,10 +57,13 @@ private const val SLIDER_MILLISECONDS = 10
 private typealias SendSetting = (SettingChange, answered: (Boolean) -> Unit) -> Unit
 
 /** What a row shows besides the setting's value. */
-private class RowState(val name: String, val note: String?, val isEnabled: Boolean, val isCurrent: Boolean) {
-    /** Greyed by itself, unlike all of them while the page waits for the receiver. */
-    val isGreyed = !isEnabled && isCurrent
-}
+private class RowState(
+    val name: String,
+    val note: String?,
+    val isEnabled: Boolean,
+    /** Greyed by itself, unlike all of them while the page or this row still waits for the receiver. */
+    val isGreyed: Boolean
+)
 
 /**
  * All [settings] in one group, and [others] below them; a reason the settings share stands above it.
@@ -100,7 +103,7 @@ private fun SettingRow(
         settingName(setting.id),
         reason ?: note ?: aboutSetting(setting.id),
         isEnabled = isCurrent && setting.block == null,
-        isCurrent = isCurrent
+        isGreyed = isCurrent && setting.block != null && setting.block != BlockReason.NOT_READ_YET
     )
     val send: SendSetting = { change, answered -> controls.setSetting(setting.id, change, answered) }
     when (val value = setting.value) {
@@ -111,7 +114,8 @@ private fun SettingRow(
                 value.on == true,
                 modifier,
                 { send(SettingChange.Switch(it)) {} },
-                isEnabled = state.isEnabled
+                isEnabled = state.isEnabled,
+                isGreyed = state.isGreyed
             )
 
         is SettingValue.Choice -> ChoiceRow(setting, value, state, modifier, send)
@@ -137,7 +141,7 @@ private fun ChoiceRow(
             listOf(name),
             isChosen = option == value.chosen,
             isEnabled = state.isEnabled,
-            isAvailable = !state.isGreyed || setting.block == BlockReason.NOT_READ_YET,
+            isAvailable = !state.isGreyed,
             // Several settings have the same words to choose from.
             spoken = stringResource(R.string.setting_option, state.name, name)
         ) {

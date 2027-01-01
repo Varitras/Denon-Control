@@ -109,7 +109,7 @@
     <string name="blocked_mult_eq">Works only while MultEQ is off</string>
     <string name="blocked_equalizer_dirac">Works only while Dirac is off</string>
     <string name="blocked_dynamic_eq">Works only while Dynamic EQ is on</string>
-    <string name="blocked_bluetooth">Works only while the Bluetooth transmitter is on</string>
+    <string name="blocked_bluetooth">Works only while “Bluetooth headphones” is on</string>
     <string name="blocked_headphones">Works only with headphones plugged in</string>
     <string name="blocked_main_zone">Works only while the main zone is on</string>
 
