@@ -98,6 +98,7 @@
     <string name="refused_signed_out">Needs a signed-in HEOS account</string>
     <string name="refused_service">The music service does not answer.</string>
     <string name="refused_list_changed">The queue has changed.</string>
+    <string name="refused_curves_changed">The source, preset or filter has changed; the curves are read again.</string>
     <string name="refused_by_receiver">The receiver reported an error (%1$s).</string>
     <string name="refused_failed">That did not work.</string>
     <string name="blocked_not_offered">The receiver does not offer this.</string>
@@ -105,6 +106,11 @@
     <string name="blocked_tone_control">Works only while the tone control is on</string>
     <string name="blocked_signal">The receiver does not offer this now.</string>
     <string name="blocked_not_calibrated">Audyssey is not calibrated.</string>
+    <string name="blocked_mult_eq">Works only while MultEQ is off</string>
+    <string name="blocked_dynamic_eq">Works only while Dynamic EQ is on</string>
+    <string name="blocked_bluetooth">Works only while the Bluetooth transmitter is on</string>
+    <string name="blocked_headphones">Works only with headphones plugged in</string>
+    <string name="blocked_main_zone">Works only while the main zone is on</string>
     <string name="blocked_only_shown">Can be changed at the receiver only</string>
 
     <string name="page_cinema">Cinema</string>

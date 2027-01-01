@@ -45,6 +45,7 @@ private fun refusalText(resources: Resources, reason: RefusalReason): String = w
     RefusalReason.SignedOut -> resources.getString(R.string.refused_signed_out)
     RefusalReason.ServiceUnavailable -> resources.getString(R.string.refused_service)
     RefusalReason.ListChanged -> resources.getString(R.string.refused_list_changed)
+    RefusalReason.CurvesChanged -> resources.getString(R.string.refused_curves_changed)
     is RefusalReason.Failed -> resources.getString(R.string.refused_failed)
 }
 
@@ -73,6 +74,11 @@ fun blockText(reason: BlockReason): Int = when (reason) {
     BlockReason.TONE_CONTROL_OFF -> R.string.blocked_tone_control
     BlockReason.NOT_FOR_THIS_SIGNAL -> R.string.blocked_signal
     BlockReason.NOT_CALIBRATED -> R.string.blocked_not_calibrated
+    BlockReason.MULT_EQ_ON -> R.string.blocked_mult_eq
+    BlockReason.DYNAMIC_EQ_OFF -> R.string.blocked_dynamic_eq
+    BlockReason.BLUETOOTH_TRANSMITTER_OFF -> R.string.blocked_bluetooth
+    BlockReason.HEADPHONES_MISSING -> R.string.blocked_headphones
+    BlockReason.MAIN_ZONE_OFF -> R.string.blocked_main_zone
     BlockReason.ONLY_SHOWN -> R.string.blocked_only_shown
     BlockReason.OFFLINE -> R.string.not_connected
 }

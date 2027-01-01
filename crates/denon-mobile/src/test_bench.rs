@@ -107,6 +107,13 @@ impl Bench {
         lines.iter().filter(|(_, sent)| sent == line).count()
     }
 
+    /// What was sent after the first `before` lines, apart from the questions.
+    pub fn sets_since(&self, before: usize) -> Vec<String> {
+        let lines = self.receiver.sent_lines().split_off(before);
+        let sets = lines.into_iter().map(|(_, line)| line);
+        sets.filter(|line| !line.ends_with('?')).collect()
+    }
+
     /// Until `line` was sent for the time `count`.
     pub async fn wait_for_line(&self, line: &str, count: usize) {
         let deadline = Instant::now() + DEADLINE;

@@ -2,11 +2,31 @@
 //! set for, and which of the told curves count.
 
 use denon_protocol::{
-    EqualizerBands, EqualizerSpeakers, EqualizerTarget, KnownChannel, KnownMultEqMode, MultEqMode,
-    ReceiverState, SoundDetailKind, SpeakerCurves, equalizer_targets,
+    DeviceDetail, DeviceDetailKind, EqualizerBands, EqualizerSpeakers, EqualizerTarget,
+    KnownChannel, KnownMultEqMode, MultEqMode, ReceiverState, SoundDetailKind, Source,
+    SpeakerCurves, equalizer_targets,
 };
 
 use crate::refusal::{SettingRefusal, missing_offer};
+
+/// What the receiver may keep curves of its own for; not measured.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EqualizerPlace {
+    source: Option<Source>,
+    speaker_preset: Option<DeviceDetail>,
+    dirac_slot: Option<Option<u8>>,
+}
+
+impl EqualizerPlace {
+    pub fn of(state: &ReceiverState) -> Self {
+        let details = &state.device.details;
+        Self {
+            source: state.main.source.clone(),
+            speaker_preset: details.get(&DeviceDetailKind::SpeakerPreset).copied(),
+            dirac_slot: state.audio.dirac_active_slot,
+        }
+    }
+}
 
 /// Why the receiver would not take a change of the graphic EQ now. With Dirac on it ignored
 /// switching the EQ on (X3800H, 2026-10-25 and 2026-11-15), and so it did with MultEQ on (X3600H,

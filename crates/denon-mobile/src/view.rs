@@ -16,7 +16,10 @@ use denon_core::{
 };
 use tokio::time::Instant;
 
+use crate::channel_levels::channel_levels;
 use crate::channels::{arriving, channels_in, channels_out, grid, layout_reading};
+use crate::equalizer::{Reading as CurvesReading, equalizer};
+use crate::settings::settings;
 use crate::source::kind_of;
 use crate::types::{
     BlockReason, ChoiceView, Connection, DiracActive, DiracChoice, Headphones, HistoryEntry,
@@ -47,6 +50,7 @@ pub(crate) struct Extras {
     pub position: Option<Duration>,
     /// Newest first.
     pub history: Vec<HistoryEntry>,
+    pub curves: CurvesReading,
 }
 
 pub(crate) fn view(snapshot: &Snapshot, extras: Extras) -> ReceiverView {
@@ -67,6 +71,8 @@ pub(crate) fn view(snapshot: &Snapshot, extras: Extras) -> ReceiverView {
         zone2: has_zone2.then(|| zone(snapshot, Zone::Zone2)),
         sources: sources(state, has_zone2),
         sound: sound(snapshot),
+        settings: settings(snapshot),
+        equalizer: equalizer(snapshot, extras.curves),
         signal: signal(snapshot),
         menu_open: state.on_screen_menu.filter(|_| takes_remote_keys(snapshot)),
         playing: playing(state, extras.position),
@@ -279,6 +285,7 @@ pub(crate) fn sound(snapshot: &Snapshot) -> SoundView {
         treble: tone(audio.treble),
         center: center(snapshot),
         subwoofers: subwoofers.collect(),
+        channels: channel_levels(snapshot),
         dialogue_enhancer: dialogue_enhancer(snapshot),
         dynamic_volume: dynamic_volume(snapshot),
     }
@@ -309,7 +316,11 @@ fn tone_level(value: Option<f32>, block: Option<BlockReason>) -> LevelView {
     }
 }
 
-fn speaker_level(value: Option<f32>, steps_only: bool, block: Option<BlockReason>) -> LevelView {
+pub(crate) fn speaker_level(
+    value: Option<f32>,
+    steps_only: bool,
+    block: Option<BlockReason>,
+) -> LevelView {
     LevelView {
         value,
         minimum: -LEVEL_LIMIT_DECIBELS,

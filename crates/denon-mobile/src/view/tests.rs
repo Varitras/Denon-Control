@@ -57,6 +57,7 @@ fn extras() -> Extras {
         now: Instant::now(),
         position: None,
         history: Vec::new(),
+        curves: CurvesReading::default(),
     }
 }
 

@@ -134,9 +134,12 @@ fun receiverView(
             treble = lockedLevel,
             center = lockedLevel,
             subwoofers = emptyList(),
+            channels = emptyList(),
             dialogueEnhancer = lockedChoice,
             dynamicVolume = lockedChoice
         ),
+        settings = emptyList(),
+        equalizer = null,
         signal = signal,
         menuOpen = false,
         playing = null,

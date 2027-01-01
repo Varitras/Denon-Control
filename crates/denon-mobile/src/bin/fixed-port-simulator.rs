@@ -22,6 +22,9 @@
 //! - `account in|out`: whether somebody is signed in to HEOS
 //! - `service on|off`: whether Amazon, which nobody signed in to at first, lets the app in
 //! - `delay <milliseconds>`: how long HEOS takes for every answer; above 3000 the app gives up
+//! - `calibrated on|off`: whether Audyssey is calibrated, which the app learns when it connects again
+//! - `unanswered <line>|<line>`: what the receiver leaves without an answer, nothing without a line;
+//!   with `unanswered SSAEQEAC ?` the curves of the graphic EQ cannot be read
 //! - `favourites <name>|<name>`: other favourites than the ones at the start, none without a name
 
 use std::io::Cursor;
@@ -122,6 +125,11 @@ struct Scene {
     colour_depth: &'static str,
     colorimetry: &'static str,
 }
+
+/// Every speaker that plays in one of the scenes, besides the subwoofers.
+const CHANNELS_WITH_A_LEVEL: [&str; 11] = [
+    "FL", "FR", "C", "SL", "SR", "SBL", "SBR", "TFL", "TFR", "TRL", "TRR",
+];
 
 const NO_PICTURE: [&str; 2] = [NOTHING, NOTHING];
 const NO_CODES: &str = "00";
@@ -636,6 +644,11 @@ impl Remote {
             }
             "nothing" => receiver.play_nothing_on_heos(),
             "account" => receiver.set_heos_signed_in(rest == "in"),
+            "calibrated" => receiver.set_audyssey_calibrated(rest == "on"),
+            "unanswered" => {
+                let lines: Vec<&str> = rest.split('|').filter(|line| !line.is_empty()).collect();
+                receiver.set_unanswered(&lines);
+            }
             "service" => receiver.set_heos_service_refusing(AMAZON, rest != "on"),
             "delay" => {
                 let milliseconds = rest.parse().map_err(|_| "needs milliseconds")?;
@@ -702,7 +715,9 @@ async fn main() {
         }
     }
     // Told only after a step, as by a real receiver.
-    receiver.change_in_setup_menu("CVC", "50");
+    for channel in CHANNELS_WITH_A_LEVEL {
+        receiver.change_in_setup_menu(&format!("CV{channel}"), "50");
+    }
     let remote = Remote { receiver, address };
     let playing = format!("lake.png {}", FIRST_SONGS[0]);
     remote.play("song", &playing).expect("a cover and a title");
@@ -740,6 +755,9 @@ mod tests {
             "delay 4000",
             "info 800",
             "asked",
+            "calibrated off",
+            "unanswered SSAEQEAC ?|PSDEH ?",
+            "unanswered",
             "favourites",
             "favourites Radio North|Radio South",
         ] {

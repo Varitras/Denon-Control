@@ -7,10 +7,12 @@
 
 #[cfg(target_os = "android")]
 mod android;
+mod channel_levels;
 mod channels;
 mod commands;
 mod covers;
 mod devices;
+mod equalizer;
 mod history;
 mod music;
 mod network;
@@ -18,6 +20,7 @@ mod outcome;
 mod progress;
 mod reports;
 mod session;
+mod settings;
 mod source;
 #[cfg(test)]
 mod test_bench;
@@ -25,11 +28,13 @@ mod types;
 mod view;
 mod volume;
 
+pub use channel_levels::ChannelLevelView;
 pub use commands::{
     LevelControl, PlaybackTask, RemoteKey, absolute_volume, minimum_volume, quiet_limit,
 };
 pub use covers::CoverError;
 pub use devices::{Device, DeviceError, FoundDevice, FoundStatus};
+pub use equalizer::{CurvesState, EqualizerCurveView, EqualizerSpeakerChoice, EqualizerView};
 pub use music::{
     MusicError, MusicItem, MusicKey, MusicKind, MusicPage, MusicSearchKind, MusicSection,
     MusicService, MusicStep, PlayHow,
@@ -39,6 +44,9 @@ pub use network::SimulatedNetwork;
 pub use outcome::{CommandOutcome, RefusalReason};
 pub use reports::ReceiverListener;
 pub use session::Session;
+pub use settings::{
+    SettingChange, SettingId, SettingOption, SettingUnit, SettingValue, SettingView,
+};
 pub use source::{SourceKind, is_sound_only, source_kind};
 pub use types::*;
 

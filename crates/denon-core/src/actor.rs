@@ -60,6 +60,7 @@ use crate::connection::{
     BACKOFF_STEPS, CONNECT_DEADLINE, ConnectionMachine, ConnectionState, LIVENESS_DEADLINE,
 };
 use crate::error::Error;
+use crate::graphic_eq::EqualizerPlace;
 use crate::hdmi_test::{HdmiTest, HdmiTestRun};
 use crate::heos_link::{BrowseAnswer, HEOS_PORT, require_favourite_in_place};
 use crate::http::{
@@ -1132,25 +1133,6 @@ fn identity_told_by(capabilities: &Capabilities) -> Identity {
         mac: mac.map(|mac| mac.as_str().to_owned()),
         serial: None,
         firmware: BTreeMap::new(),
-    }
-}
-
-/// What the receiver may keep curves of its own for; not measured.
-#[derive(PartialEq)]
-struct EqualizerPlace {
-    source: Option<Source>,
-    speaker_preset: Option<DeviceDetail>,
-    dirac_slot: Option<Option<u8>>,
-}
-
-impl EqualizerPlace {
-    fn of(state: &ReceiverState) -> Self {
-        let details = &state.device.details;
-        Self {
-            source: state.main.source.clone(),
-            speaker_preset: details.get(&DeviceDetailKind::SpeakerPreset).copied(),
-            dirac_slot: state.audio.dirac_active_slot,
-        }
     }
 }
 

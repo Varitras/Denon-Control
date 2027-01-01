@@ -15,6 +15,7 @@ use tokio::time::Instant;
 
 use crate::commands::Tasks;
 use crate::devices::DeviceError;
+use crate::equalizer::Reading;
 use crate::history::SignalHistory;
 use crate::network::Network;
 use crate::reports::{Follower, Held, ReceiverListener, Views, deliver, shown_snapshot};
@@ -84,6 +85,20 @@ impl Session {
     /// another receiver is opened.
     pub fn show_hdmi_values(&self, visible: bool) {
         self.engine.shows_hdmi.send_replace(visible);
+    }
+
+    /// Whether the page with the curves of the graphic EQ is on the screen. They are read once it is,
+    /// and again whenever the receiver may have others; `EqualizerView::state` tells how far that is.
+    /// Stays set when another receiver is opened.
+    pub fn show_equalizer(&self, visible: bool) {
+        self.engine.show_equalizer(visible);
+    }
+
+    /// Asks for the curves again after `CurvesState::Failed`.
+    pub fn read_equalizer_again(&self) {
+        if let Some(tasks) = self.engine.tasks() {
+            tasks.equalizer.read_again();
+        }
     }
 
     /// Whether the app is on the screen, where settings can be looked at that no card or widget
@@ -172,6 +187,7 @@ pub(crate) struct Engine {
     pub histories: Mutex<HashMap<String, History>>,
     pub is_loud_allowed: AtomicBool,
     shows_hdmi: watch::Sender<bool>,
+    shows_equalizer: watch::Sender<bool>,
     /// Held while it is passed on, or an older wish could arrive after a newer one.
     shows_details: Mutex<bool>,
 }
@@ -216,6 +232,7 @@ impl Engine {
             histories: Mutex::new(HashMap::new()),
             is_loud_allowed: AtomicBool::new(false),
             shows_hdmi: watch::Sender::new(false),
+            shows_equalizer: watch::Sender::new(false),
             shows_details: Mutex::new(true),
         }
     }
@@ -228,6 +245,10 @@ impl Engine {
     pub fn tasks(&self) -> Option<Arc<Tasks>> {
         let active = locked(&self.active);
         active.as_ref().map(|active| Arc::clone(&active.tasks))
+    }
+
+    pub fn show_equalizer(&self, visible: bool) {
+        self.shows_equalizer.send_replace(visible);
     }
 
     pub fn show_details(&self, visible: bool) {
@@ -309,18 +330,21 @@ impl Engine {
         self.is_loud_allowed.store(false, Ordering::SeqCst);
         let handle = self.network.connect(device.clone());
         let events = handle.subscribe();
+        let tasks = Arc::new(Tasks::new(handle.clone()));
         let follower = Follower {
             session,
-            handle: handle.clone(),
+            handle,
             held: Arc::clone(&held),
             history: Arc::clone(&history),
             shows_hdmi: self.shows_hdmi.subscribe(),
+            shows_equalizer: self.shows_equalizer.subscribe(),
+            equalizer: Arc::clone(&tasks.equalizer),
             views: views.clone(),
         };
         *locked(&self.active) = Some(Active {
             session,
             device,
-            tasks: Arc::new(Tasks::new(handle)),
+            tasks,
             held,
             history,
             views,
@@ -350,6 +374,7 @@ impl Engine {
             now: Instant::now(),
             position: position.map(Duration::from_millis),
             history: locked(&active.history).entries(),
+            curves: Reading::default(),
         };
         // The delivery hands this over and then ends, because the last sender goes with `active`.
         active.views.send_replace(Some(view(&last, extras)));

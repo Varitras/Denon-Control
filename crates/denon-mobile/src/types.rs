@@ -1,6 +1,9 @@
 //! Everything the app shows, as plain values. Not known yet, switched off and "no signal" are three
 //! different things in every one of them, so the app never has to guess which one it holds.
 
+use crate::channel_levels::ChannelLevelView;
+use crate::equalizer::EqualizerView;
+use crate::settings::SettingView;
 use crate::source::SourceKind;
 
 /// A value the receiver names in its own words, for example `Dolby Atmos` or `4K60`.
@@ -79,6 +82,11 @@ pub struct ReceiverView {
     /// each entry.
     pub sources: Vec<SourceView>,
     pub sound: SoundView,
+    /// What `Session::set_setting` changes, always in the same order. A setting the receiver does not
+    /// have is missing, but only once it was asked for it.
+    pub settings: Vec<SettingView>,
+    /// The curves of the graphic EQ; `None` for a model that takes none, and until it is known.
+    pub equalizer: Option<EqualizerView>,
     pub signal: SignalView,
     /// Whether the receiver's setup menu is on the TV; `None` until read, and while no key of the
     /// remote control is taken, see `Session::press_remote_key`.
@@ -188,9 +196,11 @@ pub struct SoundView {
     pub center: LevelView,
     /// The first is subwoofer 1. Empty until read.
     pub subwoofers: Vec<LevelView>,
+    /// The speakers playing now, the center among them and the subwoofers not.
+    pub channels: Vec<ChannelLevelView>,
     /// 0 off, 1 low, 2 medium, 3 high.
     pub dialogue_enhancer: ChoiceView,
-    /// 0 off, 1 light, 2 medium, 3 heavy. Only shown: receivers were seen ignoring every change.
+    /// 0 off, 1 light, 2 medium, 3 heavy. Only shown; `ReceiverView::settings` has the one to change.
     pub dynamic_volume: ChoiceView,
 }
 
@@ -242,7 +252,17 @@ pub enum BlockReason {
     NotForThisSignal,
     /// Audyssey was never calibrated at this receiver.
     NotCalibrated,
-    /// No receiver takes it from the app; it is set at the receiver.
+    /// Not taken while MultEQ is on.
+    MultEqOn,
+    /// Not taken while Dynamic EQ is off.
+    DynamicEqOff,
+    /// Not taken while the Bluetooth transmitter is off.
+    BluetoothTransmitterOff,
+    /// Offered only while headphones are plugged in.
+    HeadphonesMissing,
+    /// The main zone is off.
+    MainZoneOff,
+    /// This value is for reading only.
     OnlyShown,
     /// Not connected, or still reading.
     Offline,
@@ -259,7 +279,7 @@ pub enum RoomCorrection {
         slots: Vec<DiracChoice>,
         active: DiracActive,
     },
-    /// Only shown, the app cannot change it.
+    /// What is in use; its values are changed through `ReceiverView::settings`.
     Audyssey {
         /// `OFF`, `AUDYSSEY` (reference), `BYP.LR`, `FLAT` or `MANUAL`; `None` until read.
         mode: Option<String>,

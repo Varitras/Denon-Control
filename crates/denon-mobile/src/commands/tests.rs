@@ -190,6 +190,9 @@ async fn zone_2_takes_a_source_only_while_it_is_on() {
     let zone2_off = refused(RefusalReason::Zone2Off);
     assert_eq!(link.select_source(Zone::Zone2, "CD").await, zone2_off);
     assert_eq!(link.quick_select(Zone::Zone2, 1).await, zone2_off);
+    for minutes in [Some(30), None] {
+        assert_eq!(link.set_sleep(Zone::Zone2, minutes).await, zone2_off);
+    }
     let on = link.set_power(Zone::Zone2, true).await;
     assert_eq!(on, CommandOutcome::Confirmed);
     let select = link.select_source(Zone::Zone2, "CD").await;

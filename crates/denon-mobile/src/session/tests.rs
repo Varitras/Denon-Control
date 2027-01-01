@@ -1,6 +1,7 @@
 use denon_core::SimulatorProfile::X3800h;
 
 use super::*;
+use crate::equalizer::CurvesState;
 use crate::test_bench::{BEDROOM, Bench, LIVING_ROOM, Recorder, is_online};
 use crate::types::{BlockReason, Connection, Reading, ReceiverView};
 
@@ -58,6 +59,23 @@ async fn a_control_is_called_missing_only_after_the_receiver_was_asked() {
     let after = bench.listener.wait_for(asked).await;
     assert_eq!(block(&after), Some(BlockReason::NotOffered));
     assert_eq!(bench.sent("PSDEH ?"), 1);
+}
+
+/// A change made for the curves of the connection before must not fit by chance.
+#[tokio::test(start_paused = true)]
+async fn the_curves_of_a_new_connection_have_a_number_of_their_own() {
+    let bench = Bench::online(X3800h).await;
+    bench.engine.show_equalizer(true);
+    let read = |view: &ReceiverView| {
+        let equalizer = view.equalizer.as_ref()?;
+        (equalizer.state == CurvesState::Read).then_some(equalizer.reading)
+    };
+    let is_read = |view: &ReceiverView| read(view).is_some();
+    let before = read(&bench.listener.wait_for(is_read).await).unwrap();
+    bench.engine.reconnect().await;
+    bench.listener.wait_for(|view| !is_read(view)).await;
+    let after = read(&bench.listener.wait_for(is_read).await).unwrap();
+    assert!(after > before, "{after} after {before}");
 }
 
 #[tokio::test(start_paused = true)]

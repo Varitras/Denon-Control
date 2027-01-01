@@ -8,8 +8,9 @@ use std::time::{Duration, Instant};
 
 use denon_core::{SimulatedReceiver, SimulatorProfile};
 use denon_mobile::{
-    CommandOutcome, Connection, CoverError, DeviceError, FoundDevice, FoundStatus,
-    ReceiverListener, ReceiverView, Session, SimulatedNetwork, ZoneId,
+    CommandOutcome, Connection, CoverError, CurvesState, DeviceError, EqualizerSpeakerChoice,
+    FoundDevice, FoundStatus, ReceiverListener, ReceiverView, Session, SettingChange, SettingId,
+    SettingOption, SimulatedNetwork, ZoneId,
 };
 use tempfile::TempDir;
 
@@ -133,6 +134,48 @@ fn a_receiver_is_found_saved_opened_and_set_from_a_plain_thread() {
     wait_for(&views, |view| view.connection == Connection::Disconnected);
     let after = wait(bench.session.set_muted(ZoneId::Main, true));
     assert_eq!(after, CommandOutcome::NotConnected);
+}
+
+#[test]
+fn settings_levels_and_curves_are_changed_from_a_plain_thread() {
+    let bench = Bench::new();
+    let found = bench.found();
+    wait(bench.session.add_device(found.clone())).unwrap();
+    let (listener, views) = listener();
+    wait(bench.session.open(found.name, listener)).unwrap();
+    wait_for(&views, |view| view.connection == Connection::Online);
+    let confirmed = CommandOutcome::Confirmed;
+    assert_eq!(wait(bench.session.select_dirac_slot(None)), confirmed);
+    let bright = SettingChange::Option {
+        option: SettingOption::Bright,
+    };
+    let dimmer = bench.session.set_setting(SettingId::Dimmer, bright);
+    assert_eq!(wait(dimmer), confirmed);
+    let step = bench.session.step_channel_level("FL".to_owned(), true);
+    assert_eq!(wait(step), confirmed);
+    bench.session.show_equalizer(true);
+    let is_ready = |view: &ReceiverView| {
+        let equalizer = view.equalizer.as_ref();
+        equalizer.is_some_and(|it| it.state == CurvesState::Read && it.block.is_none())
+    };
+    let reading = wait_for(&views, is_ready).equalizer.unwrap().reading;
+    let all = EqualizerSpeakerChoice::All;
+    let set = bench
+        .session
+        .set_equalizer_band(reading, all.clone(), 0, 30);
+    assert_eq!(wait(set), confirmed);
+    let flat = bench.session.flatten_equalizer(reading, all.clone());
+    assert_eq!(wait(flat), confirmed);
+    bench.session.read_equalizer_again();
+    let is_newer = |view: &ReceiverView| {
+        is_ready(view)
+            && view
+                .equalizer
+                .as_ref()
+                .is_some_and(|it| it.reading > reading)
+    };
+    let view = wait_for(&views, is_newer);
+    assert_eq!(view.equalizer.unwrap().curves[0].bands, [0; 9]);
 }
 
 #[test]

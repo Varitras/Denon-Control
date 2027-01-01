@@ -11,8 +11,11 @@ use denon_core::{
     check_volume,
 };
 
+use crate::channel_levels::{channel_levels, listed_channel};
+use crate::equalizer::{CurveChange, EqualizerDesk, EqualizerSpeakerChoice, Switching};
 use crate::outcome::{CommandOutcome, RefusalReason};
 use crate::session::{Engine, Session};
+use crate::settings::{SettingChange, SettingId, setting_command};
 use crate::types::{LevelView, RepeatMode, SoundCategory, ZoneId};
 use crate::view::{core_category, sound, takes_remote_keys};
 use crate::volume::VolumeLane;
@@ -171,11 +174,9 @@ impl Session {
             .await
     }
 
-    /// Switches the zone off after 1 to 120 minutes; `None` ends the timer.
+    /// Switches the zone off after 1 to 120 minutes; `None` ends the timer. Zone 2 must be on.
     pub async fn set_sleep(&self, zone: ZoneId, minutes: Option<u16>) -> CommandOutcome {
-        let zone = zone.into();
-        let command = Command::Sleep { zone, minutes };
-        self.command(move |link| async move { link.send(command).await })
+        self.command(move |link| async move { link.set_sleep(zone.into(), minutes).await })
             .await
     }
 
@@ -218,6 +219,47 @@ impl Session {
     /// Moves a level by one `LevelView::step`.
     pub async fn step_level(&self, control: LevelControl, up: bool) -> CommandOutcome {
         self.command(move |link| async move { link.step_level(control, up).await })
+            .await
+    }
+
+    /// Moves the level of a speaker of `SoundView::channels` by one step of 0.5 dB.
+    pub async fn step_channel_level(&self, channel: String, up: bool) -> CommandOutcome {
+        self.command(move |link| async move { link.step_channel_level(&channel, up).await })
+            .await
+    }
+
+    /// Changes one setting of `ReceiverView::settings`. What it does not take, and what it holds
+    /// already, is not sent. A moving slider gives one value, when it is let go.
+    pub async fn set_setting(&self, id: SettingId, change: SettingChange) -> CommandOutcome {
+        self.command(move |link| async move { link.set_setting(id, change).await })
+            .await
+    }
+
+    /// Sets one band of a curve of `ReceiverView::equalizer`, when the finger lets go. `reading` is
+    /// the `EqualizerView::reading` the curve was shown with, `band` counts from 0 and `tenths` are
+    /// tenths of a decibel. Changes given one after the other are all kept; one overtaken by a later
+    /// value for the same band ends as `Superseded`.
+    pub async fn set_equalizer_band(
+        &self,
+        reading: u64,
+        speakers: EqualizerSpeakerChoice,
+        band: u8,
+        tenths: i32,
+    ) -> CommandOutcome {
+        self.command(move |link| async move {
+            link.set_equalizer_band(reading, &speakers, band, tenths)
+                .await
+        })
+        .await
+    }
+
+    /// Sets every band of a curve to 0, for each of its speakers.
+    pub async fn flatten_equalizer(
+        &self,
+        reading: u64,
+        speakers: EqualizerSpeakerChoice,
+    ) -> CommandOutcome {
+        self.command(move |link| async move { link.flatten_equalizer(reading, &speakers).await })
             .await
     }
 
@@ -285,6 +327,7 @@ pub(crate) struct Tasks {
     zone2_volume: VolumeLane,
     /// Two selections at once would take each other's answers for their own.
     sound_mode: tokio::sync::Mutex<()>,
+    pub equalizer: Arc<EqualizerDesk>,
 }
 
 impl Tasks {
@@ -294,6 +337,7 @@ impl Tasks {
             main_volume: VolumeLane::new(),
             zone2_volume: VolumeLane::new(),
             sound_mode: tokio::sync::Mutex::new(()),
+            equalizer: Arc::default(),
         }
     }
 
@@ -312,14 +356,14 @@ impl Tasks {
 }
 
 /// The open connection as one task sees it: it stays with this one when another is opened.
-struct Link {
+pub(crate) struct Link {
     engine: Arc<Engine>,
     tasks: Arc<Tasks>,
     handle: ReceiverHandle,
 }
 
 impl Engine {
-    fn link(self: &Arc<Self>) -> Option<Link> {
+    pub(crate) fn link(self: &Arc<Self>) -> Option<Link> {
         let tasks = self.tasks()?;
         Some(Link {
             engine: Arc::clone(self),
@@ -327,6 +371,15 @@ impl Engine {
             tasks,
         })
     }
+}
+
+fn stepped(level: &LevelView, up: bool) -> Option<f32> {
+    let step = if up { level.step } else { -level.step };
+    level.value.map(|value| value + step)
+}
+
+fn is_in_range(level: &LevelView, value: f32) -> bool {
+    (level.minimum..=level.maximum).contains(&value)
 }
 
 /// `value` on the nearest `step`; `None` for what is no number.
@@ -396,7 +449,7 @@ impl Link {
         self.send(Command::StepVolume { zone, up }).await
     }
 
-    /// A source or quick select for zone 2 switches it on, so it needs to be on.
+    /// A source or quick select for zone 2 switches it on, and a sleep timer needs something to end.
     fn zone_refusal(&self, zone: Zone) -> Option<CommandOutcome> {
         let snapshot = self.handle.snapshot();
         if zone == Zone::Main || !snapshot.takes_basic_commands(zone) {
@@ -406,7 +459,7 @@ impl Link {
         (!is_on).then(|| CommandOutcome::refused(RefusalReason::Zone2Off))
     }
 
-    async fn select_source(&self, zone: Zone, token: &str) -> CommandOutcome {
+    pub(crate) async fn select_source(&self, zone: Zone, token: &str) -> CommandOutcome {
         let source = Source::from_token(token);
         let is_taken = match (&source, zone) {
             (Source::Unknown(_), _) => false,
@@ -419,6 +472,7 @@ impl Link {
         if let Some(refusal) = self.zone_refusal(zone) {
             return refusal;
         }
+        let _switching = self.switching_curves(zone);
         self.send(Command::SelectSource { zone, source }).await
     }
 
@@ -427,7 +481,20 @@ impl Link {
             return refusal;
         }
         self.tasks.volume(zone).discard();
+        let _switching = self.switching_curves(zone);
         self.send(Command::QuickSelectRecall { zone, slot }).await
+    }
+
+    /// Held while the main zone changes to what it may have other curves for.
+    fn switching_curves(&self, zone: Zone) -> Option<Switching<'_>> {
+        (zone == Zone::Main).then(|| self.tasks.equalizer.switching())
+    }
+
+    async fn set_sleep(&self, zone: Zone, minutes: Option<u16>) -> CommandOutcome {
+        if let Some(refusal) = self.zone_refusal(zone) {
+            return refusal;
+        }
+        self.send(Command::Sleep { zone, minutes }).await
     }
 
     /// `command` is one of the remote control's.
@@ -502,12 +569,13 @@ impl Link {
         self.send(Command::SelectSoundMode(mode)).await
     }
 
-    async fn select_dirac_slot(&self, slot: Option<u8>) -> CommandOutcome {
+    pub(crate) async fn select_dirac_slot(&self, slot: Option<u8>) -> CommandOutcome {
         let slots = self.handle.snapshot().state.audio.dirac_slots;
         let chosen = slot.and_then(|slot| slots.get(&slot));
         if chosen.is_some_and(|chosen| chosen.filter_loaded == Some(false)) {
             return CommandOutcome::refused(RefusalReason::NoDiracFilter);
         }
+        let _switching = self.switching_curves(Zone::Main);
         self.send(Command::DiracSlot(slot)).await
     }
 
@@ -549,20 +617,85 @@ impl Link {
         if let Some(block) = level.block {
             return CommandOutcome::blocked(block);
         }
-        let step = if up { level.step } else { -level.step };
-        let target = level.value.map(|value| value + step);
-        let range = level.minimum..=level.maximum;
-        if target.is_some_and(|target| !range.contains(&target)) {
-            return CommandOutcome::refused(RefusalReason::OutOfRange);
-        }
         if level.steps_only {
-            let channel = KnownChannel::Center;
-            return self.send(Command::StepChannelLevel { channel, up }).await;
+            return self.step_speaker(KnownChannel::Center, &level, up).await;
+        }
+        let target = stepped(&level, up);
+        if target.is_some_and(|target| !is_in_range(&level, target)) {
+            return CommandOutcome::refused(RefusalReason::OutOfRange);
         }
         match target.and_then(|target| level_command(control, target)) {
             Some(command) => self.send(command).await,
             None => CommandOutcome::refused(RefusalReason::ValueUnknown),
         }
+    }
+
+    pub(crate) async fn step_channel_level(&self, name: &str, up: bool) -> CommandOutcome {
+        let snapshot = self.handle.snapshot();
+        let mut rows = channel_levels(&snapshot).into_iter();
+        let row = rows.find(|row| row.channel == name);
+        let (Some(row), Some(channel)) = (row, listed_channel(&snapshot, name)) else {
+            return CommandOutcome::refused(RefusalReason::NotSupported);
+        };
+        self.step_speaker(channel, &row.level, up).await
+    }
+
+    /// `level` is the one of `channel`.
+    async fn step_speaker(
+        &self,
+        channel: KnownChannel,
+        level: &LevelView,
+        up: bool,
+    ) -> CommandOutcome {
+        if let Some(block) = level.block {
+            return CommandOutcome::blocked(block);
+        }
+        if stepped(level, up).is_some_and(|target| !is_in_range(level, target)) {
+            return CommandOutcome::refused(RefusalReason::OutOfRange);
+        }
+        self.send(Command::StepChannelLevel { channel, up }).await
+    }
+
+    pub(crate) async fn set_setting(&self, id: SettingId, change: SettingChange) -> CommandOutcome {
+        let command = match setting_command(&self.handle.snapshot(), id, change) {
+            Ok(command) => command,
+            Err(outcome) => return outcome,
+        };
+        let is_preset = id == SettingId::SpeakerPreset;
+        let _switching = is_preset.then(|| self.tasks.equalizer.switching());
+        self.send(command).await
+    }
+
+    pub(crate) async fn set_equalizer_band(
+        &self,
+        reading: u64,
+        speakers: &EqualizerSpeakerChoice,
+        band: u8,
+        tenths: i32,
+    ) -> CommandOutcome {
+        let Some(change) = CurveChange::band(band, tenths) else {
+            return CommandOutcome::refused(RefusalReason::OutOfRange);
+        };
+        self.change_curve(reading, speakers, change).await
+    }
+
+    pub(crate) async fn flatten_equalizer(
+        &self,
+        reading: u64,
+        speakers: &EqualizerSpeakerChoice,
+    ) -> CommandOutcome {
+        self.change_curve(reading, speakers, CurveChange::Flatten)
+            .await
+    }
+
+    async fn change_curve(
+        &self,
+        reading: u64,
+        speakers: &EqualizerSpeakerChoice,
+        change: CurveChange,
+    ) -> CommandOutcome {
+        let desk = &self.tasks.equalizer;
+        desk.change(&self.handle, reading, speakers, change).await
     }
 
     async fn set_dialogue_enhancer(&self, value: u8) -> CommandOutcome {

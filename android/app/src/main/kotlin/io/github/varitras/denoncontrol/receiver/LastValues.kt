@@ -1,13 +1,19 @@
 package io.github.varitras.denoncontrol.receiver
 
+import io.github.varitras.denoncontrol.core.BlockReason
+import io.github.varitras.denoncontrol.core.ChannelLevelView
 import io.github.varitras.denoncontrol.core.ChoiceView
 import io.github.varitras.denoncontrol.core.Connection
+import io.github.varitras.denoncontrol.core.CurvesState
 import io.github.varitras.denoncontrol.core.DiracActive
+import io.github.varitras.denoncontrol.core.EqualizerView
 import io.github.varitras.denoncontrol.core.LevelView
 import io.github.varitras.denoncontrol.core.QuickSelectView
 import io.github.varitras.denoncontrol.core.Reading
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.RoomCorrection
+import io.github.varitras.denoncontrol.core.SettingValue
+import io.github.varitras.denoncontrol.core.SettingView
 import io.github.varitras.denoncontrol.core.SignalKind
 import io.github.varitras.denoncontrol.core.SignalView
 import io.github.varitras.denoncontrol.core.SleepView
@@ -46,13 +52,21 @@ private fun ReceiverView.namedFrom(before: ReceiverView): ReceiverView {
  */
 fun ReceiverView.filledFrom(before: ReceiverView): ReceiverView {
     val named = namedFrom(before)
-    if (connection == Connection.Online) return named.copy(sound = named.sound.completedFrom(before.sound))
+    if (connection == Connection.Online) {
+        return named.copy(
+            sound = named.sound.completedFrom(before.sound),
+            settings = settings.filledFrom(before.settings)
+        )
+    }
     return named.copy(
         model = model ?: before.model,
         main = named.main.completedFrom(before.main),
         zone2 = zone2?.let { now -> before.zone2?.let(now::completedFrom) ?: now } ?: before.zone2,
         sound = named.sound.completedFrom(before.sound),
         signal = signal.completedFrom(before.signal),
+        // Which settings there are only the model tells.
+        settings = if (model == null) before.settings.locked() else settings.filledFrom(before.settings),
+        equalizer = equalizer?.filledFrom(before.equalizer) ?: before.equalizer?.locked().takeIf { model == null },
         hasDirac = if (model == null) before.hasDirac else hasDirac
     )
 }
@@ -102,7 +116,7 @@ private fun SoundView.namedFrom(before: SoundView): SoundView {
 }
 
 private fun SoundView.completedFrom(before: SoundView): SoundView {
-    if (mode == null) return before
+    if (mode == null) return before.copy(channels = before.channels.locked())
     return copy(
         // With the same mode they were taken over already.
         menu = if (menu.isOwn || !before.menu.isOwn) menu else before.menu.map { it.copy(active = false) },
@@ -112,6 +126,7 @@ private fun SoundView.completedFrom(before: SoundView): SoundView {
         treble = treble.filledFrom(before.treble),
         center = center.filledFrom(before.center),
         subwoofers = subwoofers.filledFrom(before.subwoofers),
+        channels = channels.filledFrom(before.channels),
         dialogueEnhancer = dialogueEnhancer.filledFrom(before.dialogueEnhancer),
         dynamicVolume = dynamicVolume.filledFrom(before.dynamicVolume)
     )
@@ -123,6 +138,40 @@ private fun ChoiceView.filledFrom(before: ChoiceView) = copy(value = value ?: be
 
 private fun List<LevelView>.filledFrom(before: List<LevelView>) =
     mapIndexed { index, level -> before.getOrNull(index)?.let(level::filledFrom) ?: level }.ifEmpty { before }
+
+@JvmName("channelsLocked")
+private fun List<ChannelLevelView>.locked() = map { it.copy(level = it.level.copy(block = BlockReason.OFFLINE)) }
+
+@JvmName("channelsFilledFrom")
+private fun List<ChannelLevelView>.filledFrom(before: List<ChannelLevelView>): List<ChannelLevelView> {
+    if (isEmpty()) return before.locked()
+    val known = before.associateBy(ChannelLevelView::channel)
+    return map { row -> row.copy(level = known[row.channel]?.level?.let(row.level::filledFrom) ?: row.level) }
+}
+
+private fun List<SettingView>.locked() = map { it.copy(block = BlockReason.OFFLINE) }
+
+/** A setting of which nothing is known now is left out when the receiver did not have it before. */
+@JvmName("settingsFilledFrom")
+private fun List<SettingView>.filledFrom(before: List<SettingView>): List<SettingView> {
+    if (isEmpty() || before.isEmpty()) return ifEmpty { before.locked() }
+    val known = before.associate { it.id to it.value }
+    return mapNotNull { setting ->
+        if (!setting.value.isUnknown) setting else known[setting.id]?.let { setting.copy(value = it) }
+    }
+}
+
+private val SettingValue.isUnknown
+    get() = when (this) {
+        is SettingValue.Switch -> on == null
+        is SettingValue.Choice -> chosen == null
+        is SettingValue.Number -> value == null
+    }
+
+private fun EqualizerView.locked() = copy(state = CurvesState.NOT_READ, block = BlockReason.OFFLINE)
+
+private fun EqualizerView.filledFrom(before: EqualizerView?) =
+    copy(curves = curves.ifEmpty { before?.curves.orEmpty() })
 
 private fun RoomCorrection.namedFrom(before: RoomCorrection): RoomCorrection {
     if (this !is RoomCorrection.Dirac || before !is RoomCorrection.Dirac) return this

@@ -97,7 +97,9 @@ pub use discovery::{FoundReceiver, confirm_receiver, discover_receivers};
 #[cfg(feature = "test-support")]
 pub use discovery::{confirm_receiver_with, discover_receivers_with};
 pub use error::Error;
-pub use graphic_eq::{graphic_eq_refusal, offered_equalizer_targets, shown_equalizer_curves};
+pub use graphic_eq::{
+    EqualizerPlace, graphic_eq_refusal, offered_equalizer_targets, shown_equalizer_curves,
+};
 pub use hdmi_test::{
     HdmiTest, HdmiTestRefusal, HdmiTestResult, HdmiTestRun, NoHdmiTestResult, check_cable_test,
     check_hdmi_test,

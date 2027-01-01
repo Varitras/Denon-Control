@@ -1,11 +1,22 @@
 package io.github.varitras.denoncontrol.receiver
 
+import io.github.varitras.denoncontrol.core.BlockReason
+import io.github.varitras.denoncontrol.core.ChannelLevelView
 import io.github.varitras.denoncontrol.core.Connection
+import io.github.varitras.denoncontrol.core.CurvesState
 import io.github.varitras.denoncontrol.core.DiracActive
 import io.github.varitras.denoncontrol.core.DiracChoice
+import io.github.varitras.denoncontrol.core.EqualizerCurveView
+import io.github.varitras.denoncontrol.core.EqualizerSpeakerChoice
+import io.github.varitras.denoncontrol.core.EqualizerView
 import io.github.varitras.denoncontrol.core.GridCellView
 import io.github.varitras.denoncontrol.core.Reading
 import io.github.varitras.denoncontrol.core.RoomCorrection
+import io.github.varitras.denoncontrol.core.SettingId
+import io.github.varitras.denoncontrol.core.SettingOption
+import io.github.varitras.denoncontrol.core.SettingUnit
+import io.github.varitras.denoncontrol.core.SettingValue
+import io.github.varitras.denoncontrol.core.SettingView
 import io.github.varitras.denoncontrol.core.SignalKind
 import io.github.varitras.denoncontrol.core.SleepView
 import io.github.varitras.denoncontrol.core.VideoValue
@@ -166,6 +177,96 @@ class LastValuesTest {
         assertEquals("the slot may be another one by now", untold, now.completedFrom(last).sound)
         val other = now.copy(sound = now.sound.copy(mode = "STEREO", room = dirac("Chair", DiracActive.Off)))
         assertEquals(other.sound, other.completedFrom(last).sound)
+    }
+
+    private fun switch(id: SettingId, isOn: Boolean?, block: BlockReason? = null) =
+        SettingView(id, SettingValue.Switch(isOn), block)
+
+    private fun dimmer(chosen: SettingOption?, block: BlockReason? = null) = SettingView(
+        SettingId.DIMMER,
+        SettingValue.Choice(listOf(SettingOption.Bright, SettingOption.Dark), chosen),
+        block
+    )
+
+    private fun delay(value: Int?, block: BlockReason? = null) = SettingView(
+        SettingId.AUDIO_DELAY,
+        SettingValue.Number(value, minimum = 0, maximum = 500, step = 1, unit = SettingUnit.MILLISECONDS),
+        block
+    )
+
+    @Test
+    fun `settings of before stand locked until the model is known`() {
+        val last = before.copy(settings = listOf(switch(SettingId.DYNAMIC_EQ, true), delay(40)))
+        val offline = BlockReason.OFFLINE
+        val unread = empty.copy(settings = SettingId.entries.map { switch(it, null, offline) })
+        val locked = listOf(switch(SettingId.DYNAMIC_EQ, true, offline), delay(40, offline))
+        assertEquals(locked, unread.completedFrom(last).settings)
+    }
+
+    @Test
+    fun `each setting keeps its last value until it is read again`() {
+        val offline = BlockReason.OFFLINE
+        val last = before.copy(
+            settings = listOf(switch(SettingId.DYNAMIC_EQ, true), delay(40), dimmer(SettingOption.Dark))
+        )
+        val now = empty.copy(
+            model = before.model,
+            settings = listOf(
+                switch(SettingId.DYNAMIC_EQ, false, offline),
+                delay(null, offline),
+                dimmer(null, offline),
+                switch(SettingId.CINEMA_EQ, null, offline)
+            )
+        )
+        val shown = listOf(
+            switch(SettingId.DYNAMIC_EQ, false, offline),
+            delay(40, offline),
+            dimmer(SettingOption.Dark, offline)
+        )
+        assertEquals("this receiver has no Cinema EQ", shown, now.completedFrom(last).settings)
+        val online = now.copy(connection = Connection.Online)
+        assertEquals("only what is new", online.settings, online.completedFrom(last).settings)
+        assertEquals("for the next start", shown, online.filledFrom(last).settings)
+        assertEquals("nothing known of before", now.settings, now.completedFrom(before).settings)
+    }
+
+    @Test
+    fun `channel levels keep their last value by their name`() {
+        fun row(channel: String, value: Float?, block: BlockReason? = null) =
+            ChannelLevelView(channel, level(value, block, step = 0.5f, stepsOnly = true))
+        val last = before.copy(sound = before.sound.copy(channels = listOf(row("FL", 1f), row("C", 2f))))
+        val offline = BlockReason.OFFLINE
+        fun shown(vararg rows: ChannelLevelView): List<ChannelLevelView> {
+            val sound = before.sound.copy(channels = rows.toList())
+            return empty.copy(model = before.model, sound = sound).completedFrom(last).sound.channels
+        }
+        assertEquals(listOf(row("FL", 1f, offline), row("C", 2f, offline)), shown())
+        val stereo = shown(row("FR", null, offline), row("FL", null, offline))
+        assertEquals(listOf(row("FR", null, offline), row("FL", 1f, offline)), stereo)
+    }
+
+    @Test
+    fun `the curves of before stand locked until they are read again`() {
+        val flat = EqualizerCurveView(EqualizerSpeakerChoice.All, bands = List(9) { 0 }, differs = false)
+        val equalizer = EqualizerView(
+            state = CurvesState.READ,
+            reading = 3u,
+            bandHertz = emptyList(),
+            minimum = -200,
+            maximum = 60,
+            step = 5,
+            curves = listOf(flat),
+            block = null
+        )
+        val last = before.copy(equalizer = equalizer)
+        val locked = equalizer.copy(state = CurvesState.NOT_READ, block = BlockReason.OFFLINE)
+        assertEquals(locked, empty.completedFrom(last).equalizer)
+        val unread = locked.copy(reading = 4u, curves = emptyList())
+        val now = empty.copy(model = before.model, equalizer = unread)
+        assertEquals(unread.copy(curves = listOf(flat)), now.completedFrom(last).equalizer)
+        val online = now.copy(connection = Connection.Online)
+        assertEquals(unread, online.completedFrom(last).equalizer)
+        assertEquals("another model", null, now.copy(equalizer = null).completedFrom(last).equalizer)
     }
 
     @Test

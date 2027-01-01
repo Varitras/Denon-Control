@@ -1,6 +1,7 @@
 package io.github.varitras.denoncontrol.receiver
 
 import io.github.varitras.denoncontrol.core.Connection
+import io.github.varitras.denoncontrol.core.CurvesState
 import io.github.varitras.denoncontrol.core.FfiConverterTypeReceiverView
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.settings.replaceText
@@ -89,5 +90,6 @@ private fun ReceiverView.toKeep() = copy(
     main = main.copy(takesCommands = false),
     zone2 = zone2?.copy(takesCommands = false),
     playing = playing?.copy(queue = emptyList()),
+    equalizer = equalizer?.copy(state = CurvesState.NOT_READ, curves = emptyList()),
     history = emptyList()
 )

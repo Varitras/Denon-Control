@@ -55,6 +55,9 @@ pub enum RefusalReason {
     ServiceUnavailable,
     /// The queue is not the one shown any more.
     ListChanged,
+    /// The graphic EQ may have other curves by now, as after a change of the source; they are read
+    /// again.
+    CurvesChanged,
     /// The receiver answered with an error of its own.
     ReportedByReceiver { code: String },
     /// Anything else; `detail` is English and for a report of the problem, not for the screen.

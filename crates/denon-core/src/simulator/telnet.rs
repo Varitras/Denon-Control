@@ -82,6 +82,8 @@ const SOUND_MODE_MENU_ANSWER: Duration = Duration::from_millis(1600);
 const SOUND_MODE_MENU_QUERY: &str = "OPSMLALL ?";
 const LFE_PREFIX: &str = "PSLFE ";
 const AUDIO_MENU_PREFIX: &str = "SSAUDSTS ";
+/// Counted from 0.
+const AUDIO_MENU_EQUALIZER_DIGIT: usize = 9;
 const DIRAC_PREFIX: &str = "PSDIRAC ";
 const DIRAC_OFF_LINE: &str = "PSDIRAC OFF";
 /// Measured 2026-12-13 on the X3800H, whose filters had lost their calibration validity: a slot
@@ -1134,7 +1136,27 @@ impl TelnetState {
             _ => return None,
         };
         self.replace_static(prefix, line);
+        if prefix == DIRAC_PREFIX {
+            self.follow_room_correction();
+        }
         Some(vec![line.to_owned()])
+    }
+
+    /// Measured 2026-12-24 on the X3800H: the audio menu offers the graphic EQ with room correction off
+    /// and greys it with it on.
+    fn follow_room_correction(&mut self) {
+        let digit = if self.room_correction_active() {
+            "1"
+        } else {
+            "2"
+        };
+        let place = AUDIO_MENU_PREFIX.len() + AUDIO_MENU_EQUALIZER_DIGIT;
+        let menus = self.static_lines.iter_mut();
+        for menu in menus.filter(|line| line.starts_with(AUDIO_MENU_PREFIX)) {
+            if menu.len() > place {
+                menu.replace_range(place..=place, digit);
+            }
+        }
     }
 
     /// Measured 2027-01-01 on the X3600H: with a calibration every value is echoed, the reference level

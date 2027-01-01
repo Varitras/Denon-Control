@@ -8,6 +8,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{broadcast, watch};
 use tokio::time::Instant;
 
+use crate::equalizer::EqualizerDesk;
 use crate::history::SignalHistory;
 use crate::progress::ProgressClock;
 use crate::session::locked;
@@ -116,6 +117,8 @@ pub(crate) struct Follower {
     pub held: Held,
     pub history: Arc<Mutex<SignalHistory>>,
     pub shows_hdmi: watch::Receiver<bool>,
+    pub shows_equalizer: watch::Receiver<bool>,
+    pub equalizer: Arc<EqualizerDesk>,
     pub views: Views,
 }
 
@@ -135,6 +138,10 @@ impl Follower {
             hdmi.follow(is_online, now);
             if hdmi.is_due(is_visible, now) {
                 self.refresh_hdmi();
+            }
+            let shows_equalizer = *self.shows_equalizer.borrow_and_update();
+            if let Some(number) = self.equalizer.follow(&snapshot, shows_equalizer) {
+                self.read_equalizer(number);
             }
             let history_due = self.observe(&snapshot, now);
             // Without what moves by itself, or every look would be a report.
@@ -159,6 +166,8 @@ impl Follower {
                     Err(RecvError::Closed) => return,
                 },
                 Ok(()) = self.shows_hdmi.changed() => {}
+                Ok(()) = self.shows_equalizer.changed() => {}
+                () = self.equalizer.changed.notified() => {}
                 () = until(next) => {}
             }
         }
@@ -171,6 +180,7 @@ impl Follower {
             now,
             position,
             history: history.entries(),
+            curves: self.equalizer.reading(snapshot),
         };
         view(snapshot, extras)
     }
@@ -179,6 +189,13 @@ impl Follower {
         let mut history = locked(&self.history);
         history.observe(snapshot, now, unix_milliseconds());
         history.next_deadline()
+    }
+
+    /// Beside the reports: the answer takes most of a second.
+    fn read_equalizer(&self, number: u64) {
+        let handle = self.handle.clone();
+        let equalizer = Arc::clone(&self.equalizer);
+        tokio::spawn(async move { equalizer.read(&handle, number).await });
     }
 
     /// Beside the reports: the question waits while the core's queue is full.

@@ -95,6 +95,7 @@
     <string name="refused_signed_out">Braucht ein angemeldetes HEOS-Konto</string>
     <string name="refused_service">Der Musikdienst antwortet nicht.</string>
     <string name="refused_list_changed">Die Warteschlange hat sich geändert.</string>
+    <string name="refused_curves_changed">Quelle, Preset oder Filter haben gewechselt; die Kurven werden neu gelesen.</string>
     <string name="refused_by_receiver">Der Receiver hat einen Fehler gemeldet (%1$s).</string>
     <string name="refused_failed">Das hat nicht geklappt.</string>
     <string name="blocked_not_offered">Bietet der Receiver nicht an</string>
@@ -102,6 +103,11 @@
     <string name="blocked_tone_control">Geht nur bei eingeschalteter Klangregelung</string>
     <string name="blocked_signal">Bietet der Receiver gerade nicht an</string>
     <string name="blocked_not_calibrated">Audyssey ist nicht eingemessen.</string>
+    <string name="blocked_mult_eq">Geht nur bei ausgeschaltetem MultEQ</string>
+    <string name="blocked_dynamic_eq">Geht nur bei eingeschaltetem Dynamic EQ</string>
+    <string name="blocked_bluetooth">Geht nur bei eingeschaltetem Bluetooth-Sender</string>
+    <string name="blocked_headphones">Geht nur mit eingestecktem Kopfhörer</string>
+    <string name="blocked_main_zone">Geht nur bei eingeschalteter Hauptzone</string>
     <string name="blocked_only_shown">Lässt sich nur am Receiver ändern</string>
 
     <string name="page_cinema">Kino</string>
