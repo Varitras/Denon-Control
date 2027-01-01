@@ -2,6 +2,7 @@ use denon_core::SimulatorProfile::X3800h;
 
 use super::*;
 use crate::equalizer::CurvesState;
+use crate::settings::SettingId;
 use crate::test_bench::{BEDROOM, Bench, LIVING_ROOM, Recorder, is_online};
 use crate::types::{BlockReason, Connection, Reading, ReceiverView};
 
@@ -47,17 +48,23 @@ async fn the_volume_and_its_scale_are_told_before_the_model() {
     assert_eq!(view.model, None);
 }
 
+/// `None` when the receiver has no Dialogue Enhancer.
+fn enhancer_block(view: &ReceiverView) -> Option<Option<BlockReason>> {
+    let mut settings = view.settings.iter();
+    let enhancer = settings.find(|setting| setting.id == SettingId::DialogueEnhancer)?;
+    Some(enhancer.block)
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_control_is_called_missing_only_after_the_receiver_was_asked() {
     let bench = Bench::new(X3800h).await;
     bench.receiver.set_unanswered(&["PSDEH ?"]);
     bench.open(LIVING_ROOM, &bench.listener).await;
-    let block = |view: &ReceiverView| view.sound.dialogue_enhancer.block;
     let first = bench.listener.wait_for(is_online).await;
-    assert_eq!(block(&first), Some(BlockReason::NotReadYet));
-    let asked = |view: &ReceiverView| block(view) != Some(BlockReason::NotReadYet);
+    assert_eq!(enhancer_block(&first), Some(Some(BlockReason::NotReadYet)));
+    let asked = |view: &ReceiverView| enhancer_block(view) != Some(Some(BlockReason::NotReadYet));
     let after = bench.listener.wait_for(asked).await;
-    assert_eq!(block(&after), Some(BlockReason::NotOffered));
+    assert_eq!(enhancer_block(&after), None);
     assert_eq!(bench.sent("PSDEH ?"), 1);
 }
 
@@ -211,14 +218,10 @@ async fn details_are_left_out_while_the_app_is_not_on_the_screen() {
     let view = bench.view();
     assert!(!view.everything_read);
     assert!(view.signal.channels_out.is_value() && !view.history.is_empty());
-    let block = view.sound.dialogue_enhancer.block;
-    assert_eq!(block, Some(BlockReason::NotReadYet));
+    assert_eq!(enhancer_block(&view), Some(Some(BlockReason::NotReadYet)));
     bench.engine.show_details(true);
     let view = bench.listener.wait_for(|view| view.everything_read).await;
-    assert_ne!(
-        view.sound.dialogue_enhancer.block,
-        Some(BlockReason::NotReadYet)
-    );
+    assert_ne!(enhancer_block(&view), Some(Some(BlockReason::NotReadYet)));
     assert_eq!(bench.sent(DIALOGUE_ENHANCER_QUERY), 1);
 }
 

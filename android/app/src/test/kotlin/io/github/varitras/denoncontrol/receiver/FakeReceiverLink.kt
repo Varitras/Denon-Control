@@ -166,10 +166,6 @@ class FakeReceiverLink(vararg names: String) :
 
     override suspend fun setLevel(control: LevelControl, decibels: Float) = note("$control $decibels")
 
-    override suspend fun stepLevel(control: LevelControl, up: Boolean) = note("$control ${if (up) "up" else "down"}")
-
-    override suspend fun setDialogueEnhancer(value: UByte) = note("dialogue $value")
-
     override suspend fun setSetting(id: SettingId, change: SettingChange): CommandOutcome {
         note("$id ${change.words}")
         settingAnswers?.let { answers ->

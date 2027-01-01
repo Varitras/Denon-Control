@@ -11,7 +11,7 @@ use crate::view::speaker_level;
 pub struct ChannelLevelView {
     /// The receiver's letters, as in `GridCellView::label`.
     pub channel: String,
-    /// Takes steps only, also while its `value` is `None`: most receivers tell it only after one.
+    /// Takes steps of `LevelView::step` only, also while its `value` is `None`: most receivers tell it only after one.
     pub level: LevelView,
 }
 
@@ -50,7 +50,7 @@ pub(crate) fn channel_levels(snapshot: &Snapshot) -> Vec<ChannelLevelView> {
         let told = state.audio.channel_volumes.get(&Channel::Known(channel));
         ChannelLevelView {
             channel: channel.token().to_owned(),
-            level: speaker_level(told.map(|level| level.decibels()), true, block),
+            level: speaker_level(told.map(|level| level.decibels()), block),
         }
     };
     playing_channels(snapshot).into_iter().map(view).collect()

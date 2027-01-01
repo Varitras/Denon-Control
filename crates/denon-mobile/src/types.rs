@@ -193,15 +193,10 @@ pub struct SoundView {
     pub tone_control: Option<bool>,
     pub bass: LevelView,
     pub treble: LevelView,
-    pub center: LevelView,
     /// The first is subwoofer 1. Empty until read.
     pub subwoofers: Vec<LevelView>,
     /// The speakers playing now, the center among them and the subwoofers not.
     pub channels: Vec<ChannelLevelView>,
-    /// 0 off, 1 low, 2 medium, 3 high.
-    pub dialogue_enhancer: ChoiceView,
-    /// 0 off, 1 light, 2 medium, 3 heavy. Only shown; `ReceiverView::settings` has the one to change.
-    pub dynamic_volume: ChoiceView,
 }
 
 /// One sound mode to choose with `Session::select_sound_mode`, which takes `category` and `name`.
@@ -215,24 +210,11 @@ pub struct SoundModeChoice {
 /// A level in decibels.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct LevelView {
-    /// `None` until the receiver told it. It tells the center level only after a change.
+    /// `None` until the receiver told it.
     pub value: Option<f32>,
     pub minimum: f32,
     pub maximum: f32,
     pub step: f32,
-    /// The receiver takes no value, only `step_level`; stepping works while `value` is `None`, too.
-    pub steps_only: bool,
-    /// Why it cannot be changed now; `None` while it can.
-    pub block: Option<BlockReason>,
-}
-
-/// One of a few fixed settings.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct ChoiceView {
-    /// From 0; `None` until the receiver told it, and for a setting this version does not know.
-    pub value: Option<u8>,
-    /// How many there are.
-    pub choices: u8,
     /// Why it cannot be changed now; `None` while it can.
     pub block: Option<BlockReason>,
 }
@@ -262,8 +244,6 @@ pub enum BlockReason {
     HeadphonesMissing,
     /// The main zone is off.
     MainZoneOff,
-    /// This value is for reading only.
-    OnlyShown,
     /// Not connected, or still reading.
     Offline,
 }

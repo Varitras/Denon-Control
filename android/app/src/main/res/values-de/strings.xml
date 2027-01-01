@@ -108,7 +108,6 @@
     <string name="blocked_bluetooth">Geht nur bei eingeschaltetem Bluetooth-Sender</string>
     <string name="blocked_headphones">Geht nur mit eingestecktem Kopfhörer</string>
     <string name="blocked_main_zone">Geht nur bei eingeschalteter Hauptzone</string>
-    <string name="blocked_only_shown">Lässt sich nur am Receiver ändern</string>
 
     <string name="page_cinema">Kino</string>
     <string name="page_music">Musik</string>

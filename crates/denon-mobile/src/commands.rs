@@ -5,10 +5,9 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use denon_core::{
-    ChannelLevel, Command, ConnectionState, Intensity, KnownChannel, KnownSource,
-    MAXIMUM_QUIET_DECIBELS, MINIMUM_VOLUME_DECIBELS, MenuKey, PlaybackCommand, ReceiverHandle,
-    Repeat, SoundDetail, SoundMode, SoundModeCategory, Source, Volume, Zone, all_zone_stereo_runs,
-    check_volume,
+    ChannelLevel, Command, ConnectionState, KnownSource, MAXIMUM_QUIET_DECIBELS,
+    MINIMUM_VOLUME_DECIBELS, MenuKey, PlaybackCommand, ReceiverHandle, Repeat, SoundMode,
+    SoundModeCategory, Source, Volume, Zone, all_zone_stereo_runs, check_volume,
 };
 
 use crate::channel_levels::{channel_levels, listed_channel};
@@ -43,8 +42,6 @@ pub fn absolute_volume(decibels: f32) -> f32 {
 pub enum LevelControl {
     Bass,
     Treble,
-    /// Takes `step_level` only.
-    Center,
     /// `number` counts from 1, as `SoundView::subwoofers` does.
     Subwoofer {
         number: u8,
@@ -210,15 +207,9 @@ impl Session {
             .await
     }
 
-    /// Sets a level in decibels, rounded to its step. Not for one with `LevelView::steps_only`.
+    /// Sets a level in decibels, rounded to its step.
     pub async fn set_level(&self, control: LevelControl, decibels: f32) -> CommandOutcome {
         self.command(move |link| async move { link.set_level(control, decibels).await })
-            .await
-    }
-
-    /// Moves a level by one `LevelView::step`.
-    pub async fn step_level(&self, control: LevelControl, up: bool) -> CommandOutcome {
-        self.command(move |link| async move { link.step_level(control, up).await })
             .await
     }
 
@@ -260,12 +251,6 @@ impl Session {
         speakers: EqualizerSpeakerChoice,
     ) -> CommandOutcome {
         self.command(move |link| async move { link.flatten_equalizer(reading, &speakers).await })
-            .await
-    }
-
-    /// `value` as in `SoundView::dialogue_enhancer`.
-    pub async fn set_dialogue_enhancer(&self, value: u8) -> CommandOutcome {
-        self.command(move |link| async move { link.set_dialogue_enhancer(value).await })
             .await
     }
 
@@ -584,7 +569,6 @@ impl Link {
         match control {
             LevelControl::Bass => Some(sound.bass),
             LevelControl::Treble => Some(sound.treble),
-            LevelControl::Center => Some(sound.center),
             LevelControl::Subwoofer { number } => {
                 let place = usize::from(number.checked_sub(1)?);
                 sound.subwoofers.get(place).cloned()
@@ -610,26 +594,6 @@ impl Link {
         }
     }
 
-    async fn step_level(&self, control: LevelControl, up: bool) -> CommandOutcome {
-        let Some(level) = self.level(control) else {
-            return CommandOutcome::refused(RefusalReason::NotSupported);
-        };
-        if let Some(block) = level.block {
-            return CommandOutcome::blocked(block);
-        }
-        if level.steps_only {
-            return self.step_speaker(KnownChannel::Center, &level, up).await;
-        }
-        let target = stepped(&level, up);
-        if target.is_some_and(|target| !is_in_range(&level, target)) {
-            return CommandOutcome::refused(RefusalReason::OutOfRange);
-        }
-        match target.and_then(|target| level_command(control, target)) {
-            Some(command) => self.send(command).await,
-            None => CommandOutcome::refused(RefusalReason::ValueUnknown),
-        }
-    }
-
     pub(crate) async fn step_channel_level(&self, name: &str, up: bool) -> CommandOutcome {
         let snapshot = self.handle.snapshot();
         let mut rows = channel_levels(&snapshot).into_iter();
@@ -637,20 +601,10 @@ impl Link {
         let (Some(row), Some(channel)) = (row, listed_channel(&snapshot, name)) else {
             return CommandOutcome::refused(RefusalReason::NotSupported);
         };
-        self.step_speaker(channel, &row.level, up).await
-    }
-
-    /// `level` is the one of `channel`.
-    async fn step_speaker(
-        &self,
-        channel: KnownChannel,
-        level: &LevelView,
-        up: bool,
-    ) -> CommandOutcome {
-        if let Some(block) = level.block {
+        if let Some(block) = row.level.block {
             return CommandOutcome::blocked(block);
         }
-        if stepped(level, up).is_some_and(|target| !is_in_range(level, target)) {
+        if stepped(&row.level, up).is_some_and(|target| !is_in_range(&row.level, target)) {
             return CommandOutcome::refused(RefusalReason::OutOfRange);
         }
         self.send(Command::StepChannelLevel { channel, up }).await
@@ -698,17 +652,6 @@ impl Link {
         desk.change(&self.handle, reading, speakers, change).await
     }
 
-    async fn set_dialogue_enhancer(&self, value: u8) -> CommandOutcome {
-        if let Some(block) = sound(&self.handle.snapshot()).dialogue_enhancer.block {
-            return CommandOutcome::blocked(block);
-        }
-        let Some(intensity) = Intensity::ALL.get(usize::from(value)) else {
-            return CommandOutcome::refused(RefusalReason::OutOfRange);
-        };
-        let detail = SoundDetail::DialogueEnhancer(*intensity);
-        self.send(Command::SetSoundDetail(detail)).await
-    }
-
     async fn load_more_queue(&self) -> CommandOutcome {
         let playback = self.handle.snapshot().state.playback;
         if playback.is_some_and(|playback| playback.queue_complete && !playback.queue_stale) {
@@ -721,13 +664,11 @@ impl Link {
     }
 }
 
-/// `decibels` lies on the control's step and within its range. `None` for the center, which takes
-/// steps only.
+/// `decibels` lies on the control's step and within its range.
 fn level_command(control: LevelControl, decibels: f32) -> Option<Command> {
     match control {
         LevelControl::Bass => Some(Command::Bass(decibels as i8)),
         LevelControl::Treble => Some(Command::Treble(decibels as i8)),
-        LevelControl::Center => None,
         LevelControl::Subwoofer { number } => Some(Command::SubwooferLevel {
             index: number,
             level: ChannelLevel::from_decibels(decibels).ok()?,

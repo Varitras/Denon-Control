@@ -4,15 +4,13 @@
 use std::time::Duration;
 
 use denon_core::{
-    BASS_TREBLE_DECIBELS, Capabilities, Channel, Colorimetry, ColourSpace, ConnectionState,
-    DeviceDetail, DeviceDetailKind, DynamicVolumeLevel, HdmiTelevision, HeosPlayback, InOut,
-    Intensity, KnownChannel, KnownDynamicVolumeLevel, KnownSoundMode, KnownSoundModeCategory,
+    BASS_TREBLE_DECIBELS, Capabilities, Colorimetry, ColourSpace, ConnectionState, DeviceDetail,
+    DeviceDetailKind, HdmiTelevision, HeosPlayback, InOut, KnownSoundMode, KnownSoundModeCategory,
     KnownSource, LEVEL_LIMIT_DECIBELS, MAXIMUM_SET_DECIBELS, MediaKind, NO_SAMPLE_RATE, NowPlaying,
     PixelDepth, PlayState, QUICK_SELECT_SLOTS, RATELESS_FAMILIES, ReceiverState, Repeat,
-    Resolution, SetupValueKind, SleepTimer, Snapshot, SoundDetail, SoundDetailKind, SoundMode,
-    SoundModeCategory, SoundModeMenu, Source, Volume, VolumeDisplay, Zone, ZoneState,
-    is_all_zone_stereo_mode, is_directly_settable, is_heos_source, menu_sound_mode,
-    sound_detail_refusal, takes_channel_levels,
+    Resolution, SetupValueKind, SleepTimer, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu,
+    Source, Volume, VolumeDisplay, Zone, ZoneState, is_all_zone_stereo_mode, is_directly_settable,
+    is_heos_source, menu_sound_mode,
 };
 use tokio::time::Instant;
 
@@ -22,10 +20,10 @@ use crate::equalizer::{Reading as CurvesReading, equalizer};
 use crate::settings::settings;
 use crate::source::kind_of;
 use crate::types::{
-    BlockReason, ChoiceView, Connection, DiracActive, DiracChoice, Headphones, HistoryEntry,
-    LevelView, PlayingState, PlayingView, QueueItem, QuickSelectView, Reading, ReceiverView,
-    RepeatMode, RoomCorrection, SignalKind, SignalView, SleepView, SoundCategory, SoundModeChoice,
-    SoundView, SourceView, TelevisionView, VideoValue, VolumeScale, ZoneView,
+    BlockReason, Connection, DiracActive, DiracChoice, Headphones, HistoryEntry, LevelView,
+    PlayingState, PlayingView, QueueItem, QuickSelectView, Reading, ReceiverView, RepeatMode,
+    RoomCorrection, SignalKind, SignalView, SleepView, SoundCategory, SoundModeChoice, SoundView,
+    SourceView, TelevisionView, VideoValue, VolumeScale, ZoneView,
 };
 
 /// The step of the subwoofer levels and of the only change a channel level takes.
@@ -271,7 +269,7 @@ pub(crate) fn sound(snapshot: &Snapshot) -> SoundView {
     let subwoofers = (1..=highest).map(|index| {
         let value = audio.subwoofer_levels.get(&index);
         let value = value.map(|level| level.decibels());
-        speaker_level(value, false, level(value, None))
+        speaker_level(value, level(value, None))
     });
     SoundView {
         mode: sound_mode_text(menu, audio.sound_mode.as_ref()),
@@ -283,11 +281,8 @@ pub(crate) fn sound(snapshot: &Snapshot) -> SoundView {
         tone_control: audio.tone_control,
         bass: tone(audio.bass),
         treble: tone(audio.treble),
-        center: center(snapshot),
         subwoofers: subwoofers.collect(),
         channels: channel_levels(snapshot),
-        dialogue_enhancer: dialogue_enhancer(snapshot),
-        dynamic_volume: dynamic_volume(snapshot),
     }
 }
 
@@ -311,84 +306,17 @@ fn tone_level(value: Option<f32>, block: Option<BlockReason>) -> LevelView {
         minimum: f32::from(*BASS_TREBLE_DECIBELS.start()),
         maximum: f32::from(*BASS_TREBLE_DECIBELS.end()),
         step: TONE_STEP_DECIBELS,
-        steps_only: false,
         block,
     }
 }
 
-pub(crate) fn speaker_level(
-    value: Option<f32>,
-    steps_only: bool,
-    block: Option<BlockReason>,
-) -> LevelView {
+pub(crate) fn speaker_level(value: Option<f32>, block: Option<BlockReason>) -> LevelView {
     LevelView {
         value,
         minimum: -LEVEL_LIMIT_DECIBELS,
         maximum: LEVEL_LIMIT_DECIBELS,
         step: LEVEL_STEP_DECIBELS,
-        steps_only,
         block,
-    }
-}
-
-/// Unlike the other levels, the center is offered although the receiver has not told its value: it
-/// does so only after a step.
-fn center(snapshot: &Snapshot) -> LevelView {
-    let state = &snapshot.state;
-    let channel = Channel::Known(KnownChannel::Center);
-    let value = state.audio.channel_volumes.get(&channel);
-    let is_present = state.speaker_map.as_ref().is_none_or(|map| {
-        let label = KnownChannel::Center.token();
-        map.active_speakers.iter().any(|cell| cell.label == label)
-    });
-    let dirac = (!takes_channel_levels(state)).then_some(BlockReason::DiracOn);
-    speaker_level(
-        value.map(|level| level.decibels()),
-        true,
-        block(snapshot, is_present, dirac),
-    )
-}
-
-fn place_in<T: PartialEq>(choices: &[T], value: &T) -> Option<u8> {
-    let place = choices.iter().position(|choice| choice == value)?;
-    u8::try_from(place).ok()
-}
-
-fn choice_count<T>(choices: &[T]) -> u8 {
-    u8::try_from(choices.len()).unwrap_or(u8::MAX)
-}
-
-fn dialogue_enhancer(snapshot: &Snapshot) -> ChoiceView {
-    let state = &snapshot.state;
-    let kind = SoundDetailKind::DialogueEnhancer;
-    let value = match state.audio.sound_details.get(&kind) {
-        Some(SoundDetail::DialogueEnhancer(intensity)) => place_in(&Intensity::ALL, intensity),
-        _ => None,
-    };
-    let reason = sound_detail_refusal(state, kind).map(|_| BlockReason::NotForThisSignal);
-    ChoiceView {
-        value,
-        choices: choice_count(&Intensity::ALL),
-        block: block(snapshot, value.is_some(), reason),
-    }
-}
-
-fn dynamic_volume(snapshot: &Snapshot) -> ChoiceView {
-    let state = &snapshot.state;
-    let value = match &state.audio.dynamic_volume {
-        Some(DynamicVolumeLevel::Known(level)) => place_in(KnownDynamicVolumeLevel::ALL, level),
-        _ => None,
-    };
-    let is_calibrated = state.audio.audyssey_calibrated != Some(false);
-    let reason = if is_calibrated {
-        BlockReason::OnlyShown
-    } else {
-        BlockReason::NotCalibrated
-    };
-    ChoiceView {
-        value,
-        choices: choice_count(KnownDynamicVolumeLevel::ALL),
-        block: block(snapshot, value.is_some(), Some(reason)),
     }
 }
 

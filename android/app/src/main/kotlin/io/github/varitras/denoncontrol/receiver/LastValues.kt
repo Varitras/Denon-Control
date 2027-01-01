@@ -2,7 +2,6 @@ package io.github.varitras.denoncontrol.receiver
 
 import io.github.varitras.denoncontrol.core.BlockReason
 import io.github.varitras.denoncontrol.core.ChannelLevelView
-import io.github.varitras.denoncontrol.core.ChoiceView
 import io.github.varitras.denoncontrol.core.Connection
 import io.github.varitras.denoncontrol.core.CurvesState
 import io.github.varitras.denoncontrol.core.DiracActive
@@ -124,17 +123,12 @@ private fun SoundView.completedFrom(before: SoundView): SoundView {
         toneControl = toneControl ?: before.toneControl,
         bass = bass.filledFrom(before.bass),
         treble = treble.filledFrom(before.treble),
-        center = center.filledFrom(before.center),
         subwoofers = subwoofers.filledFrom(before.subwoofers),
-        channels = channels.filledFrom(before.channels),
-        dialogueEnhancer = dialogueEnhancer.filledFrom(before.dialogueEnhancer),
-        dynamicVolume = dynamicVolume.filledFrom(before.dynamicVolume)
+        channels = channels.filledFrom(before.channels)
     )
 }
 
 private fun LevelView.filledFrom(before: LevelView) = copy(value = value ?: before.value)
-
-private fun ChoiceView.filledFrom(before: ChoiceView) = copy(value = value ?: before.value)
 
 private fun List<LevelView>.filledFrom(before: List<LevelView>) =
     mapIndexed { index, level -> before.getOrNull(index)?.let(level::filledFrom) ?: level }.ifEmpty { before }

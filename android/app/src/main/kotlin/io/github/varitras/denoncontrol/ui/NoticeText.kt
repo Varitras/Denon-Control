@@ -79,7 +79,6 @@ fun blockText(reason: BlockReason): Int = when (reason) {
     BlockReason.BLUETOOTH_TRANSMITTER_OFF -> R.string.blocked_bluetooth
     BlockReason.HEADPHONES_MISSING -> R.string.blocked_headphones
     BlockReason.MAIN_ZONE_OFF -> R.string.blocked_main_zone
-    BlockReason.ONLY_SHOWN -> R.string.blocked_only_shown
     BlockReason.OFFLINE -> R.string.not_connected
 }
 

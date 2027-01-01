@@ -72,7 +72,7 @@ fn speakers_that_play_are_listed_before_their_level_is_told() {
     ];
     assert_eq!(rows(&snapshot), expected);
     for row in channel_levels(&snapshot) {
-        assert!(row.level.steps_only && row.level.block.is_none());
+        assert!(row.level.block.is_none());
     }
 }
 

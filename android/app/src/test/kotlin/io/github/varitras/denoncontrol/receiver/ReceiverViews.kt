@@ -2,7 +2,6 @@ package io.github.varitras.denoncontrol.receiver
 
 import io.github.varitras.denoncontrol.core.BlockReason
 import io.github.varitras.denoncontrol.core.ChannelLevelView
-import io.github.varitras.denoncontrol.core.ChoiceView
 import io.github.varitras.denoncontrol.core.Connection
 import io.github.varitras.denoncontrol.core.Headphones
 import io.github.varitras.denoncontrol.core.LevelView
@@ -31,20 +30,16 @@ private val lockedLevel = LevelView(
     minimum = -6f,
     maximum = 6f,
     step = 1f,
-    stepsOnly = false,
     block = BlockReason.NOT_OFFERED
 )
-private val lockedChoice = ChoiceView(value = null, choices = 4u, block = BlockReason.NOT_OFFERED)
 
 /** One that can be changed, unless [block] says why not. */
-fun level(value: Float?, block: BlockReason? = null, step: Float = 1f, stepsOnly: Boolean = false) =
-    LevelView(value, minimum = -6f, maximum = 6f, step, stepsOnly, block)
-
-fun choice(value: Int?, block: BlockReason? = null) = ChoiceView(value?.toUByte(), choices = 4u, block)
+fun level(value: Float?, block: BlockReason? = null, step: Float = 1f) =
+    LevelView(value, minimum = -6f, maximum = 6f, step, block)
 
 /** The level of a speaker, which takes steps only. */
 fun channel(name: String, value: Float?, block: BlockReason? = null) =
-    ChannelLevelView(name, level(value, block, step = 0.5f, stepsOnly = true))
+    ChannelLevelView(name, level(value, block, step = 0.5f))
 
 fun switchSetting(id: SettingId, isOn: Boolean?, block: BlockReason? = null) =
     SettingView(id, SettingValue.Switch(isOn), block)
@@ -157,11 +152,8 @@ fun receiverView(
             toneControl = false,
             bass = lockedLevel,
             treble = lockedLevel,
-            center = lockedLevel,
             subwoofers = emptyList(),
-            channels = emptyList(),
-            dialogueEnhancer = lockedChoice,
-            dynamicVolume = lockedChoice
+            channels = emptyList()
         ),
         settings = emptyList(),
         equalizer = null,

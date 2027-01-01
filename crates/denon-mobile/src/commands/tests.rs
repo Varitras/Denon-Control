@@ -257,16 +257,13 @@ async fn sound_modes_are_chosen_from_the_receivers_menu() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn dirac_slots_are_switched_and_block_the_center() {
+async fn dirac_slots_are_switched_and_block_the_speaker_levels() {
     let bench = Bench::online(X3800h).await;
     bench.receiver.set_dirac_filters_valid(true);
     // The setup of the recording has no center speaker.
     let link = link(&bench);
-    let not_there = refused(RefusalReason::Blocked {
-        block: BlockReason::NotOffered,
-    });
-    let step = link.step_level(LevelControl::Center, true).await;
-    assert_eq!(step, not_there);
+    let step = link.step_channel_level("C", true).await;
+    assert_eq!(step, refused(RefusalReason::NotSupported));
     let with_center = "OPINFASP 22222200000000000000000000000000";
     bench.receiver.inject_line(with_center);
     told(&bench, |view| {
@@ -276,7 +273,7 @@ async fn dirac_slots_are_switched_and_block_the_center() {
     let on = refused(RefusalReason::Blocked {
         block: BlockReason::DiracOn,
     });
-    assert_eq!(link.step_level(LevelControl::Center, true).await, on);
+    assert_eq!(link.step_channel_level("C", true).await, on);
     let off = link.select_dirac_slot(None).await;
     assert_eq!(off, CommandOutcome::Confirmed);
     let is_off = |view: &ReceiverView| {
@@ -284,12 +281,14 @@ async fn dirac_slots_are_switched_and_block_the_center() {
         matches!(&view.sound.room, RoomCorrection::Dirac { active, .. } if *active == off)
     };
     told(&bench, is_off).await;
-    let step = link.step_level(LevelControl::Center, true);
+    let step = link.step_channel_level("C", true);
     let step = bench.answering("CVC UP", "CVC 505", step).await;
     assert_eq!(step, CommandOutcome::Confirmed);
-    told(&bench, |view| view.sound.center.value == Some(0.5)).await;
-    let set = link.set_level(LevelControl::Center, 1.0).await;
-    assert_eq!(set, refused(RefusalReason::NotSupported));
+    told(&bench, |view| {
+        let center = view.sound.channels.iter().find(|row| row.channel == "C");
+        center.is_some_and(|row| row.level.value == Some(0.5))
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -310,15 +309,15 @@ async fn levels_are_set_when_nothing_blocks_them() {
     let bass = bench.answering("PSBAS 56", "PSBAS 56", bass).await;
     assert_eq!(bass, CommandOutcome::Confirmed);
     told(&bench, |view| view.sound.bass.value == Some(6.0)).await;
-    let too_far = link.step_level(LevelControl::Bass, true).await;
+    let too_far = link.set_level(LevelControl::Bass, 6.5).await;
     assert_eq!(too_far, refused(RefusalReason::OutOfRange));
     let second = LevelControl::Subwoofer { number: 2 };
-    let step = link.step_level(second, false);
+    let step = link.set_level(second, 0.5);
     let step = bench.answering("PSSWL2 505", "PSSWL2 505", step).await;
     assert_eq!(step, CommandOutcome::Confirmed);
     told(&bench, |view| view.sound.subwoofers[1].value == Some(0.5)).await;
     let third = LevelControl::Subwoofer { number: 3 };
-    let missing = link.step_level(third, false).await;
+    let missing = link.set_level(third, 0.5).await;
     assert_eq!(missing, refused(RefusalReason::NotSupported));
 }
 

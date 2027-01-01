@@ -233,7 +233,7 @@ class LastValuesTest {
     @Test
     fun `channel levels keep their last value by their name`() {
         fun row(channel: String, value: Float?, block: BlockReason? = null) =
-            ChannelLevelView(channel, level(value, block, step = 0.5f, stepsOnly = true))
+            ChannelLevelView(channel, level(value, block, step = 0.5f))
         val last = before.copy(sound = before.sound.copy(channels = listOf(row("FL", 1f), row("C", 2f))))
         val offline = BlockReason.OFFLINE
         fun shown(vararg rows: ChannelLevelView): List<ChannelLevelView> {

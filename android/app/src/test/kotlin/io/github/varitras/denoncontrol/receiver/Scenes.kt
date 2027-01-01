@@ -204,12 +204,10 @@ object Scenes {
                 toneControl = true,
                 bass = level(2f),
                 treble = level(-1f),
-                center = level(null, BlockReason.DIRAC_ON, step = 0.5f, stepsOnly = true),
                 subwoofers = listOf(level(-3.5f, step = 0.5f), level(0f, step = 0.5f)),
                 channels = listOf("FL", "C", "FR", "SL", "SR", "TFL", "TFR").map {
                     channel(it, value = null, BlockReason.DIRAC_ON)
-                },
-                dialogueEnhancer = choice(1)
+                }
             ),
             settings = diracSettings,
             signal = signal.copy(
@@ -260,11 +258,8 @@ object Scenes {
                 toneControl = false,
                 bass = level(2f, BlockReason.TONE_CONTROL_OFF),
                 treble = level(-1f, BlockReason.TONE_CONTROL_OFF),
-                center = level(null, step = 0.5f, stepsOnly = true),
                 subwoofers = listOf(level(-3.5f, step = 0.5f)),
-                channels = listOf(channel("FL", 1.5f), channel("C", value = null), channel("FR", -2f)),
-                dialogueEnhancer = choice(0, BlockReason.NOT_FOR_THIS_SIGNAL),
-                dynamicVolume = choice(2, BlockReason.NOT_CALIBRATED)
+                channels = listOf(channel("FL", 1.5f), channel("C", value = null), channel("FR", -2f))
             ),
             settings = filmAndSpeech(BlockReason.NOT_FOR_THIS_SIGNAL) +
                 switchSetting(SettingId.GRAPHIC_EQ, false, BlockReason.MULT_EQ_ON) +

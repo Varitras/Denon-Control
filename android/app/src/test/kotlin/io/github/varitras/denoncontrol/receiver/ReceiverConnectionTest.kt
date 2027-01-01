@@ -6,6 +6,7 @@ import io.github.varitras.denoncontrol.core.DeviceException
 import io.github.varitras.denoncontrol.core.FoundDevice
 import io.github.varitras.denoncontrol.core.FoundStatus
 import io.github.varitras.denoncontrol.core.RemoteKey
+import io.github.varitras.denoncontrol.core.SettingId
 import io.github.varitras.denoncontrol.core.SoundCategory
 import io.github.varitras.denoncontrol.core.SoundModeChoice
 import io.github.varitras.denoncontrol.core.VolumeScale
@@ -713,16 +714,22 @@ class ReceiverConnectionTest {
             sound = sound.copy(
                 mode = "DOLBY ATMOS",
                 category = null,
-                menu = listOf(SoundModeChoice(category = null, "STEREO", active = false)),
-                center = level(null, stepsOnly = true),
-                dialogueEnhancer = choice(null, BlockReason.NOT_READ_YET)
+                menu = listOf(SoundModeChoice(category = null, "STEREO", active = false))
             ),
+            settings = listOf(cinemaEq(null, BlockReason.NOT_READ_YET)),
             quickSelects = quickSelects.map { it.copy(name = null) },
             televisions = emptyList()
         )
     }
+
+    private fun cinemaEq(isOn: Boolean?, block: BlockReason? = null) = switchSetting(SettingId.CINEMA_EQ, isOn, block)
+
     private val everything = Scenes.film.run {
-        copy(zone2 = zone2?.copy(fixedVolume = true), quickSelects = Scenes.game.quickSelects)
+        copy(
+            settings = listOf(cinemaEq(true)),
+            zone2 = zone2?.copy(fixedVolume = true),
+            quickSelects = Scenes.game.quickSelects
+        )
     }
 
     @Test
@@ -743,7 +750,7 @@ class ReceiverConnectionTest {
         assertEquals("what was told is the newer", -20f, kept.main.volume)
         val sound = everything.sound
         assertEquals(sound.mode to sound.menu, kept.sound.mode to kept.sound.menu)
-        assertEquals(sound.dialogueEnhancer.value, kept.sound.dialogueEnhancer.value)
+        assertEquals(listOf(cinemaEq(true, BlockReason.NOT_READ_YET)), kept.settings)
         assertEquals(everything.quickSelects, kept.quickSelects)
         assertEquals(everything.televisions, kept.televisions)
         assertEquals(everything.signal, kept.signal)
@@ -767,8 +774,8 @@ class ReceiverConnectionTest {
         assertEquals(everything.sound.menu, sound.menu)
         assertEquals(everything.quickSelects, bench.state.view?.quickSelects)
         assertEquals("a setting of the receiver", true, bench.state.view?.zone2?.fixedVolume)
-        assertNull("an old value does not stand as one of now", sound.dialogueEnhancer.value)
-        assertEquals(BlockReason.NOT_READ_YET, sound.dialogueEnhancer.block)
+        val unread = listOf(cinemaEq(null, BlockReason.NOT_READ_YET))
+        assertEquals("an old value does not stand as one of now", unread, bench.state.view?.settings)
         val now = everything.copy(quickSelects = Scenes.film.quickSelects)
         bench.link.goOnline(now)
         bench.settle()

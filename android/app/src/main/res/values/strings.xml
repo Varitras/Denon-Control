@@ -111,7 +111,6 @@
     <string name="blocked_bluetooth">Works only while the Bluetooth transmitter is on</string>
     <string name="blocked_headphones">Works only with headphones plugged in</string>
     <string name="blocked_main_zone">Works only while the main zone is on</string>
-    <string name="blocked_only_shown">Can be changed at the receiver only</string>
 
     <string name="page_cinema">Cinema</string>
     <string name="page_music">Music</string>

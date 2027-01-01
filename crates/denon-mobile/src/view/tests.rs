@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 
 use denon_core::{
-    Availability, ChannelCell, ChannelLevel, ChannelPresence, DiracSlotState, FrameRate,
-    HdmiOutput, HdmiRead, Identity, KnownMultEqMode, MultEqMode, NO_RESOLUTION, PlayMode, Progress,
-    QueueEntry, QuickSelectName, SetupValue, SoundModeMenuEntry, SourceInfo, SpeakerMap,
+    ChannelCell, ChannelLevel, ChannelPresence, DiracSlotState, FrameRate, HdmiOutput, HdmiRead,
+    Identity, KnownMultEqMode, MultEqMode, NO_RESOLUTION, PlayMode, Progress, QueueEntry,
+    QuickSelectName, SetupValue, SoundModeMenuEntry, SourceInfo, SpeakerMap,
 };
 
 use super::*;
@@ -496,7 +496,6 @@ fn tone_levels_say_why_they_are_greyed() {
     let told = bass(Some(-3), Some(true));
     assert_eq!((told.value, told.block), (Some(-3.0), None));
     assert_eq!((told.minimum, told.maximum, told.step), (-6.0, 6.0, 1.0));
-    assert!(!told.steps_only);
     assert_eq!(bass(Some(2), None).block, None, "unknown keeps it");
     let off = bass(Some(2), Some(false));
     assert_eq!(off.block, Some(BlockReason::ToneControlOff));
@@ -530,39 +529,13 @@ fn a_value_still_to_come_is_not_called_missing() {
         [
             sound.bass.block,
             sound.subwoofers[0].block,
-            sound.dialogue_enhancer.block,
-            sound.dynamic_volume.block,
             sound.treble.block,
         ]
     };
     let to_come = Some(BlockReason::NotReadYet);
-    assert_eq!(blocks(true), [to_come, to_come, to_come, to_come, None]);
+    assert_eq!(blocks(true), [to_come, to_come, None]);
     let missing = Some(BlockReason::NotOffered);
-    assert_eq!(blocks(false), [missing, missing, missing, missing, None]);
-}
-
-#[test]
-fn the_center_takes_steps_until_dirac_is_on() {
-    let center = |level: Option<f32>, dirac| {
-        let snapshot = online_with(|state| {
-            let level = level.map(|level| ChannelLevel::from_decibels(level).unwrap());
-            let channel = Channel::Known(KnownChannel::Center);
-            let levels = &mut state.audio.channel_volumes;
-            levels.extend(level.map(|level| (channel, level)));
-            state.audio.dirac_active_slot = dirac;
-        });
-        shown(&snapshot).sound.center
-    };
-    let untold = center(None, Some(None));
-    assert_eq!((untold.value, untold.block), (None, None));
-    assert!(untold.steps_only);
-    assert_eq!(
-        (untold.minimum, untold.maximum, untold.step),
-        (-12.0, 12.0, 0.5)
-    );
-    assert_eq!(center(Some(1.5), None).value, Some(1.5));
-    let blocked = center(Some(1.5), Some(Some(1)));
-    assert_eq!(blocked.block, Some(BlockReason::DiracOn));
+    assert_eq!(blocks(false), [missing, missing, None]);
 }
 
 fn cells(labels: &[(&'static str, ChannelPresence)]) -> Vec<ChannelCell> {
@@ -574,18 +547,6 @@ fn cells(labels: &[(&'static str, ChannelPresence)]) -> Vec<ChannelCell> {
         presence: *presence,
     };
     labels.iter().map(cell).collect()
-}
-
-#[test]
-fn a_setup_without_a_center_speaker_offers_no_center_level() {
-    let view = shown(&online_with(|state| {
-        state.speaker_map = Some(SpeakerMap {
-            input_signal: Vec::new(),
-            active_speakers: cells(&[("FL", ChannelPresence::Active)]),
-            skipped_entries: 0,
-        });
-    }));
-    assert_eq!(view.sound.center.block, Some(BlockReason::NotOffered));
 }
 
 #[test]
@@ -604,52 +565,6 @@ fn subwoofers_keep_their_place_when_one_is_not_told() {
         told,
         [(None, Some(BlockReason::NotOffered)), (Some(1.0), None)]
     );
-}
-
-#[test]
-fn the_dialogue_enhancer_depends_on_the_signal() {
-    let kind = SoundDetailKind::DialogueEnhancer;
-    let enhancer = |offer: Option<Availability>| {
-        let snapshot = online_with(|state| {
-            let detail = SoundDetail::DialogueEnhancer(Intensity::Medium);
-            state.audio.sound_details.insert(kind, detail);
-            let offers = &mut state.audio.sound_detail_availability;
-            offers.extend(offer.map(|offer| (kind, offer)));
-        });
-        shown(&snapshot).sound.dialogue_enhancer
-    };
-    let offered = ChoiceView {
-        value: Some(2),
-        choices: 4,
-        block: None,
-    };
-    assert_eq!(enhancer(None), offered);
-    assert_eq!(enhancer(Some(Availability::Available)), offered);
-    let blocked = enhancer(Some(Availability::NotAvailable));
-    assert_eq!(blocked.block, Some(BlockReason::NotForThisSignal));
-    let untold = shown(&online()).sound.dialogue_enhancer;
-    assert_eq!(
-        (untold.value, untold.block),
-        (None, Some(BlockReason::NotOffered))
-    );
-}
-
-#[test]
-fn dynamic_volume_is_only_shown() {
-    let volume = |calibrated, level| {
-        let snapshot = online_with(|state| {
-            state.audio.dynamic_volume = level;
-            state.audio.audyssey_calibrated = calibrated;
-        });
-        shown(&snapshot).sound.dynamic_volume
-    };
-    let heavy = Some(DynamicVolumeLevel::Known(KnownDynamicVolumeLevel::Heavy));
-    let told = volume(Some(true), heavy.clone());
-    assert_eq!((told.value, told.choices), (Some(3), 4));
-    assert_eq!(told.block, Some(BlockReason::OnlyShown));
-    let uncalibrated = volume(Some(false), heavy);
-    assert_eq!(uncalibrated.block, Some(BlockReason::NotCalibrated));
-    assert_eq!(volume(None, None).block, Some(BlockReason::NotOffered));
 }
 
 #[test]
