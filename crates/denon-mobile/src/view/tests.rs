@@ -403,6 +403,43 @@ fn a_menu_older_than_the_mode_does_not_name_it() {
         state.audio.sound_mode_menu = Some(menu(&[("MOV", "Dolby Surround", true)], "MOV"));
     }));
     assert_eq!(view.sound.mode.as_deref(), Some("STEREO"));
+    assert!(
+        !view.sound.menu[0].active,
+        "nor is its entry the one in use"
+    );
+}
+
+#[test]
+fn the_entry_in_use_is_marked_while_nothing_contradicts_it() {
+    let marked = |reported: Option<&str>, entry: &str| {
+        let view = shown(&online_with(|state| {
+            state.audio.sound_mode = reported.map(SoundMode::from_token);
+            state.audio.sound_mode_menu = Some(menu(&[("MOV", entry, true)], "MOV"));
+        }));
+        let is_title = view.sound.mode.as_deref() == Some(entry);
+        assert_eq!(is_title, view.sound.menu[0].active, "{reported:?}, {entry}");
+        is_title
+    };
+    for (reported, entry) in [
+        (None, "Stereo"),
+        (Some("STEREO"), "Stereo"),
+        // A mode or a name this version does not know, as in another language.
+        (Some("FUTURE SOUND"), "Stereo"),
+        (Some("STEREO"), "Mehrkanal"),
+        // One name for three modes.
+        (Some("DOLBY ATMOS"), "Dolby Atmos/DSurr"),
+        (Some("DOLBY AUDIO-TRUEHD+DSUR"), "Dolby Atmos/DSurr"),
+        (Some("DOLBY AUDIO-DD+ +DSUR"), "Dolby Atmos/DSurr"),
+    ] {
+        assert!(marked(reported, entry), "{reported:?}, {entry}");
+    }
+    for (reported, entry) in [
+        ("DIRECT", "Stereo"),
+        ("ALL ZONE STEREO", "Stereo"),
+        ("STEREO", "Dolby Atmos/DSurr"),
+    ] {
+        assert!(!marked(Some(reported), entry), "{reported}, {entry}");
+    }
 }
 
 #[test]

@@ -36,6 +36,11 @@ pub(super) const WEB_SELECTION_DEADLINE: Duration =
 /// Category and name of a menu entry, the state a selection passes through.
 pub(super) type EntryKey = (SoundModeCategory, String);
 
+pub(super) fn active_entry(menu: &SoundModeMenu) -> Option<EntryKey> {
+    let active = menu.entries.iter().find(|entry| entry.active)?;
+    Some((active.category.clone(), active.name.clone()))
+}
+
 /// The entry to make active.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Target {
@@ -76,14 +81,7 @@ pub(super) async fn wait_for_menu(
     events: &mut broadcast::Receiver<Event>,
     before: Option<&EntryKey>,
 ) -> bool {
-    let is_answer = |menu: &SoundModeMenu| {
-        let active = menu
-            .entries
-            .iter()
-            .find(|entry| entry.active)
-            .map(|entry| (entry.category.clone(), entry.name.clone()));
-        active.as_ref() != before
-    };
+    let is_answer = |menu: &SoundModeMenu| active_entry(menu).as_ref() != before;
     let next_menu = async {
         loop {
             match events.recv().await {
@@ -110,12 +108,15 @@ pub(super) fn step_limit(menu: &SoundModeMenu) -> usize {
     names.len() + STEP_MARGIN
 }
 
-/// How long a selection from `menu` may take at most: every allowed command, the wait for the
+/// How long a selection from `menu` may take at most: the wait for a menu that is not older than
+/// the sound mode, or one query for it, then every allowed command, the wait for the
 /// re-sent list and the one query, each at its full deadline. Front ends keep a selection
 /// pending that long.
 pub fn selection_deadline(menu: &SoundModeMenu) -> Duration {
     let commands = u32::try_from(step_limit(menu)).unwrap_or(u32::MAX);
-    WEB_SELECTION_DEADLINE
+    MENU_AFTER_CHANGE_DEADLINE
+        + SOUND_MODE_CONFIRM_DEADLINE
+        + WEB_SELECTION_DEADLINE
         + SOUND_MODE_CONFIRM_DEADLINE * commands.saturating_mul(WAITS_PER_COMMAND)
 }
 
@@ -430,11 +431,12 @@ mod tests {
     #[test]
     fn selection_deadline_covers_every_command_and_its_list() {
         let menu = menu_with_active("MOV", "Multi Ch In");
-        // The Web Control attempt (two changes, 3 s each), then 16 commands, each with its
-        // confirmation, the re-sent list and one query, 3 s apiece.
+        // The menu that is still to come and one query for it, the Web Control attempt (two
+        // changes), then 16 commands, each with its confirmation, the re-sent list and one
+        // query, 3 s apiece.
         assert_eq!(
             selection_deadline(&menu),
-            std::time::Duration::from_secs(2 * 3 + 16 * 3 * 3)
+            std::time::Duration::from_secs((2 + 2 + 16 * 3) * 3)
         );
     }
 

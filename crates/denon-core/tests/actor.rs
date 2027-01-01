@@ -738,6 +738,30 @@ async fn selecting_the_active_entry_sends_nothing() {
     assert_eq!(receiver.sent_lines().len(), before);
 }
 
+/// The mode was changed at the remote: its line comes first, the list some 1.5 s later.
+#[tokio::test(start_paused = true)]
+async fn a_list_from_before_a_change_confirms_no_entry() {
+    let (receiver, handle, _events) = start_with_menu(SimulatorProfile::X3800h).await;
+    receiver.inject_line("MSSTEREO");
+    let stereo = SoundMode::Known(KnownSoundMode::Stereo);
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.audio.sound_mode == Some(stereo.clone())
+    })
+    .await;
+    assert_eq!(active_menu_entry(&handle).1, "Multi Ch In", "still");
+    let select = handle.select_sound_mode_entry(KnownSoundModeCategory::Movie, "Multi Ch In");
+    let list = async {
+        tokio::time::sleep(Duration::from_millis(1_500)).await;
+        receiver.replace_sound_mode_menu("OPSMLALL MOV011Stereo\nOPSMLALL MOV020Multi Ch In");
+    };
+    let (result, ()) = tokio::join!(select, list);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(
+        handle.snapshot().state.audio.sound_mode,
+        Some(SoundMode::Known(KnownSoundMode::MultiChIn))
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn selection_fails_on_unconfirmed_step() {
     let (receiver, handle, _events) = start_with_menu(SimulatorProfile::X3800h).await;

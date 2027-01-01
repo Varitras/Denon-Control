@@ -257,6 +257,23 @@ async fn sound_modes_are_chosen_from_the_receivers_menu() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_menu_older_than_the_mode_confirms_nothing() {
+    let bench = Bench::online(X3800h).await;
+    let link = link(&bench);
+    let before = bench.view().sound;
+    let active = before.menu.into_iter().find(|it| it.active).unwrap();
+    bench.receiver.inject_line("MSSTEREO");
+    told(&bench, |view| view.sound.mode.as_deref() == Some("STEREO")).await;
+    let lines = bench.receiver.sent_lines().len();
+    bench.receiver.set_answering(false);
+    let category = link.select_category(before.category.unwrap()).await;
+    assert_eq!(category, CommandOutcome::NotConfirmed);
+    let mode = link.select_mode(active.category, &active.name).await;
+    assert_ne!(mode, CommandOutcome::AlreadySet);
+    assert!(!bench.sets_since(lines).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn dirac_slots_are_switched_and_block_the_speaker_levels() {
     let bench = Bench::online(X3800h).await;
     bench.receiver.set_dirac_filters_valid(true);

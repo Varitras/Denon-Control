@@ -9,8 +9,8 @@ use denon_core::{
     KnownSource, LEVEL_LIMIT_DECIBELS, MAXIMUM_SET_DECIBELS, MediaKind, NO_SAMPLE_RATE, NowPlaying,
     PixelDepth, PlayState, QUICK_SELECT_SLOTS, RATELESS_FAMILIES, ReceiverState, Repeat,
     Resolution, SetupValueKind, SleepTimer, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu,
-    Source, Volume, VolumeDisplay, Zone, ZoneState, is_all_zone_stereo_mode, is_directly_settable,
-    is_heos_source, menu_sound_mode,
+    Source, Volume, VolumeDisplay, Zone, ZoneState, is_directly_settable, is_heos_source,
+    menu_matches_sound_mode,
 };
 use tokio::time::Instant;
 
@@ -320,27 +320,24 @@ pub(crate) fn speaker_level(value: Option<f32>, block: Option<BlockReason>) -> L
     }
 }
 
-/// The menu arrives about 1.5 s after the mode, and the one sent while All Zone Stereo runs marks
-/// another mode: an active entry known to mean another mode does not name the reported one.
+/// In the words of the menu, unless it is an older one.
 fn sound_mode_text(menu: Option<&SoundModeMenu>, reported: Option<&SoundMode>) -> Option<String> {
-    let names_reported = |name: &str| match reported {
-        Some(SoundMode::Known(mode)) => menu_sound_mode(name).is_none_or(|it| it.mode == *mode),
-        Some(other) => !is_all_zone_stereo_mode(other),
-        None => true,
-    };
-    let entries = menu.map(|menu| menu.entries.as_slice()).unwrap_or_default();
+    let current = menu.filter(|menu| menu_matches_sound_mode(menu, reported));
+    let entries = current
+        .map(|menu| menu.entries.as_slice())
+        .unwrap_or_default();
     let active = entries.iter().find(|entry| entry.active);
     active
-        .filter(|entry| names_reported(&entry.name))
         .map(|entry| entry.name.clone())
         .or_else(|| reported.map(ToString::to_string))
 }
 
-/// The receiver's own menu, else the modes it takes by name.
+/// The receiver's own menu, else the modes it takes by name. One older than the mode marks none.
 fn sound_mode_choices(
     menu: Option<&SoundModeMenu>,
     reported: Option<&SoundMode>,
 ) -> Vec<SoundModeChoice> {
+    let is_current = menu.is_some_and(|menu| menu_matches_sound_mode(menu, reported));
     let entries = menu.map(|menu| menu.entries.as_slice()).unwrap_or_default();
     let offered: Vec<SoundModeChoice> = entries
         .iter()
@@ -348,7 +345,7 @@ fn sound_mode_choices(
             Some(SoundModeChoice {
                 category: Some(known_category(&entry.category)?),
                 name: entry.name.clone(),
-                active: entry.active,
+                active: entry.active && is_current,
             })
         })
         .collect();

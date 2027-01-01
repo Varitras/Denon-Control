@@ -138,7 +138,9 @@ pub use sound_detail_availability::{
     Availability, SOUND_DETAIL_AVAILABILITY, parse_sound_detail_availability,
     sound_detail_availability_requests,
 };
-pub use sound_mode_menu::{MENU_NAMES, MenuMode, is_directly_settable, menu_sound_mode};
+pub use sound_mode_menu::{
+    MENU_NAMES, MenuMode, is_directly_settable, menu_matches_sound_mode, menu_sound_mode,
+};
 pub use source_setup::{
     Connector, ConnectorKind, HDMI_SETTING_SOURCES, HdcpSetting, SOURCE_LEVEL_DECIBELS,
     SOURCE_NAME_LIMIT, SignalFormat, SourceInputMode, SourceName, SourceNameProblem,

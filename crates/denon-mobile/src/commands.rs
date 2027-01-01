@@ -8,6 +8,7 @@ use denon_core::{
     ChannelLevel, Command, ConnectionState, KnownSource, MAXIMUM_QUIET_DECIBELS,
     MINIMUM_VOLUME_DECIBELS, MenuKey, PlaybackCommand, ReceiverHandle, Repeat, SoundMode,
     SoundModeCategory, Source, Volume, Zone, all_zone_stereo_runs, check_volume,
+    menu_matches_sound_mode,
 };
 
 use crate::channel_levels::{channel_levels, listed_channel};
@@ -511,7 +512,10 @@ impl Link {
         let command = Command::SelectSoundModeCategory(category);
         let outcome = self.send(command).await;
         // The receiver answers nothing when the group's own mode is active already.
-        let menu = self.handle.snapshot().state.audio.sound_mode_menu;
+        let audio = self.handle.snapshot().state.audio;
+        let reported = audio.sound_mode.as_ref();
+        let menu = audio.sound_mode_menu;
+        let menu = menu.filter(|menu| menu_matches_sound_mode(menu, reported));
         let current = menu.and_then(|menu| menu.category);
         let is_active = current == Some(SoundModeCategory::Known(category));
         if outcome == CommandOutcome::NotConfirmed && is_active {

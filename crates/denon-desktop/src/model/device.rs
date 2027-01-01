@@ -15,8 +15,9 @@ use denon_core::{
     SoundModeMenu, Source, SpeakerCurves, SpeakerPreset, SpeakerSetupRead, Volume, VolumeThrottle,
     Zone, Zone2Channel, Zone2Setting, Zone2Settings, all_zone_stereo_runs, check_cable_test,
     check_hdmi_test, graphic_eq_refusal, is_all_zone_stereo_mode, is_asked_about,
-    is_directly_settable, menu_sound_mode, selection_deadline, significant_identifier,
-    takes_channel_levels, waits_behind_all_zone_stereo, waits_behind_source,
+    is_directly_settable, menu_matches_sound_mode, menu_sound_mode, selection_deadline,
+    significant_identifier, takes_channel_levels, waits_behind_all_zone_stereo,
+    waits_behind_source,
 };
 
 use super::action::{
@@ -2174,12 +2175,15 @@ impl DeviceModel {
         match action {
             Action::SoundMode(mode) => audio.sound_mode == Some(SoundMode::Known(*mode)),
             Action::SoundModeEntry { category, name } => {
+                let reported = audio.sound_mode.as_ref();
                 audio.sound_mode_menu.as_ref().is_some_and(|menu| {
-                    menu.entries.iter().any(|entry| {
-                        entry.active
-                            && entry.name == *name
-                            && entry.category == SoundModeCategory::Known(*category)
-                    })
+                    let is_current = menu_matches_sound_mode(menu, reported);
+                    is_current
+                        && menu.entries.iter().any(|entry| {
+                            entry.active
+                                && entry.name == *name
+                                && entry.category == SoundModeCategory::Known(*category)
+                        })
                 })
             }
             Action::SetSoundDetail(detail) => {
@@ -3981,6 +3985,21 @@ mod tests {
         );
         assert!(!model.pending().is_pending(ControlId::SoundMode));
         assert_eq!(model.notice(), None);
+    }
+
+    /// The mode changed a moment ago and its menu is still to come.
+    #[test]
+    fn choosing_the_entry_an_older_menu_calls_active_is_sent() {
+        let mut model = model_with_menu();
+        model.state.audio.sound_mode = Some(SoundMode::Known(KnownSoundMode::Stereo));
+        let action = Action::SoundModeEntry {
+            category: KnownSoundModeCategory::Movie,
+            name: "Multi Ch In".to_owned(),
+        };
+        assert!(matches!(
+            model.submit(&action, Origin::Click, 0.0, CLOCK, false),
+            Outcome::SelectSoundModeEntry { .. }
+        ));
     }
 
     /// The preset dialog holds its action; when the preset changed in the

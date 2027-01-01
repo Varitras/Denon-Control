@@ -28,9 +28,9 @@ use denon_protocol::{
     SearchCriterion, SetupLine, SetupQuery, SetupValue, SetupValueKind, SoundDetailKind, Source,
     SpeakerCurves, SpeakerLayout, SpeakerMap, SpeakerSetupKind, StateChange, VolumeDisplay,
     XmlElement, Zone, Zone2SettingKind, encode, encode_with_maximum_volume, headphones_plugged,
-    imax_was_compared, offers_hdmi_diagnostics, parse_line, parse_speaker_layout,
-    speaker_map_from_digits, starts_all_zone_stereo, tells_menu_masks, tells_speaker_digits,
-    unread_value_query,
+    imax_was_compared, menu_matches_sound_mode, offers_hdmi_diagnostics, parse_line,
+    parse_speaker_layout, speaker_map_from_digits, starts_all_zone_stereo, tells_menu_masks,
+    tells_speaker_digits, unread_value_query,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -48,7 +48,8 @@ pub use self::pending::{
 use self::setup_rereads::SetupRereads;
 pub use self::sound_mode_selection::selection_deadline;
 use self::sound_mode_selection::{
-    Next, Target, needs_web_or_steps, next_command, step_limit, wait_for_active, wait_for_menu,
+    Next, Target, active_entry, needs_web_or_steps, next_command, step_limit, wait_for_active,
+    wait_for_menu,
 };
 use self::sync::{
     ASKED_AHEAD_QUERIES, AskedAhead, Progress, QUICK_START_QUERIES, SYNCHRONISATION_QUERIES,
@@ -577,8 +578,9 @@ impl ReceiverHandle {
     /// Makes the entry `name` of `category` in the receiver's sound mode menu active: a direct
     /// set for the basic modes, otherwise one Web Control request (confirmed when the Telnet
     /// menu names the entry active). When that fails, the category selector and single steps,
-    /// each confirmed and followed by a fresh menu before the next decision. Sends nothing when
-    /// the entry is already active. Fails early when the receiver comes back to a mode it had
+    /// each confirmed and followed by a fresh menu before the next decision. Waits for the menu
+    /// first when the one there is older than the sound mode. Sends nothing when the entry is
+    /// already active. Fails early when the receiver comes back to a mode it had
     /// before (its own step order did not lead to the entry). One selection at a time per
     /// receiver: two at once would take each other's answers as confirmation.
     pub async fn select_sound_mode_entry(
@@ -597,6 +599,7 @@ impl ReceiverHandle {
                 .sound_mode_menu
                 .unwrap_or_default()
         };
+        self.await_menu_of_sound_mode().await?;
         if needs_web_or_steps(&menu_now(), &target) {
             match self.select_over_web_control(&target).await {
                 Ok(true) => return Ok(()),
@@ -618,9 +621,7 @@ impl ReceiverHandle {
                     return Err(Error::SoundModeEntryNotReached(failure.to_string()));
                 }
                 Next::Send(command) => {
-                    if let Some(active) = menu.entries.iter().find(|entry| entry.active) {
-                        visited.push((active.category.clone(), active.name.clone()));
-                    }
+                    visited.extend(active_entry(&menu));
                     let mut events = self.subscribe();
                     self.send(command).await?;
                     if !wait_for_menu(&mut events, visited.last()).await {
@@ -630,6 +631,19 @@ impl ReceiverHandle {
                 }
             }
         }
+    }
+
+    async fn await_menu_of_sound_mode(&self) -> Result<(), Error> {
+        let mut events = self.subscribe();
+        let audio = self.snapshot().state.audio;
+        let menu = audio.sound_mode_menu.unwrap_or_default();
+        if menu_matches_sound_mode(&menu, audio.sound_mode.as_ref()) {
+            return Ok(());
+        }
+        if !wait_for_menu(&mut events, active_entry(&menu).as_ref()).await {
+            self.read_sound_mode_menu().await?;
+        }
+        Ok(())
     }
 
     /// True once the Telnet menu names the target active after the Web Control request.
