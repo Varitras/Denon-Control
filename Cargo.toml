@@ -20,7 +20,7 @@ rustls-platform-verifier = { version = "0.7", default-features = false }
 # Simulator only (feature test-support): self-signed certificate and TLS for Web Control 10443.
 rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "ring"] }
 tokio-rustls = { version = "0.26.6", default-features = false }
-quick-xml = "0.42"
+quick-xml = "0.43"
 if-addrs = "0.16"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
