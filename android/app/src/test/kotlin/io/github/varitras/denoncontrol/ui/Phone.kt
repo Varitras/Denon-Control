@@ -45,7 +45,16 @@ fun Phone(fontScale: Float, locale: Locale, isDark: Boolean, content: @Composabl
 fun notingControls(asked: (String) -> Unit): ReceiverControls = Proxy.newProxyInstance(
     ReceiverControls::class.java.classLoader,
     arrayOf(ReceiverControls::class.java)
-) { _, method, _ -> asked(method.name) } as ReceiverControls
+) { self, method, arguments ->
+    when (method.name) {
+        // Compose compares what it draws with.
+        "equals" -> self === arguments[0]
+
+        "hashCode" -> System.identityHashCode(self)
+
+        else -> asked(method.name)
+    }
+} as ReceiverControls
 
 private val picture = Cover(Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888), hue = 20f)
 

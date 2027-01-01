@@ -253,7 +253,6 @@
     <string name="speaker_top_surround">Top surround</string>
 
     <string name="nav_sound">Sound</string>
-    <string name="audyssey_multeq" translatable="false">Audyssey MultEQ</string>
     <string name="dirac" translatable="false">Dirac Live</string>
     <string name="tone">Bass and treble</string>
     <string name="tone_control">Tone control</string>
@@ -263,16 +262,64 @@
     <string name="subwoofer_number" translatable="false">Subwoofer %1$d</string>
     <string name="level_lower">Lower %1$s</string>
     <string name="level_raise">Raise %1$s</string>
-    <string name="level_told_after_step">The receiver tells the level only after a change.</string>
-    <string name="speech_and_loudness">Speech and loudness</string>
+    <string name="level_told_after_step">The receiver tells a level only after a change.</string>
     <string name="dialogue_enhancer">Dialogue Enhancer</string>
-    <string name="enhancer_low">Low</string>
-    <string name="enhancer_medium">Medium</string>
-    <string name="enhancer_high">High</string>
     <string name="dynamic_volume" translatable="false">Dynamic Volume</string>
-    <string name="volume_light">Light</string>
-    <string name="volume_medium">Medium</string>
-    <string name="volume_heavy">Heavy</string>
+    <string name="sound_mode_short">Mode</string>
+    <string name="film_and_speech">Film and speech</string>
+    <string name="of_this_sound_mode">For this sound mode</string>
+    <string name="every_speaker">Every speaker</string>
+    <string name="compression">Compression</string>
+    <string name="cinema_eq" translatable="false">Cinema EQ</string>
+    <string name="cinema_eq_about">Softens harsh treble in films</string>
+    <string name="loudness_management">Loudness management</string>
+    <string name="audio_delay">Audio delay</string>
+    <string name="bass_sync" translatable="false">Bass Sync</string>
+    <string name="headphone_eq">Headphone EQ</string>
+    <string name="speaker_virtualizer" translatable="false">Speaker Virtualizer</string>
+    <string name="imax" translatable="false">IMAX</string>
+    <string name="imax_audio">IMAX audio</string>
+    <string name="imax_high_pass">IMAX high-pass</string>
+    <string name="imax_low_pass">IMAX low-pass</string>
+    <string name="imax_subwoofer_output">IMAX subwoofer output</string>
+    <string name="effect_level">Effect level</string>
+    <string name="delay_time">Delay time</string>
+    <string name="restorer" translatable="false">Restorer</string>
+    <string name="center_spread" translatable="false">Center Spread</string>
+    <string name="graphic_eq" translatable="false">Graphic EQ</string>
+    <string name="mult_eq" translatable="false">MultEQ</string>
+    <string name="dynamic_eq" translatable="false">Dynamic EQ</string>
+    <string name="reference_level">Reference level</string>
+    <string name="speaker_preset">Speaker preset</string>
+    <string name="speaker_preset_question">Load the other speaker preset?</string>
+    <string name="speaker_preset_about">It loads that preset’s whole speaker setup, possibly without the Dirac filter.</string>
+    <string name="speaker_preset_load">Load</string>
+    <string name="display_brightness">Display brightness</string>
+    <string name="display_bright">Bright</string>
+    <string name="display_dim">Dim</string>
+    <string name="display_dark">Dark</string>
+    <string name="hdmi_output">HDMI output</string>
+    <string name="hdmi_output_question">Switch the HDMI output?</string>
+    <string name="hdmi_output_about">The picture may be gone afterwards.</string>
+    <string name="hdmi_output_switch">Switch</string>
+    <string name="headphones_bluetooth_about">Sends the sound to paired headphones</string>
+    <string name="sound_through">Sound through</string>
+    <string name="sound_through_both">Headphones and speakers</string>
+    <string name="sound_through_headphones">Headphones only</string>
+    <string name="option_automatic" translatable="false">Auto</string>
+    <string name="option_low">Low</string>
+    <string name="option_medium">Medium</string>
+    <string name="option_high">High</string>
+    <string name="option_light">Light</string>
+    <string name="option_heavy">Heavy</string>
+    <string name="option_lfe" translatable="false">LFE</string>
+    <string name="option_lfe_and_main" translatable="false">LFE + Main</string>
+    <string name="option_first" translatable="false">1</string>
+    <string name="option_second" translatable="false">2</string>
+    <string name="hertz" translatable="false">%1$d Hz</string>
+    <string name="milliseconds" translatable="false">%1$d ms</string>
+    <string name="setting_option" translatable="false">%1$s, %2$s</string>
+    <string name="dirac_filter">Dirac filter</string>
 
     <string name="player_close">Close the player</string>
     <string name="position_of">%1$s of %2$s</string>

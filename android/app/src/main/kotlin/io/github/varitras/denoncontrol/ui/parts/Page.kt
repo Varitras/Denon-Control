@@ -102,6 +102,7 @@ fun DetailRow(
     detail: String? = null,
     open: (() -> Unit)? = null,
     start: (@Composable () -> Unit)? = null,
+    isEnabled: Boolean = true,
     end: (@Composable RowScope.() -> Unit)? = null
 ) = Row(
     modifier
@@ -113,38 +114,38 @@ fun DetailRow(
     Alignment.CenterVertically
 ) {
     start?.invoke()
-    NameAndDetail(name, detail, Modifier.weight(1f))
+    NameAndDetail(name, detail, isEnabled, Modifier.weight(1f))
     end?.invoke(this)
 }
 
-/** A [DetailRow] that is on or off. In large type [start] and the switch stand above the words. */
+/** A [DetailRow] that is on or off; [about] says why not while it is not [isEnabled]. In large type [start] and the switch stand above the words. */
 @Composable
 fun SwitchRow(
     name: String,
-    about: String,
+    about: String?,
     isOn: Boolean,
     modifier: Modifier,
     set: (Boolean) -> Unit,
-    start: (@Composable () -> Unit)? = null
+    start: (@Composable () -> Unit)? = null,
+    isEnabled: Boolean = true
 ) {
-    val row = modifier.toggleable(isOn, role = Role.Switch, onValueChange = set)
-    val switch = @Composable { Switch(isOn, onCheckedChange = null) }
+    val row = modifier.toggleable(isOn, isEnabled, Role.Switch, onValueChange = set)
+    val switch = @Composable { Switch(isOn, onCheckedChange = null, enabled = isEnabled) }
     if (start == null || LocalDensity.current.fontScale < STACKED_FROM) {
-        return DetailRow(name, row, about, start = start) { switch() }
+        return DetailRow(name, row, about, start = start, isEnabled = isEnabled) { switch() }
     }
     Column(row.padding(Spacing.page, Spacing.gap), Arrangement.spacedBy(Spacing.gap)) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             start()
             switch()
         }
-        NameAndDetail(name, about)
+        NameAndDetail(name, about, isEnabled)
     }
 }
 
 @Composable
-private fun NameAndDetail(name: String, detail: String?, modifier: Modifier = Modifier) = Column(modifier) {
-    Text(name, style = MaterialTheme.typography.titleMedium)
-    detail?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = DetailStyle) }
-}
-
-private val DetailStyle @Composable get() = MaterialTheme.typography.bodyMedium
+private fun NameAndDetail(name: String, detail: String?, isEnabled: Boolean, modifier: Modifier = Modifier) =
+    Column(modifier) {
+        Text(name, Modifier.greyedUnless(isEnabled), style = MaterialTheme.typography.titleMedium)
+        detail?.let { Quiet(it) }
+    }

@@ -15,6 +15,9 @@ import io.github.varitras.denoncontrol.core.ReceiverListener
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.RemoteKey
 import io.github.varitras.denoncontrol.core.SessionInterface
+import io.github.varitras.denoncontrol.core.SettingChange
+import io.github.varitras.denoncontrol.core.SettingId
+import io.github.varitras.denoncontrol.core.SettingOption
 import io.github.varitras.denoncontrol.core.SoundCategory
 import io.github.varitras.denoncontrol.core.ZoneId
 import java.lang.reflect.Proxy
@@ -57,6 +60,9 @@ class FakeReceiverLink(vararg names: String) :
 
     /** While not `null`, every volume waits for its own answer here. */
     var volumeAnswers: MutableList<CompletableDeferred<CommandOutcome>>? = null
+
+    /** The same for every setting. */
+    var settingAnswers: MutableList<CompletableDeferred<CommandOutcome>>? = null
     var isLoud = false
     var showsHdmiValues = false
     var showsDetails = true
@@ -163,6 +169,31 @@ class FakeReceiverLink(vararg names: String) :
     override suspend fun stepLevel(control: LevelControl, up: Boolean) = note("$control ${if (up) "up" else "down"}")
 
     override suspend fun setDialogueEnhancer(value: UByte) = note("dialogue $value")
+
+    override suspend fun setSetting(id: SettingId, change: SettingChange): CommandOutcome {
+        note("$id ${change.words}")
+        settingAnswers?.let { answers ->
+            return CompletableDeferred<CommandOutcome>().also(answers::add).await()
+        }
+        return outcome
+    }
+
+    private val SettingChange.words
+        get() = when (this) {
+            is SettingChange.Switch -> "$on"
+            is SettingChange.Option -> option.words
+            is SettingChange.Number -> "$value"
+        }
+
+    private val SettingOption.words
+        get() = when (this) {
+            is SettingOption.Hertz -> "$value Hz"
+            is SettingOption.Decibels -> "$value dB"
+            else -> checkNotNull(this::class.simpleName)
+        }
+
+    override suspend fun stepChannelLevel(channel: String, up: Boolean) =
+        note("level of $channel ${if (up) "up" else "down"}")
 
     override suspend fun playback(task: PlaybackTask) = note("playback $task")
 

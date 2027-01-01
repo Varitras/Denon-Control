@@ -11,6 +11,8 @@ import io.github.varitras.denoncontrol.core.PlaybackTask
 import io.github.varitras.denoncontrol.core.ReceiverListener
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.RemoteKey
+import io.github.varitras.denoncontrol.core.SettingChange
+import io.github.varitras.denoncontrol.core.SettingId
 import io.github.varitras.denoncontrol.core.SoundCategory
 import io.github.varitras.denoncontrol.core.SoundModeChoice
 import io.github.varitras.denoncontrol.core.VolumeScale
@@ -313,11 +315,13 @@ class ReceiverConnection(
 
     override fun setToneControl(isOn: Boolean) = command { link.setToneControl(isOn) }
 
-    override fun setLevel(control: LevelControl, decibels: Float) = command { link.setLevel(control, decibels) }
+    override fun setLevel(control: LevelControl, decibels: Float, answered: (isTaken: Boolean) -> Unit) =
+        command(answered) { link.setLevel(control, decibels) }
 
-    override fun stepLevel(control: LevelControl, isUp: Boolean) = command { link.stepLevel(control, isUp) }
+    override fun stepChannelLevel(channel: String, isUp: Boolean) = command { link.stepChannelLevel(channel, isUp) }
 
-    override fun setDialogueEnhancer(value: UByte) = command { link.setDialogueEnhancer(value) }
+    override fun setSetting(id: SettingId, change: SettingChange, answered: (isTaken: Boolean) -> Unit) =
+        command(answered) { link.setSetting(id, change) }
 
     override fun setSleep(minutes: Int?) = command { link.setSleep(ZoneId.MAIN, minutes?.toUShort()) }
 
@@ -496,8 +500,12 @@ class ReceiverConnection(
         if (now.everythingRead && !wasComplete) keepValues()
     }
 
-    private fun command(task: suspend () -> CommandOutcome) {
-        scope.launch { report(task()) }
+    private fun command(answered: (isTaken: Boolean) -> Unit = {}, task: suspend () -> CommandOutcome) {
+        scope.launch {
+            val outcome = task()
+            report(outcome)
+            answered(outcome == CommandOutcome.Confirmed || outcome == CommandOutcome.AlreadySet)
+        }
     }
 
     private fun report(outcome: CommandOutcome) {

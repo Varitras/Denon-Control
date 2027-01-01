@@ -40,6 +40,8 @@ import io.github.varitras.denoncontrol.core.BlockReason
 import io.github.varitras.denoncontrol.core.ChoiceView
 import io.github.varitras.denoncontrol.core.LevelControl
 import io.github.varitras.denoncontrol.core.RoomCorrection
+import io.github.varitras.denoncontrol.core.SettingId
+import io.github.varitras.denoncontrol.core.SettingView
 import io.github.varitras.denoncontrol.core.SoundCategory
 import io.github.varitras.denoncontrol.tiles.HomeSheet
 import io.github.varitras.denoncontrol.ui.blockText
@@ -49,34 +51,100 @@ import io.github.varitras.denoncontrol.ui.parts.Choice
 import io.github.varitras.denoncontrol.ui.parts.ChoiceStrip
 import io.github.varitras.denoncontrol.ui.parts.DetailRow
 import io.github.varitras.denoncontrol.ui.parts.FittingText
+import io.github.varitras.denoncontrol.ui.parts.NameAndValue
+import io.github.varitras.denoncontrol.ui.parts.Note
 import io.github.varitras.denoncontrol.ui.parts.RowGroup
 import io.github.varitras.denoncontrol.ui.parts.SectionHeading
 import io.github.varitras.denoncontrol.ui.parts.categoryName
 import io.github.varitras.denoncontrol.ui.parts.readAs
 import io.github.varitras.denoncontrol.ui.parts.roomCorrectionNames
+import io.github.varitras.denoncontrol.ui.setting.SettingGroup
 import io.github.varitras.denoncontrol.ui.theme.Shapes
 import io.github.varitras.denoncontrol.ui.theme.Sizes
 import io.github.varitras.denoncontrol.ui.theme.Spacing
 
-private const val BLOCKED_ALPHA = 0.5f
+/** What the page is divided into. */
+enum class SoundTab(val label: Int) {
+    Mode(R.string.sound_mode_short),
+    Levels(R.string.levels),
+    Room(R.string.room_short)
+}
+
+private val FILM_AND_SPEECH = setOf(
+    SettingId.DIALOGUE_ENHANCER,
+    SettingId.DYNAMIC_COMPRESSION,
+    SettingId.CINEMA_EQ,
+    SettingId.LOUDNESS_MANAGEMENT,
+    SettingId.AUDIO_DELAY
+)
+
+private val OF_THE_SOUND_MODE = setOf(
+    SettingId.BASS_SYNC,
+    SettingId.HEADPHONE_EQ,
+    SettingId.SPEAKER_VIRTUALIZER,
+    SettingId.IMAX,
+    SettingId.IMAX_AUDIO,
+    SettingId.IMAX_HIGH_PASS,
+    SettingId.IMAX_LOW_PASS,
+    SettingId.IMAX_SUBWOOFER_OUTPUT,
+    SettingId.EFFECT_LEVEL,
+    SettingId.DELAY_TIME,
+    SettingId.RESTORER,
+    SettingId.CENTER_SPREAD
+)
+
+private val AUDYSSEY =
+    setOf(SettingId.MULT_EQ, SettingId.DYNAMIC_EQ, SettingId.REFERENCE_LEVEL, SettingId.DYNAMIC_VOLUME)
+
+private val SPEAKER_SETUP = setOf(SettingId.SPEAKER_PRESET, SettingId.GRAPHIC_EQ)
 
 /** Everything that changes the sound. What cannot be changed now stays, greyed and with its reason. */
 @Composable
-fun SoundControls(content: HomeContent) {
-    val sound = content.view.sound
+fun SoundControls(tab: SoundTab, content: HomeContent) = when (tab) {
+    SoundTab.Mode -> ModeTab(content)
+    SoundTab.Levels -> LevelsTab(content)
+    SoundTab.Room -> RoomTab(content)
+}
+
+@Composable
+private fun ModeTab(content: HomeContent) {
+    val settings = content.view.settings
     Categories(content)
     RowGroup(listOf { shape -> SoundModeRow(content, shape) })
-    if (sound.room != RoomCorrection.None) {
-        SectionHeading(stringResource(R.string.tile_room_correction))
-        RoomCorrectionChoice(sound.room, content)
+    Section(R.string.film_and_speech, settings.filter { it.id in FILM_AND_SPEECH }, content)
+    // The receiver has far more of them than it takes in any one sound mode.
+    val offered = settings.filter { it.id in OF_THE_SOUND_MODE && it.block == null }
+    Section(R.string.of_this_sound_mode, offered, content)
+}
+
+@Composable
+private fun RoomTab(content: HomeContent) {
+    val room = content.view.sound.room
+    val settings = content.view.settings
+    when (room) {
+        is RoomCorrection.Dirac -> {
+            SectionHeading(stringResource(R.string.dirac))
+            DiracChoice(room, content)
+        }
+
+        is RoomCorrection.Audyssey -> Section(R.string.audyssey, settings.filter { it.id in AUDYSSEY }, content)
+
+        RoomCorrection.Unknown -> {
+            SectionHeading(stringResource(R.string.tile_room_correction))
+            Note(stringResource(R.string.value_unknown))
+        }
+
+        RoomCorrection.None -> Unit
     }
-    SectionHeading(stringResource(R.string.tone))
-    Tone(content)
-    SectionHeading(stringResource(R.string.levels))
-    SpeakerLevels(content)
-    SectionHeading(stringResource(R.string.speech_and_loudness))
-    DialogueEnhancer(sound.dialogueEnhancer, content)
-    RowGroup(listOf { shape -> DynamicVolumeRow(sound.dynamicVolume, shape) })
+    val setup = settings.filter { it.id in SPEAKER_SETUP }
+    SettingGroup(setup, content.isCurrent, content.controls, Modifier.padding(top = Spacing.gap))
+}
+
+@Composable
+private fun Section(title: Int, settings: List<SettingView>, content: HomeContent) {
+    if (settings.isEmpty()) return
+    SectionHeading(stringResource(title))
+    SettingGroup(settings, content.isCurrent, content.controls)
 }
 
 private fun categoryIcon(category: SoundCategory): ImageVector = when (category) {
@@ -139,155 +207,17 @@ private fun SoundModeRow(content: HomeContent, modifier: Modifier) {
 }
 
 @Composable
-private fun RoomCorrectionChoice(room: RoomCorrection, content: HomeContent) {
-    if (room is RoomCorrection.Dirac && room.slots.isNotEmpty()) return ChoiceStrip(diracChoices(room, content))
-    val isAudyssey = room is RoomCorrection.Audyssey
-    val name = if (isAudyssey) stringResource(R.string.audyssey_multeq) else stringResource(R.string.dirac)
-    val reason = BlockReason.ONLY_SHOWN.takeIf { isAudyssey }
-    RowGroup(listOf { shape -> ShownRow(name, roomCorrectionNames(room).first(), reason, shape) })
-}
-
-/** A value nobody can change here; it goes below its name where there is no room beside it. */
-@Composable
-private fun ShownRow(name: String, value: String, reason: BlockReason?, modifier: Modifier) = Column(
-    modifier.semantics(mergeDescendants = true) {}.heightIn(min = Sizes.control).padding(Spacing.page, Spacing.gap),
-    Arrangement.Center
-) {
-    val style = MaterialTheme.typography.titleMedium
-    FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-        Text(name, Modifier.padding(end = Spacing.page), style = style)
-        Text(value, Modifier.readAs(value), color = MaterialTheme.colorScheme.onSurfaceVariant, style = style)
-    }
-    Reason(reason)
-}
-
-@Composable
-private fun Tone(content: HomeContent) {
-    val sound = content.view.sound
-    val controls = content.controls
-    RowGroup(
-        listOf(
-            { shape -> ToneControlRow(sound.toneControl, content, shape) },
-            { shape ->
-                LevelRow(stringResource(R.string.bass), sound.bass, content.isCurrent, shape) {
-                    controls.setLevel(LevelControl.Bass, it)
-                }
-            },
-            { shape ->
-                LevelRow(stringResource(R.string.treble), sound.treble, content.isCurrent, shape) {
-                    controls.setLevel(LevelControl.Treble, it)
-                }
-            }
-        )
-    )
-}
-
-@Composable
-private fun ToneControlRow(isOn: Boolean?, content: HomeContent, modifier: Modifier) {
-    val isEnabled = content.isCurrent && isOn != null
-    Row(
-        modifier
-            .heightIn(min = Sizes.control)
-            .toggleable(isOn == true, isEnabled, Role.Switch, onValueChange = content.controls::setToneControl)
-            .padding(horizontal = Spacing.page, vertical = Spacing.gap),
-        Arrangement.spacedBy(Spacing.page),
-        Alignment.CenterVertically
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.tone_control), style = MaterialTheme.typography.titleMedium)
-            // Read together with the levels it switches.
-            val isToCome = content.view.sound.bass.block == BlockReason.NOT_READ_YET
-            val block = if (isToCome) BlockReason.NOT_READ_YET else BlockReason.NOT_OFFERED
-            if (isOn == null && content.isCurrent) DashOrReason(block)
-        }
-        Switch(isOn == true, onCheckedChange = null, enabled = isEnabled)
-    }
-}
-
-@Composable
-private fun SpeakerLevels(content: HomeContent) {
-    val sound = content.view.sound
-    val controls = content.controls
-    val center: @Composable (Modifier) -> Unit = { shape ->
-        StepRow(stringResource(R.string.speaker_center), sound.center, content.isCurrent, shape) {
-            controls.stepLevel(LevelControl.Center, it)
-        }
-    }
-    val subwoofers = sound.subwoofers.mapIndexed<_, @Composable (Modifier) -> Unit> { index, level ->
-        { shape ->
-            val name = if (sound.subwoofers.size == 1) {
-                stringResource(R.string.speaker_subwoofer)
-            } else {
-                stringResource(R.string.subwoofer_number, index + 1)
-            }
-            LevelRow(name, level, content.isCurrent, shape) {
-                controls.setLevel(LevelControl.Subwoofer((index + 1).toUByte()), it)
-            }
-        }
-    }
-    RowGroup(listOf(center) + subwoofers)
-}
-
-@Composable
-private fun DialogueEnhancer(enhancer: ChoiceView, content: HomeContent) {
-    val names = listOf(R.string.off, R.string.enhancer_low, R.string.enhancer_medium, R.string.enhancer_high)
-    val block = enhancer.block
-    val isEnabled = content.isCurrent && block == null
-    val choices = names.take(enhancer.choices.toInt()).mapIndexed { value, name ->
-        Choice(
-            listOf(stringResource(name)),
-            isChosen = enhancer.value?.toInt() == value,
-            isEnabled = isEnabled,
-            isAvailable = isEnabled || !content.isCurrent || block == BlockReason.NOT_READ_YET
-        ) { content.controls.setDialogueEnhancer(value.toUByte()) }
-    }
+private fun DiracChoice(dirac: RoomCorrection.Dirac, content: HomeContent) {
+    if (dirac.slots.isNotEmpty()) return ChoiceStrip(diracChoices(dirac, content))
+    val active = roomCorrectionNames(dirac).first()
     RowGroup(
         listOf { shape ->
-            Column(shape.padding(vertical = Spacing.gap), Arrangement.spacedBy(Spacing.gap)) {
-                Column(Modifier.padding(horizontal = Spacing.page)) {
-                    Text(stringResource(R.string.dialogue_enhancer), style = MaterialTheme.typography.titleMedium)
-                    DashOrReason(block)
-                }
-                ChoiceStrip(choices, Modifier.padding(horizontal = Spacing.gap))
-            }
+            NameAndValue(
+                stringResource(R.string.dirac_filter),
+                active,
+                isEnabled = true,
+                shape.padding(Spacing.page).semantics(mergeDescendants = true) {}
+            )
         }
     )
 }
-
-@Composable
-private fun DynamicVolumeRow(volume: ChoiceView, modifier: Modifier) {
-    val names = listOf(R.string.off, R.string.volume_light, R.string.volume_medium, R.string.volume_heavy)
-    val value = volume.value?.let { names.getOrNull(it.toInt()) }
-    ShownRow(
-        stringResource(R.string.dynamic_volume),
-        stringResource(value ?: R.string.value_unknown),
-        volume.block,
-        modifier
-    )
-}
-
-/**
- * `null` while nothing is blocked, without a connection, which the page says once for all, and for a
- * value still to come, where a dash stands.
- */
-@Composable
-private fun reasonText(block: BlockReason?): String? =
-    block?.takeUnless { it == BlockReason.OFFLINE || it == BlockReason.NOT_READ_YET }
-        ?.let { stringResource(blockText(it)) }
-
-@Composable
-internal fun Reason(block: BlockReason?) {
-    reasonText(block)?.let { Quiet(it) }
-}
-
-/** For a control that shows no value of its own, where the dash would stand. */
-@Composable
-private fun DashOrReason(block: BlockReason?) =
-    if (block == BlockReason.NOT_READ_YET) Quiet(stringResource(R.string.value_unknown)) else Reason(block)
-
-@Composable
-internal fun Quiet(text: String) =
-    Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-
-/** Greys what cannot be changed now, but not the reason beside it. */
-internal fun Modifier.greyedUnless(isEnabled: Boolean) = if (isEnabled) this else alpha(BLOCKED_ALPHA)

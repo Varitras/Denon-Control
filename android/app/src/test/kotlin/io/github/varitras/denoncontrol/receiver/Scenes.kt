@@ -13,6 +13,9 @@ import io.github.varitras.denoncontrol.core.Reading
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.RepeatMode
 import io.github.varitras.denoncontrol.core.RoomCorrection
+import io.github.varitras.denoncontrol.core.SettingId
+import io.github.varitras.denoncontrol.core.SettingOption
+import io.github.varitras.denoncontrol.core.SettingUnit
 import io.github.varitras.denoncontrol.core.SignalKind
 import io.github.varitras.denoncontrol.core.SleepView
 import io.github.varitras.denoncontrol.core.SoundCategory
@@ -81,6 +84,103 @@ private fun ReceiverView.playedBy(source: SourceView) = copy(main = main.copy(so
 fun queueItem(number: Int, isCurrent: Boolean = false) =
     QueueItem(number.toLong(), "Title $number", "Nora Vale", "North Window", isCurrent)
 
+private val intensities = arrayOf(SettingOption.Off, SettingOption.Low, SettingOption.Medium, SettingOption.High)
+
+private val deviceSettings = listOf(
+    choiceSetting(
+        SettingId.DIMMER,
+        SettingOption.Bright,
+        SettingOption.Bright,
+        SettingOption.Dim,
+        SettingOption.Dark,
+        SettingOption.Off
+    ),
+    choiceSetting(
+        SettingId.HDMI_MONITOR,
+        SettingOption.First,
+        SettingOption.Automatic,
+        SettingOption.First,
+        SettingOption.Second
+    )
+)
+
+private fun filmAndSpeech(block: BlockReason?) = listOf(
+    choiceSetting(
+        SettingId.DYNAMIC_COMPRESSION,
+        SettingOption.Automatic,
+        SettingOption.Off,
+        SettingOption.Automatic,
+        SettingOption.Low,
+        SettingOption.Medium,
+        SettingOption.High,
+        block = block
+    ),
+    switchSetting(SettingId.CINEMA_EQ, false, block),
+    switchSetting(SettingId.LOUDNESS_MANAGEMENT, true, block),
+    numberSetting(SettingId.AUDIO_DELAY, 43, 0..500, SettingUnit.MILLISECONDS)
+)
+
+/** Of a receiver with Dirac, which is on. */
+private val diracSettings = listOf(choiceSetting(SettingId.DIALOGUE_ENHANCER, SettingOption.Low, *intensities)) +
+    filmAndSpeech(block = null) + listOf(
+        switchSetting(SettingId.HEADPHONE_EQ, false, BlockReason.HEADPHONES_MISSING),
+        choiceSetting(
+            SettingId.IMAX_HIGH_PASS,
+            SettingOption.Hertz(80u),
+            *listOf(40, 60, 70, 80, 90, 100, 110, 120, 150, 180, 200, 250)
+                .map { SettingOption.Hertz(it.toUShort()) }
+                .toTypedArray()
+        ),
+        numberSetting(SettingId.EFFECT_LEVEL, 10, 1..15, SettingUnit.DECIBELS),
+        choiceSetting(
+            SettingId.RESTORER,
+            SettingOption.Off,
+            *intensities,
+            block = BlockReason.NOT_FOR_THIS_SIGNAL
+        ),
+        switchSetting(SettingId.CENTER_SPREAD, false),
+        switchSetting(SettingId.GRAPHIC_EQ, false, BlockReason.DIRAC_ON),
+        choiceSetting(SettingId.SPEAKER_PRESET, SettingOption.First, SettingOption.First, SettingOption.Second)
+    ) + deviceSettings + listOf(
+        switchSetting(SettingId.BLUETOOTH_TRANSMITTER, false),
+        choiceSetting(
+            SettingId.BLUETOOTH_OUTPUT,
+            SettingOption.WithSpeakers,
+            SettingOption.WithSpeakers,
+            SettingOption.BluetoothOnly,
+            block = BlockReason.BLUETOOTH_TRANSMITTER_OFF
+        )
+    )
+
+/** Of a receiver with Audyssey; [block] holds for all of it. */
+fun audysseySettings(block: BlockReason? = null, isDynamicEqOn: Boolean = true) = listOf(
+    choiceSetting(
+        SettingId.MULT_EQ,
+        SettingOption.Audyssey,
+        SettingOption.Audyssey,
+        SettingOption.BypassLeftRight,
+        SettingOption.Flat,
+        SettingOption.Off,
+        block = block
+    ),
+    switchSetting(SettingId.DYNAMIC_EQ, isDynamicEqOn, block),
+    choiceSetting(
+        SettingId.REFERENCE_LEVEL,
+        SettingOption.Decibels(0u),
+        *listOf(0, 5, 10, 15).map { SettingOption.Decibels(it.toUByte()) }.toTypedArray(),
+        block = block ?: BlockReason.DYNAMIC_EQ_OFF.takeIf { !isDynamicEqOn }
+    ),
+    choiceSetting(
+        SettingId.DYNAMIC_VOLUME,
+        SettingOption.Medium,
+        SettingOption.Off,
+        SettingOption.Light,
+        SettingOption.Medium,
+        SettingOption.Heavy,
+        block = block
+    )
+)
+
 /** The scenes of the simulator, with every part of the receiver there. */
 object Scenes {
     val film: ReceiverView = receiverView().run {
@@ -106,8 +206,12 @@ object Scenes {
                 treble = level(-1f),
                 center = level(null, BlockReason.DIRAC_ON, step = 0.5f, stepsOnly = true),
                 subwoofers = listOf(level(-3.5f, step = 0.5f), level(0f, step = 0.5f)),
+                channels = listOf("FL", "C", "FR", "SL", "SR", "TFL", "TFR").map {
+                    channel(it, value = null, BlockReason.DIRAC_ON)
+                },
                 dialogueEnhancer = choice(1)
             ),
+            settings = diracSettings,
             signal = signal.copy(
                 format = value("Dolby Atmos - TrueHD"),
                 resolution = unchanged("4K24"),
@@ -158,9 +262,13 @@ object Scenes {
                 treble = level(-1f, BlockReason.TONE_CONTROL_OFF),
                 center = level(null, step = 0.5f, stepsOnly = true),
                 subwoofers = listOf(level(-3.5f, step = 0.5f)),
+                channels = listOf(channel("FL", 1.5f), channel("C", value = null), channel("FR", -2f)),
                 dialogueEnhancer = choice(0, BlockReason.NOT_FOR_THIS_SIGNAL),
                 dynamicVolume = choice(2, BlockReason.NOT_CALIBRATED)
             ),
+            settings = filmAndSpeech(BlockReason.NOT_FOR_THIS_SIGNAL) +
+                switchSetting(SettingId.GRAPHIC_EQ, false, BlockReason.MULT_EQ_ON) +
+                audysseySettings(BlockReason.NOT_CALIBRATED) + deviceSettings,
             signal = signal.copy(
                 format = value("Dolby Audio - DD+"),
                 kind = SignalKind.SOUND_ONLY,

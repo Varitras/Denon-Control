@@ -1,6 +1,7 @@
 package io.github.varitras.denoncontrol.receiver
 
 import io.github.varitras.denoncontrol.core.BlockReason
+import io.github.varitras.denoncontrol.core.ChannelLevelView
 import io.github.varitras.denoncontrol.core.ChoiceView
 import io.github.varitras.denoncontrol.core.Connection
 import io.github.varitras.denoncontrol.core.Headphones
@@ -10,6 +11,11 @@ import io.github.varitras.denoncontrol.core.PlayingView
 import io.github.varitras.denoncontrol.core.Reading
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.RoomCorrection
+import io.github.varitras.denoncontrol.core.SettingId
+import io.github.varitras.denoncontrol.core.SettingOption
+import io.github.varitras.denoncontrol.core.SettingUnit
+import io.github.varitras.denoncontrol.core.SettingValue
+import io.github.varitras.denoncontrol.core.SettingView
 import io.github.varitras.denoncontrol.core.SignalKind
 import io.github.varitras.denoncontrol.core.SignalView
 import io.github.varitras.denoncontrol.core.SleepView
@@ -35,6 +41,25 @@ fun level(value: Float?, block: BlockReason? = null, step: Float = 1f, stepsOnly
     LevelView(value, minimum = -6f, maximum = 6f, step, stepsOnly, block)
 
 fun choice(value: Int?, block: BlockReason? = null) = ChoiceView(value?.toUByte(), choices = 4u, block)
+
+/** The level of a speaker, which takes steps only. */
+fun channel(name: String, value: Float?, block: BlockReason? = null) =
+    ChannelLevelView(name, level(value, block, step = 0.5f, stepsOnly = true))
+
+fun switchSetting(id: SettingId, isOn: Boolean?, block: BlockReason? = null) =
+    SettingView(id, SettingValue.Switch(isOn), block)
+
+fun choiceSetting(id: SettingId, chosen: SettingOption?, vararg options: SettingOption, block: BlockReason? = null) =
+    SettingView(id, SettingValue.Choice(options.toList(), chosen), block)
+
+fun numberSetting(id: SettingId, value: Int?, range: IntRange, unit: SettingUnit, block: BlockReason? = null) =
+    SettingView(id, SettingValue.Number(value, range.first, range.last, step = 1, unit), block)
+
+/** With [changed] in place of the settings of the same kind. */
+fun ReceiverView.withSettings(vararg changed: SettingView) =
+    copy(settings = settings.map { setting -> changed.find { it.id == setting.id } ?: setting })
+
+fun ReceiverView.withoutSetting(id: SettingId) = copy(settings = settings.filterNot { it.id == id })
 
 fun value(text: String) = Reading.Value(text)
 

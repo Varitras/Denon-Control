@@ -79,6 +79,11 @@ class ReadAloudTest : AppScreen() {
             turnTo(page)
             problems += listen(page)
         }
+        turnTo("Klang")
+        for (tab in listOf("Modus", "Pegel", "Raum")) {
+            turnTo(tab)
+            problems += listen(tab)
+        }
         for (part in listOf("Aussehen", "Über die App")) {
             turnTo("Mehr")
             tap(part)

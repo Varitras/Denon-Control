@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import io.github.varitras.denoncontrol.R
+import io.github.varitras.denoncontrol.ui.sound.SoundTab
 import kotlinx.coroutines.launch
 
 enum class Page(val icon: ImageVector, val label: Int) {
@@ -40,7 +41,12 @@ enum class MorePart(val above: MorePart?) {
 
 /** Where the user is in the app. */
 @Stable
-class Navigation(page: Page = Page.Start, morePart: MorePart = MorePart.Overview, isPlayerOpen: Boolean = false) {
+class Navigation(
+    page: Page = Page.Start,
+    morePart: MorePart = MorePart.Overview,
+    isPlayerOpen: Boolean = false,
+    soundTab: SoundTab = SoundTab.Mode
+) {
     var page by mutableStateOf(page)
         private set
     var morePart by mutableStateOf(morePart)
@@ -48,6 +54,10 @@ class Navigation(page: Page = Page.Start, morePart: MorePart = MorePart.Overview
 
     /** Over the page, which stays as it is below. */
     var isPlayerOpen by mutableStateOf(isPlayerOpen)
+        private set
+
+    /** Stays while other pages are shown. */
+    var soundTab by mutableStateOf(soundTab)
         private set
 
     val canGoBack: Boolean get() = isPlayerOpen || page != Page.Start
@@ -60,6 +70,10 @@ class Navigation(page: Page = Page.Start, morePart: MorePart = MorePart.Overview
     fun show(part: MorePart) {
         page = Page.More
         morePart = part
+    }
+
+    fun show(tab: SoundTab) {
+        soundTab = tab
     }
 
     fun openPlayer() {
@@ -88,13 +102,14 @@ class Navigation(page: Page = Page.Start, morePart: MorePart = MorePart.Overview
 
     companion object {
         val Saver = Saver<Navigation, List<Any>>(
-            save = { listOf(it.page.name, it.morePart.name, it.isPlayerOpen) },
+            save = { listOf(it.page.name, it.morePart.name, it.isPlayerOpen, it.soundTab.name) },
             // A page an older version had may be gone.
-            restore = { (page, part, isPlayerOpen) ->
+            restore = { (page, part, isPlayerOpen, tab) ->
                 Navigation(
                     Page.entries.find { it.name == page } ?: Page.Start,
                     MorePart.valueOf(part as String),
-                    isPlayerOpen as Boolean
+                    isPlayerOpen as Boolean,
+                    SoundTab.valueOf(tab as String)
                 )
             }
         )

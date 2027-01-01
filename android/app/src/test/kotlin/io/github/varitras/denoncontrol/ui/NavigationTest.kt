@@ -1,6 +1,7 @@
 package io.github.varitras.denoncontrol.ui
 
 import androidx.compose.runtime.saveable.SaverScope
+import io.github.varitras.denoncontrol.ui.sound.SoundTab
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -48,16 +49,17 @@ class NavigationTest {
 
     @Test
     fun `a page that no longer exists gives way to the start page`() {
-        val restored = Navigation.Saver.restore(listOf("Signal", "Overview", false))
+        val restored = Navigation.Saver.restore(listOf("Signal", "Overview", false, "Mode"))
         assertEquals(Triple(Page.Start, MorePart.Overview, false), restored?.place)
     }
 
     @Test
     fun `the place survives a restart of the screen`() {
-        val navigation = Navigation(Page.More, MorePart.About, isPlayerOpen = true)
+        val navigation = Navigation(Page.More, MorePart.About, isPlayerOpen = true, SoundTab.Room)
         val saved = with(Navigation.Saver) { SaverScope { true }.save(navigation) }
         val restored = checkNotNull(Navigation.Saver.restore(checkNotNull(saved)))
         assertEquals(navigation.place, restored.place)
+        assertEquals(SoundTab.Room, restored.soundTab)
         assertTrue(navigation.canGoBack)
     }
 }

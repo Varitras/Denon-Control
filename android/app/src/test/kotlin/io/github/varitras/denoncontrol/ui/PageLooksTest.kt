@@ -64,6 +64,7 @@ import io.github.varitras.denoncontrol.ui.music.MusicPage
 import io.github.varitras.denoncontrol.ui.player.PlayerPage
 import io.github.varitras.denoncontrol.ui.signal.SignalValues
 import io.github.varitras.denoncontrol.ui.sound.SoundControls
+import io.github.varitras.denoncontrol.ui.sound.SoundTab
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -76,7 +77,20 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
-private enum class Shown { Signal, Sound, Player, More, Appearance, About, Standby, Volume, Arranging, Music }
+private enum class Shown {
+    Signal,
+    SoundMode,
+    SoundLevels,
+    SoundRoom,
+    Player,
+    More,
+    Appearance,
+    About,
+    Standby,
+    Volume,
+    Arranging,
+    Music
+}
 
 private data class PageLook(
     val page: Shown = Shown.Signal,
@@ -136,7 +150,9 @@ class PageLooksTest {
     @Composable
     private fun Content(look: PageLook, content: HomeContent) = when (look.page) {
         Shown.Signal -> SignalValues(content, volume)
-        Shown.Sound -> SoundControls(content)
+        Shown.SoundMode -> SoundControls(SoundTab.Mode, content)
+        Shown.SoundLevels -> SoundControls(SoundTab.Levels, content)
+        Shown.SoundRoom -> SoundControls(SoundTab.Room, content)
         Shown.Player -> PlayerPage(content, close = {}, saveStation = {}) {}
         Shown.More -> MorePage(home.state.value.pages.pages, isOnLockScreen = true, MoreActions({}, {}, {}, {}, {}))
         Shown.Appearance -> AppearancePage(look.settings, home, openLanguage = {}, back = {})
@@ -188,6 +204,8 @@ class PageLooksTest {
         }
     }
 
+    private val soundPages = listOf(Shown.SoundMode, Shown.SoundLevels, Shown.SoundRoom)
+
     private val scenes =
         arrayOf(Scenes.film, Scenes.game, Scenes.television, Scenes.playerOff, Scenes.music, Scenes.nothing)
 
@@ -195,7 +213,7 @@ class PageLooksTest {
     fun `the signal page cuts nothing off`() = assertLegible(looks(Shown.Signal, *scenes))
 
     @Test
-    fun `the sound page cuts nothing off`() = assertLegible(looks(Shown.Sound, *scenes))
+    fun `the sound page cuts nothing off`() = assertLegible(soundPages.flatMap { looks(it, *scenes) })
 
     @Test
     fun `the volume bar cuts nothing off`() = assertLegible(looks(Shown.Volume, Scenes.film))
@@ -271,7 +289,7 @@ class PageLooksTest {
 
     @Test
     fun `names of any length end in dots at worst`() = assertLegible(
-        listOf(Shown.Signal, Shown.Sound, Shown.Player).flatMap { looks(it, Scenes.longNames) },
+        (soundPages + Shown.Signal + Shown.Player).flatMap { looks(it, Scenes.longNames) },
         mayEndInDots = true
     )
 

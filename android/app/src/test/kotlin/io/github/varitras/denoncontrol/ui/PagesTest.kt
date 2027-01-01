@@ -219,121 +219,6 @@ class PagesTest : AppScreen() {
     }
 
     @Test
-    fun `every sound control asks the receiver for its own value`() {
-        start(Scenes.film)
-        turnTo("Sound")
-        tap("Pure")
-        tap("Dolby Atmos")
-        tap("Stereo")
-        tap("Whole room")
-        for ((name, value) in listOf("Bass" to 3f, "Treble" to -2f, "Subwoofer 1" to 1.4f, "Subwoofer 2" to -6f)) {
-            slider(name).performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(value) }
-            screen.waitForIdle()
-        }
-        tapScrolled("High")
-        tapScrolled("Tone control")
-        val expected = listOf(
-            "category PURE",
-            "mode MUSIC Stereo",
-            "dirac 2",
-            "${LevelControl.Bass} 3.0",
-            "${LevelControl.Treble} -2.0",
-            "${LevelControl.Subwoofer(1u)} 1.5",
-            "${LevelControl.Subwoofer(2u)} -6.0",
-            "dialogue 3",
-            "tone control false"
-        )
-        assertEquals(expected, link.calls)
-    }
-
-    @Test
-    fun `a level let go shows what was asked for until the receiver tells its own`() {
-        start(Scenes.film)
-        turnTo("Sound")
-        slider("Bass").performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(5f) }
-        val said = { text: String -> SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, text) }
-        screen.mainClock.advanceTimeBy(1_000)
-        slider("Bass").assert(said("+5 dB"))
-        screen.mainClock.advanceTimeBy(3_000)
-        slider("Bass").assert(said("+2 dB"))
-        slider("Bass").performSemanticsAction(SemanticsActions.SetProgress) { it(5f) }
-        tell(Scenes.film.run { copy(sound = sound.copy(bass = level(4f))) })
-        screen.waitForIdle()
-        screen.mainClock.advanceTimeBy(4_000)
-        slider("Bass").assert(said("+4 dB"))
-    }
-
-    @Test
-    fun `what cannot be changed now is greyed, with the reason`() {
-        start(Scenes.film)
-        turnTo("Sound")
-        screen.onNodeWithText(
-            "The receiver does not take this while Dirac is on."
-        ).performScrollTo().assertIsDisplayed()
-        describedAs("Raise Center").assertIsNotEnabled()
-        screen.onNodeWithText("Dirac 3: empty").assertIsNotEnabled()
-        screen.onNodeWithText("The receiver does not offer this.").performScrollTo().assertIsDisplayed()
-
-        tell(Scenes.television)
-        for (name in listOf("Bass", "Treble")) slider(name).assertIsNotEnabled()
-        assertEquals(2, screen.onAllNodesWithText("Works only while the tone control is on").fetchSemanticsNodes().size)
-        screen.onNodeWithText("The receiver does not offer this now.").performScrollTo().assertIsDisplayed()
-        screen.onNodeWithText("High").assertIsNotEnabled()
-        slider("Subwoofer").assertIsEnabled()
-        screen.onNodeWithText("Audyssey is not calibrated.").performScrollTo().assertIsDisplayed()
-    }
-
-    @Test
-    fun `a value that is still to come is a dash and not called missing`() {
-        val toCome = BlockReason.NOT_READ_YET
-        fun withBlock(block: BlockReason) = Scenes.film.copy(
-            sound = Scenes.film.sound.copy(
-                toneControl = null,
-                bass = level(null, block),
-                treble = level(null, block),
-                dialogueEnhancer = choice(null, block),
-                dynamicVolume = choice(null, block)
-            )
-        )
-        start(withBlock(toCome))
-        turnTo("Sound")
-        screen.onAllNodesWithText("The receiver does not offer this.").assertCountEquals(0)
-        screen.onAllNodesWithText("–").assertCountEquals(6)
-        tell(withBlock(BlockReason.NOT_OFFERED))
-        screen.onAllNodesWithText("The receiver does not offer this.").assertCountEquals(5)
-    }
-
-    @Test
-    fun `the center takes steps only, and its level is unknown until told`() {
-        start(Scenes.television)
-        turnTo("Sound")
-        slider("Center").assertDoesNotExist()
-        val note = screen.onNodeWithText("The receiver tells the level only after a change.")
-        note.performScrollTo().assertIsDisplayed()
-        describedAs("Raise Center").performScrollTo().performClick()
-        describedAs("Lower Center").performClick()
-        assertEquals(listOf("${LevelControl.Center} up", "${LevelControl.Center} down"), link.calls)
-        tell(Scenes.television.run { copy(sound = sound.copy(center = level(6f, step = 0.5f, stepsOnly = true))) })
-        note.assertDoesNotExist()
-        screen.onNodeWithText("+6.0 dB").assertExists()
-        describedAs("Raise Center").assertIsNotEnabled()
-        describedAs("Lower Center").assertIsEnabled()
-    }
-
-    @Test
-    fun `Audyssey is only shown`() {
-        start(Scenes.television)
-        turnTo("Sound")
-        screen.onNodeWithText("Audyssey MultEQ").performScrollTo().performClick()
-        screen.onNodeWithText("Not calibrated").assertIsDisplayed()
-        screen.onNodeWithText("Can be changed at the receiver only").assertExists()
-        turnTo("Start")
-        turnTo("Signal")
-        tap("Receiver", isFirst = true)
-        assertEquals(emptyList<String>(), link.calls)
-    }
-
-    @Test
     fun `in standby every page of values offers to switch on, and a running zone 2 stays usable`() {
         start(standby(Scenes.film))
         for (page in listOf("Library", "Sound", "Start")) {
@@ -379,9 +264,13 @@ class PagesTest : AppScreen() {
             screen.onNodeWithText("Try now").assertIsEnabled()
         }
         screen.onNodeWithText("Pure").performScrollTo().assertIsNotEnabled()
-        screen.onNodeWithText("Whole room").assertIsNotEnabled()
+        screen.onNodeWithText("Cinema EQ").assertIsNotEnabled()
+        turnTo("Levels")
         slider("Bass").assertIsNotEnabled()
         screen.onNodeWithText("Tone control").assertIsNotEnabled()
+        describedAs("Raise Center").assertIsNotEnabled()
+        turnTo("Room")
+        screen.onNodeWithText("Whole room").assertIsNotEnabled()
         turnTo("Start")
         turnTo("Cinema")
         screen.onNodeWithText("Receiver not reachable").assertIsDisplayed()

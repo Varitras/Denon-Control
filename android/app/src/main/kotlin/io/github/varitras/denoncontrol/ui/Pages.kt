@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -39,6 +40,7 @@ import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.core.ReceiverView
@@ -76,12 +78,14 @@ import io.github.varitras.denoncontrol.ui.music.MusicQuestionDialog
 import io.github.varitras.denoncontrol.ui.parts.Centred
 import io.github.varitras.denoncontrol.ui.parts.PageTitle
 import io.github.varitras.denoncontrol.ui.parts.ScrollingPage
+import io.github.varitras.denoncontrol.ui.parts.Tabs
 import io.github.varitras.denoncontrol.ui.player.PlayerPage
 import io.github.varitras.denoncontrol.ui.remote.Remote
 import io.github.varitras.denoncontrol.ui.remote.RemoteBlock
 import io.github.varitras.denoncontrol.ui.remote.RemoteSheet
 import io.github.varitras.denoncontrol.ui.signal.SignalValues
 import io.github.varitras.denoncontrol.ui.sound.SoundControls
+import io.github.varitras.denoncontrol.ui.sound.SoundTab
 import io.github.varitras.denoncontrol.ui.theme.Spacing
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -280,7 +284,7 @@ private fun PagesScope.PageInFrame() {
                 when (page) {
                     Page.Start -> StartPage(shape)
                     Page.Library -> LibraryPage(shape)
-                    Page.Sound -> ValuePage(R.string.nav_sound) { SoundControls(it) }
+                    Page.Sound -> SoundPage(shape)
                     Page.More -> More()
                 }
             }
@@ -349,11 +353,33 @@ private fun PagesScope.WithoutValues(title: Int) = Column {
     Instead()
 }
 
-/** A page of values and controls, all of them greyed while they are not those of now. */
 @Composable
-private fun PagesScope.ValuePage(title: Int, show: @Composable (HomeContent) -> Unit) {
-    if (content == null || isStandby) return WithoutValues(title)
-    Values(content, header = { Title(title) }) { show(content) }
+private fun PagesScope.SoundPage(shape: FrameShape) {
+    if (content == null || isStandby) return WithoutValues(R.string.nav_sound)
+    val tab = navigation.soundTab
+    // Each has its own place it was scrolled to.
+    rememberSaveableStateHolder().SaveableStateProvider(tab) {
+        Values(content, header = { SoundHeader(tab, isLow = shape == FrameShape.Low) }) { SoundControls(tab, content) }
+    }
+}
+
+private val TABS_BESIDE_TITLE = 300.dp
+
+/** As on the page of the library: where the page is low, the tabs stand beside the title. */
+@Composable
+private fun PagesScope.SoundHeader(tab: SoundTab, isLow: Boolean) {
+    val names = SoundTab.entries.map { stringResource(it.label) }
+    val tabs = @Composable { modifier: Modifier ->
+        Tabs(names, tab.ordinal, modifier) { navigation.show(SoundTab.entries[it]) }
+    }
+    if (isLow) {
+        return PageTitle(stringResource(R.string.nav_sound)) {
+            tabs(Modifier.width(TABS_BESIDE_TITLE))
+            ConnectionProgress(hasRoom = false)
+        }
+    }
+    Title(R.string.nav_sound)
+    tabs(Modifier.padding(horizontal = Spacing.page).padding(bottom = Spacing.gap))
 }
 
 @Composable

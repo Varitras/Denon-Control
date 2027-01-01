@@ -3,6 +3,8 @@ package io.github.varitras.denoncontrol.receiver
 import io.github.varitras.denoncontrol.core.LevelControl
 import io.github.varitras.denoncontrol.core.PlaybackTask
 import io.github.varitras.denoncontrol.core.RemoteKey
+import io.github.varitras.denoncontrol.core.SettingChange
+import io.github.varitras.denoncontrol.core.SettingId
 import io.github.varitras.denoncontrol.core.SoundCategory
 import io.github.varitras.denoncontrol.core.SoundModeChoice
 import io.github.varitras.denoncontrol.core.ZoneId
@@ -30,12 +32,14 @@ interface ReceiverControls {
     /** Whether bass and treble count at all. */
     fun setToneControl(isOn: Boolean)
 
-    fun setLevel(control: LevelControl, decibels: Float)
+    /** [answered] is told whether the receiver has taken it. */
+    fun setLevel(control: LevelControl, decibels: Float, answered: (isTaken: Boolean) -> Unit)
 
-    fun stepLevel(control: LevelControl, isUp: Boolean)
+    /** [channel] as in the receiver's list of speakers. */
+    fun stepChannelLevel(channel: String, isUp: Boolean)
 
-    /** [value] as the receiver library counts it, from 0 for off. */
-    fun setDialogueEnhancer(value: UByte)
+    /** [answered] is told whether the receiver has taken it. */
+    fun setSetting(id: SettingId, change: SettingChange, answered: (isTaken: Boolean) -> Unit)
 
     /** `null` ends the timer. */
     fun setSleep(minutes: Int?)
