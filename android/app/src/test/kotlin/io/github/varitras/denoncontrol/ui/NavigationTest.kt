@@ -48,8 +48,21 @@ class NavigationTest {
     }
 
     @Test
+    fun `the equalizer leads back to its tab and is closed by any other page`() {
+        val navigation = Navigation(Page.Sound, soundTab = SoundTab.Room)
+        navigation.openEqualizer()
+        navigation.back()
+        assertFalse(navigation.isEqualizerOpen)
+        assertEquals(Page.Sound to SoundTab.Room, navigation.page to navigation.soundTab)
+        navigation.openEqualizer()
+        navigation.show(Page.Library)
+        navigation.show(Page.Sound)
+        assertFalse(navigation.isEqualizerOpen)
+    }
+
+    @Test
     fun `a page that no longer exists gives way to the start page`() {
-        val restored = Navigation.Saver.restore(listOf("Signal", "Overview", false, "Mode"))
+        val restored = Navigation.Saver.restore(listOf("Signal", "Overview", false, "Mode", false))
         assertEquals(Triple(Page.Start, MorePart.Overview, false), restored?.place)
     }
 

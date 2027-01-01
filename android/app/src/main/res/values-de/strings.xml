@@ -104,6 +104,7 @@
     <string name="blocked_signal">Bietet der Receiver gerade nicht an</string>
     <string name="blocked_not_calibrated">Audyssey ist nicht eingemessen.</string>
     <string name="blocked_mult_eq">Geht nur bei ausgeschaltetem MultEQ</string>
+    <string name="blocked_equalizer_dirac">Geht nur bei ausgeschaltetem Dirac</string>
     <string name="blocked_dynamic_eq">Geht nur bei eingeschaltetem Dynamic EQ</string>
     <string name="blocked_bluetooth">Geht nur bei eingeschaltetem Bluetooth-Sender</string>
     <string name="blocked_headphones">Geht nur mit eingestecktem Kopfhörer</string>
@@ -275,6 +276,16 @@
     <string name="option_light">Leicht</string>
     <string name="option_heavy">Stark</string>
     <string name="dirac_filter">Dirac-Filter</string>
+    <string name="equalizer_off">Ausgeschaltet wirken die Kurven nicht.</string>
+    <string name="equalizer_differs">Die Lautsprecher haben verschiedene Kurven. Gezeigt wird die des ersten, eine Änderung gilt für alle.</string>
+    <string name="equalizer_unread">Die Kurven konnten nicht gelesen werden.</string>
+    <string name="equalizer_all">Alle</string>
+    <string name="equalizer_pairs">Paare</string>
+    <string name="equalizer_single">Einzeln</string>
+    <string name="equalizer_all_speakers">Alle Lautsprecher</string>
+    <string name="equalizer_flatten">Alles auf 0</string>
+    <string name="equalizer_flatten_question">Alle Bänder auf 0 setzen?</string>
+    <string name="equalizer_flatten_yes">Auf 0 setzen</string>
 
     <string name="player_close">Player schließen</string>
     <string name="position_of">%1$s von %2$s</string>

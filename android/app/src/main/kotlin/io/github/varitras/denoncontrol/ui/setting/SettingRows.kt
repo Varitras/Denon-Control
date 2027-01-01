@@ -25,11 +25,14 @@ import androidx.compose.ui.unit.dp
 import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.core.BlockReason
 import io.github.varitras.denoncontrol.core.SettingChange
+import io.github.varitras.denoncontrol.core.SettingId
 import io.github.varitras.denoncontrol.core.SettingOption
 import io.github.varitras.denoncontrol.core.SettingUnit
 import io.github.varitras.denoncontrol.core.SettingValue
 import io.github.varitras.denoncontrol.core.SettingView
 import io.github.varitras.denoncontrol.receiver.ReceiverControls
+import io.github.varitras.denoncontrol.ui.blockText
+import io.github.varitras.denoncontrol.ui.equalizerBlockText
 import io.github.varitras.denoncontrol.ui.parts.Choice
 import io.github.varitras.denoncontrol.ui.parts.ChoiceGrid
 import io.github.varitras.denoncontrol.ui.parts.NameAndValue
@@ -59,20 +62,25 @@ private class RowState(val name: String, val note: String?, val isEnabled: Boole
     val isGreyed = !isEnabled && isCurrent
 }
 
-/** All [settings] in one group; a reason they share stands above it. */
+/**
+ * All [settings] in one group, and [others] below them; a reason the settings share stands above it.
+ * [notes] stand below the name of their setting while nothing locks it.
+ */
 @Composable
 fun SettingGroup(
     settings: List<SettingView>,
     isCurrent: Boolean,
     controls: ReceiverControls,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    others: List<@Composable (Modifier) -> Unit> = emptyList(),
+    notes: Map<SettingId, String> = emptyMap()
 ) {
     val shared = sharedBlock(settings.map(SettingView::block))
     SharedReason(shared)
     RowGroup(
-        settings.map { setting ->
-            { shape -> key(setting.id) { SettingRow(setting, shared, isCurrent, controls, shape) } }
-        },
+        settings.map<_, @Composable (Modifier) -> Unit> { setting ->
+            { shape -> key(setting.id) { SettingRow(setting, shared, notes[setting.id], isCurrent, controls, shape) } }
+        } + others,
         modifier
     )
 }
@@ -81,14 +89,16 @@ fun SettingGroup(
 private fun SettingRow(
     setting: SettingView,
     shared: BlockReason?,
+    note: String?,
     isCurrent: Boolean,
     controls: ReceiverControls,
     modifier: Modifier
 ) {
-    val reason = dashOrReason(setting.block.unlessSaid(shared))
+    val words = if (setting.id == SettingId.GRAPHIC_EQ) ::equalizerBlockText else ::blockText
+    val reason = dashOrReason(setting.block.unlessSaid(shared), words)
     val state = RowState(
         settingName(setting.id),
-        reason ?: aboutSetting(setting.id),
+        reason ?: note ?: aboutSetting(setting.id),
         isEnabled = isCurrent && setting.block == null,
         isCurrent = isCurrent
     )

@@ -107,6 +107,7 @@
     <string name="blocked_signal">The receiver does not offer this now.</string>
     <string name="blocked_not_calibrated">Audyssey is not calibrated.</string>
     <string name="blocked_mult_eq">Works only while MultEQ is off</string>
+    <string name="blocked_equalizer_dirac">Works only while Dirac is off</string>
     <string name="blocked_dynamic_eq">Works only while Dynamic EQ is on</string>
     <string name="blocked_bluetooth">Works only while the Bluetooth transmitter is on</string>
     <string name="blocked_headphones">Works only with headphones plugged in</string>
@@ -319,6 +320,16 @@
     <string name="milliseconds" translatable="false">%1$d ms</string>
     <string name="setting_option" translatable="false">%1$s, %2$s</string>
     <string name="dirac_filter">Dirac filter</string>
+    <string name="equalizer_off">Switched off, the curves have no effect.</string>
+    <string name="equalizer_differs">The speakers have different curves. Shown is that of the first one; a change goes to all of them.</string>
+    <string name="equalizer_unread">The curves could not be read.</string>
+    <string name="equalizer_all">All</string>
+    <string name="equalizer_pairs">Pairs</string>
+    <string name="equalizer_single">Single</string>
+    <string name="equalizer_all_speakers">All speakers</string>
+    <string name="equalizer_flatten">All to 0</string>
+    <string name="equalizer_flatten_question">Set all bands to 0?</string>
+    <string name="equalizer_flatten_yes">Set to 0</string>
 
     <string name="player_close">Close the player</string>
     <string name="position_of">%1$s of %2$s</string>

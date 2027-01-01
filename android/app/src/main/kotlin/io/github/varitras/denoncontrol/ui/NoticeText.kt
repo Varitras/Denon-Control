@@ -82,6 +82,10 @@ fun blockText(reason: BlockReason): Int = when (reason) {
     BlockReason.OFFLINE -> R.string.not_connected
 }
 
+/** As [blockText], for the graphic EQ, whose other condition is worded alike. */
+fun equalizerBlockText(reason: BlockReason): Int =
+    if (reason == BlockReason.DIRAC_ON) R.string.blocked_equalizer_dirac else blockText(reason)
+
 fun deviceProblemText(resources: Resources, problem: DeviceException): String = resources.getString(
     when (problem) {
         is DeviceException.NoSuchDevice -> R.string.device_missing

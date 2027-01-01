@@ -783,6 +783,22 @@ class ReceiverConnectionTest {
     }
 
     @Test
+    fun `the curves of the equalizer are wanted only while its page is on the screen`() {
+        val bench = bench(LIVING_ROOM)
+        bench.enter()
+        bench.enter(user = ConnectionUser.LockScreen)
+        assertFalse(bench.link.showsEqualizer)
+        bench.model.showEqualizer(true)
+        assertTrue(bench.link.showsEqualizer)
+        bench.model.leave()
+        assertFalse("the page is still open, but nobody sees it", bench.link.showsEqualizer)
+        bench.enter()
+        assertTrue(bench.link.showsEqualizer)
+        bench.model.showEqualizer(false)
+        assertFalse(bench.link.showsEqualizer)
+    }
+
+    @Test
     fun `details are wanted only while the app is on the screen`() {
         val bench = bench(LIVING_ROOM)
         bench.tap(null)

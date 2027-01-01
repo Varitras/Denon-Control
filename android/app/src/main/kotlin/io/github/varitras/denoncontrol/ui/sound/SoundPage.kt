@@ -32,9 +32,11 @@ import androidx.compose.ui.text.style.TextAlign
 import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.core.RoomCorrection
 import io.github.varitras.denoncontrol.core.SettingId
+import io.github.varitras.denoncontrol.core.SettingValue
 import io.github.varitras.denoncontrol.core.SettingView
 import io.github.varitras.denoncontrol.core.SoundCategory
 import io.github.varitras.denoncontrol.tiles.HomeSheet
+import io.github.varitras.denoncontrol.ui.equalizerBlockText
 import io.github.varitras.denoncontrol.ui.home.HomeContent
 import io.github.varitras.denoncontrol.ui.home.diracChoices
 import io.github.varitras.denoncontrol.ui.parts.ChoiceStrip
@@ -45,6 +47,7 @@ import io.github.varitras.denoncontrol.ui.parts.Note
 import io.github.varitras.denoncontrol.ui.parts.RowGroup
 import io.github.varitras.denoncontrol.ui.parts.SectionHeading
 import io.github.varitras.denoncontrol.ui.parts.categoryName
+import io.github.varitras.denoncontrol.ui.parts.dashOrReason
 import io.github.varitras.denoncontrol.ui.parts.roomCorrectionNames
 import io.github.varitras.denoncontrol.ui.setting.SettingGroup
 import io.github.varitras.denoncontrol.ui.theme.Shapes
@@ -84,14 +87,12 @@ private val OF_THE_SOUND_MODE = setOf(
 private val AUDYSSEY =
     setOf(SettingId.MULT_EQ, SettingId.DYNAMIC_EQ, SettingId.REFERENCE_LEVEL, SettingId.DYNAMIC_VOLUME)
 
-private val SPEAKER_SETUP = setOf(SettingId.SPEAKER_PRESET, SettingId.GRAPHIC_EQ)
-
 /** Everything that changes the sound. What cannot be changed now stays, greyed and with its reason. */
 @Composable
-fun SoundControls(tab: SoundTab, content: HomeContent) = when (tab) {
+fun SoundControls(tab: SoundTab, content: HomeContent, openEqualizer: () -> Unit) = when (tab) {
     SoundTab.Mode -> ModeTab(content)
     SoundTab.Levels -> LevelsTab(content)
-    SoundTab.Room -> RoomTab(content)
+    SoundTab.Room -> RoomTab(content, openEqualizer)
 }
 
 @Composable
@@ -106,7 +107,7 @@ private fun ModeTab(content: HomeContent) {
 }
 
 @Composable
-private fun RoomTab(content: HomeContent) {
+private fun RoomTab(content: HomeContent, openEqualizer: () -> Unit) {
     val room = content.view.sound.room
     val settings = content.view.settings
     when (room) {
@@ -124,8 +125,36 @@ private fun RoomTab(content: HomeContent) {
 
         RoomCorrection.None -> Unit
     }
-    val setup = settings.filter { it.id in SPEAKER_SETUP }
-    SettingGroup(setup, content.isCurrent, content.controls, Modifier.padding(top = Spacing.gap))
+    val hasCurves = content.view.equalizer != null
+    val setup = settings.filter {
+        it.id == SettingId.SPEAKER_PRESET || (it.id == SettingId.GRAPHIC_EQ && !hasCurves)
+    }
+    val equalizer = @Composable { shape: Modifier -> EqualizerRow(content, shape, openEqualizer) }
+    SettingGroup(
+        setup,
+        content.isCurrent,
+        content.controls,
+        Modifier.padding(top = Spacing.gap),
+        others = listOfNotNull(equalizer.takeIf { hasCurves })
+    )
+}
+
+@Composable
+private fun EqualizerRow(content: HomeContent, modifier: Modifier, open: () -> Unit) {
+    val setting = content.view.settings.find { it.id == SettingId.GRAPHIC_EQ }
+    val state = when ((setting?.value as? SettingValue.Switch)?.on) {
+        true -> stringResource(R.string.on)
+        false -> stringResource(R.string.off)
+        null -> stringResource(R.string.value_unknown)
+    }
+    val reason = dashOrReason(content.view.equalizer?.block ?: setting?.block, ::equalizerBlockText)
+    DetailRow(stringResource(R.string.graphic_eq), modifier, reason ?: state, open) {
+        Icon(
+            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
 }
 
 @Composable

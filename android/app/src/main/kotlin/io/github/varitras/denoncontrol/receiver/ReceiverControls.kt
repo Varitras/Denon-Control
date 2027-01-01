@@ -1,5 +1,6 @@
 package io.github.varitras.denoncontrol.receiver
 
+import io.github.varitras.denoncontrol.core.EqualizerSpeakerChoice
 import io.github.varitras.denoncontrol.core.LevelControl
 import io.github.varitras.denoncontrol.core.PlaybackTask
 import io.github.varitras.denoncontrol.core.RemoteKey
@@ -40,6 +41,23 @@ interface ReceiverControls {
 
     /** [answered] is told whether the receiver has taken it. */
     fun setSetting(id: SettingId, change: SettingChange, answered: (isTaken: Boolean) -> Unit)
+
+    /**
+     * Sets one band of a curve. [reading] is that of the curves shown: once the receiver may have
+     * others, it refuses. [answered] is told whether the receiver has taken it.
+     */
+    fun setEqualizerBand(
+        reading: ULong,
+        speakers: EqualizerSpeakerChoice,
+        band: Int,
+        tenths: Int,
+        answered: (isTaken: Boolean) -> Unit
+    )
+
+    /** Sets every band of a curve to 0. */
+    fun flattenEqualizer(reading: ULong, speakers: EqualizerSpeakerChoice)
+
+    fun readEqualizerAgain()
 
     /** `null` ends the timer. */
     fun setSleep(minutes: Int?)

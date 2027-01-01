@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
+import io.github.varitras.denoncontrol.core.CurvesState
 import io.github.varitras.denoncontrol.core.MusicException
 import io.github.varitras.denoncontrol.core.MusicItem
 import io.github.varitras.denoncontrol.core.MusicSearchKind
@@ -41,6 +42,7 @@ import io.github.varitras.denoncontrol.receiver.RADIO
 import io.github.varitras.denoncontrol.receiver.Scenes
 import io.github.varitras.denoncontrol.receiver.VolumeState
 import io.github.varitras.denoncontrol.receiver.album
+import io.github.varitras.denoncontrol.receiver.equalizer
 import io.github.varitras.denoncontrol.receiver.favourite
 import io.github.varitras.denoncontrol.receiver.folder
 import io.github.varitras.denoncontrol.receiver.isSoundOnlyInTests
@@ -63,6 +65,7 @@ import io.github.varitras.denoncontrol.ui.more.MorePage
 import io.github.varitras.denoncontrol.ui.music.MusicPage
 import io.github.varitras.denoncontrol.ui.player.PlayerPage
 import io.github.varitras.denoncontrol.ui.signal.SignalValues
+import io.github.varitras.denoncontrol.ui.sound.EqualizerControls
 import io.github.varitras.denoncontrol.ui.sound.SoundControls
 import io.github.varitras.denoncontrol.ui.sound.SoundTab
 import java.util.Locale
@@ -82,6 +85,7 @@ private enum class Shown {
     SoundMode,
     SoundLevels,
     SoundRoom,
+    Equalizer,
     Player,
     More,
     Appearance,
@@ -150,9 +154,10 @@ class PageLooksTest {
     @Composable
     private fun Content(look: PageLook, content: HomeContent) = when (look.page) {
         Shown.Signal -> SignalValues(content, volume)
-        Shown.SoundMode -> SoundControls(SoundTab.Mode, content)
-        Shown.SoundLevels -> SoundControls(SoundTab.Levels, content)
-        Shown.SoundRoom -> SoundControls(SoundTab.Room, content)
+        Shown.Equalizer -> EqualizerControls(content)
+        Shown.SoundMode -> SoundControls(SoundTab.Mode, content) {}
+        Shown.SoundLevels -> SoundControls(SoundTab.Levels, content) {}
+        Shown.SoundRoom -> SoundControls(SoundTab.Room, content) {}
         Shown.Player -> PlayerPage(content, close = {}, saveStation = {}) {}
         Shown.More -> MorePage(home.state.value.pages.pages, isOnLockScreen = true, MoreActions({}, {}, {}, {}, {}))
         Shown.Appearance -> AppearancePage(look.settings, home, openLanguage = {}, back = {})
@@ -214,6 +219,17 @@ class PageLooksTest {
 
     @Test
     fun `the sound page cuts nothing off`() = assertLegible(soundPages.flatMap { looks(it, *scenes) })
+
+    @Test
+    fun `the equalizer cuts nothing off`() = assertLegible(
+        looks(
+            Shown.Equalizer,
+            Scenes.film,
+            Scenes.television,
+            Scenes.film.copy(equalizer = equalizer(List(9) { -195 })),
+            Scenes.film.copy(equalizer = equalizer(state = CurvesState.FAILED))
+        )
+    )
 
     @Test
     fun `the volume bar cuts nothing off`() = assertLegible(looks(Shown.Volume, Scenes.film))

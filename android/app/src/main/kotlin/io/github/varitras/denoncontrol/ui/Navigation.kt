@@ -45,7 +45,8 @@ class Navigation(
     page: Page = Page.Start,
     morePart: MorePart = MorePart.Overview,
     isPlayerOpen: Boolean = false,
-    soundTab: SoundTab = SoundTab.Mode
+    soundTab: SoundTab = SoundTab.Mode,
+    isEqualizerOpen: Boolean = false
 ) {
     var page by mutableStateOf(page)
         private set
@@ -60,11 +61,16 @@ class Navigation(
     var soundTab by mutableStateOf(soundTab)
         private set
 
+    /** Below the page of the sound. */
+    var isEqualizerOpen by mutableStateOf(isEqualizerOpen)
+        private set
+
     val canGoBack: Boolean get() = isPlayerOpen || page != Page.Start
 
     fun show(page: Page) {
         this.page = page
         morePart = MorePart.Overview
+        closeEqualizer()
     }
 
     fun show(part: MorePart) {
@@ -74,6 +80,14 @@ class Navigation(
 
     fun show(tab: SoundTab) {
         soundTab = tab
+    }
+
+    fun openEqualizer() {
+        isEqualizerOpen = true
+    }
+
+    fun closeEqualizer() {
+        isEqualizerOpen = false
     }
 
     fun openPlayer() {
@@ -90,11 +104,12 @@ class Navigation(
         show(Page.Library)
     }
 
-    /** Out of the player, up within "More", then to the start page. */
+    /** Out of the player, up within a page, then to the start page. */
     fun back() {
         val above = morePart.above
         when {
             isPlayerOpen -> closePlayer()
+            page == Page.Sound && isEqualizerOpen -> closeEqualizer()
             page == Page.More && above != null -> show(above)
             else -> show(Page.Start)
         }
@@ -102,14 +117,15 @@ class Navigation(
 
     companion object {
         val Saver = Saver<Navigation, List<Any>>(
-            save = { listOf(it.page.name, it.morePart.name, it.isPlayerOpen, it.soundTab.name) },
+            save = { listOf(it.page.name, it.morePart.name, it.isPlayerOpen, it.soundTab.name, it.isEqualizerOpen) },
             // A page an older version had may be gone.
-            restore = { (page, part, isPlayerOpen, tab) ->
+            restore = { (page, part, isPlayerOpen, tab, isEqualizerOpen) ->
                 Navigation(
                     Page.entries.find { it.name == page } ?: Page.Start,
                     MorePart.valueOf(part as String),
                     isPlayerOpen as Boolean,
-                    SoundTab.valueOf(tab as String)
+                    SoundTab.valueOf(tab as String),
+                    isEqualizerOpen as Boolean
                 )
             }
         )

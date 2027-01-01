@@ -84,6 +84,7 @@ import io.github.varitras.denoncontrol.ui.remote.Remote
 import io.github.varitras.denoncontrol.ui.remote.RemoteBlock
 import io.github.varitras.denoncontrol.ui.remote.RemoteSheet
 import io.github.varitras.denoncontrol.ui.signal.SignalValues
+import io.github.varitras.denoncontrol.ui.sound.EqualizerControls
 import io.github.varitras.denoncontrol.ui.sound.SoundControls
 import io.github.varitras.denoncontrol.ui.sound.SoundTab
 import io.github.varitras.denoncontrol.ui.theme.Spacing
@@ -145,6 +146,9 @@ fun Pages(
     val showsLibrary = shown == OnScreen.Page && navigation.page == Page.Library
     LaunchedEffect(showsLibrary) { if (showsLibrary) musicModel.open() else musicModel.close() }
     if (scope.showsHdmiValues && shown == OnScreen.Page) HdmiValuesOnScreen(model::showHdmiValues)
+
+    LaunchedEffect(scope.hasEqualizer) { if (!scope.hasEqualizer) navigation.closeEqualizer() }
+    if (scope.showsEqualizer && shown == OnScreen.Page) EqualizerOnScreen(model::showEqualizer)
 
     val motion = Modifier.followingBack(scope.canGoBack, scope::goBack)
     Box(motion) {
@@ -232,6 +236,18 @@ private val PagesScope.showsHdmiValues: Boolean
         Page.Start -> home.page.id == PageId.Signal || home.page.tiles.any { it.kind.showsHdmiValues }
         Page.Library, Page.Sound, Page.More -> false
     }
+
+private val PagesScope.hasEqualizer: Boolean get() = showsValues && content?.view?.equalizer != null
+
+private val PagesScope.showsEqualizer: Boolean
+    get() = hasEqualizer && navigation.page == Page.Sound && navigation.isEqualizerOpen
+
+/** Its curves are many, so they are read only while they can be seen. */
+@Composable
+private fun EqualizerOnScreen(show: (Boolean) -> Unit) = DisposableEffect(show) {
+    show(true)
+    onDispose { show(false) }
+}
 
 /** The receiver tells these only when asked, which is worth it only while they can be seen. */
 @Composable
@@ -358,9 +374,24 @@ private fun PagesScope.SoundPage(shape: FrameShape) {
     if (content == null || isStandby) return WithoutValues(R.string.nav_sound)
     val tab = navigation.soundTab
     // Each has its own place it was scrolled to.
-    rememberSaveableStateHolder().SaveableStateProvider(tab) {
-        Values(content, header = { SoundHeader(tab, isLow = shape == FrameShape.Low) }) { SoundControls(tab, content) }
+    val parts = rememberSaveableStateHolder()
+    if (showsEqualizer) {
+        return parts.SaveableStateProvider(EQUALIZER) {
+            Values(content, header = { EqualizerHeader() }) { EqualizerControls(content) }
+        }
     }
+    parts.SaveableStateProvider(tab) {
+        Values(content, header = { SoundHeader(tab, isLow = shape == FrameShape.Low) }) {
+            SoundControls(tab, content, navigation::openEqualizer)
+        }
+    }
+}
+
+private const val EQUALIZER = "equalizer"
+
+@Composable
+private fun PagesScope.EqualizerHeader() = PageTitle(stringResource(R.string.graphic_eq), navigation::back) {
+    ConnectionProgress(hasRoom = true)
 }
 
 private val TABS_BESIDE_TITLE = 300.dp

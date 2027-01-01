@@ -1,8 +1,12 @@
 package io.github.varitras.denoncontrol.receiver
 
 import io.github.varitras.denoncontrol.core.BlockReason
+import io.github.varitras.denoncontrol.core.CurvesState
 import io.github.varitras.denoncontrol.core.DiracActive
 import io.github.varitras.denoncontrol.core.DiracChoice
+import io.github.varitras.denoncontrol.core.EqualizerCurveView
+import io.github.varitras.denoncontrol.core.EqualizerSpeakerChoice
+import io.github.varitras.denoncontrol.core.EqualizerView
 import io.github.varitras.denoncontrol.core.GridCellView
 import io.github.varitras.denoncontrol.core.Headphones
 import io.github.varitras.denoncontrol.core.HistoryEntry
@@ -181,6 +185,33 @@ fun audysseySettings(block: BlockReason? = null, isDynamicEqOn: Boolean = true) 
     )
 )
 
+/** One for all speakers, for each pair and for each speaker; [bands] is the curve of the front pair. */
+fun equalizer(
+    bands: List<Int> = List(9) { 0 },
+    block: BlockReason? = null,
+    state: CurvesState = CurvesState.READ,
+    reading: ULong = 7u
+): EqualizerView {
+    val flat = List(9) { 0 }
+    fun pair(group: String, bands: List<Int> = flat) =
+        EqualizerCurveView(EqualizerSpeakerChoice.Pair(group), bands, differs = false)
+    val pairs = listOf(pair("FRO", bands), pair("CEN"), pair("SUA"), pair("SBK"), pair("TFR"))
+    val single = listOf("FL", "C", "FR", "SL", "SR", "SBL", "SBR", "TFL", "TFR").map {
+        EqualizerCurveView(EqualizerSpeakerChoice.Single(it), if (it.startsWith("F")) bands else flat, false)
+    }
+    val all = EqualizerCurveView(EqualizerSpeakerChoice.All, bands, differs = bands != flat)
+    return EqualizerView(
+        state = state,
+        reading = reading,
+        bandHertz = listOf(63, 125, 250, 500, 1_000, 2_000, 4_000, 8_000, 16_000).map { it.toUShort() },
+        minimum = -200,
+        maximum = 60,
+        step = 5,
+        curves = listOf(all) + pairs + single,
+        block = block
+    )
+}
+
 /** The scenes of the simulator, with every part of the receiver there. */
 object Scenes {
     val film: ReceiverView = receiverView().run {
@@ -210,6 +241,7 @@ object Scenes {
                 }
             ),
             settings = diracSettings,
+            equalizer = equalizer(listOf(0, 40, 0, -125, 0, 0, 30, 60, 0), BlockReason.DIRAC_ON),
             signal = signal.copy(
                 format = value("Dolby Atmos - TrueHD"),
                 resolution = unchanged("4K24"),
@@ -264,6 +296,7 @@ object Scenes {
             settings = filmAndSpeech(BlockReason.NOT_FOR_THIS_SIGNAL) +
                 switchSetting(SettingId.GRAPHIC_EQ, false, BlockReason.MULT_EQ_ON) +
                 audysseySettings(BlockReason.NOT_CALIBRATED) + deviceSettings,
+            equalizer = equalizer(block = BlockReason.MULT_EQ_ON),
             signal = signal.copy(
                 format = value("Dolby Audio - DD+"),
                 kind = SignalKind.SOUND_ONLY,

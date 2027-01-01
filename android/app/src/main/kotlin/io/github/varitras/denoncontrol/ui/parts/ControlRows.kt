@@ -36,9 +36,9 @@ private const val BLOCKED_ALPHA = 0.5f
  * value still to come, where a dash stands.
  */
 @Composable
-private fun reasonText(block: BlockReason?): String? =
+private fun reasonText(block: BlockReason?, words: (BlockReason) -> Int = ::blockText): String? =
     block?.takeUnless { it == BlockReason.OFFLINE || it == BlockReason.NOT_READ_YET }
-        ?.let { stringResource(blockText(it)) }
+        ?.let { stringResource(words(it)) }
 
 @Composable
 fun Reason(block: BlockReason?) {
@@ -47,8 +47,8 @@ fun Reason(block: BlockReason?) {
 
 /** For a control that shows no value of its own, where the dash would stand. */
 @Composable
-fun dashOrReason(block: BlockReason?): String? =
-    if (block == BlockReason.NOT_READ_YET) stringResource(R.string.value_unknown) else reasonText(block)
+fun dashOrReason(block: BlockReason?, words: (BlockReason) -> Int = ::blockText): String? =
+    if (block == BlockReason.NOT_READ_YET) stringResource(R.string.value_unknown) else reasonText(block, words)
 
 /** What blocks every one of several rows; `null` when one of them has another reason or none. */
 fun sharedBlock(blocks: List<BlockReason?>): BlockReason? = blocks.distinct().singleOrNull().takeIf { blocks.size > 1 }

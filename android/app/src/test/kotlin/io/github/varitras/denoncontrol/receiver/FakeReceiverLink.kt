@@ -4,6 +4,7 @@ import io.github.varitras.denoncontrol.core.CommandOutcome
 import io.github.varitras.denoncontrol.core.Connection
 import io.github.varitras.denoncontrol.core.Device
 import io.github.varitras.denoncontrol.core.DeviceException
+import io.github.varitras.denoncontrol.core.EqualizerSpeakerChoice
 import io.github.varitras.denoncontrol.core.FoundDevice
 import io.github.varitras.denoncontrol.core.LevelControl
 import io.github.varitras.denoncontrol.core.MusicItem
@@ -66,6 +67,7 @@ class FakeReceiverLink(vararg names: String) :
     var isLoud = false
     var showsHdmiValues = false
     var showsDetails = true
+    var showsEqualizer = false
 
     /** Reports every volume it takes, as a receiver does. */
     var tellsVolume = false
@@ -191,6 +193,27 @@ class FakeReceiverLink(vararg names: String) :
     override suspend fun stepChannelLevel(channel: String, up: Boolean) =
         note("level of $channel ${if (up) "up" else "down"}")
 
+    override suspend fun setEqualizerBand(
+        reading: ULong,
+        speakers: EqualizerSpeakerChoice,
+        band: UByte,
+        tenths: Int
+    ): CommandOutcome = note("band $band of ${speakers.words} to $tenths, reading $reading")
+
+    override suspend fun flattenEqualizer(reading: ULong, speakers: EqualizerSpeakerChoice) =
+        note("flatten ${speakers.words}, reading $reading")
+
+    private val EqualizerSpeakerChoice.words
+        get() = when (this) {
+            EqualizerSpeakerChoice.All -> "all"
+            is EqualizerSpeakerChoice.Pair -> "pair $group"
+            is EqualizerSpeakerChoice.Single -> channel
+        }
+
+    override fun readEqualizerAgain() {
+        calls += "read the curves again"
+    }
+
     override suspend fun playback(task: PlaybackTask) = note("playback $task")
 
     override suspend fun pressRemoteKey(key: RemoteKey): CommandOutcome {
@@ -234,6 +257,10 @@ class FakeReceiverLink(vararg names: String) :
 
     override fun showHdmiValues(visible: Boolean) {
         showsHdmiValues = visible
+    }
+
+    override fun showEqualizer(visible: Boolean) {
+        showsEqualizer = visible
     }
 
     override fun showDetails(visible: Boolean) {

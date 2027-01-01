@@ -5,6 +5,7 @@ import io.github.varitras.denoncontrol.core.CommandOutcome
 import io.github.varitras.denoncontrol.core.Connection
 import io.github.varitras.denoncontrol.core.Device
 import io.github.varitras.denoncontrol.core.DeviceException
+import io.github.varitras.denoncontrol.core.EqualizerSpeakerChoice
 import io.github.varitras.denoncontrol.core.FoundDevice
 import io.github.varitras.denoncontrol.core.LevelControl
 import io.github.varitras.denoncontrol.core.PlaybackTask
@@ -86,6 +87,8 @@ class ReceiverConnection(
 
     private val hdmiViewers = mutableSetOf<ConnectionUser>()
 
+    private var isEqualizerOpen = false
+
     /** The key of the remote control sent last. */
     private var remoteKey: Job? = null
 
@@ -106,6 +109,7 @@ class ReceiverConnection(
         leaving?.cancel()
         users.enter(user)
         askForDetails()
+        askForEqualizer()
         askForHdmiValues()
         if (user == ConnectionUser.Screen) tellLostSettings()
         setAccess(access)
@@ -119,6 +123,7 @@ class ReceiverConnection(
     fun leave(user: ConnectionUser = ConnectionUser.Screen, isForGood: Boolean = false) {
         users.leave(user, isForGood)
         askForDetails()
+        askForEqualizer()
         askForHdmiValues()
         if (user == ConnectionUser.Screen) leaveScreen(isForGood)
         endWhenUnused()
@@ -323,6 +328,19 @@ class ReceiverConnection(
     override fun setSetting(id: SettingId, change: SettingChange, answered: (isTaken: Boolean) -> Unit) =
         command(answered) { link.setSetting(id, change) }
 
+    override fun setEqualizerBand(
+        reading: ULong,
+        speakers: EqualizerSpeakerChoice,
+        band: Int,
+        tenths: Int,
+        answered: (isTaken: Boolean) -> Unit
+    ) = command(answered) { link.setEqualizerBand(reading, speakers, band.toUByte(), tenths) }
+
+    override fun flattenEqualizer(reading: ULong, speakers: EqualizerSpeakerChoice) =
+        command { link.flattenEqualizer(reading, speakers) }
+
+    override fun readEqualizerAgain() = link.readEqualizerAgain()
+
     override fun setSleep(minutes: Int?) = command { link.setSleep(ZoneId.MAIN, minutes?.toUShort()) }
 
     override fun playback(task: PlaybackTask) = command { link.playback(task) }
@@ -364,10 +382,18 @@ class ReceiverConnection(
         publish()
     }
 
+    /** Whether the page of the equalizer is open; it stays so when the app leaves the screen, but does not count then. */
+    fun showEqualizer(isOpen: Boolean) {
+        isEqualizerOpen = isOpen
+        askForEqualizer()
+    }
+
     private val hasHdmiViewer get() = hdmiViewers.any(users::isWatching)
 
     /** Nobody else shows them, and they are most of what there is to read. */
     private fun askForDetails() = link.showDetails(users.isHere(ConnectionUser.Screen))
+
+    private fun askForEqualizer() = link.showEqualizer(isEqualizerOpen && users.isHere(ConnectionUser.Screen))
 
     private fun askForHdmiValues() = link.showHdmiValues(hasHdmiViewer)
 

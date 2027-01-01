@@ -29,6 +29,29 @@ private val PAIRS = mapOf(
     "BD" to R.string.speaker_back_dolby
 )
 
+/** A pair of speakers, or one without a partner. */
+private val GROUPS = mapOf(
+    "FRO" to R.string.speaker_front,
+    "CEN" to R.string.speaker_center,
+    "SUA" to R.string.speaker_surround,
+    "SBK" to R.string.speaker_surround_back,
+    "FRH" to R.string.speaker_front_height,
+    "TFR" to R.string.speaker_top_front,
+    "TPM" to R.string.speaker_top_middle,
+    "TPR" to R.string.speaker_top_rear,
+    "RHE" to R.string.speaker_rear_height,
+    "SHE" to R.string.speaker_surround_height,
+    "FRD" to R.string.speaker_front_dolby,
+    "SUD" to R.string.speaker_surround_dolby,
+    "BKD" to R.string.speaker_back_dolby,
+    "TPS" to R.string.speaker_top_surround,
+    "CHE" to R.string.speaker_center_height
+)
+
+/** As [speakerName], for the letters of a pair. */
+@Composable
+fun speakerGroupName(group: String): String = GROUPS[group]?.let { stringResource(it) } ?: group
+
 /** The receiver's letters in words; the letters themselves for one this version does not know. */
 @Composable
 fun speakerName(label: String): String {
