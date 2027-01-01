@@ -5,6 +5,7 @@ use denon_core::{
     BluetoothOutput, DeviceDetail, DeviceDetailKind, DeviceSettings, FrontSpeakers,
     HdmiAudioOutput, HdmiMonitor, InputMode, KnownAutoStandby, KnownDimmerLevel,
     SETTABLE_DEVICE_DETAILS, SpeakerPreset, SpeakerSelection, VideoProcessing,
+    device_detail_refusal,
 };
 
 use crate::model::action::{Action, ControlId};
@@ -106,7 +107,7 @@ fn reported_rows(device: &DeviceSettings, kinds: &[DeviceDetailKind]) -> Vec<Det
                 } else {
                     Vec::new()
                 },
-                needs: refusal_now(device, *kind),
+                needs: device_detail_refusal(device, *kind).map(Text::from),
             })
         })
         .collect()
@@ -118,22 +119,6 @@ fn shown_value(device: &DeviceSettings, detail: &DeviceDetail) -> Text {
         return Text::HeadphonesSearched;
     }
     value(detail)
-}
-
-/// Why the receiver would not take a change of `kind` now. An unknown state gives no reason.
-pub fn refusal_now(device: &DeviceSettings, kind: DeviceDetailKind) -> Option<Text> {
-    let needs_transmitter = matches!(
-        kind,
-        DeviceDetailKind::BluetoothOutput | DeviceDetailKind::BluetoothHeadphones
-    );
-    let transmitter = device.details.get(&DeviceDetailKind::BluetoothTransmitter);
-    let is_off = transmitter == Some(&DeviceDetail::BluetoothTransmitter(false));
-    if needs_transmitter && is_off {
-        return Some(Text::ReasonBluetoothTransmitterOff);
-    }
-    // It ignores a disconnection until it found them.
-    let is_searched = kind == DeviceDetailKind::BluetoothHeadphones && device.headphones_searched;
-    is_searched.then_some(Text::ReasonHeadphonesSearched)
 }
 
 fn device_choices(detail: DeviceDetail) -> Vec<Choice> {

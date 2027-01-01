@@ -1,7 +1,7 @@
 //! User-visible strings in German and English. Presentation data only: no egui types, so the
 //! model stays testable without a window. Denon tokens (STEREO, MULTI CH IN) are never translated.
 
-use denon_core::{Volume, Zone};
+use denon_core::{SettingRefusal, Volume, Zone};
 use serde::{Deserialize, Serialize};
 
 use crate::appearance::VolumeScale;
@@ -872,6 +872,20 @@ texts! {
     NoEffectHdmiControlOff => ("Gespeichert, wirkt nicht, solange die HDMI-Steuerung aus ist", "Stored, has no effect while HDMI control is off"),
     NoEffectHdmiControlAndPassThroughOff => ("Gespeichert, wirkt nicht, solange HDMI-Steuerung und HDMI Pass Through aus sind", "Stored, has no effect while HDMI control and HDMI pass-through are off"),
     NoEffectSubwooferOutputLfe => ("Gespeichert, wirkt nicht, solange der Subwoofer-Ausgang auf LFE steht", "Stored, has no effect while the subwoofer output is set to LFE"),
+}
+
+impl From<SettingRefusal> for Text {
+    fn from(refusal: SettingRefusal) -> Self {
+        match refusal {
+            SettingRefusal::MainZoneOff => Self::ReasonMainZoneOff,
+            SettingRefusal::DiracOn => Self::ReasonEqualizerDirac,
+            SettingRefusal::MultEqOn => Self::ReasonEqualizerMultEq,
+            SettingRefusal::HeadphonesMissing => Self::ReasonNeedsHeadphones,
+            SettingRefusal::NotOffered => Self::ReasonNotOfferedNow,
+            SettingRefusal::BluetoothTransmitterOff => Self::ReasonBluetoothTransmitterOff,
+            SettingRefusal::HeadphonesSearched => Self::ReasonHeadphonesSearched,
+        }
+    }
 }
 
 pub fn tr(language: Language, text: Text) -> &'static str {

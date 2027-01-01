@@ -7,13 +7,14 @@ use std::sync::atomic::Ordering;
 use denon_core::{
     ChannelLevel, Command, ConnectionState, Intensity, KnownChannel, KnownSource,
     MAXIMUM_QUIET_DECIBELS, MINIMUM_VOLUME_DECIBELS, MenuKey, PlaybackCommand, ReceiverHandle,
-    Repeat, SoundDetail, SoundMode, SoundModeCategory, Source, Volume, Zone, check_volume,
+    Repeat, SoundDetail, SoundMode, SoundModeCategory, Source, Volume, Zone, all_zone_stereo_runs,
+    check_volume,
 };
 
 use crate::outcome::{CommandOutcome, RefusalReason};
 use crate::session::{Engine, Session};
 use crate::types::{LevelView, RepeatMode, SoundCategory, ZoneId};
-use crate::view::{all_zone_stereo_runs, core_category, sound, takes_remote_keys};
+use crate::view::{core_category, sound, takes_remote_keys};
 use crate::volume::VolumeLane;
 
 /// The highest volume in decibels that needs no permission, see `Session::set_loud_allowed`.

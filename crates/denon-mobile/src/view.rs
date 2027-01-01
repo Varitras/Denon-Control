@@ -4,15 +4,15 @@
 use std::time::Duration;
 
 use denon_core::{
-    Availability, BASS_TREBLE_DECIBELS, Capabilities, Channel, Colorimetry, ColourSpace,
-    ConnectionState, DeviceDetail, DeviceDetailKind, DynamicVolumeLevel, HdmiTelevision,
-    HeosPlayback, InOut, Intensity, KnownChannel, KnownDynamicVolumeLevel, KnownSoundMode,
-    KnownSoundModeCategory, KnownSource, LEVEL_LIMIT_DECIBELS, MAXIMUM_SET_DECIBELS, MediaKind,
-    NO_SAMPLE_RATE, NowPlaying, PixelDepth, PlayState, QUICK_SELECT_SLOTS, RATELESS_FAMILIES,
-    ReceiverState, Repeat, Resolution, SetupValue, SetupValueKind, SleepTimer, Snapshot,
-    SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, Source, Volume,
-    VolumeDisplay, Zone, ZoneState, is_all_zone_stereo_mode, is_directly_settable, is_heos_source,
-    menu_sound_mode, starts_all_zone_stereo,
+    BASS_TREBLE_DECIBELS, Capabilities, Channel, Colorimetry, ColourSpace, ConnectionState,
+    DeviceDetail, DeviceDetailKind, DynamicVolumeLevel, HdmiTelevision, HeosPlayback, InOut,
+    Intensity, KnownChannel, KnownDynamicVolumeLevel, KnownSoundMode, KnownSoundModeCategory,
+    KnownSource, LEVEL_LIMIT_DECIBELS, MAXIMUM_SET_DECIBELS, MediaKind, NO_SAMPLE_RATE, NowPlaying,
+    PixelDepth, PlayState, QUICK_SELECT_SLOTS, RATELESS_FAMILIES, ReceiverState, Repeat,
+    Resolution, SetupValueKind, SleepTimer, Snapshot, SoundDetail, SoundDetailKind, SoundMode,
+    SoundModeCategory, SoundModeMenu, Source, Volume, VolumeDisplay, Zone, ZoneState,
+    is_all_zone_stereo_mode, is_directly_settable, is_heos_source, menu_sound_mode,
+    sound_detail_refusal, takes_channel_levels,
 };
 use tokio::time::Instant;
 
@@ -330,17 +330,12 @@ fn center(snapshot: &Snapshot) -> LevelView {
         let label = KnownChannel::Center.token();
         map.active_speakers.iter().any(|cell| cell.label == label)
     });
-    let dirac = takes_no_channel_levels(state).then_some(BlockReason::DiracOn);
+    let dirac = (!takes_channel_levels(state)).then_some(BlockReason::DiracOn);
     speaker_level(
         value.map(|level| level.decibels()),
         true,
         block(snapshot, is_present, dirac),
     )
-}
-
-/// With Dirac on the receiver ignores a channel level step without a word (X3800H, 2026-12-24).
-fn takes_no_channel_levels(state: &ReceiverState) -> bool {
-    matches!(state.audio.dirac_active_slot, Some(Some(_)))
 }
 
 fn place_in<T: PartialEq>(choices: &[T], value: &T) -> Option<u8> {
@@ -359,18 +354,12 @@ fn dialogue_enhancer(snapshot: &Snapshot) -> ChoiceView {
         Some(SoundDetail::DialogueEnhancer(intensity)) => place_in(&Intensity::ALL, intensity),
         _ => None,
     };
-    let reason = is_refused_now(state, kind).then_some(BlockReason::NotForThisSignal);
+    let reason = sound_detail_refusal(state, kind).map(|_| BlockReason::NotForThisSignal);
     ChoiceView {
         value,
         choices: choice_count(&Intensity::ALL),
         block: block(snapshot, value.is_some(), reason),
     }
-}
-
-/// Whether the receiver says that `kind` cannot be set now; not every model tells.
-fn is_refused_now(state: &ReceiverState, kind: SoundDetailKind) -> bool {
-    let offer = state.audio.sound_detail_availability.get(&kind);
-    offer.is_some_and(|offer| *offer != Availability::Available)
 }
 
 fn dynamic_volume(snapshot: &Snapshot) -> ChoiceView {
@@ -437,16 +426,6 @@ fn sound_mode_choices(
             active: *reported == SoundMode::Known(*mode),
         })
         .collect()
-}
-
-/// While All Zone Stereo runs the receiver takes no sound mode (X3800H, 2026-12-20). The sound mode
-/// tells it on a receiver not asked for the setting yet.
-pub(crate) fn all_zone_stereo_runs(state: &ReceiverState) -> bool {
-    let kind = SetupValueKind::AllZoneStereo;
-    let told = state.setup_values.get(&kind).and_then(SetupValue::single);
-    let is_told = told.is_some_and(|value| starts_all_zone_stereo(kind, value));
-    let mode = state.audio.sound_mode.as_ref();
-    is_told || mode.is_some_and(is_all_zone_stereo_mode)
 }
 
 fn room_correction(snapshot: &Snapshot) -> RoomCorrection {

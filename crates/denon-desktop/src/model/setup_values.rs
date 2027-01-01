@@ -5,13 +5,12 @@ use std::iter;
 
 use denon_core::{
     QueryTarget, ReceiverState, SUBWOOFER_OUTPUT_LFE, SetupEntry, SetupValue, SetupValueKind,
-    TriggerEntry, is_settable_setup_value, settable_setup_tokens, setup_volume,
+    TriggerEntry, graphic_eq_refusal, is_settable_setup_value, settable_setup_tokens, setup_volume,
     starts_all_zone_stereo, takes_trigger_sets,
 };
 
 use super::action::Action;
 use super::device::DeviceModel;
-use super::graphic_eq;
 use super::setting_control::{Choice, choices};
 use crate::text::{Language, Text, measure, on_count, tr};
 
@@ -196,7 +195,7 @@ pub fn refusal_now(state: &ReceiverState, kind: SetupValueKind, value: &str) -> 
                 || is_set_to(state, SetupValueKind::HdmiControl, ON),
             Text::NoEffectHdmiControlAndPassThroughOff,
         ),
-        SetupValueKind::EqualizerSpeakers => return graphic_eq::refusal_now(state),
+        SetupValueKind::EqualizerSpeakers => return graphic_eq_refusal(state).map(Text::from),
         SetupValueKind::VolumeLimit => {
             let told = state.setup_values.get(&kind).and_then(SetupValue::single);
             let has_known_form = told.is_some_and(|told| {

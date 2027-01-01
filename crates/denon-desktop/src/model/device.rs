@@ -13,10 +13,10 @@ use denon_core::{
     MAXIMUM_SET_DECIBELS, PlayState, Progress, QUICK_SELECT_SLOTS, QueryTarget, QuietRefusal,
     ReceiverState, SetupQuery, SetupValue, SetupValueKind, Snapshot, SoundMode, SoundModeCategory,
     SoundModeMenu, Source, SpeakerCurves, SpeakerPreset, SpeakerSetupRead, Volume, VolumeThrottle,
-    Zone, Zone2Channel, Zone2Setting, Zone2Settings, check_cable_test, check_hdmi_test,
-    is_all_zone_stereo_mode, is_asked_about, is_directly_settable, menu_sound_mode,
-    selection_deadline, significant_identifier, starts_all_zone_stereo,
-    waits_behind_all_zone_stereo, waits_behind_source,
+    Zone, Zone2Channel, Zone2Setting, Zone2Settings, all_zone_stereo_runs, check_cable_test,
+    check_hdmi_test, graphic_eq_refusal, is_all_zone_stereo_mode, is_asked_about,
+    is_directly_settable, menu_sound_mode, selection_deadline, significant_identifier,
+    takes_channel_levels, waits_behind_all_zone_stereo, waits_behind_source,
 };
 
 use super::action::{
@@ -554,7 +554,7 @@ impl DeviceModel {
         self.note_identity();
         self.note_source_change(before.main.source.as_ref());
         self.note_equalizer_speakers(before.equalizer_speakers());
-        if graphic_eq::refusal_now(&self.state).is_some() {
+        if graphic_eq_refusal(&self.state).is_some() {
             self.forget_curves();
         }
         self.follow_dirac_slot_wait(snapshot.dirac_slot_awaited);
@@ -817,21 +817,12 @@ impl DeviceModel {
         self.may_still_move(&GroupKey::Control(ControlId::SoundMode))
     }
 
-    /// Whether the receiver takes a channel level step: with Dirac on it ignored one without an
-    /// echo (X3800H, 2026-12-24).
     pub fn takes_channel_levels(&self) -> bool {
-        !matches!(self.dirac_slot(), Some(Some(_)))
+        takes_channel_levels(&self.state)
     }
 
-    /// Whether All Zone Stereo runs, during which the receiver takes no sound mode (X3800H,
-    /// 2026-12-20). The sound mode tells it on a receiver not asked for the setting yet.
     pub fn all_zone_stereo_runs(&self) -> bool {
-        let told = self.state.setup_values.get(&SetupValueKind::AllZoneStereo);
-        let is_told = told
-            .and_then(SetupValue::single)
-            .is_some_and(|value| starts_all_zone_stereo(SetupValueKind::AllZoneStereo, value));
-        let mode = self.state.audio.sound_mode.as_ref();
-        is_told || mode.is_some_and(is_all_zone_stereo_mode)
+        all_zone_stereo_runs(&self.state)
     }
 
     /// Whether the receiver can lose its Dirac filters with the next power cut: the layout of the
@@ -1041,8 +1032,8 @@ impl DeviceModel {
         let Action::SetEqualizerCurves(curves) = action else {
             return false;
         };
-        let is_taken = graphic_eq::refusal_now(&self.state).is_none()
-            && !self.may_still_move(&group_key(action));
+        let is_taken =
+            graphic_eq_refusal(&self.state).is_none() && !self.may_still_move(&group_key(action));
         if !self.can_control() || !is_taken || !self.curve_is_on_its_way(curves.target) {
             return false;
         }

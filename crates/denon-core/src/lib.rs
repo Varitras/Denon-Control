@@ -10,6 +10,7 @@ mod devices;
 mod discovery;
 mod error;
 pub mod files;
+mod graphic_eq;
 mod hdmi_test;
 mod heos_link;
 mod http;
@@ -17,6 +18,7 @@ mod mac;
 mod pacing;
 mod queue;
 mod receiver_mark;
+mod refusal;
 #[cfg(feature = "test-support")]
 mod simulator;
 mod station_name;
@@ -94,6 +96,7 @@ pub use discovery::{FoundReceiver, confirm_receiver, discover_receivers};
 #[cfg(feature = "test-support")]
 pub use discovery::{confirm_receiver_with, discover_receivers_with};
 pub use error::Error;
+pub use graphic_eq::{graphic_eq_refusal, offered_equalizer_targets, shown_equalizer_curves};
 pub use hdmi_test::{
     HdmiTest, HdmiTestRefusal, HdmiTestResult, HdmiTestRun, NoHdmiTestResult, check_cable_test,
     check_hdmi_test,
@@ -102,6 +105,10 @@ pub use heos_link::HEOS_REPLY_DEADLINE;
 pub use mac::MacAddress;
 pub use pacing::{HDMI_PERIODIC, VOLUME_SEND_INTERVAL_SECONDS, VolumeThrottle};
 pub use receiver_mark::{is_receiver_key, significant_identifier};
+pub use refusal::{
+    SettingRefusal, all_zone_stereo_runs, device_detail_refusal, missing_offer,
+    sound_detail_refusal, takes_channel_levels,
+};
 #[cfg(feature = "test-support")]
 pub use simulator::{SimulatedMusic, SimulatedReceiver, SimulatorProfile, SsdpAnswer};
 pub use station_name::station_name_and_genre;

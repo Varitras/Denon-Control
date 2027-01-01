@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use denon_core::{
     AutoStandby, CrossoverSetting, DeviceDetail, DimmerLevel, DistanceUnit, InputField,
     QueryTarget, SetupValueKind, Source, SpeakerPreset, SpeakerSetupKind, Zone, Zone2Setting,
-    Zone2SettingKind,
+    Zone2SettingKind, device_detail_refusal, graphic_eq_refusal, sound_detail_refusal,
 };
 
 use super::action::{Action, CHANNEL_STEP_DECIBELS, ControlId};
@@ -661,10 +661,12 @@ fn refused_now(entry: &Entry, model: &DeviceModel) -> Option<Text> {
         Action::SetSetupValue { kind, value } => {
             setup_values::refusal_now(&model.state, *kind, value)
         }
-        Action::SetEqualizerCurves(_) => graphic_eq::refusal_now(&model.state),
-        Action::SetSoundDetail(detail) => sound_details::refusal_now(&model.state, detail.kind()),
+        Action::SetEqualizerCurves(_) => graphic_eq_refusal(&model.state).map(Text::from),
+        Action::SetSoundDetail(detail) => {
+            sound_detail_refusal(&model.state, detail.kind()).map(Text::from)
+        }
         Action::SetDeviceDetail(detail) => {
-            device_details::refusal_now(&model.state.device, detail.kind())
+            device_detail_refusal(&model.state.device, detail.kind()).map(Text::from)
         }
         Action::SoundMode(_) | Action::SoundModeEntry { .. } => model
             .all_zone_stereo_runs()
