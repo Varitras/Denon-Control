@@ -15,7 +15,7 @@ use crate::session::locked;
 use crate::types::ReceiverView;
 use crate::view::{Extras, view};
 
-/// More reports than this per second only cost battery.
+/// Reports closer together than this only cost battery.
 const REPORT_INTERVAL: Duration = Duration::from_millis(50);
 /// The core ends two marks of its snapshot, `details_expected` and `dirac_slot_awaited`, without an
 /// event of their own.

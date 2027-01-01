@@ -10,7 +10,7 @@ enum class TileKind(val key: String, vararg sizes: TileSize) {
     Picture("picture", TileSize(2, 2), TileSize(2, 1)),
     InAndOut("inAndOut", TileSize(4, 3), TileSize(4, 2), TileSize(4, 1)),
 
-    /** Took the place of the speaker plan of older versions, which find theirs under the same name. */
+    /** Keeps the key of the speaker plan it replaced, so that pages saved with that one stay valid. */
     Remote("speakers", TileSize(2, 2), TileSize(4, 3)),
     Sources("sources", TileSize(4, 1), TileSize(2, 1)),
     SoundMode("soundMode", TileSize(4, 1), TileSize(2, 1)),

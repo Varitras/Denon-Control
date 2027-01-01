@@ -12,7 +12,7 @@ val appVersion = AppVersion(providers.fileContents(rootProject.layout.projectDir
 val phoneAbi = "arm64-v8a"
 val emulatorAbi = "x86_64"
 
-// Only in the owner's own Gradle settings; without them the release stays unsigned.
+// Only in the maintainer's own Gradle settings; without them the release stays unsigned.
 val releaseKeyFile = providers.gradleProperty("denonControlKeystoreFile")
 
 android {
@@ -72,7 +72,7 @@ android {
         warningsAsErrors = true
         // Dependabot looks for newer versions; here they would turn an unchanged state red.
         disable += listOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion", "OldTargetApi")
-        // The release is for phones only, and all of them are arm64.
+        // The release is built for arm64 only, which leaves out Chromebooks with other processors.
         disable += "ChromeOsAbiSupport"
     }
 
