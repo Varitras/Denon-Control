@@ -68,10 +68,45 @@ class ServiceEndTest {
         assertEquals(2 * MINUTE, end.remaining(off, 3 * MINUTE))
     }
 
+    /** While it sleeps nobody can try, apart from short moments. */
     @Test
-    fun `a phone that slept through the end notices it on waking up`() {
+    fun `a connection lost in a sleep gets one try when the screen goes on`() {
+        end.remaining(lost, now = 0, awake = 0)
+        val morning = 300 * MINUTE
+        assertEquals("a short moment awake", 4 * MINUTE, end.remaining(lost, morning, awake = MINUTE))
+        end.screenWentOn(morning, awake = MINUTE)
+        assertEquals(30_000L, end.remaining(lost, morning, awake = MINUTE))
+        val trying = lost.copy(connection = ConnectionState.Connecting)
+        assertEquals(1L, end.remaining(trying, morning + 29_999, awake = MINUTE + 29_999))
+        assertEquals(0L, end.remaining(trying, morning + 30_000, awake = MINUTE + 30_000))
+        assertNull("it answered", end.remaining(on, morning + 30_000, awake = MINUTE + 30_000))
+        assertEquals("lost anew", 5 * MINUTE, end.remaining(lost, morning + MINUTE, awake = 2 * MINUTE))
+    }
+
+    @Test
+    fun `the screen going on soon after a loss leaves the five minutes as they are`() {
         end.remaining(lost, 0)
-        assertEquals(0L, end.remaining(lost, 300 * MINUTE))
+        end.screenWentOn(MINUTE, awake = MINUTE)
+        assertEquals(4 * MINUTE, end.remaining(lost, MINUTE))
+    }
+
+    @Test
+    fun `five minutes in standby end it also after a sleep`() {
+        end.remaining(off, now = 0, awake = 0)
+        end.remaining(lost, now = MINUTE, awake = MINUTE)
+        end.screenWentOn(300 * MINUTE, awake = MINUTE)
+        assertEquals(0L, end.remaining(lost, 300 * MINUTE, awake = MINUTE))
+    }
+
+    @Test
+    fun `another receiver has five minutes of its own`() {
+        for (state in listOf(off, lost)) {
+            val end = ServiceEnd()
+            end.remaining(state.copy(receiver = "Cinema"), 0)
+            val other = state.copy(receiver = "Living room")
+            assertEquals(5 * MINUTE, end.remaining(other, 4 * MINUTE))
+            assertEquals("connected again", 4 * MINUTE, end.remaining(other, 5 * MINUTE))
+        }
     }
 
     @Test

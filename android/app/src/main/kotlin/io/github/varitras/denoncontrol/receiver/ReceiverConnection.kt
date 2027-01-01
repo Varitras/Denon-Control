@@ -109,15 +109,22 @@ class ReceiverConnection(
         }
     }
 
-    /** [user] needs the connection from now on; [access] is what Android allows the app now. */
+    /**
+     * [user] needs the connection from now on, and does not wait for the next try; [access] is what
+     * Android allows the app now.
+     */
     fun enter(access: LocalNetworkAccess, user: ConnectionUser = ConnectionUser.Screen) {
         leaving?.cancel()
+        // The end waits while the phone sleeps, and a connection that old may be dead without a word.
+        val isOverdue = listener != null && !users.isNeeded
+        val isNew = !users.isHere(user)
         users.enter(user)
         askForDetails()
         askForEqualizer()
         askForHdmiValues()
         if (user == ConnectionUser.Screen) tellLostSettings()
         setAccess(access)
+        if (isOverdue || (isNew && facts.connection is Connection.Waiting)) reconnect()
         publish()
     }
 
@@ -139,7 +146,6 @@ class ReceiverConnection(
     fun tap(access: LocalNetworkAccess, order: PendingOrder?) {
         if (order != null) pending = order
         enter(access, ConnectionUser.Tap)
-        if (facts.connection is Connection.Waiting) reconnect()
         leave(ConnectionUser.Tap)
     }
 
@@ -227,6 +233,12 @@ class ReceiverConnection(
         if (listener == null) return
         change(facts.copy(connection = Connection.Connecting))
         inTurn { link.networkChanged() }
+    }
+
+    /** As [reconnect], for a phone that could not try properly: the tries before say nothing about the receiver. */
+    fun reconnectAfterSleep() {
+        isUnreachable = false
+        reconnect()
     }
 
     fun setOnLockScreen(isWanted: Boolean) {

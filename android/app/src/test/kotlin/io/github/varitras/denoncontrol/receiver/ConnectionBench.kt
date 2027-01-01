@@ -21,6 +21,9 @@ class ConnectionBench(
 ) {
     val settings = SettingsStore(directory)
     val cache = ViewCache(directory, appVersion = 1)
+
+    /** Milliseconds the phone was asleep: the clock went on, and what waited did not. */
+    var slept = 0L
     val model = ReceiverConnection(
         link,
         settings,
@@ -29,7 +32,7 @@ class ConnectionBench(
         CoroutineScope(dispatcher),
         dispatcher,
         wallClock = { MIDNIGHT + dispatcher.scheduler.currentTime },
-        clock = { dispatcher.scheduler.currentTime }
+        clock = { dispatcher.scheduler.currentTime + slept }
     )
     val state get() = model.state.value
     val connection get() = state.connection

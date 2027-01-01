@@ -386,6 +386,53 @@ class ReceiverConnectionTest {
     }
 
     @Test
+    fun `opening the app tries at once instead of waiting for the next try, turning the phone does not`() {
+        val bench = bench(LIVING_ROOM)
+        bench.enter(user = ConnectionUser.LockScreen)
+        bench.link.report(waiting)
+        bench.settle()
+        bench.enter()
+        assertEquals(ConnectionState.Connecting, bench.connection)
+        bench.link.report(waiting)
+        bench.settle()
+        bench.enter()
+        assertEquals("the same screen once more", listOf("networkChanged"), bench.sent)
+        bench.model.leave()
+        bench.enter()
+        assertEquals(listOf("networkChanged", "networkChanged"), bench.sent)
+    }
+
+    @Test
+    fun `back after a sleep longer than the connection was to stay, nothing old is called current`() {
+        for (user in listOf(ConnectionUser.Screen, ConnectionUser.Tap)) {
+            val bench = bench(LIVING_ROOM)
+            bench.enterOnline()
+            bench.model.leave()
+            bench.slept = ConnectionUser.Screen.stays
+            bench.enter(user = user)
+            assertEquals("$user", ConnectionState.Connecting, bench.connection)
+            assertEquals("$user", listOf("networkChanged"), bench.sent)
+            assertFalse("$user", bench.volume.canSet)
+        }
+    }
+
+    @Test
+    fun `a try after a sleep is no failed one yet`() {
+        val bench = bench(LIVING_ROOM)
+        bench.enter(user = ConnectionUser.LockScreen)
+        bench.link.report(waiting)
+        bench.settle()
+        assertTrue(bench.state.isUnreachable)
+        bench.model.reconnectAfterSleep()
+        bench.settle()
+        assertEquals(ConnectionState.Connecting, bench.connection)
+        assertFalse(bench.state.isUnreachable)
+        bench.link.report(waiting)
+        bench.settle()
+        assertTrue(bench.state.isUnreachable)
+    }
+
+    @Test
     fun `closing the app for good ends the connection`() {
         val bench = bench(LIVING_ROOM)
         bench.enterOnline()

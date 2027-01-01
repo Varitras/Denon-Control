@@ -145,12 +145,15 @@ class ReceiverService : Service() {
 
     private fun screenWentOn() {
         isScreenOn = true
+        end.screenWentOn(SystemClock.elapsedRealtime(), SystemClock.uptimeMillis())
         follow(state)
         connection.showHdmiValues(!isEnding, ConnectionUser.Tap)
         if (session == null) return
         connection.showHdmiValues(true, ConnectionUser.LockScreen)
         // Nobody tells a sleeping phone that the connection has ended.
-        if (sleep.isConnectionDoubtful() || state.connection is ConnectionState.Waiting) connection.reconnect()
+        if (sleep.isConnectionDoubtful() || state.connection is ConnectionState.Waiting) {
+            connection.reconnectAfterSleep()
+        }
     }
 
     private fun screenWentOff() {
@@ -165,7 +168,7 @@ class ReceiverService : Service() {
 
     private fun follow(state: AppState) {
         if (isEnding) return
-        val remaining = end.remaining(state, SystemClock.elapsedRealtime())
+        val remaining = end.remaining(state, SystemClock.elapsedRealtime(), SystemClock.uptimeMillis())
         if (remaining == 0L) return finish()
         waitingForEnd?.cancel()
         waitingForEnd = remaining?.let {
