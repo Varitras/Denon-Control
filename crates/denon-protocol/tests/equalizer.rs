@@ -7,8 +7,8 @@ use denon_protocol::{
     EQUALIZER_TENTHS, EqualizerCurve, EqualizerSpeakers, EqualizerTarget, EqualizerTargets,
     KnownChannel, ProtocolError, QueryTarget, ReceiverState, SETTABLE_SETUP_VALUES, SetupQuery,
     SetupValue, SetupValueKind, SpeakerCurves, SpeakerMap, StateChange, encode, equalizer_targets,
-    is_settable_setup_value, parse_line, parse_speaker_map, settable_setup_tokens,
-    unread_value_query,
+    is_settable_setup_value, offers_hdmi_diagnostics, parse_line, parse_speaker_map,
+    settable_setup_tokens, takes_equalizer_curves, takes_trigger_sets, unread_value_query,
 };
 
 const FLAT: &str = "500:500:500:500:500:500:500:500:500";
@@ -108,12 +108,35 @@ fn a_curve_is_set_in_the_form_the_receiver_tells_it() {
 #[test]
 fn a_curve_is_refused_where_it_was_never_set() {
     let command = set(FRONT, RAISED_TENTHS);
-    for other in [None, Some(model("AVR-X3600H")), Some(model("AVC-TEST"))] {
+    for other in [None, Some(model("AVC-TEST"))] {
+        assert!(!takes_equalizer_curves(other.as_ref()));
         let refused = encode(&command, other.as_ref());
         assert!(
             matches!(refused, Err(ProtocolError::Unsupported { .. })),
             "{refused:?}"
         );
+    }
+}
+
+/// Set there on 2027-01-01. Which speakers its own menu sets a curve for was not, and neither was
+/// what else only the X3800H is offered.
+#[test]
+fn the_x3600h_takes_curves_and_nothing_else_of_the_x3800h() {
+    let older = model("AVR-X3600H");
+    for receiver in [&older, &x3800h()] {
+        assert!(takes_equalizer_curves(Some(receiver)));
+        for target in [EqualizerTarget::All, FRONT, FRONT_LEFT] {
+            let line = encode(&set(target, RAISED_TENTHS), Some(receiver));
+            assert!(line.is_ok(), "{target:?}: {line:?}");
+        }
+    }
+    assert!(!takes_trigger_sets(Some(&older)));
+    assert!(!offers_hdmi_diagnostics(Some(&older)));
+    let speakers = SetupValueKind::EqualizerSpeakers;
+    for kind in [speakers, SetupValueKind::VideoSelect] {
+        for value in ["ALL", "LRS", "EAC", "OFF", "MPLAY"] {
+            assert!(!is_settable_setup_value(kind, value, Some(&older)));
+        }
     }
 }
 

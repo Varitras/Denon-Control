@@ -1,0 +1,451 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nav_start">Start</string>
+    <string name="cancel">Cancel</string>
+    <string name="back">Back</string>
+    <string name="switch_on">Switch on</string>
+    <string name="switch_off">Switch off</string>
+    <string name="open_settings">Open settings</string>
+    <string name="search_again">Search again</string>
+
+    <string name="permission_title">Home network</string>
+    <string name="permission_reason">The app talks to the receiver over the home network. Android wants to know first whether it may.</string>
+    <string name="permission_continue">Continue</string>
+    <string name="permission_ask_again">Ask again</string>
+    <string name="permission_refused">Without access to devices nearby the app does not reach a receiver. Android’s settings allow it under Permissions.</string>
+    <string name="wifi_missing">No Wi-Fi</string>
+    <string name="wifi_missing_detail">The receiver can be reached in the home network only.</string>
+    <string name="wifi_settings">Wi-Fi settings</string>
+    <string name="connecting">Connecting…</string>
+    <string name="updating">Updating…</string>
+    <string name="unreachable">Receiver not reachable</string>
+    <string name="unreachable_next_try">Next try in %1$d s</string>
+    <string name="try_now">Try now</string>
+    <string name="standby">Standby</string>
+    <string name="devices_unreadable">The saved receivers could not be read.</string>
+    <string name="set_up_again">Set up again</string>
+
+    <string name="setup_title">Set up a receiver</string>
+    <string name="setup_found">Found receivers</string>
+    <string name="setup_searching">Searching…</string>
+    <string name="setup_nothing_found">No receiver was found. Its address can be entered below.</string>
+    <string name="setup_saved">already set up</string>
+    <string name="setup_moved">new address of “%1$s”</string>
+    <string name="setup_address_title">Enter the address</string>
+    <string name="setup_address">Receiver address</string>
+    <string name="setup_address_hint">The receiver shows it in its menu under Network.</string>
+    <string name="setup_add">Add</string>
+    <string name="setup_checking">Checking the address…</string>
+    <string name="setup_no_receiver_at">No Denon receiver answers at %1$s.</string>
+
+    <string name="receivers">Receivers</string>
+    <string name="receivers_switch">Switch receiver</string>
+    <string name="receiver_add">Add receiver</string>
+    <string name="receiver_menu">More for %1$s</string>
+    <string name="receiver_rename">Rename</string>
+    <string name="receiver_new_name">New name</string>
+    <string name="receiver_remove">Remove</string>
+    <string name="receiver_remove_question">Remove “%1$s” from the list?</string>
+    <string name="receiver_remove_last">This is the last receiver. The setup opens afterwards.</string>
+    <string name="name_empty">The name must not be empty.</string>
+    <string name="name_reserved">“all” is reserved for all devices.</string>
+    <string name="name_taken">This name is already used.</string>
+    <string name="devices_damaged">The list of receivers is damaged.</string>
+    <string name="devices_changed">The list of receivers has changed meanwhile. Nothing was saved; search again.</string>
+    <string name="devices_not_saved">The list of receivers could not be saved.</string>
+    <string name="device_missing">This receiver is not in the list any more.</string>
+    <string name="settings_reset">The saved settings could not be read. The app starts with new ones.</string>
+    <string name="settings_not_saved">The settings could not be saved.</string>
+
+    <string name="volume">Volume</string>
+    <string name="mute">Mute</string>
+    <string name="muted">Muted</string>
+    <string name="unmute">Unmute</string>
+    <string name="volume_at">Volume %1$s</string>
+    <string name="volume_unknown">not known yet</string>
+    <string name="decibels" translatable="false">%1$s dB</string>
+    <string name="loud_reason">Louder than 0 dB needs permission.</string>
+    <string name="loud_allow">Allow loud</string>
+
+    <string name="signal_sound">Sound</string>
+    <string name="signal_picture">Picture</string>
+    <string name="source">Source</string>
+    <string name="source_choose">Choose a source</string>
+    <string name="sound_mode">Sound mode</string>
+    <string name="sound_format">Format</string>
+    <string name="sound_channels">Channels</string>
+    <string name="sound_sample_rate">Sample rate</string>
+    <string name="picture_resolution">Resolution</string>
+    <string name="picture_hdr">HDR</string>
+    <string name="picture_colour_depth">Colour depth</string>
+    <string name="picture_colour_space">Colour space</string>
+    <string name="value_unknown" translatable="false">–</string>
+    <string name="value_unknown_spoken">unknown</string>
+    <string name="value_no_signal">No signal</string>
+    <string name="value_converted" translatable="false">%1$s → %2$s</string>
+    <string name="value_converted_spoken">%1$s in, %2$s out</string>
+
+    <string name="not_confirmed">The receiver did not confirm.</string>
+    <string name="not_connected">Receiver not connected</string>
+    <string name="receiver_off">Receiver is off</string>
+    <string name="refused_out_of_range">Value outside the receiver’s range</string>
+    <string name="refused_not_supported">Not supported by the receiver</string>
+    <string name="refused_value_unknown">The present value is not known yet.</string>
+    <string name="refused_zone2_off">Works only while zone 2 is on</string>
+    <string name="refused_all_zone_stereo">Not available while All Zone Stereo runs</string>
+    <string name="refused_sound_mode">The receiver stayed with another sound mode.</string>
+    <string name="refused_no_dirac_filter">This slot holds no Dirac filter.</string>
+    <string name="refused_not_streaming">Works only while HEOS plays</string>
+    <string name="refused_signed_out">Needs a signed-in HEOS account</string>
+    <string name="refused_service">The music service does not answer.</string>
+    <string name="refused_list_changed">The queue has changed.</string>
+    <string name="refused_curves_changed">The source, preset or filter has changed; the curves are read again.</string>
+    <string name="refused_by_receiver">The receiver reported an error (%1$s).</string>
+    <string name="refused_failed">That did not work.</string>
+    <string name="blocked_not_offered">The receiver does not offer this.</string>
+    <string name="blocked_dirac">The receiver does not take this while Dirac is on.</string>
+    <string name="blocked_tone_control">Works only while the tone control is on</string>
+    <string name="blocked_signal">The receiver does not offer this now.</string>
+    <string name="blocked_not_calibrated">Audyssey is not calibrated.</string>
+    <string name="blocked_mult_eq">Works only while MultEQ is off</string>
+    <string name="blocked_equalizer_dirac">Works only while Dirac is off</string>
+    <string name="blocked_dynamic_eq">Works only while Dynamic EQ is on</string>
+    <string name="blocked_bluetooth">Works only while “Bluetooth headphones” is on</string>
+    <string name="blocked_headphones">Works only with headphones plugged in</string>
+    <string name="blocked_main_zone">Works only while the main zone is on</string>
+
+    <string name="page_cinema">Cinema</string>
+    <string name="page_music">Music</string>
+    <string name="template_cover_and_data">Cover and data</string>
+    <string name="template_large_cover">Large cover</string>
+    <string name="template_data_sheet">Data sheet</string>
+    <string name="template_engineering">Technical</string>
+    <string name="arrange_home">Arrange the start page</string>
+    <string name="arrange_page">Arrange %1$s</string>
+    <string name="arrange_hint">Hold and drag to move</string>
+    <string name="arrange_hint_short">Hold and drag</string>
+    <string name="done">Done</string>
+    <string name="undo">Undo</string>
+    <string name="page_menu">More for this page</string>
+    <string name="page_rename">Rename page</string>
+    <string name="page_name">Name of the page</string>
+    <string name="page_hide">Hide page</string>
+    <string name="page_show">Show “%1$s”</string>
+    <string name="page_empty">This page is empty.</string>
+    <string name="tile_add">Add</string>
+    <string name="tile_none_left">No more tiles.</string>
+    <string name="template_load">Load template</string>
+    <string name="tile_remove">Remove %1$s</string>
+    <string name="tile_resize">Change the size of %1$s</string>
+    <string name="tile_size">%1$d by %2$d</string>
+    <string name="action_forward">Move forward</string>
+    <string name="action_back">Move back</string>
+    <string name="action_resize">Change size</string>
+    <string name="action_remove">Remove</string>
+
+    <string name="tile_now_playing">Now playing</string>
+    <string name="tile_in_and_out">In and out</string>
+    <string name="tile_sources">Sources</string>
+    <string name="tile_room_correction">Room correction</string>
+    <string name="tile_zone2">Zone 2</string>
+    <string name="tile_history">History</string>
+    <string name="tile_quick_select">Quick select</string>
+
+    <string name="remote">Remote</string>
+    <string name="remote_setup" translatable="false">Setup</string>
+    <string name="remote_channel_level">CH Level</string>
+    <string name="remote_info" translatable="false">Info</string>
+    <string name="remote_up">Up</string>
+    <string name="remote_down">Down</string>
+    <string name="remote_left">Left</string>
+    <string name="remote_right">Right</string>
+    <string name="remote_enter">Enter</string>
+    <string name="remote_options">Option</string>
+
+    <string name="signal">Signal</string>
+    <string name="signal_in">Input</string>
+    <string name="signal_out">Output</string>
+    <string name="signal_in_short">In</string>
+    <string name="signal_out_short">Out</string>
+    <string name="sample_rate_short">Rate</string>
+    <string name="channels_short">Ch.</string>
+    <string name="room_short">Room</string>
+    <string name="colour_depth_short">Depth</string>
+    <string name="colour_space_short">Colour</string>
+    <string name="colorimetry">Colorimetry</string>
+    <string name="colorimetry_short">Gamut</string>
+    <string name="channel_layout">Channel layout</string>
+    <string name="channels_in_and_out">%1$s in, %2$s out</string>
+    <string name="bits">%1$s bit</string>
+    <string name="no_picture">No picture</string>
+    <string name="sound_only">Sound only</string>
+    <string name="sound_only_source">This source has sound only</string>
+    <string name="over_hdmi">Over HDMI</string>
+    <string name="hdmi" translatable="false">HDMI</string>
+    <string name="converted_to" translatable="false">→ %1$s</string>
+    <string name="history_empty">No change yet</string>
+
+    <string name="on">On</string>
+    <string name="off">Off</string>
+    <string name="dirac_slot" translatable="false">Dirac %1$d</string>
+    <string name="dirac_slot_named" translatable="false">Dirac %1$d: %2$s</string>
+    <string name="dirac_slot_empty">empty</string>
+    <string name="dirac_slot_without">%1$s: empty</string>
+    <string name="audyssey" translatable="false">Audyssey</string>
+    <string name="audyssey_bypass" translatable="false">Bypass L/R</string>
+    <string name="audyssey_flat">Flat</string>
+    <string name="audyssey_manual">Manual</string>
+    <string name="not_calibrated">Not calibrated</string>
+    <string name="category_movie">Movie</string>
+    <string name="category_music">Music</string>
+    <string name="category_game">Game</string>
+    <string name="category_pure">Pure</string>
+    <string name="sound_mode_list">All sound modes</string>
+    <string name="quick_select_slot">Quick select %1$d</string>
+    <string name="source_streaming" translatable="false">HEOS</string>
+    <string name="source_follow_main">Follow main zone</string>
+    <string name="sources_all">All</string>
+    <string name="sources_all_spoken">All sources</string>
+    <string name="sleep_short">Sleep</string>
+    <string name="sleep_timer">Sleep timer</string>
+    <string name="minutes" translatable="false">%1$d min</string>
+    <string name="volume_fixed">Fixed volume, set at the receiver</string>
+    <string name="louder">Louder</string>
+    <string name="softer">Softer</string>
+    <string name="headphones_plugged_in">Headphones plugged in</string>
+    <string name="headphones_bluetooth">Bluetooth headphones</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="next">Next</string>
+    <string name="previous">Previous</string>
+
+    <string name="switch_on_again">On again</string>
+    <string name="switched_off">Switched off</string>
+
+    <string name="receiver_table" translatable="false">Receiver</string>
+    <string name="television_supports">TV on HDMI %1$s supports</string>
+    <string name="resolution_up_to">Resolution up to</string>
+    <string name="data_rate_up_to">Data rate up to</string>
+    <string name="gigabits" translatable="false">%1$s Gbit/s</string>
+    <string name="receiver_model">Model</string>
+    <string name="volume_both" translatable="false">%1$s (%2$s)</string>
+    <string name="input_signal">Input signal</string>
+    <string name="active_speakers">Active speakers</string>
+    <string name="channels_active">Active: %1$s</string>
+    <string name="channels_none_active">None active</string>
+    <string name="speaker_left">%1$s left</string>
+    <string name="speaker_right">%1$s right</string>
+    <string name="speaker_center" translatable="false">Center</string>
+    <string name="speaker_subwoofer" translatable="false">Subwoofer</string>
+    <string name="speaker_front" translatable="false">Front</string>
+    <string name="speaker_front_wide">Front wide</string>
+    <string name="speaker_surround" translatable="false">Surround</string>
+    <string name="speaker_surround_back">Surround back</string>
+    <string name="speaker_front_height">Front height</string>
+    <string name="speaker_top_front">Top front</string>
+    <string name="speaker_front_dolby" translatable="false">Front Dolby</string>
+    <string name="speaker_surround_height">Surround height</string>
+    <string name="speaker_top_middle">Top middle</string>
+    <string name="speaker_surround_dolby" translatable="false">Surround Dolby</string>
+    <string name="speaker_rear_height">Rear height</string>
+    <string name="speaker_top_rear">Top rear</string>
+    <string name="speaker_back_dolby" translatable="false">Back Dolby</string>
+    <string name="speaker_center_height">Center height</string>
+    <string name="speaker_top_surround">Top surround</string>
+
+    <string name="nav_sound">Sound</string>
+    <string name="dirac" translatable="false">Dirac Live</string>
+    <string name="tone">Bass and treble</string>
+    <string name="tone_control">Tone control</string>
+    <string name="bass" translatable="false">Bass</string>
+    <string name="treble">Treble</string>
+    <string name="levels">Levels</string>
+    <string name="subwoofer_number" translatable="false">Subwoofer %1$d</string>
+    <string name="level_lower">Lower %1$s</string>
+    <string name="level_raise">Raise %1$s</string>
+    <string name="level_told_after_step">The receiver tells a level only after a change.</string>
+    <string name="dialogue_enhancer">Dialogue Enhancer</string>
+    <string name="dynamic_volume" translatable="false">Dynamic Volume</string>
+    <string name="sound_mode_short">Mode</string>
+    <string name="film_and_speech">Film and speech</string>
+    <string name="of_this_sound_mode">For this sound mode</string>
+    <string name="every_speaker">Speakers playing now</string>
+    <string name="compression">Dynamic compression</string>
+    <string name="cinema_eq" translatable="false">Cinema EQ</string>
+    <string name="cinema_eq_about">Softens harsh treble in films</string>
+    <string name="loudness_management">Loudness management</string>
+    <string name="audio_delay">Audio delay</string>
+    <string name="bass_sync" translatable="false">Bass Sync</string>
+    <string name="headphone_eq">Headphone EQ</string>
+    <string name="speaker_virtualizer" translatable="false">Speaker Virtualizer</string>
+    <string name="imax" translatable="false">IMAX</string>
+    <string name="imax_audio">IMAX audio</string>
+    <string name="imax_high_pass">IMAX high-pass</string>
+    <string name="imax_low_pass">IMAX low-pass</string>
+    <string name="imax_subwoofer_output">IMAX subwoofer output</string>
+    <string name="effect_level">Effect level</string>
+    <string name="delay_time">Delay time</string>
+    <string name="restorer" translatable="false">Restorer</string>
+    <string name="center_spread" translatable="false">Center Spread</string>
+    <string name="graphic_eq">Graphic EQ</string>
+    <string name="mult_eq" translatable="false">MultEQ</string>
+    <string name="dynamic_eq" translatable="false">Dynamic EQ</string>
+    <string name="reference_level">Reference level offset</string>
+    <string name="speaker_preset">Speaker preset</string>
+    <string name="speaker_preset_question">Load the other speaker preset?</string>
+    <string name="speaker_preset_about">It loads that preset’s whole speaker setup, possibly without the Dirac filter.</string>
+    <string name="speaker_preset_load">Load</string>
+    <string name="device">Device</string>
+    <string name="display_brightness">Display brightness</string>
+    <string name="display_bright">Bright</string>
+    <string name="display_dim">Dim</string>
+    <string name="display_dark">Dark</string>
+    <string name="hdmi_output">HDMI output</string>
+    <string name="hdmi_output_question">Switch the HDMI output?</string>
+    <string name="hdmi_output_about">The picture may be gone afterwards.</string>
+    <string name="hdmi_output_switch">Switch</string>
+    <string name="headphones_bluetooth_about">Sends the sound to paired headphones</string>
+    <string name="sound_through">Sound through</string>
+    <string name="sound_through_both">Headphones and speakers</string>
+    <string name="sound_through_headphones">Headphones only</string>
+    <string name="option_automatic" translatable="false">Auto</string>
+    <string name="option_low">Low</string>
+    <string name="option_medium">Medium</string>
+    <string name="option_high">High</string>
+    <string name="option_light">Light</string>
+    <string name="option_heavy">Heavy</string>
+    <string name="option_lfe" translatable="false">LFE</string>
+    <string name="option_lfe_and_main" translatable="false">LFE + Main</string>
+    <string name="option_first" translatable="false">1</string>
+    <string name="option_second" translatable="false">2</string>
+    <string name="hertz" translatable="false">%1$d Hz</string>
+    <string name="milliseconds" translatable="false">%1$d ms</string>
+    <string name="setting_option" translatable="false">%1$s, %2$s</string>
+    <string name="dirac_filter">Dirac filter</string>
+    <string name="equalizer_off">Switched off, the curves have no effect.</string>
+    <string name="equalizer_differs">The speakers have different curves. Shown is that of the first one; a change goes to all of them.</string>
+    <string name="equalizer_unread">The curves could not be read.</string>
+    <string name="equalizer_all">All</string>
+    <string name="equalizer_pairs">Pairs</string>
+    <string name="equalizer_single">Single</string>
+    <string name="equalizer_all_speakers">All speakers</string>
+    <string name="equalizer_flatten">All to 0</string>
+    <string name="equalizer_flatten_question">Set all bands to 0?</string>
+    <string name="equalizer_flatten_yes">Set to 0</string>
+
+    <string name="player_close">Close the player</string>
+    <string name="position_of">%1$s of %2$s</string>
+    <string name="shuffle">Shuffle</string>
+    <string name="repeat">Repeat</string>
+    <string name="repeat_all">All</string>
+    <string name="repeat_one">This title</string>
+    <string name="queue">Queue</string>
+    <string name="queue_count">Titles: %1$d</string>
+    <string name="queue_part">%1$s of %2$s titles read</string>
+    <string name="queue_stale">The queue may be out of date.</string>
+    <string name="queue_read_again">Read again</string>
+    <string name="queue_more">Read more titles</string>
+
+    <string name="library">Library</string>
+    <string name="music_choose">Choose music</string>
+    <string name="music_favourites">Favourites</string>
+    <string name="music_recent">History</string>
+    <string name="music_playlists">Playlists</string>
+    <string name="music_services">Services</string>
+    <string name="music_stations">Stations</string>
+    <string name="music_tracks">Tracks</string>
+    <string name="music_search">Search</string>
+    <string name="music_search_in">Search in %1$s</string>
+    <string name="music_search_clear">Clear the text</string>
+    <string name="music_hits">“%1$s”</string>
+    <string name="music_reading">Reading…</string>
+    <string name="music_starting">Starting…</string>
+    <string name="music_retry">Try again</string>
+    <plurals name="music_more">
+        <item quantity="one">+ %1$d more</item>
+        <item quantity="other">+ %1$d more</item>
+    </plurals>
+    <string name="music_no_favourites">No favourites yet</string>
+    <string name="music_no_stations">No stations played yet</string>
+    <string name="music_no_tracks">No tracks played yet</string>
+    <string name="music_no_playlists">No playlists yet</string>
+    <string name="music_no_services">No services</string>
+    <string name="music_no_entries">No entries</string>
+    <string name="music_no_hits">No hits</string>
+    <string name="music_no_answer">HEOS does not answer</string>
+    <string name="music_signed_out">Sign in with the HEOS app</string>
+    <string name="music_service_signed_out">Sign in to this service with the HEOS app</string>
+    <string name="music_favourites_changed">The favourites have changed</string>
+    <string name="music_open">Open</string>
+    <string name="music_item_menu">More about %1$s</string>
+    <string name="music_play_now">Play now</string>
+    <string name="music_play_next">Play next</string>
+    <string name="music_add_to_end">Add to the end</string>
+    <string name="music_replace_queue">Replace the queue</string>
+    <string name="music_remove">Remove</string>
+    <string name="music_remove_question">Remove from the favourites?</string>
+    <string name="music_choose_source">Choose HEOS as the source?</string>
+    <string name="music_choose_source_yes">Choose</string>
+    <string name="music_plays">Playing: %1$s</string>
+    <string name="music_plays_next">Next: %1$s</string>
+    <string name="music_appended">Added: %1$s</string>
+    <string name="music_save_station">Save the station as a favourite</string>
+    <string name="music_saved">Saved</string>
+
+    <string name="nav_more">More</string>
+    <string name="arrange_home_about">Order tiles, rename and hide pages</string>
+    <string name="page_hidden">hidden</string>
+    <string name="receivers_about">Switch, add, rename</string>
+    <string name="appearance">Appearance</string>
+    <string name="appearance_about">Light or dark, colours, page on opening</string>
+    <string name="brightness">Light or dark</string>
+    <string name="brightness_system">Like the phone</string>
+    <string name="brightness_light">Light</string>
+    <string name="brightness_dark">Dark</string>
+    <string name="accent">Accent colour</string>
+    <string name="accent_blue">Blue</string>
+    <string name="accent_wallpaper">From the wallpaper</string>
+    <string name="opening">Show on opening</string>
+    <string name="opening_source">To suit the source</string>
+    <string name="opening_last">Last used</string>
+    <string name="cover_colour">Colour from the cover</string>
+    <string name="cover_colour_about">On the page “%1$s” and in the player</string>
+    <string name="follow_source">Page follows the source</string>
+    <string name="follow_source_about">Shows “%1$s” for sound only, else “%2$s”</string>
+    <string name="language">Language</string>
+    <string name="language_about">In Android’s settings</string>
+
+    <string name="lock_screen">Lock screen</string>
+    <string name="lock_screen_about">Volume, music and sources while the phone is locked. Keeps the connection in the background.</string>
+    <string name="volume_keys">The volume keys set the receiver</string>
+    <string name="volume_keys_about">“Always” works while locked and in other apps only with “Lock screen”. Android then shows its own slider for the receiver there. “In the app only” includes the controls over the lock screen.</string>
+    <string name="volume_keys_always">Always</string>
+    <string name="volume_keys_in_app">In the app only</string>
+    <string name="volume_keys_never">Never</string>
+    <string name="quick_controls">Lock screen controls</string>
+    <string name="open_app">Open the app</string>
+    <string name="controls_end">End</string>
+    <string name="controls_channel">Controls</string>
+    <string name="connected_to">Connected to %1$s</string>
+
+    <string name="widget_no_receiver">No receiver</string>
+    <string name="receiver_unreachable">Not reachable</string>
+    <string name="widget_about">Volume, mute, power and sources on the start screen</string>
+    <string name="widget_look">Read the present state</string>
+    <string name="chosen">chosen</string>
+
+    <string name="about">About the app</string>
+    <string name="about_about">Version and licences</string>
+    <string name="app_name" translatable="false">Denon Control</string>
+    <string name="version">Version %1$s, MIT licence</string>
+    <string name="project_page">Project page</string>
+    <string name="project_page_about">Source code and help on GitHub</string>
+    <string name="not_affiliated">This is an independent project. It is not affiliated with or endorsed by Denon or Marantz. Denon, Marantz and other product names are trademarks of their respective owners.</string>
+    <string name="licences_kotlin">Licences: Android parts</string>
+    <string name="licences_kotlin_about">Libraries of the user interface</string>
+    <string name="licences_rust">Licences: Rust parts</string>
+    <string name="licences_rust_about">Libraries of the receiver connection, with full texts</string>
+    <string name="licence_among_rust">In the list of the Rust parts</string>
+    <string name="uniffi">UniFFI source code</string>
+    <string name="uniffi_about">Used unchanged under the Mozilla Public License 2.0</string>
+</resources>

@@ -12,11 +12,12 @@ use denon_core::{
     KnownSoundModeCategory, KnownSource, LibrarySection, MAXIMUM_QUIET_DECIBELS,
     MAXIMUM_SET_DECIBELS, PlayState, Progress, QUICK_SELECT_SLOTS, QueryTarget, QuietRefusal,
     ReceiverState, SetupQuery, SetupValue, SetupValueKind, Snapshot, SoundMode, SoundModeCategory,
-    SoundModeMenu, Source, SpeakerCurves, SpeakerPreset, SpeakerSetupRead, Volume, Zone,
-    Zone2Channel, Zone2Setting, Zone2Settings, check_cable_test, check_hdmi_test,
-    is_all_zone_stereo_mode, is_asked_about, is_directly_settable, menu_sound_mode,
-    selection_deadline, significant_identifier, starts_all_zone_stereo,
-    waits_behind_all_zone_stereo, waits_behind_source,
+    SoundModeMenu, Source, SpeakerCurves, SpeakerPreset, SpeakerSetupRead, Volume, VolumeThrottle,
+    Zone, Zone2Channel, Zone2Setting, Zone2Settings, all_zone_stereo_runs, check_cable_test,
+    check_hdmi_test, graphic_eq_refusal, is_all_zone_stereo_mode, is_asked_about,
+    is_directly_settable, menu_matches_sound_mode, menu_sound_mode, selection_deadline,
+    significant_identifier, takes_channel_levels, waits_behind_all_zone_stereo,
+    waits_behind_source,
 };
 
 use super::action::{
@@ -49,7 +50,6 @@ use super::setup_overview::{OverviewSection, SetupOverview};
 use super::setup_values;
 use super::sources::SourcesView;
 use super::speaker_setup::is_speaker_list;
-use super::throttle::VolumeThrottle;
 use super::window_reads::{WindowRead, WindowReads};
 use crate::appearance::VolumeScale;
 use crate::text::{Language, Text, tr};
@@ -555,7 +555,7 @@ impl DeviceModel {
         self.note_identity();
         self.note_source_change(before.main.source.as_ref());
         self.note_equalizer_speakers(before.equalizer_speakers());
-        if graphic_eq::refusal_now(&self.state).is_some() {
+        if graphic_eq_refusal(&self.state).is_some() {
             self.forget_curves();
         }
         self.follow_dirac_slot_wait(snapshot.dirac_slot_awaited);
@@ -818,21 +818,12 @@ impl DeviceModel {
         self.may_still_move(&GroupKey::Control(ControlId::SoundMode))
     }
 
-    /// Whether the receiver takes a channel level step: with Dirac on it ignored one without an
-    /// echo (X3800H, 2026-12-24).
     pub fn takes_channel_levels(&self) -> bool {
-        !matches!(self.dirac_slot(), Some(Some(_)))
+        takes_channel_levels(&self.state)
     }
 
-    /// Whether All Zone Stereo runs, during which the receiver takes no sound mode (X3800H,
-    /// 2026-12-20). The sound mode tells it on a receiver not asked for the setting yet.
     pub fn all_zone_stereo_runs(&self) -> bool {
-        let told = self.state.setup_values.get(&SetupValueKind::AllZoneStereo);
-        let is_told = told
-            .and_then(SetupValue::single)
-            .is_some_and(|value| starts_all_zone_stereo(SetupValueKind::AllZoneStereo, value));
-        let mode = self.state.audio.sound_mode.as_ref();
-        is_told || mode.is_some_and(is_all_zone_stereo_mode)
+        all_zone_stereo_runs(&self.state)
     }
 
     /// Whether the receiver can lose its Dirac filters with the next power cut: the layout of the
@@ -1042,8 +1033,8 @@ impl DeviceModel {
         let Action::SetEqualizerCurves(curves) = action else {
             return false;
         };
-        let is_taken = graphic_eq::refusal_now(&self.state).is_none()
-            && !self.may_still_move(&group_key(action));
+        let is_taken =
+            graphic_eq_refusal(&self.state).is_none() && !self.may_still_move(&group_key(action));
         if !self.can_control() || !is_taken || !self.curve_is_on_its_way(curves.target) {
             return false;
         }
@@ -2019,7 +2010,8 @@ impl DeviceModel {
                 if self.may_know_old_curves(curves.target))
             || (matches!(action, Action::Dirac(_)) && self.dirac_waits())
             || (matches!(action, Action::SoundModeEntry { .. }) && self.sound_mode_menu_waits())
-            || (matches!(action, Action::Zone2Source(_)) && self.zone2_source_waits());
+            || (matches!(action, Action::Zone2Source(_)) && self.zone2_source_waits())
+            || (matches!(action, Action::Zone2QuickSelect(_)) && !self.takes_zone2_source());
         if !self.can_control()
             || waiting
             || menu_unavailable
@@ -2157,8 +2149,8 @@ impl DeviceModel {
         PENDING_TIMEOUT_SECONDS
     }
 
-    /// Whether a source may be sent to zone 2, chosen or put back by an undo: `Z2<source>`
-    /// switches zone 2 on, so only one known to be on takes it.
+    /// Whether a source may be sent to zone 2, chosen, put back by an undo or through a quick
+    /// select: `Z2<source>` switches zone 2 on, so only one known to be on takes it.
     pub fn takes_zone2_source(&self) -> bool {
         self.zone_is_on(Zone::Zone2) == Some(true)
     }
@@ -2183,12 +2175,15 @@ impl DeviceModel {
         match action {
             Action::SoundMode(mode) => audio.sound_mode == Some(SoundMode::Known(*mode)),
             Action::SoundModeEntry { category, name } => {
+                let reported = audio.sound_mode.as_ref();
                 audio.sound_mode_menu.as_ref().is_some_and(|menu| {
-                    menu.entries.iter().any(|entry| {
-                        entry.active
-                            && entry.name == *name
-                            && entry.category == SoundModeCategory::Known(*category)
-                    })
+                    let is_current = menu_matches_sound_mode(menu, reported);
+                    is_current
+                        && menu.entries.iter().any(|entry| {
+                            entry.active
+                                && entry.name == *name
+                                && entry.category == SoundModeCategory::Known(*category)
+                        })
                 })
             }
             Action::SetSoundDetail(detail) => {
@@ -3210,6 +3205,7 @@ mod tests {
             state: ReceiverState::default(),
             capabilities: Some(capabilities(zones)),
             speaker_map_expected: false,
+            details_expected: false,
             hdmi_read: Default::default(),
             dirac_slot_awaited: false,
         }
@@ -3297,6 +3293,7 @@ mod tests {
                 state: state.clone(),
                 capabilities: Some(capabilities(2)),
                 speaker_map_expected: false,
+                details_expected: false,
                 hdmi_read: Default::default(),
                 dirac_slot_awaited: false,
             });
@@ -3988,6 +3985,21 @@ mod tests {
         );
         assert!(!model.pending().is_pending(ControlId::SoundMode));
         assert_eq!(model.notice(), None);
+    }
+
+    /// The mode changed a moment ago and its menu is still to come.
+    #[test]
+    fn choosing_the_entry_an_older_menu_calls_active_is_sent() {
+        let mut model = model_with_menu();
+        model.state.audio.sound_mode = Some(SoundMode::Known(KnownSoundMode::Stereo));
+        let action = Action::SoundModeEntry {
+            category: KnownSoundModeCategory::Movie,
+            name: "Multi Ch In".to_owned(),
+        };
+        assert!(matches!(
+            model.submit(&action, Origin::Click, 0.0, CLOCK, false),
+            Outcome::SelectSoundModeEntry { .. }
+        ));
     }
 
     /// The preset dialog holds its action; when the preset changed in the
@@ -4994,6 +5006,7 @@ mod tests {
             let case = format!("{zone:?}, {recall:?}");
             let set = |decibels| Action::SetVolume { zone, decibels };
             let mut model = online_model();
+            model.state.zone2.power = Some(true);
             zone_mut(&mut model.state, zone).volume = Some(volume(-30.0));
             let first = send(&mut model, &set(-40.0), 1.0);
             let held = model.submit(&set(-39.0), Origin::Click, 1.01, CLOCK, false);
@@ -5527,6 +5540,7 @@ mod tests {
     #[test]
     fn a_zone2_quick_select_row_names_its_slot() {
         let mut model = online_model();
+        model.state.zone2.power = Some(true);
         confirm(&mut model, &Action::Zone2QuickSelect(3), 1.0);
         assert_eq!(
             first_row(&model, Language::English).label,
@@ -6531,7 +6545,7 @@ mod tests {
 
     /// The same for a choice from the list: it would switch zone 2 on.
     #[test]
-    fn a_zone2_source_is_sent_only_while_zone2_is_known_to_be_on() {
+    fn what_chooses_zone2s_source_is_sent_only_while_zone2_is_known_to_be_on() {
         let choice = Action::Zone2Source("CD".to_owned());
         for (power, is_sent) in [(Some(true), true), (Some(false), false), (None, false)] {
             let mut model = online_model();
@@ -6540,6 +6554,14 @@ mod tests {
             assert_eq!(outcome.request().is_some(), is_sent, "{power:?}");
             let refused = (!is_sent).then_some(Text::HistoryReasonZone2Off);
             assert_eq!(model.notice().map(Notice::text), refused, "{power:?}");
+
+            let recall = Action::Zone2QuickSelect(1);
+            let outcome = model.submit(&recall, Origin::Click, 2.0, CLOCK, false);
+            assert_eq!(
+                outcome.request().is_some(),
+                is_sent,
+                "quick select, {power:?}"
+            );
         }
     }
 
@@ -7273,10 +7295,11 @@ mod tests {
     }
 
     /// For each value the receiver keeps per source, a change from one value to another.
-    fn changes_kept_per_source() -> [(Action, Action); 7] {
+    fn changes_kept_per_source() -> [(Action, Action); 8] {
         use denon_core::SoundDetail;
         let upscaler = |on| Action::SetDeviceDetail(DeviceDetail::Upscaler(on));
         let bass_sync = |value| Action::SetSoundDetail(SoundDetail::BassSync(value));
+        let subwoofer = |decibels| Action::SubwooferLevel { index: 1, decibels };
         let setup = |kind, value: &str| Action::SetSetupValue {
             kind,
             value: value.to_owned(),
@@ -7290,6 +7313,7 @@ mod tests {
             ),
             (movie_entry("Multi Ch In"), movie_entry("Mono Movie")),
             (Action::Dirac(Some(2)), Action::Dirac(Some(1))),
+            (subwoofer(0.0), subwoofer(1.5)),
             (bass_sync(0), bass_sync(3)),
             (upscaler(false), upscaler(true)),
             (lip_sync("OFF"), lip_sync("ON")),
@@ -7308,6 +7332,10 @@ mod tests {
                 audio.sound_mode_menu = Some(pcm_menu("MOV", name));
             }
             Action::Dirac(slot) => audio.dirac_active_slot = Some(*slot),
+            Action::SubwooferLevel { index, decibels } => {
+                let level = denon_core::ChannelLevel::from_decibels(*decibels).expect("a level");
+                audio.subwoofer_levels.insert(*index, level);
+            }
             Action::SetSoundDetail(detail) => {
                 audio.sound_details.insert(detail.kind(), *detail);
             }
@@ -7756,6 +7784,7 @@ mod tests {
             state,
             capabilities: model.capabilities.clone(),
             speaker_map_expected: false,
+            details_expected: false,
             hdmi_read: Default::default(),
             dirac_slot_awaited: false,
         });

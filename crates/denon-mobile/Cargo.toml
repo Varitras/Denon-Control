@@ -1,0 +1,42 @@
+[package]
+name = "denon-mobile"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+# The app loads the cdylib; the tests and the programs below link the rlib.
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+required-features = ["bindgen"]
+
+[[bin]]
+name = "fixed-port-simulator"
+required-features = ["test-support"]
+
+[features]
+# Writes the Kotlin side of this library.
+bindgen = ["uniffi/cli"]
+test-support = ["denon-core/test-support", "dep:image"]
+
+[dependencies]
+denon-core = { path = "../denon-core" }
+# Draws the covers of the simulator.
+image = { workspace = true, optional = true }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+tracing.workspace = true
+uniffi.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni.workspace = true
+rustls-platform-verifier.workspace = true
+
+[dev-dependencies]
+denon-mobile = { path = ".", features = ["test-support"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

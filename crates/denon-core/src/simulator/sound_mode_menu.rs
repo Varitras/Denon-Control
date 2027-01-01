@@ -266,6 +266,20 @@ impl MenuModel {
         lines
     }
 
+    /// What tells the clients of a list that came with another signal.
+    pub(super) fn announcement(&self) -> Vec<String> {
+        let mut lines = vec![
+            format!("{SOUND_MODE_PREFIX}{}", self.active_token()),
+            self.category_line(),
+        ];
+        lines.extend(self.list());
+        lines.push(format!(
+            "{DISPLAY_NAME_PREFIX}{}",
+            self.entries[self.active].name
+        ));
+        lines
+    }
+
     fn list(&self) -> Vec<String> {
         let mut lines: Vec<String> = self
             .entries

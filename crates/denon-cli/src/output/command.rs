@@ -2,8 +2,8 @@ use std::io::{self, Write};
 use std::time::Duration;
 
 use denon_core::{
-    Command, Confirmation, EQUALIZER_BAND_HERTZ, EqualizerCurve, EqualizerTarget, SetupValue, Zone,
-    equalizer_decibels,
+    AudysseySetting, Command, Confirmation, EQUALIZER_BAND_HERTZ, EqualizerCurve, EqualizerTarget,
+    SetupValue, Zone, equalizer_decibels,
 };
 use serde::Serialize;
 
@@ -117,6 +117,16 @@ fn equalizer_bands(curve: &EqualizerCurve) -> String {
     bands.join(", ")
 }
 
+fn describe_audyssey(setting: &AudysseySetting) -> (String, String) {
+    let (name, value) = match setting {
+        AudysseySetting::DynamicEq(on) => ("Dynamic EQ", on_off(*on)),
+        AudysseySetting::DynamicVolume(level) => ("Dynamic Volume", level.token().to_owned()),
+        AudysseySetting::MultEq(mode) => ("MultEQ", mode.token().to_owned()),
+        AudysseySetting::ReferenceLevel(level) => ("Reference level", decibels(f32::from(*level))),
+    };
+    (name.to_owned(), value)
+}
+
 /// What a command changes and to which value, for the confirmation line.
 pub fn describe(command: &Command) -> (String, String) {
     match command {
@@ -148,6 +158,7 @@ pub fn describe(command: &Command) -> (String, String) {
             }
             .to_owned(),
         ),
+        Command::SetAudyssey(setting) => describe_audyssey(setting),
         Command::ToneControl(on) => ("Tone control".to_owned(), on_off(*on)),
         Command::Bass(level) => ("Bass".to_owned(), decibels(f32::from(*level))),
         Command::Treble(level) => ("Treble".to_owned(), decibels(f32::from(*level))),
@@ -286,6 +297,26 @@ mod tests {
             describe(&step),
             ("Sound mode".to_owned(), "step back".to_owned())
         );
+    }
+
+    #[test]
+    fn describes_audyssey_values() {
+        for (setting, name, value) in [
+            (AudysseySetting::DynamicEq(true), "Dynamic EQ", "on"),
+            (
+                AudysseySetting::MultEq(denon_core::KnownMultEqMode::Flat),
+                "MultEQ",
+                "FLAT",
+            ),
+            (
+                AudysseySetting::ReferenceLevel(5),
+                "Reference level",
+                "5.0 dB",
+            ),
+        ] {
+            let expected = (name.to_owned(), value.to_owned());
+            assert_eq!(describe(&Command::SetAudyssey(setting)), expected);
+        }
     }
 
     #[test]

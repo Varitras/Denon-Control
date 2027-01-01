@@ -4,10 +4,10 @@
 use std::time::Duration;
 
 use denon_core::{
-    Command, Confirmation, ConnectionState, DeviceConfiguration, DeviceDetail, Error, Event,
-    KnownSoundMode, KnownSource, PlaybackCommand, QuietRefusal, Receiver, ReceiverHandle,
+    ChannelLevel, Command, Confirmation, ConnectionState, DeviceConfiguration, DeviceDetail, Error,
+    Event, KnownSoundMode, KnownSource, PlaybackCommand, QuietRefusal, Receiver, ReceiverHandle,
     SetupValue, SetupValueKind, SimulatedReceiver, SimulatorProfile, SoundDetail, SoundMode,
-    Source, Startup, Volume, Zone,
+    Source, SpeakerPreset, Startup, Volume, Zone,
 };
 use tokio::task::JoinHandle;
 
@@ -41,6 +41,14 @@ async fn send_in_background(handle: &ReceiverHandle, command: Command) -> Sent {
     let handle = handle.clone();
     let sent = tokio::spawn(async move { handle.send(command).await });
     tokio::time::sleep(IN_FLIGHT).await;
+    sent
+}
+
+/// Leaves a value read before the set no time to arrive.
+async fn send_soon(handle: &ReceiverHandle, command: Command) -> Sent {
+    let handle = handle.clone();
+    let sent = tokio::spawn(async move { handle.send(command).await });
+    tokio::time::sleep(Duration::from_millis(50)).await;
     sent
 }
 
@@ -116,6 +124,10 @@ async fn switching_off_drops_what_waited_for_the_held_source() {
         for command in [
             Command::SelectSoundMode(SoundMode::Known(KnownSoundMode::Direct)),
             Command::DiracSlot(None),
+            Command::SubwooferLevel {
+                index: 1,
+                level: ChannelLevel::from_decibels(1.0).expect("a level"),
+            },
             Command::SetSoundDetail(SoundDetail::BassSync(3)),
             Command::SetDeviceDetail(DeviceDetail::Upscaler(false)),
         ] {
@@ -187,6 +199,74 @@ async fn switching_off_supersedes_a_source_still_reading_its_value() {
         tokio::time::sleep(SOURCE_SETTLE).await;
         assert_eq!(position(&receiver, source_line), None, "{zone:?} {off:?}");
     }
+}
+
+/// The quick select asked for before the power-off went out after it.
+#[tokio::test(start_paused = true)]
+async fn switching_a_zone_off_drops_a_quick_select_queued_before() {
+    for (zone, off, recall_line) in [
+        (Zone::Main, power(Zone::Main, false), "MSQUICK1"),
+        (Zone::Main, Command::SystemPower { on: false }, "MSQUICK1"),
+        (Zone::Zone2, power(Zone::Zone2, false), "Z2QUICK1"),
+    ] {
+        let (receiver, handle) = start().await;
+        handle.send(power(Zone::Zone2, true)).await.expect("on");
+        hold_source(&handle, zone).await;
+        let recall = Command::QuickSelectRecall { zone, slot: 1 };
+        let queued = send_in_background(&handle, recall).await;
+        handle.send(off.clone()).await.expect("off");
+        let answer = queued.await.expect("task");
+        assert_eq!(answer, Err(Error::Superseded), "{zone:?} {off:?}");
+        tokio::time::sleep(SOURCE_SETTLE).await;
+        assert_eq!(position(&receiver, recall_line), None, "{zone:?} {off:?}");
+    }
+}
+
+/// The sound mode chosen for a source still read its value when switching off dropped that
+/// source, and went out alone.
+#[tokio::test(start_paused = true)]
+async fn switching_off_drops_a_sound_mode_still_reading_its_value_with_its_source() {
+    for source_is_known in [false, true] {
+        let (receiver, handle) = start_without_sources().await;
+        receiver.set_unanswered(&["SI?", "Z2?", "MS?"]);
+        if source_is_known {
+            receiver.inject_line("SIBD");
+            tokio::time::sleep(IN_FLIGHT).await;
+        }
+        let recall = Command::QuickSelectRecall {
+            zone: Zone::Main,
+            slot: SLOT,
+        };
+        let handle_of_recall = handle.clone();
+        tokio::spawn(async move { handle_of_recall.send(recall).await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let held = send_soon(&handle, source(Zone::Main, KnownSource::Tuner)).await;
+        let mode = Command::SelectSoundMode(SoundMode::Known(KnownSoundMode::Direct));
+        let reading = send_soon(&handle, mode).await;
+        handle.send(power(Zone::Main, false)).await.expect("off");
+        for sent in [held, reading] {
+            let answer = sent.await.expect("task");
+            assert_eq!(answer, Err(Error::Superseded), "{source_is_known}");
+        }
+        tokio::time::sleep(SOURCE_SETTLE).await;
+        assert_eq!(position(&receiver, "MSDIRECT"), None, "{source_is_known}");
+    }
+}
+
+/// Without a source dropped before it, the sound mode is still meant.
+#[tokio::test(start_paused = true)]
+async fn switching_off_keeps_a_sound_mode_still_reading_its_value_without_a_source() {
+    let (receiver, handle) = start_without_sources().await;
+    receiver.set_unanswered(&["SI?", "Z2?", "MS?"]);
+    let earlier = send_in_background(&handle, source(Zone::Main, KnownSource::Tuner)).await;
+    handle.send(power(Zone::Main, false)).await.expect("off");
+    assert_eq!(earlier.await.expect("task"), Err(Error::Superseded));
+    handle.send(power(Zone::Main, true)).await.expect("on");
+    let mode = Command::SelectSoundMode(SoundMode::Known(KnownSoundMode::Direct));
+    let reading = send_soon(&handle, mode).await;
+    handle.send(power(Zone::Main, false)).await.expect("off");
+    assert_ne!(reading.await.expect("task"), Err(Error::Superseded));
+    assert!(position(&receiver, "MSDIRECT").is_some());
 }
 
 /// Chosen after the power-off, the source is meant.
@@ -958,4 +1038,84 @@ async fn a_step_up_is_refused_after_the_level_of_zone_2_was_set() {
     tokio::time::sleep(NO_VOLUME_FOLLOWS).await;
     let later = handle.send(step(Zone::Zone2, true)).await;
     assert!(!matches!(later, Err(Error::QuietLimit(_))), "{later:?}");
+}
+
+fn quick_select(zone: Zone, slot: u8) -> Command {
+    Command::QuickSelectRecall { zone, slot }
+}
+
+/// Switching quickly back and forth showed "not confirmed" for the source already left again.
+#[tokio::test(start_paused = true)]
+async fn a_switch_overtaken_by_the_next_one_is_not_reported_as_unconfirmed() {
+    let game = || source(Zone::Main, KnownSource::Game1);
+    let cases = [
+        (game(), source(Zone::Main, KnownSource::Tv), "SIGAME1"),
+        (game(), quick_select(Zone::Main, SLOT), "SIGAME1"),
+        (
+            quick_select(Zone::Main, 1),
+            quick_select(Zone::Main, SLOT),
+            "MSQUICK1",
+        ),
+        (
+            Command::SetDeviceDetail(DeviceDetail::SpeakerPreset(SpeakerPreset::Two)),
+            Command::SetDeviceDetail(DeviceDetail::SpeakerPreset(SpeakerPreset::One)),
+            "SPPR 2",
+        ),
+    ];
+    for (first, second, left_out) in cases {
+        let (receiver, handle) = start().await;
+        receiver.set_unanswered(&[left_out]);
+        let overtaken = send_in_background(&handle, first).await;
+        let last = send_in_background(&handle, second).await;
+        assert_eq!(
+            overtaken.await.unwrap(),
+            Err(Error::Superseded),
+            "{left_out}"
+        );
+        assert!(last.await.unwrap().is_ok(), "{left_out}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn switching_back_before_the_receiver_reacts_is_no_failure() {
+    let (receiver, handle) = start().await;
+    let before = handle.snapshot().state.main.source.expect("source known");
+    let line = format!("SI{before}");
+    let back = Command::SelectSource {
+        zone: Zone::Main,
+        source: before,
+    };
+    receiver.set_unanswered(&["SIGAME1", &line]);
+    let there = send_in_background(&handle, source(Zone::Main, KnownSource::Game1)).await;
+    let back = send_in_background(&handle, back).await;
+    assert_eq!(there.await.unwrap(), Err(Error::Superseded));
+    assert!(back.await.unwrap().is_ok());
+}
+
+/// Only the switch the user ended on may be reported, and it must be.
+#[tokio::test(start_paused = true)]
+async fn the_last_switch_is_still_reported_when_the_receiver_does_not_take_it() {
+    let (receiver, handle) = start().await;
+    receiver.set_unanswered(&["SITV"]);
+    let first = send_in_background(&handle, source(Zone::Main, KnownSource::Game1)).await;
+    let last = send_in_background(&handle, source(Zone::Main, KnownSource::Tv)).await;
+    assert!(first.await.unwrap().is_ok());
+    let outcome = last.await.unwrap();
+    assert!(
+        matches!(outcome, Err(Error::Unconfirmed { .. })),
+        "{outcome:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_switch_of_the_other_zone_overtakes_nothing() {
+    let (receiver, handle) = start().await;
+    receiver.set_unanswered(&["SIGAME1"]);
+    let main = send_in_background(&handle, source(Zone::Main, KnownSource::Game1)).await;
+    send_in_background(&handle, source(Zone::Zone2, KnownSource::Tuner)).await;
+    let outcome = main.await.unwrap();
+    assert!(
+        matches!(outcome, Err(Error::Unconfirmed { .. })),
+        "{outcome:?}"
+    );
 }

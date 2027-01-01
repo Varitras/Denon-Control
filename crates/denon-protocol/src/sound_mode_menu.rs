@@ -5,7 +5,8 @@
 //! The upmixer and decoder tokens are reported but ignored as sets; the core selects those
 //! entries over Web Control and falls back to stepping (`Command::StepSoundMode`).
 
-use crate::change::KnownSoundMode;
+use crate::change::{KnownSoundMode, SoundMode, SoundModeMenu};
+use crate::setup_value::is_all_zone_stereo_mode;
 
 /// The token the receiver reports for a menu name and whether it can be set directly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +25,8 @@ const fn reported(mode: KnownSoundMode) -> MenuMode {
         direct: false,
     }
 }
+
+const DOLBY_ATMOS_OR_SURROUND: &str = "Dolby Atmos/DSurr";
 
 pub const MENU_NAMES: &[(&str, MenuMode)] = &[
     ("Stereo", direct(KnownSoundMode::Stereo)),
@@ -80,7 +83,10 @@ pub const MENU_NAMES: &[(&str, MenuMode)] = &[
     ),
     // The same name for TrueHD and DD+: the receiver reports DOLBY AUDIO-TRUEHD+DSUR or
     // DOLBY AUDIO-DD+ +DSUR, and DOLBY ATMOS once the stream carries Atmos.
-    ("Dolby Atmos/DSurr", reported(KnownSoundMode::DolbyAtmos)),
+    (
+        DOLBY_ATMOS_OR_SURROUND,
+        reported(KnownSoundMode::DolbyAtmos),
+    ),
     // Seen with their `MS` line: DTS clips 2026-11-14, Web Control sets 2026-10-27. Names only
     // ever listed (DTS Surround, the + DSurr and + Virtual:X variants) stay out.
     ("DTS-HD", reported(KnownSoundMode::DtsHd)),
@@ -101,6 +107,30 @@ pub fn menu_sound_mode(name: &str) -> Option<MenuMode> {
         .iter()
         .find(|(listed, _)| *listed == name)
         .map(|(_, mode)| *mode)
+}
+
+/// Whether the active entry of `menu` can be the `reported` mode. The menu arrives about 1.5 s after
+/// the mode, and the one sent while All Zone Stereo runs marks another mode. A name or a mode that
+/// is not known contradicts nothing.
+pub fn menu_matches_sound_mode(menu: &SoundModeMenu, reported: Option<&SoundMode>) -> bool {
+    let Some(active) = menu.entries.iter().find(|entry| entry.active) else {
+        return true;
+    };
+    match reported {
+        Some(SoundMode::Known(mode)) => can_be_named(*mode, &active.name),
+        Some(other) => !is_all_zone_stereo_mode(other),
+        None => true,
+    }
+}
+
+fn can_be_named(mode: KnownSoundMode, name: &str) -> bool {
+    let shares_a_name = matches!(
+        mode,
+        KnownSoundMode::DolbyAudioTrueHdWithDolbySurround
+            | KnownSoundMode::DolbyAudioDolbyDigitalPlusWithDolbySurround
+    );
+    menu_sound_mode(name).is_none_or(|listed| listed.mode == mode)
+        || shares_a_name && name == DOLBY_ATMOS_OR_SURROUND
 }
 
 /// Whether an `MS<token>` set of `mode` was echoed; the encoder sends no other mode, since the

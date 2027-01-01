@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use denon_protocol::{
-    CoalescingKey, Command, DeviceDetail, DeviceDetailKind, SetupValueKind, SoundDetailKind,
-    StateChange, Zone,
+    AudysseySetting, CoalescingKey, Command, DeviceDetail, DeviceDetailKind, SetupValueKind,
+    SoundDetailKind, StateChange, Zone,
 };
 use tokio::time::Instant;
 
@@ -45,6 +45,7 @@ fn place(command: &Command) -> (&'static [Zone], Order) {
         Command::SelectSoundMode(_)
         | Command::SelectSoundModeCategory(_)
         | Command::StepSoundMode { .. }
+        | Command::SubwooferLevel { .. }
         | Command::DiracSlot(_) => (MAIN, Order::PerSource),
         Command::SetSoundDetail(detail) if detail.kind() == SoundDetailKind::BassSync => {
             (MAIN, Order::PerSource)
@@ -56,12 +57,13 @@ fn place(command: &Command) -> (&'static [Zone], Order) {
             kind: SetupValueKind::AutoLipSync | SetupValueKind::VideoSelect,
             ..
         } => (MAIN, Order::PerSource),
-        // Not measured: the receiver may keep the graphic EQ per source.
+        // Not measured: the receiver may keep the graphic EQ and Audyssey per source.
         Command::SetSetupValue {
             kind: SetupValueKind::EqualizerSpeakers,
             ..
         }
-        | Command::SetEqualizerCurve(_) => (MAIN, Order::PerSource),
+        | Command::SetEqualizerCurve(_)
+        | Command::SetAudyssey(_) => (MAIN, Order::PerSource),
         _ if starts_all_zone_stereo(command) => (EVERY_ZONE, Order::PerSource),
         _ if is_all_zone_stereo(command) => (EVERY_ZONE, Order::AfterSource),
         Command::SetVolume { zone, .. }
@@ -71,7 +73,6 @@ fn place(command: &Command) -> (&'static [Zone], Order) {
         Command::ToneControl(_)
         | Command::Bass(_)
         | Command::Treble(_)
-        | Command::SubwooferLevel { .. }
         | Command::SubwooferMode(_)
         | Command::Lfe(_)
         | Command::StepChannelLevel { .. }
@@ -149,7 +150,7 @@ pub(super) fn sets_sound_mode(command: &Command) -> bool {
     )
 }
 
-/// Besides these, the Dirac slot, Bass Sync (`PCBSC`) and, by the owner's manual, Auto Lip Sync.
+/// Besides these, the Dirac slot, the subwoofer level, Bass Sync (`PCBSC`) and, by the owner's manual, Auto Lip Sync.
 fn is_kept_per_source(kind: DeviceDetailKind) -> bool {
     matches!(
         kind,
@@ -170,11 +171,12 @@ pub fn waits_behind_source(command: &Command, zone: Zone) -> bool {
 }
 
 /// Goes through the queued commands in order and says which of them switching off makes
-/// pointless: the source requests of the zones switched off, and what was queued after such a
-/// request because it belongs to that source. Sent alone it would land on another source.
+/// pointless: the source requests and quick selects of the zones switched off, and what was
+/// queued after such a request because it belongs to its source. Sent alone it would land on
+/// another source.
 pub(super) struct Dropping {
     switched_off: &'static [Zone],
-    /// The zones whose last source request so far was dropped.
+    /// The zones a source request was dropped for.
     dropped_sources: Vec<Zone>,
 }
 
@@ -193,30 +195,26 @@ impl Dropping {
     }
 
     pub fn drops(&mut self, earlier: &Command) -> bool {
-        match earlier {
-            Command::SelectSource { zone, .. } if self.switched_off.contains(zone) => {
-                self.dropped_sources.push(*zone);
+        let (zones, order) = place(earlier);
+        let in_one_of = |chosen: &[Zone]| zones.iter().any(|zone| chosen.contains(zone));
+        match order {
+            Order::Source if in_one_of(self.switched_off) => {
+                self.dropped_sources.extend(zones);
                 true
             }
-            // What follows a recall belongs to the source the recall picks.
-            Command::QuickSelectRecall { zone, .. } => {
-                self.dropped_sources.retain(|dropped| dropped != zone);
-                false
-            }
-            _ => {
-                let (zones, order) = place(earlier);
-                let source_dropped = zones.iter().any(|zone| self.dropped_sources.contains(zone));
-                order == Order::PerSource && source_dropped
-            }
+            Order::PerSource => in_one_of(&self.dropped_sources),
+            _ => false,
         }
     }
 }
 
-/// When each zone was last switched off, as the place of that command in the order the callers
-/// asked in. A source still reading its value then reaches the actor only after the power-off.
+/// When each zone was last switched off, and the last source request that dropped, as the places
+/// of these commands in the order the callers asked in. A command still reading its value then
+/// reaches the actor only after the power-off.
 #[derive(Debug, Default)]
 pub(super) struct SwitchedOff {
     asked_at: BTreeMap<Zone, u64>,
+    dropped_sources: BTreeMap<Zone, u64>,
 }
 
 impl SwitchedOff {
@@ -228,15 +226,34 @@ impl SwitchedOff {
         for zone in zones {
             let latest = self.asked_at.entry(*zone).or_default();
             *latest = asked_at.max(*latest);
+            self.dropped_sources.remove(zone);
         }
     }
 
-    /// Whether `command` is a source request asked for before its zone was switched off.
+    /// Remembers a command the power-off dropped, for what belongs to its source and comes later.
+    pub fn note_dropped(&mut self, command: &Command, asked_at: u64) {
+        let (zones, order) = place(command);
+        if order != Order::Source {
+            return;
+        }
+        for zone in zones {
+            let latest = self.dropped_sources.entry(*zone).or_default();
+            *latest = asked_at.max(*latest);
+        }
+    }
+
+    /// Whether `command`, asked for before its zone was switched off, chooses a source or belongs
+    /// to one that was dropped.
     pub fn supersedes(&self, command: &Command, asked_at: u64) -> bool {
-        let Command::SelectSource { zone, .. } = command else {
-            return false;
-        };
-        self.asked_at.get(zone).is_some_and(|off| asked_at < *off)
+        let (zones, order) = place(command);
+        zones.iter().any(|zone| {
+            let is_before_off = self.asked_at.get(zone).is_some_and(|off| asked_at < *off);
+            let source = self.dropped_sources.get(zone);
+            let source_dropped = source.is_some_and(|source| *source < asked_at);
+            let is_pointless =
+                order == Order::Source || (order == Order::PerSource && source_dropped);
+            is_before_off && is_pointless
+        })
     }
 }
 
@@ -336,6 +353,9 @@ pub(super) fn moves_besides(command: &Command, change: &StateChange) -> bool {
                 StateChange::SpeakerSetup(_) | StateChange::DiracActiveSlot(_)
             ) || is_of_the_graphic_eq(change)
         }
+        Command::SetAudyssey(AudysseySetting::DynamicEq(true)) => {
+            matches!(change, StateChange::MultEq(_))
+        }
         _ => false,
     }
 }
@@ -358,7 +378,13 @@ fn is_moved_by_all_zone_stereo(change: &StateChange) -> bool {
 /// The values the receiver keeps per source, as the receiver reports them.
 fn is_per_source_value(change: &StateChange) -> bool {
     match change {
-        StateChange::SoundMode(_) | StateChange::DiracActiveSlot(_) => true,
+        StateChange::SoundMode(_)
+        | StateChange::SubwooferLevel { .. }
+        | StateChange::DiracActiveSlot(_)
+        | StateChange::DynamicEq(_)
+        | StateChange::DynamicVolume(_)
+        | StateChange::MultEq(_)
+        | StateChange::ReferenceLevel(_) => true,
         StateChange::SoundDetail(detail) => detail.kind() == SoundDetailKind::BassSync,
         StateChange::DeviceDetail(detail) => is_kept_per_source(detail.kind()),
         StateChange::SetupValue(line) => {
@@ -461,6 +487,14 @@ mod tests {
             Command::SelectSoundModeCategory(KnownSoundModeCategory::Movie),
             Command::StepSoundMode { forward: true },
             Command::DiracSlot(Some(1)),
+            Command::SubwooferLevel {
+                index: 1,
+                level: level(),
+            },
+            Command::SetAudyssey(AudysseySetting::DynamicEq(true)),
+            Command::SetAudyssey(AudysseySetting::MultEq(
+                denon_protocol::KnownMultEqMode::Flat,
+            )),
             Command::SetSoundDetail(SoundDetail::BassSync(1)),
             Command::SetDeviceDetail(DeviceDetail::Upscaler(true)),
             Command::SetSetupValue {
@@ -521,10 +555,6 @@ mod tests {
                 Command::ToneControl(true),
                 Command::Bass(1),
                 Command::Treble(1),
-                Command::SubwooferLevel {
-                    index: 1,
-                    level: level(),
-                },
                 Command::SubwooferMode(true),
                 Command::Lfe(-1),
                 Command::StepChannelLevel {
@@ -649,7 +679,11 @@ mod tests {
             }
             for command in switching_off(held) {
                 assert!(is_dropped_by(&select(held), &command), "{command:?}");
-                assert!(!is_dropped_by(&recall(held), &command), "{command:?}");
+                assert!(is_dropped_by(&recall(held), &command), "{command:?}");
+                assert!(
+                    !is_dropped_by(&recall(other), &command)
+                        || command == Command::SystemPower { on: false }
+                );
             }
             let source_moves_volume = held == Zone::Zone2;
             for command in volumes_of(held) {
@@ -664,7 +698,8 @@ mod tests {
         }
     }
 
-    /// Queued in the order source, what belongs to it, recall, what belongs to the recall's source.
+    /// Queued in the order source, what belongs to it, recall, what belongs to the recall's source:
+    /// switching off makes the recall as pointless as the source.
     #[test]
     fn switching_off_drops_what_belongs_to_a_dropped_source_only() {
         for off in switching_off(Zone::Main) {
@@ -673,11 +708,11 @@ mod tests {
                 assert!(!dropping.drops(&command), "{command:?} without a source");
                 assert!(dropping.drops(&select(Zone::Main)));
                 assert!(dropping.drops(&command), "{command:?}");
-                assert!(!dropping.drops(&Command::QuickSelectRecall {
+                assert!(dropping.drops(&Command::QuickSelectRecall {
                     zone: Zone::Main,
                     slot: 1
                 }));
-                assert!(!dropping.drops(&command), "{command:?} after a recall");
+                assert!(dropping.drops(&command), "{command:?} after a recall");
             }
             let mut dropping = Dropping::by(&off);
             assert!(dropping.drops(&select(Zone::Main)));
@@ -876,6 +911,12 @@ mod tests {
                 Vec::new(),
             ),
             (Command::Lfe(-1), Vec::new()),
+            (
+                Command::SetAudyssey(AudysseySetting::DynamicEq(true)),
+                vec![Command::SetAudyssey(AudysseySetting::MultEq(
+                    denon_protocol::KnownMultEqMode::Flat,
+                ))],
+            ),
         ];
         let sets = || {
             ZONES

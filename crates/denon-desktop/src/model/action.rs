@@ -11,19 +11,18 @@ use denon_core::{
     SETTABLE_SOUND_DETAILS, SETTABLE_ZONE2_SETTINGS, SetupValueKind, SignalFormat, SoundDetail,
     SoundDetailKind, SoundMode, Source, SourceName, SpeakerCurves, TACTILE_LEVEL_DECIBELS,
     TriggerEntry, Volume, ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone,
-    Zone2Channel, Zone2Setting, Zone2SettingKind, check_step, check_volume,
-    is_settable_setup_value, offered_crossover_hertz, starts_all_zone_stereo, takes_trigger_sets,
+    Zone2Channel, Zone2Setting, Zone2SettingKind, check_step, check_volume, device_detail_refusal,
+    is_settable_setup_value, offered_crossover_hertz, sound_detail_refusal, starts_all_zone_stereo,
+    takes_trigger_sets,
 };
 
 use super::device::DeviceModel;
-use super::device_details;
 use super::hdmi::HdmiSettingKind;
 use super::history::DecidedValues;
 use super::inputs::InputValue;
 use super::library::LibraryChange;
 use super::pending::RequestId;
 use super::setup_values::{refusal_now, switches_hdmi_control_on};
-use super::sound_details;
 use crate::settings::KeptCableTest;
 use crate::text::Text;
 
@@ -772,8 +771,8 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
         }
         Action::SetSoundDetail(detail) => {
             require_settable(SETTABLE_SOUND_DETAILS.contains(&detail.kind()))?;
-            if let Some(reason) = sound_details::refusal_now(&model.state, detail.kind()) {
-                return Err(Refusal::NotNow(reason));
+            if let Some(reason) = sound_detail_refusal(&model.state, detail.kind()) {
+                return Err(Refusal::NotNow(reason.into()));
             }
             Command::SetSoundDetail(*detail)
         }
@@ -783,8 +782,8 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
         }
         Action::SetDeviceDetail(detail) => {
             require_settable(SETTABLE_DEVICE_DETAILS.contains(&detail.kind()))?;
-            if let Some(reason) = device_details::refusal_now(&model.state.device, detail.kind()) {
-                return Err(Refusal::NotNow(reason));
+            if let Some(reason) = device_detail_refusal(&model.state.device, detail.kind()) {
+                return Err(Refusal::NotNow(reason.into()));
             }
             Command::SetDeviceDetail(*detail)
         }
@@ -864,6 +863,7 @@ mod tests {
                 state,
                 capabilities: None,
                 speaker_map_expected: false,
+                details_expected: false,
                 hdmi_read: Default::default(),
                 dirac_slot_awaited: false,
             },

@@ -1,0 +1,77 @@
+package io.github.varitras.denoncontrol.ui
+
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import io.github.varitras.denoncontrol.music.MusicModel
+import io.github.varitras.denoncontrol.receiver.AppState
+import io.github.varitras.denoncontrol.receiver.ConnectionState
+import io.github.varitras.denoncontrol.receiver.ReceiverConnection
+import io.github.varitras.denoncontrol.settings.AccentSource
+import io.github.varitras.denoncontrol.tiles.HomeModel
+import io.github.varitras.denoncontrol.tiles.HomeState
+import io.github.varitras.denoncontrol.tiles.PageId
+import io.github.varitras.denoncontrol.ui.theme.DenonControlTheme
+import io.github.varitras.denoncontrol.ui.theme.accentOf
+import io.github.varitras.denoncontrol.ui.theme.wallpaperAccent
+
+@Composable
+fun App(
+    state: AppState,
+    model: ReceiverConnection,
+    home: HomeState,
+    homeModel: HomeModel,
+    musicModel: MusicModel,
+    system: SystemActions
+) {
+    val navigation = rememberNavigation()
+    Look(home, navigation) {
+        val connectionActions = remember(model) {
+            ConnectionActions(model::reconnect, search = model::openSetup, resetDevices = model::resetDevices)
+        }
+        val status = statusOf(state.connection, connectionActions, system)
+        when (state.connection) {
+            ConnectionState.Starting -> Box(Modifier.fillMaxSize())
+
+            is ConnectionState.PermissionMissing, is ConnectionState.DevicesUnreadable ->
+                status?.let { StatusPage(it, Modifier.safeDrawingPadding()) }
+
+            ConnectionState.NoReceiver -> Setup(state, model, system, close = null)
+
+            else -> when {
+                state.isAdding -> Setup(state, model, system, model::closeSetup)
+                !home.isOpened -> Box(Modifier.fillMaxSize())
+                else -> Pages(state, model, home, homeModel, musicModel, navigation, status, system)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Setup(state: AppState, model: ReceiverConnection, system: SystemActions, close: (() -> Unit)?) = SetupPage(
+    state.setup,
+    state.hasNetwork,
+    SetupActions(
+        search = model::search,
+        add = model::add,
+        checkAddress = model::checkAddress,
+        openWifiSettings = system.openWifiSettings,
+        close = close
+    )
+)
+
+/** Where the music is on the screen, the accent comes from its cover, if it can be read on it. */
+@Composable
+private fun Look(home: HomeState, navigation: Navigation, content: @Composable () -> Unit) {
+    val isDark = isSystemInDarkTheme()
+    val isMusicPage = navigation.page == Page.Start && home.page.id == PageId.Music
+    val isWanted = home.settings?.takesCoverColour == true && (isMusicPage || navigation.isPlayerOpen)
+    val hue = home.cover?.hue?.takeIf { isWanted }
+    val ofCover = remember(hue, isDark) { hue?.let { accentOf(it, isDark) } }
+    val usual = if (home.settings?.accent == AccentSource.Wallpaper) wallpaperAccent(isDark) else null
+    DenonControlTheme(isDark, ofCover ?: usual, content = content)
+}

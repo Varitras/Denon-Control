@@ -7,6 +7,7 @@ use denon_protocol::{QueryTarget, Zone};
 /// Firmware comes first: its multi-line answer must be complete before the round ends, and
 /// the identity it completes exists by then. Queries the model does not support (zone 2,
 /// Dirac) are refused by the encoder and skipped.
+/// What a person looks for first follows: the round takes seconds, and every answer shows at once.
 pub(super) const SYNCHRONISATION_QUERIES: [QueryTarget; 38] = [
     QueryTarget::Firmware,
     QueryTarget::SystemPower,
@@ -16,6 +17,14 @@ pub(super) const SYNCHRONISATION_QUERIES: [QueryTarget; 38] = [
     QueryTarget::MainSource,
     QueryTarget::SoundMode,
     QueryTarget::SoundModeCategory,
+    QueryTarget::SampleRate,
+    QueryTarget::ChannelLayout,
+    QueryTarget::InputChannels,
+    QueryTarget::ActiveSpeakers,
+    QueryTarget::Resolution,
+    QueryTarget::SourceNames,
+    QueryTarget::SourceUsage,
+    QueryTarget::DiracSlot,
     QueryTarget::Zone2,
     QueryTarget::Mute(Zone::Zone2),
     QueryTarget::Sleep(Zone::Main),
@@ -36,16 +45,21 @@ pub(super) const SYNCHRONISATION_QUERIES: [QueryTarget; 38] = [
     QueryTarget::AutoStandby,
     QueryTarget::OnScreenMenu,
     QueryTarget::Zone2QuickSelect,
-    QueryTarget::DiracSlot,
     QueryTarget::DiracSlots,
     QueryTarget::DiracLayoutChanges,
-    QueryTarget::SampleRate,
-    QueryTarget::ChannelLayout,
-    QueryTarget::InputChannels,
-    QueryTarget::ActiveSpeakers,
-    QueryTarget::Resolution,
-    QueryTarget::SourceNames,
-    QueryTarget::SourceUsage,
+];
+
+/// What a remote control needs at once, and no device info is needed to ask for it.
+pub(super) const VOLUME_FIRST_QUERIES: [QueryTarget; 2] =
+    [QueryTarget::MainZonePower, QueryTarget::MainVolume];
+
+/// The same for `Startup::FullEarly`: every model answers these.
+pub(super) const ASKED_AHEAD_QUERIES: [QueryTarget; 5] = [
+    QueryTarget::MainZonePower,
+    QueryTarget::MainVolume,
+    QueryTarget::Mute(Zone::Main),
+    QueryTarget::MainSource,
+    QueryTarget::SoundMode,
 ];
 
 /// What a one-shot command needs: the power state it is refused on, and the volume of each
@@ -103,6 +117,41 @@ impl Synchronisation {
             return Progress::Complete;
         }
         Progress::Failed
+    }
+}
+
+/// What became of the questions asked before the first round, so that it does not ask them again.
+#[derive(Debug, Default)]
+pub(super) struct AskedAhead {
+    outstanding: Vec<(u64, QueryTarget)>,
+    answered: Vec<QueryTarget>,
+}
+
+impl AskedAhead {
+    pub fn track(&mut self, ticket: u64, target: QueryTarget) {
+        self.outstanding.push((ticket, target));
+    }
+
+    /// One that stayed without an answer is forgotten, and the round asks it again.
+    pub fn on_resolved(&mut self, ticket: u64, confirmed: bool) {
+        let place = self.outstanding.iter().position(|(its, _)| *its == ticket);
+        let Some((_, target)) = place.map(|place| self.outstanding.remove(place)) else {
+            return;
+        };
+        if confirmed {
+            self.answered.push(target);
+        }
+    }
+
+    pub fn is_answered(&self, target: QueryTarget) -> bool {
+        self.answered.contains(&target)
+    }
+
+    /// The ticket of a question still without an answer.
+    pub fn ticket(&self, target: QueryTarget) -> Option<u64> {
+        let mut outstanding = self.outstanding.iter();
+        let found = outstanding.find(|(_, asked)| *asked == target);
+        found.map(|(ticket, _)| *ticket)
     }
 }
 

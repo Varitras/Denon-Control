@@ -129,6 +129,12 @@ impl ConnectionMachine {
         }
     }
 
+    /// The round gets the whole deadline: connecting and the reads before it take seconds of
+    /// their own, and commands sent meanwhile make the round longer.
+    pub fn on_first_round_started(&mut self, now: Instant) {
+        self.connect_started = Some(now);
+    }
+
     pub fn connect_deadline_passed(&self, now: Instant) -> bool {
         let connecting = matches!(
             self.state,
@@ -300,6 +306,18 @@ mod tests {
         machine.on_shutdown();
         assert_eq!(machine.state(), ConnectionState::Disconnected);
         assert_eq!(machine.next_check_at(), None);
+    }
+
+    /// The device info read before the round can take seconds of its own.
+    #[test]
+    fn the_first_round_has_its_own_deadline() {
+        let start = Instant::now();
+        let mut machine = ConnectionMachine::new();
+        machine.on_connect_started(start);
+        machine.on_connected();
+        machine.on_first_round_started(start + seconds(4));
+        assert!(!machine.connect_deadline_passed(start + seconds(13)));
+        assert!(machine.connect_deadline_passed(start + seconds(14)));
     }
 
     #[test]

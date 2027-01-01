@@ -4,8 +4,10 @@
 
 use std::collections::BTreeMap;
 
-use denon_protocol::{BROWSE_COMMAND, LIBRARY_DISPLAY_LIMIT};
+use denon_protocol::{BROWSE_COMMAND, HistoryKind, LIBRARY_DISPLAY_LIMIT, LibrarySection};
 use serde_json::{Value, json};
+
+use super::heos_browse::SimulatedMusic;
 
 /// The ids `heos_get_music_sources.json` gives the library sources.
 pub(super) const FAVOURITES_SOURCE: &str = "1028";
@@ -25,6 +27,17 @@ const PLAYLIST_TYPE: &str = "playlist";
 pub(super) struct LibraryEntry {
     pub(super) name: String,
     pub(super) id: String,
+    pub(super) picture: Option<String>,
+}
+
+impl From<SimulatedMusic> for LibraryEntry {
+    fn from(music: SimulatedMusic) -> Self {
+        Self {
+            name: music.name,
+            id: music.id,
+            picture: music.picture,
+        }
+    }
 }
 
 fn entries(list: &[(&str, &str)]) -> Vec<LibraryEntry> {
@@ -32,6 +45,7 @@ fn entries(list: &[(&str, &str)]) -> Vec<LibraryEntry> {
         .map(|(name, id)| LibraryEntry {
             name: (*name).to_owned(),
             id: (*id).to_owned(),
+            picture: None,
         })
         .collect()
 }
@@ -68,11 +82,28 @@ pub(super) fn named(names: &[&str], id_prefix: &str) -> Vec<LibraryEntry> {
         .map(|(index, name)| LibraryEntry {
             name: (*name).to_owned(),
             id: format!("{id_prefix}{}", index + 1),
+            picture: None,
         })
         .collect()
 }
 
 impl LibraryModel {
+    pub(super) fn set(&mut self, section: LibrarySection, entries: Vec<SimulatedMusic>) {
+        let list = match section {
+            LibrarySection::Favourites => &mut self.favourites,
+            LibrarySection::History(HistoryKind::Stations) => &mut self.history_stations,
+            LibrarySection::History(HistoryKind::Tracks) => &mut self.history_tracks,
+            LibrarySection::Playlists => &mut self.playlists,
+        };
+        *list = entries.into_iter().map(LibraryEntry::from).collect();
+    }
+
+    /// The picture of the station a request names by its id only.
+    pub(super) fn picture_of(&self, id: &str) -> Option<String> {
+        let mut stations = self.favourites.iter().chain(&self.history_stations);
+        stations.find(|entry| entry.id == id)?.picture.clone()
+    }
+
     /// The `browse/browse` reply for `sid` and `cid`, or the fields of a `fail`.
     pub(super) fn browse(&self, fields: &BTreeMap<&str, &str>) -> Result<String, &'static str> {
         if !self.signed_in {
@@ -107,11 +138,12 @@ impl LibraryModel {
     }
 
     /// Option 19 of `set_service_option`: the playing station joins the favourites once.
-    pub(super) fn add_favourite(&mut self, name: &str, id: &str) {
+    pub(super) fn add_favourite(&mut self, name: &str, id: &str, picture: &str) {
         if !self.favourites.iter().any(|entry| entry.id == id) {
             self.favourites.push(LibraryEntry {
                 name: name.to_owned(),
                 id: id.to_owned(),
+                picture: Some(picture.to_owned()),
             });
         }
     }
@@ -123,10 +155,14 @@ impl LibraryModel {
 }
 
 fn entry_json(entry: &LibraryEntry, kind: &str) -> Value {
-    if kind == PLAYLIST_TYPE {
-        return json!({
-            "container": "yes", "type": kind, "cid": entry.id, "playable": "yes", "name": entry.name
-        });
-    }
-    json!({ "container": "no", "mid": entry.id, "type": kind, "playable": "yes", "name": entry.name })
+    let is_playlist = kind == PLAYLIST_TYPE;
+    let id_key = if is_playlist { "cid" } else { "mid" };
+    json!({
+        "container": if is_playlist { "yes" } else { "no" },
+        id_key: entry.id,
+        "type": kind,
+        "playable": "yes",
+        "name": entry.name,
+        "image_url": entry.picture.as_deref().unwrap_or_default(),
+    })
 }

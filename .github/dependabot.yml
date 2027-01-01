@@ -15,3 +15,11 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+
+  - package-ecosystem: "gradle"
+    directory: "/android"
+    schedule:
+      interval: "monthly"
+    groups:
+      gradle:
+        patterns: ["*"]

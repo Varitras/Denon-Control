@@ -20,6 +20,9 @@ const FIXTURE_FILES: &[&str] = &[
     "x3800h_hdmi_page_burst.txt",
     "x3800h_setup_values.txt",
     "x3600h_setup_values.txt",
+    "x3600h_sound_details.txt",
+    "x3600h_device_details.txt",
+    "x3600h_sound_settings.txt",
     "x3800h_all_zone_stereo.txt",
     "x3800h_bluetooth_headphones.txt",
 ];

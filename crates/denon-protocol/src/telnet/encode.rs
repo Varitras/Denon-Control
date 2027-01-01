@@ -5,13 +5,13 @@ use super::parse::{FIRST_SUBWOOFER, OFF, ON, SOURCE_DELETED, SOURCE_IN_USE, STAN
 use crate::change::{KnownSoundModeCategory, KnownSource, SoundMode, Source, StateChange, Zone};
 use crate::command::{Command, MenuKey, QueryTarget};
 use crate::device_detail::SETTABLE_DEVICE_DETAILS;
-use crate::equalizer::{EQUALIZER_TENTHS, EqualizerCurve, equalizer_decibels, is_on_a_step};
+use crate::equalizer::{
+    EQUALIZER_TENTHS, EqualizerCurve, equalizer_decibels, is_on_a_step, takes_equalizer_curves,
+};
 use crate::hdmi_diagnostics::offers_hdmi_diagnostics;
 use crate::hdmi_info::{HdmiOutput, HdmiSignalField, HdmiTelevisionField};
 use crate::level::LEVEL_ZERO;
-use crate::setup_value::{
-    SetupQuery, is_settable_setup_value, set_form, set_line, takes_tried_sets,
-};
+use crate::setup_value::{SetupQuery, is_settable_setup_value, set_form, set_line};
 use crate::sound_detail::SETTABLE_SOUND_DETAILS;
 use crate::sound_mode_menu::is_directly_settable;
 use crate::source_setup::ConnectorKind;
@@ -26,6 +26,7 @@ use crate::{Capabilities, ChannelLevel, ProtocolError, Volume};
 
 const CAPABILITIES_UNKNOWN: &str = "capabilities not yet known";
 const NO_DIRAC: &str = "Dirac Live is not available on this model";
+const NO_AUDYSSEY: &str = "Audyssey cannot be set on this model";
 const NO_ZONE2: &str = "zone 2 is not available on this model";
 const NO_HDMI_DIAGNOSTICS: &str = "the HDMI diagnostics were never tried on this model";
 const FOLLOW_MAIN_ZONE: &str = "following the main zone is a zone 2 source";
@@ -93,6 +94,7 @@ const DISTANCE_MINIMUM_RAW: u16 = 0;
 
 enum Requirement {
     Dirac,
+    Audyssey,
     Zone2,
     HdmiDiagnostics,
 }
@@ -109,6 +111,8 @@ impl Requirement {
         let known = capabilities.ok_or_else(|| unsupported(CAPABILITIES_UNKNOWN))?;
         let (available, reason) = match self {
             Self::Dirac => (known.has_dirac, NO_DIRAC),
+            // The X3800H names Audyssey beside Dirac and took none of its sets (2026-10-23).
+            Self::Audyssey => (known.has_audyssey && !known.has_dirac, NO_AUDYSSEY),
             Self::Zone2 => (known.has_zone2(), NO_ZONE2),
             Self::HdmiDiagnostics => (offers_hdmi_diagnostics(capabilities), NO_HDMI_DIAGNOSTICS),
         };
@@ -175,6 +179,7 @@ fn requirement(command: &Command) -> Option<Requirement> {
             | QueryTarget::DiracLayoutChanges
             | QueryTarget::DiracSlotsPerSource,
         ) => Some(Requirement::Dirac),
+        Command::SetAudyssey(_) => Some(Requirement::Audyssey),
         Command::SystemPower { .. }
         | Command::SelectSoundMode(_)
         | Command::ToneControl(_)
@@ -468,6 +473,12 @@ fn encode_line(
         }
         Command::SelectSource { zone, source } => select_source(*zone, source),
         Command::SelectSoundMode(mode) => select_sound_mode(mode),
+        Command::SetAudyssey(setting) => {
+            if !setting.is_in_set_range() {
+                return Err(unsupported(VALUE_NOT_IN_SHEET));
+            }
+            Ok(setting.to_telnet())
+        }
         Command::ToneControl(on) => Ok(format!("{TONE_CONTROL}{}", switch_token(*on))),
         Command::Bass(decibels) => bass_treble(BASS, *decibels),
         Command::Treble(decibels) => bass_treble(TREBLE, *decibels),
@@ -790,7 +801,7 @@ fn equalizer_curve(
     curve: &EqualizerCurve,
     capabilities: Option<&Capabilities>,
 ) -> Result<String, ProtocolError> {
-    if !takes_tried_sets(capabilities) {
+    if !takes_equalizer_curves(capabilities) {
         return Err(unsupported(NOT_SETTABLE));
     }
     if !curve.target.has_a_curve() {

@@ -45,7 +45,10 @@ pub use appcommand::{
     MAXIMUM_APP_COMMANDS_PER_REQUEST, app_command_0300_commands_request, app_command_0300_request,
     app_command_request, parse_app_command_response,
 };
-pub use audyssey::parse_audyssey_setup;
+pub use audyssey::{
+    AudysseySetting, AudysseySettingKind, REFERENCE_LEVEL_DECIBELS, SETTABLE_MULT_EQ_MODES,
+    parse_audyssey_setup,
+};
 pub use bluetooth_status::{
     BLUETOOTH_STATUS_ACTION, BLUETOOTH_STATUS_PATH, bluetooth_status_request,
     parse_headphones_searched,
@@ -65,7 +68,7 @@ pub use dirac::{DiracChannel, DiracSlot, parse_dirac_slots};
 pub use equalizer::{
     EQUALIZER_BAND_HERTZ, EQUALIZER_STEP_TENTHS, EQUALIZER_TENTHS, EqualizerBands, EqualizerCurve,
     EqualizerSpeakers, EqualizerTarget, EqualizerTargets, SpeakerCurves, equalizer_decibels,
-    equalizer_targets,
+    equalizer_targets, takes_equalizer_curves,
 };
 pub use hdmi_diagnostics::{HdmiList, LastInputTest, offers_hdmi_diagnostics};
 pub use hdmi_info::{
@@ -135,7 +138,9 @@ pub use sound_detail_availability::{
     Availability, SOUND_DETAIL_AVAILABILITY, parse_sound_detail_availability,
     sound_detail_availability_requests,
 };
-pub use sound_mode_menu::{MENU_NAMES, MenuMode, is_directly_settable, menu_sound_mode};
+pub use sound_mode_menu::{
+    MENU_NAMES, MenuMode, is_directly_settable, menu_matches_sound_mode, menu_sound_mode,
+};
 pub use source_setup::{
     Connector, ConnectorKind, HDMI_SETTING_SOURCES, HdcpSetting, SOURCE_LEVEL_DECIBELS,
     SOURCE_NAME_LIMIT, SignalFormat, SourceInputMode, SourceName, SourceNameProblem,

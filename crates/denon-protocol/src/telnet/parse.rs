@@ -1,6 +1,9 @@
 use std::str::FromStr;
 
 use super::ignored::IGNORED_FAMILIES;
+use crate::audyssey::{
+    DYNAMIC_EQ_PREFIX, DYNAMIC_VOLUME_PREFIX, MULT_EQ_PREFIX, REFERENCE_LEVEL_PREFIX,
+};
 use crate::change::{
     AutoStandby, Channel, DeviceIdentifier, DimmerLevel, DynamicVolumeLevel, EcoMode, MultEqMode,
     SleepTimer, SoundMode, SoundModeCategory, SoundModeMenuEntry, Source, StateChange, Zone,
@@ -113,17 +116,17 @@ const RULES: &[(&str, Rule)] = &[
     ("Z2STBY", |value| {
         zone2_setting(Zone2Setting::auto_standby(value))
     }),
-    ("PSDYNEQ ", |value| {
+    (DYNAMIC_EQ_PREFIX, |value| {
         switch(value).map(StateChange::DynamicEq)
     }),
-    ("PSDYNVOL ", |value| {
+    (DYNAMIC_VOLUME_PREFIX, |value| {
         non_empty(value)
             .map(|level| StateChange::DynamicVolume(DynamicVolumeLevel::from_token(level)))
     }),
-    ("PSMULTEQ:", |value| {
+    (MULT_EQ_PREFIX, |value| {
         non_empty(value).map(|mode| StateChange::MultEq(MultEqMode::from_token(mode)))
     }),
-    ("PSREFLEV ", |value| {
+    (REFERENCE_LEVEL_PREFIX, |value| {
         number(value).map(StateChange::ReferenceLevel)
     }),
     ("PSTONE CTRL ", |value| {

@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
@@ -102,7 +102,7 @@ impl HostAddresses {
     }
 
     /// Whether the receiver found at `found` is the one configured as `configured`.
-    fn same_receiver(&self, configured: &str, found: &str) -> bool {
+    pub fn same_receiver(&self, configured: &str, found: &str) -> bool {
         if same_host(configured, found) {
             return true;
         }
@@ -127,12 +127,7 @@ pub fn plan_changes(
     found: &[FoundReceiver],
     addresses: &HostAddresses,
 ) -> Vec<DeviceChange> {
-    let mut taken: BTreeSet<String> = configuration
-        .devices
-        .iter()
-        .map(|device| device.name.to_ascii_lowercase())
-        .collect();
-    taken.insert(RESERVED_NAME.to_owned());
+    let mut taken = taken_names(configuration);
     let recognised: Vec<Option<&DeviceConfiguration>> = found
         .iter()
         .map(|receiver| recognise(configuration, found, receiver, addresses))
@@ -162,14 +157,31 @@ pub fn plan_changes(
             });
             continue;
         }
-        let name = unique_name(receiver, &taken);
-        taken.insert(name.to_ascii_lowercase());
-        changes.push(DeviceChange::Add(FoundReceiver {
-            name,
-            ..receiver.clone()
-        }));
+        let addition = with_free_name(receiver, &taken);
+        taken.insert(addition.name.to_ascii_lowercase());
+        changes.push(DeviceChange::Add(addition));
     }
     changes
+}
+
+/// Adds the receiver beside the configured ones, whichever of them it resembles; its name is made
+/// distinct as in [`plan_changes`]. For one the user was shown as new before.
+pub fn plan_addition(configuration: &Configuration, receiver: &FoundReceiver) -> DeviceChange {
+    DeviceChange::Add(with_free_name(receiver, &taken_names(configuration)))
+}
+
+/// In lower case.
+fn taken_names(configuration: &Configuration) -> BTreeSet<String> {
+    let devices = configuration.devices.iter();
+    let names = devices.map(|device| device.name.to_ascii_lowercase());
+    names.chain([RESERVED_NAME.to_owned()]).collect()
+}
+
+fn with_free_name(receiver: &FoundReceiver, taken: &BTreeSet<String>) -> FoundReceiver {
+    FoundReceiver {
+        name: unique_name(receiver, taken),
+        ..receiver.clone()
+    }
 }
 
 fn recognise<'a>(
@@ -243,8 +255,14 @@ pub fn create_configuration(path: &Path, receivers: &[FoundReceiver]) -> io::Res
     let text = configuration_snippet(receivers);
     Configuration::from_toml(&text)
         .map_err(|error| io::Error::new(ErrorKind::InvalidInput, error.to_string()))?;
-    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
-    file.write_all(text.as_bytes())
+    write_flushed(File::create_new(path)?, &text)
+}
+
+/// Waits until the text is on the disk: after a power failure or an empty phone battery a file that
+/// was only handed to the system can be there without its content.
+fn write_flushed(mut file: File, text: &str) -> io::Result<()> {
+    file.write_all(text.as_bytes())?;
+    file.sync_all()
 }
 
 /// Applies the changes to the existing file and returns the configuration that was written. The
@@ -471,7 +489,9 @@ fn write_with_backup(path: &Path, text: &str) -> io::Result<()> {
     let backup = free_backup_path(path)?;
     fs::copy(path, backup)?;
     let temporary = sibling(path, TEMPORARY_SUFFIX);
-    let written = fs::write(&temporary, text).and_then(|()| fs::rename(&temporary, path));
+    let written = File::create(&temporary)
+        .and_then(|file| write_flushed(file, text))
+        .and_then(|()| fs::rename(&temporary, path));
     if written.is_err() {
         let _ = fs::remove_file(&temporary);
     }

@@ -30,8 +30,12 @@ const ALL_ZONE_STEREO_BURST: &[&str] = &["PSDRC", "PSLFE", "PSBAS", "PSTRE", "PS
 const ON: &str = "ON";
 const OFF: &str = "OFF";
 const STANDBY: &str = "STANDBY";
-const VOLUME_UP: &str = "MVUP";
-const VOLUME_DOWN: &str = "MVDOWN";
+const VOLUME_STEPS: [(&str, Zone, bool); 4] = [
+    ("MVUP", Zone::Main, true),
+    ("MVDOWN", Zone::Main, false),
+    ("Z2UP", Zone::Zone2, true),
+    ("Z2DOWN", Zone::Zone2, false),
+];
 const EQUALIZER_SPEAKERS: &str = "SSGEQSPS";
 /// Measured 2026-12-24 on the X3800H: a graphic EQ set is echoed after 0.07-0.21 s and a query
 /// answered as fast; a long list of curves takes up to another 0.7 s.
@@ -78,6 +82,8 @@ const SOUND_MODE_MENU_ANSWER: Duration = Duration::from_millis(1600);
 const SOUND_MODE_MENU_QUERY: &str = "OPSMLALL ?";
 const LFE_PREFIX: &str = "PSLFE ";
 const AUDIO_MENU_PREFIX: &str = "SSAUDSTS ";
+/// Counted from 0.
+const AUDIO_MENU_EQUALIZER_DIGIT: usize = 9;
 const DIRAC_PREFIX: &str = "PSDIRAC ";
 const DIRAC_OFF_LINE: &str = "PSDIRAC OFF";
 /// Measured 2026-12-13 on the X3800H, whose filters had lost their calibration validity: a slot
@@ -86,9 +92,18 @@ const DIRAC_OFF_LINE: &str = "PSDIRAC OFF";
 const DIRAC_SWITCH_FALLS_OFF_AFTER: Duration = Duration::from_millis(225);
 const MULTEQ_PREFIX: &str = "PSMULTEQ:";
 const MULTEQ_OFF_LINE: &str = "PSMULTEQ:OFF";
+const MULTEQ_ON_LINE: &str = "PSMULTEQ:AUDYSSEY";
+const DYNAMIC_EQ_PREFIX: &str = "PSDYNEQ ";
+const DYNAMIC_EQ_ON_LINE: &str = "PSDYNEQ ON";
+const DYNAMIC_VOLUME_PREFIX: &str = "PSDYNVOL ";
+const REFERENCE_LEVEL_PREFIX: &str = "PSREFLEV ";
+/// Measured 2027-01-01 on the X3600H: a set of an Audyssey value is echoed after 0.05-0.13 s.
+const AUDYSSEY_ECHO: Duration = Duration::from_millis(100);
 const CHANNEL_LAYOUT_PREFIX: &str = "SSINFAISFOR ";
 const INPUT_RESOLUTION_PREFIX: &str = "SSINFSIGRES I";
 const OUTPUT_RESOLUTION_PREFIX: &str = "SSINFSIGRES O";
+const INPUT_HDR_PREFIX: &str = "SSINFSIGHDR I";
+const OUTPUT_HDR_PREFIX: &str = "SSINFSIGHDR O";
 const DIMMER_PREFIX: &str = "DIM ";
 const AUTO_STANDBY_PREFIX: &str = "STBY";
 const ON_SCREEN_MENU_PREFIX: &str = "MNMEN";
@@ -301,7 +316,7 @@ impl TelnetSide {
             let real_limit = inner.state.maximum_volume_line();
             self.follow_with_volume_limits(pair, real_limit);
         }
-        if inner.state.curves_follow_equalizer_speakers && is_of_the_graphic_eq(&line) {
+        if is_of_the_graphic_eq(&line) {
             self.send_equalizer_lines(&mut inner, lines);
             return;
         }
@@ -427,6 +442,17 @@ impl TelnetSide {
         self.clients.broadcast(&encode(&[line.to_owned()]));
     }
 
+    pub(super) fn replace_sound_mode_menu(&self, list: &str) {
+        let Some(menu) = MenuModel::from_fixture(list) else {
+            return;
+        };
+        let lines = menu.announcement();
+        let mut inner = lock(&self.inner);
+        inner.state.sound_mode = Some(SoundMode::from_token(&menu.active_token()));
+        inner.state.sound_mode_menu = Some(menu);
+        self.clients.broadcast(&encode(&lines));
+    }
+
     pub(super) fn change_in_setup_menu(&self, name: &str, value: &str) {
         lock(&self.inner)
             .state
@@ -482,11 +508,21 @@ impl TelnetSide {
     }
 
     pub(super) fn set_resolution(&self, input: &str, output: &str) {
+        self.set_both_sides(
+            [INPUT_RESOLUTION_PREFIX, OUTPUT_RESOLUTION_PREFIX],
+            [input, output],
+        );
+    }
+
+    pub(super) fn set_hdr(&self, input: &str, output: &str) {
+        self.set_both_sides([INPUT_HDR_PREFIX, OUTPUT_HDR_PREFIX], [input, output]);
+    }
+
+    fn set_both_sides(&self, prefixes: [&str; 2], values: [&str; 2]) {
         let state = &mut lock(&self.inner).state;
-        let input_line = format!("{INPUT_RESOLUTION_PREFIX}{input}");
-        let output_line = format!("{OUTPUT_RESOLUTION_PREFIX}{output}");
-        state.replace_static(INPUT_RESOLUTION_PREFIX, &input_line);
-        state.replace_static(OUTPUT_RESOLUTION_PREFIX, &output_line);
+        for (prefix, value) in prefixes.into_iter().zip(values) {
+            state.replace_static(prefix, &format!("{prefix}{value}"));
+        }
     }
 
     pub(super) fn sent_lines(&self) -> Vec<(Instant, String)> {
@@ -495,6 +531,10 @@ impl TelnetSide {
 
     pub(super) fn set_unanswered(&self, lines: &[&str]) {
         lock(&self.inner).unanswered = lines.iter().map(|line| (*line).to_owned()).collect();
+    }
+
+    pub(super) fn set_audyssey_calibrated(&self, calibrated: bool) {
+        lock(&self.inner).state.takes_audyssey_sets = calibrated;
     }
 
     pub(super) fn set_silently_taken(&self, lines: &[&str]) {
@@ -562,6 +602,7 @@ pub(super) struct TelnetState {
     /// Lines the simulator only replays as query answers, in fixture order.
     static_lines: Vec<String>,
     curves_follow_equalizer_speakers: bool,
+    takes_audyssey_sets: bool,
 }
 
 impl TelnetState {
@@ -584,6 +625,7 @@ impl TelnetState {
             device_details: Vec::new(),
             static_lines: Vec::new(),
             curves_follow_equalizer_speakers: false,
+            takes_audyssey_sets: false,
         };
         let lines: Vec<&str> = fixture.lines().filter(|line| !line.is_empty()).collect();
         let mut seen_families: HashSet<&str> = HashSet::new();
@@ -750,16 +792,19 @@ impl TelnetState {
         Some(self.static_answer(TRIGGER_PREFIX))
     }
 
-    /// Measured 2026-12-24: a curve is echoed, the setting also sends the list it names. Never
-    /// tried on the X3600H.
+    /// Measured 2026-12-24: a curve is echoed, the setting also sends the list it names. On the X3600H
+    /// (2027-01-01) the curve of the front pair was echoed; the setting was never tried there.
     fn apply_equalizer(&mut self, setup: &SetupLine, line: &str) -> Option<Vec<String>> {
         let (name, _) = line.rsplit_once(' ')?;
         let prefix = format!("{name} ");
         let is_known = !self.static_answer(&prefix).is_empty();
-        if !self.curves_follow_equalizer_speakers || !is_known {
+        if !is_known {
             return None;
         }
         if setup.kind == SetupValueKind::EqualizerSpeakers {
+            if !self.curves_follow_equalizer_speakers {
+                return None;
+            }
             self.replace_static(&prefix, line);
             return Some(self.equalizer_answer());
         }
@@ -882,8 +927,8 @@ impl TelnetState {
     }
 
     fn apply_command(&mut self, line: &str) -> Vec<String> {
-        if line == VOLUME_UP || line == VOLUME_DOWN {
-            return self.step_volume(line == VOLUME_UP);
+        if let Some((zone, up)) = volume_step(line) {
+            return self.step_volume(zone, up);
         }
         if let Some(lines) = self.step_channel_level(line) {
             return lines;
@@ -1067,6 +1112,9 @@ impl TelnetState {
         if let StateChange::SetupValue(setup) = change {
             return self.apply_setup_value(setup, line);
         }
+        if let Some(lines) = self.apply_audyssey(change, line) {
+            return Some(lines);
+        }
         if let Some(lines) = self.apply_source_setup(change) {
             return Some(lines);
         }
@@ -1088,7 +1136,54 @@ impl TelnetState {
             _ => return None,
         };
         self.replace_static(prefix, line);
+        if prefix == DIRAC_PREFIX {
+            self.follow_room_correction();
+        }
         Some(vec![line.to_owned()])
+    }
+
+    /// Measured 2026-12-24 on the X3800H: the audio menu offers the graphic EQ with room correction off
+    /// and greys it with it on.
+    fn follow_room_correction(&mut self) {
+        let digit = if self.room_correction_active() {
+            "1"
+        } else {
+            "2"
+        };
+        let place = AUDIO_MENU_PREFIX.len() + AUDIO_MENU_EQUALIZER_DIGIT;
+        let menus = self.static_lines.iter_mut();
+        for menu in menus.filter(|line| line.starts_with(AUDIO_MENU_PREFIX)) {
+            if menu.len() > place {
+                menu.replace_range(place..=place, digit);
+            }
+        }
+    }
+
+    /// Measured 2027-01-01 on the X3600H: with a calibration every value is echoed, the reference level
+    /// only while Dynamic EQ is on. Dynamic EQ switches MultEQ on first, in the mode it had before;
+    /// only the reference mode was seen to come back. Without a calibration nothing is taken (X3800H,
+    /// 2026-10-23).
+    fn apply_audyssey(&mut self, change: &StateChange, line: &str) -> Option<Vec<String>> {
+        let prefix = match change {
+            StateChange::DynamicEq(_) => DYNAMIC_EQ_PREFIX,
+            StateChange::DynamicVolume(_) => DYNAMIC_VOLUME_PREFIX,
+            StateChange::MultEq(_) => MULTEQ_PREFIX,
+            StateChange::ReferenceLevel(_) => REFERENCE_LEVEL_PREFIX,
+            _ => return None,
+        };
+        let holds = |held: &str| self.static_lines.iter().any(|known| known == held);
+        let needs_dynamic_eq = prefix == REFERENCE_LEVEL_PREFIX;
+        let is_ignored = needs_dynamic_eq && !holds(DYNAMIC_EQ_ON_LINE);
+        if !self.takes_audyssey_sets || is_ignored {
+            return Some(Vec::new());
+        }
+        let wakes_mult_eq = line == DYNAMIC_EQ_ON_LINE && holds(MULTEQ_OFF_LINE);
+        self.replace_static(prefix, line);
+        if !wakes_mult_eq {
+            return Some(vec![line.to_owned()]);
+        }
+        self.replace_static(MULTEQ_PREFIX, MULTEQ_ON_LINE);
+        Some(vec![MULTEQ_ON_LINE.to_owned(), line.to_owned()])
     }
 
     /// Measured 2026-10-25: zone 2 tone and levels are set with zone 2 off too, and a level set
@@ -1428,7 +1523,8 @@ impl TelnetState {
         }
     }
 
-    /// Measured: a step answers with the whole channel level list.
+    /// Measured: a step answers with the whole channel level list, and with a Dirac filter on with
+    /// nothing (X3800H, 2026-12-24).
     fn step_channel_level(&mut self, line: &str) -> Option<Vec<String>> {
         let body = line.strip_prefix(CHANNEL_LEVEL_PREFIX)?;
         let (channel, step) = if let Some(channel) = body.strip_suffix(STEP_UP_SUFFIX) {
@@ -1436,6 +1532,10 @@ impl TelnetState {
         } else {
             (body.strip_suffix(STEP_DOWN_SUFFIX)?, -CHANNEL_STEP_DECIBELS)
         };
+        let dirac = self.static_answer(DIRAC_PREFIX);
+        if dirac.iter().any(|line| line != DIRAC_OFF_LINE) {
+            return Some(Vec::new());
+        }
         let prefix = format!("{CHANNEL_LEVEL_PREFIX}{channel} ");
         let current = self.static_answer(&prefix).into_iter().next()?;
         let level = ChannelLevel::from_telnet(&current[prefix.len()..]).ok()?;
@@ -1507,20 +1607,16 @@ impl TelnetState {
         self.volume_line(zone).into_iter().collect()
     }
 
-    fn step_volume(&mut self, up: bool) -> Vec<String> {
-        let Some(current) = self.main.volume else {
+    fn step_volume(&mut self, zone: Zone, up: bool) -> Vec<String> {
+        let Some(current) = self.zone(zone).volume else {
             return Vec::new();
         };
-        if !self.main.is_on() {
+        if !self.zone(zone).is_on() {
             return Vec::new();
         }
-        let step = if up {
-            Zone::Main.volume_step_decibels()
-        } else {
-            -Zone::Main.volume_step_decibels()
-        };
+        let step = zone.volume_step_decibels() * if up { 1.0 } else { -1.0 };
         let stepped = Volume::from_decibels(current.decibels() + step).unwrap_or(current);
-        self.apply_volume(Zone::Main, stepped)
+        self.apply_volume(zone, stepped)
     }
 
     fn system_on(&self) -> bool {
@@ -1615,13 +1711,19 @@ fn told_curve(line: &str) -> Option<EqualizerCurve> {
     }
 }
 
+/// The zone whose volume `line` moves by a step, and whether that is up.
+fn volume_step(line: &str) -> Option<(Zone, bool)> {
+    let known = VOLUME_STEPS.iter().find(|(step, ..)| *step == line);
+    known.map(|(_, zone, up)| (*zone, *up))
+}
+
 /// How late the device echoes a set; `None` for an answer at once.
 fn echo_delay(line: &str) -> Option<Duration> {
     if line == SOUND_MODE_MENU_QUERY {
         return Some(SOUND_MODE_MENU_ANSWER);
     }
-    // `Z2?` parses like a zone 2 source line but is a query, answered at once.
-    if line.ends_with(QUERY_MARK) {
+    // `Z2?` and `Z2UP` parse like zone 2 source lines but are answered at once.
+    if line.ends_with(QUERY_MARK) || volume_step(line).is_some() {
         return None;
     }
     match parse_line(line.as_bytes()) {
@@ -1643,6 +1745,10 @@ fn echo_delay(line: &str) -> Option<Duration> {
         } => Some(MAIN_QUICK_SELECT_SLOW_ECHO),
         StateChange::SoundMode(_) => Some(SOUND_MODE_SLOW_ECHO),
         StateChange::DeviceDetail(DeviceDetail::SpeakerPreset(_)) => Some(SPEAKER_PRESET_ECHO),
+        StateChange::DynamicEq(_)
+        | StateChange::DynamicVolume(_)
+        | StateChange::MultEq(_)
+        | StateChange::ReferenceLevel(_) => Some(AUDYSSEY_ECHO),
         _ => None,
     }
 }
@@ -2176,6 +2282,17 @@ mod tests {
         assert_eq!(answer(&mut state, "Z2ON"), ["Z2ON"]);
         assert_eq!(answer(&mut state, "Z250"), ["Z250"]);
         assert_eq!(answer(&mut state, "Z2OFF"), ["Z2OFF"]);
+    }
+
+    #[test]
+    fn zone_two_takes_volume_steps_while_it_is_on() {
+        let mut state = state(SimulatorProfile::X3800h);
+        assert!(answer(&mut state, "Z2UP").is_empty(), "zone 2 starts off");
+        answer(&mut state, "Z2ON");
+        assert_eq!(answer(&mut state, "Z250"), ["Z250"]);
+        assert_eq!(answer(&mut state, "Z2UP"), ["Z251"]);
+        assert_eq!(answer(&mut state, "Z2DOWN"), ["Z250"]);
+        assert_eq!(answer(&mut state, "MV?"), ["MV55", "MVMAX 84"]);
     }
 
     #[test]

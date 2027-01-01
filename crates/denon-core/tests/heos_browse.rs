@@ -396,3 +396,19 @@ async fn a_replaced_queue_that_cannot_be_read_takes_no_position() {
     .await;
     assert_eq!(receiver.heos_queue(), ["Song 1"]);
 }
+
+/// Right after connecting some twenty seconds of queries are still to be sent; the first list of
+/// music waited for all of them.
+#[tokio::test]
+async fn the_music_opens_while_the_receiver_is_still_being_read() {
+    for source in ["SITV", "SINET"] {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        receiver.change_unseen(source);
+        let handle = online(&receiver, Startup::Full).await;
+        let asked = tokio::time::Instant::now();
+        let sources = handle.music_sources().await;
+        assert!(sources.is_ok(), "{source:?}: {sources:?}");
+        let waited = asked.elapsed();
+        assert!(waited < SLOW_REPLY, "{source:?}: {waited:?}");
+    }
+}

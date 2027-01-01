@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The five level bars of the desktop icon, also used as the single-colour icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M34.24,57.8h3.04a2.28,2.28 0,0 1,2.28 2.28v10.64a2.28,2.28 0,0 1,-2.28 2.28h-3.04a2.28,2.28 0,0 1,-2.28 -2.28v-10.64a2.28,2.28 0,0 1,2.28 -2.28z" />
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M43.36,45.64h3.04a2.28,2.28 0,0 1,2.28 2.28v22.8a2.28,2.28 0,0 1,-2.28 2.28h-3.04a2.28,2.28 0,0 1,-2.28 -2.28v-22.8a2.28,2.28 0,0 1,2.28 -2.28z" />
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M52.48,35h3.04a2.28,2.28 0,0 1,2.28 2.28v33.44a2.28,2.28 0,0 1,-2.28 2.28h-3.04a2.28,2.28 0,0 1,-2.28 -2.28v-33.44a2.28,2.28 0,0 1,2.28 -2.28z" />
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M61.6,50.2h3.04a2.28,2.28 0,0 1,2.28 2.28v18.24a2.28,2.28 0,0 1,-2.28 2.28h-3.04a2.28,2.28 0,0 1,-2.28 -2.28v-18.24a2.28,2.28 0,0 1,2.28 -2.28z" />
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M70.72,60.84h3.04a2.28,2.28 0,0 1,2.28 2.28v7.6a2.28,2.28 0,0 1,-2.28 2.28h-3.04a2.28,2.28 0,0 1,-2.28 -2.28v-7.6a2.28,2.28 0,0 1,2.28 -2.28z" />
+</vector>

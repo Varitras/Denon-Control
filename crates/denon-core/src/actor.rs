@@ -28,9 +28,9 @@ use denon_protocol::{
     SearchCriterion, SetupLine, SetupQuery, SetupValue, SetupValueKind, SoundDetailKind, Source,
     SpeakerCurves, SpeakerLayout, SpeakerMap, SpeakerSetupKind, StateChange, VolumeDisplay,
     XmlElement, Zone, Zone2SettingKind, encode, encode_with_maximum_volume, headphones_plugged,
-    imax_was_compared, offers_hdmi_diagnostics, parse_line, parse_speaker_layout,
-    speaker_map_from_digits, starts_all_zone_stereo, tells_menu_masks, tells_speaker_digits,
-    unread_value_query,
+    imax_was_compared, menu_matches_sound_mode, offers_hdmi_diagnostics, parse_line,
+    parse_speaker_layout, speaker_map_from_digits, starts_all_zone_stereo, tells_menu_masks,
+    tells_speaker_digits, unread_value_query,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -48,15 +48,20 @@ pub use self::pending::{
 use self::setup_rereads::SetupRereads;
 pub use self::sound_mode_selection::selection_deadline;
 use self::sound_mode_selection::{
-    Next, Target, needs_web_or_steps, next_command, step_limit, wait_for_active, wait_for_menu,
+    Next, Target, active_entry, needs_web_or_steps, next_command, step_limit, wait_for_active,
+    wait_for_menu,
 };
-use self::sync::{Progress, QUICK_START_QUERIES, SYNCHRONISATION_QUERIES, Synchronisation};
+use self::sync::{
+    ASKED_AHEAD_QUERIES, AskedAhead, Progress, QUICK_START_QUERIES, SYNCHRONISATION_QUERIES,
+    Synchronisation, VOLUME_FIRST_QUERIES,
+};
 use crate::auxiliary::{Auxiliary, HeosSession, HeosUpdate, NOT_ONLINE, is_heos_source};
 use crate::configuration::DeviceConfiguration;
 use crate::connection::{
     BACKOFF_STEPS, CONNECT_DEADLINE, ConnectionMachine, ConnectionState, LIVENESS_DEADLINE,
 };
 use crate::error::Error;
+use crate::graphic_eq::EqualizerPlace;
 use crate::hdmi_test::{HdmiTest, HdmiTestRun};
 use crate::heos_link::{BrowseAnswer, HEOS_PORT, require_favourite_in_place};
 use crate::http::{
@@ -244,6 +249,12 @@ pub struct Snapshot {
     /// ends, with a map, a failure or the answer that the model has none. Lets an application
     /// keep room for the grids instead of adding them when they arrive.
     pub speaker_map_expected: bool,
+    /// Values are still to be asked for on this connection: from the start until every question
+    /// that follows going online was answered or ran out of time, as long as nobody wants the
+    /// details (`ReceiverHandle::want_details`), and as long as the model is not known, whose own
+    /// values are not asked for before. A value missing until then may still come. Ends without an
+    /// event, like `dirac_slot_awaited`. Never set for `Startup::Commands`.
+    pub details_expected: bool,
     /// How the HDMI read rounds of this connection went; the values are in `state.hdmi`.
     pub hdmi_read: HdmiRead,
     /// The main zone changed its source and neither the receiver nor its list has told the new
@@ -252,6 +263,41 @@ pub struct Snapshot {
     /// the connection. Applications follow this mark: one derived again from the state after
     /// missed events would wait for a slot nobody asks for any more.
     pub dirac_slot_awaited: bool,
+}
+
+impl Snapshot {
+    /// Whether power, volume, mute and source of `zone` can be set: always while online, and
+    /// during the first round of queries as soon as the zone's power and volume are read. The
+    /// round takes seconds, and a remote control must not.
+    pub fn takes_basic_commands(&self, zone: Zone) -> bool {
+        let zone_state = match zone {
+            Zone::Main => &self.state.main,
+            Zone::Zone2 => &self.state.zone2,
+        };
+        // Both are forgotten when a connection starts, so a known value belongs to this one.
+        let is_read = zone_state.power.is_some() && zone_state.volume.is_some();
+        match self.connection {
+            ConnectionState::Online => true,
+            ConnectionState::Synchronising => is_read,
+            _ => false,
+        }
+    }
+}
+
+/// The zone a command of `Snapshot::takes_basic_commands` is for; `None` for every other command.
+/// The queries are the ones asked before a set whose old value is not read yet.
+fn basic_command_zone(command: &Command) -> Option<Zone> {
+    match *command {
+        Command::ZonePower { zone, .. }
+        | Command::SetVolume { zone, .. }
+        | Command::StepVolume { zone, .. }
+        | Command::Mute { zone, .. }
+        | Command::SelectSource { zone, .. }
+        | Command::Query(QueryTarget::Mute(zone)) => Some(zone),
+        Command::Query(QueryTarget::MainSource) => Some(Zone::Main),
+        Command::Query(QueryTarget::Zone2) => Some(Zone::Zone2),
+        _ => None,
+    }
 }
 
 /// Ports other than the receiver's fixed ones exist only for the simulator.
@@ -289,6 +335,10 @@ pub enum Startup {
     /// Reads the whole state (the synchronisation round, filtered by the capabilities) and then
     /// the speaker map and the other reads after going online; for long-running applications.
     Full,
+    /// Like `Full`, but what a person looks for first is asked for before the device info, which can
+    /// take a second or more, has told the model; for an application that shows every value as it
+    /// arrives.
+    FullEarly,
     /// Reads only power and the volume of each zone and never the speaker map, so a one-shot
     /// command goes out after a few round trips instead of the full synchronisation. The
     /// snapshot stays sparse: a command whose value is unknown is sent rather than skipped. It
@@ -336,10 +386,12 @@ impl Receiver {
             state: ReceiverState::default(),
             capabilities: None,
             speaker_map_expected: startup != Startup::Commands,
+            details_expected: startup != Startup::Commands,
             hdmi_read: HdmiRead::default(),
             dirac_slot_awaited: false,
         });
         let (queue_load, queue_load_receiver) = watch::channel(QueueLoad::Empty);
+        let (details_wanted, details_wanted_receiver) = watch::channel(true);
         let (published_capabilities, capabilities_receiver) = watch::channel(None);
         let auxiliary = Arc::new(Auxiliary::new(
             &device,
@@ -373,6 +425,8 @@ impl Receiver {
             queued_replies: HashMap::new(),
             confirmations: Confirmations::default(),
             synchronisation: None,
+            asked_ahead: AskedAhead::default(),
+            first_round_outdated: false,
             capabilities: None,
             device_info_retry_at: None,
             device_info_failures: 0,
@@ -381,6 +435,7 @@ impl Receiver {
             writer: None,
             connecting: None,
             device_info_read: None,
+            volume_display_read: None,
             speaker_map_read: None,
             hdmi_page_read: None,
             hdmi_page_outputs: BTreeSet::new(),
@@ -406,6 +461,8 @@ impl Receiver {
             speaker_map_unsupported: false,
             hdmi_reads: HdmiReads::default(),
             setup_rereads: SetupRereads::default(),
+            details_wanted: details_wanted_receiver,
+            details: Details::Withheld,
             switched_off: SwitchedOff::default(),
         };
         tokio::spawn(actor.run().instrument(span));
@@ -414,6 +471,7 @@ impl Receiver {
             asked: Arc::default(),
             events,
             snapshot: snapshot_receiver,
+            details_wanted,
             auxiliary,
         }
     }
@@ -427,6 +485,7 @@ pub struct ReceiverHandle {
     asked: Arc<AtomicU64>,
     events: broadcast::Sender<Event>,
     snapshot: watch::Receiver<Snapshot>,
+    details_wanted: watch::Sender<bool>,
     auxiliary: Arc<Auxiliary>,
 }
 
@@ -436,7 +495,8 @@ impl ReceiverHandle {
     /// commands, All Zone Stereo, speaker setup lists, the speaker preset and the on-screen menu
     /// set). A menu key, which the receiver never answers, resolves once written. A source or
     /// speaker preset without an echo is asked about, and the receiver's answer decides
-    /// (`SWITCH_ANSWER_DEADLINE`). Fails at once while the receiver is not online. A set whose
+    /// (`SWITCH_ANSWER_DEADLINE`). Fails at once while the receiver is not online; power, volume,
+    /// mute and source go out earlier, see `Snapshot::takes_basic_commands`. A set whose
     /// value the receiver has not reported yet (the command startup reads only power and volume)
     /// reads that value first: the receiver sends no echo for a value it already has, so the set
     /// could only end unconfirmed. A set the receiver does not echo (`Command::query_after`) is
@@ -518,8 +578,9 @@ impl ReceiverHandle {
     /// Makes the entry `name` of `category` in the receiver's sound mode menu active: a direct
     /// set for the basic modes, otherwise one Web Control request (confirmed when the Telnet
     /// menu names the entry active). When that fails, the category selector and single steps,
-    /// each confirmed and followed by a fresh menu before the next decision. Sends nothing when
-    /// the entry is already active. Fails early when the receiver comes back to a mode it had
+    /// each confirmed and followed by a fresh menu before the next decision. Waits for the menu
+    /// first when the one there is older than the sound mode. Sends nothing when the entry is
+    /// already active. Fails early when the receiver comes back to a mode it had
     /// before (its own step order did not lead to the entry). One selection at a time per
     /// receiver: two at once would take each other's answers as confirmation.
     pub async fn select_sound_mode_entry(
@@ -538,6 +599,7 @@ impl ReceiverHandle {
                 .sound_mode_menu
                 .unwrap_or_default()
         };
+        self.await_menu_of_sound_mode().await?;
         if needs_web_or_steps(&menu_now(), &target) {
             match self.select_over_web_control(&target).await {
                 Ok(true) => return Ok(()),
@@ -559,9 +621,7 @@ impl ReceiverHandle {
                     return Err(Error::SoundModeEntryNotReached(failure.to_string()));
                 }
                 Next::Send(command) => {
-                    if let Some(active) = menu.entries.iter().find(|entry| entry.active) {
-                        visited.push((active.category.clone(), active.name.clone()));
-                    }
+                    visited.extend(active_entry(&menu));
                     let mut events = self.subscribe();
                     self.send(command).await?;
                     if !wait_for_menu(&mut events, visited.last()).await {
@@ -571,6 +631,19 @@ impl ReceiverHandle {
                 }
             }
         }
+    }
+
+    async fn await_menu_of_sound_mode(&self) -> Result<(), Error> {
+        let mut events = self.subscribe();
+        let audio = self.snapshot().state.audio;
+        let menu = audio.sound_mode_menu.unwrap_or_default();
+        if menu_matches_sound_mode(&menu, audio.sound_mode.as_ref()) {
+            return Ok(());
+        }
+        if !wait_for_menu(&mut events, active_entry(&menu).as_ref()).await {
+            self.read_sound_mode_menu().await?;
+        }
+        Ok(())
     }
 
     /// True once the Telnet menu names the target active after the Web Control request.
@@ -805,7 +878,7 @@ impl ReceiverHandle {
     }
 
     /// Whether each sound detail applies in the current mode, read now. After going online it
-    /// is read in the background once the detail queries of `read_details_after_online` have
+    /// is read in the background once the detail queries of `ask_for_details` have
     /// left the queue. A kind missing from the map is unknown.
     pub async fn read_sound_detail_availability(
         &self,
@@ -1021,6 +1094,15 @@ impl ReceiverHandle {
         self.auxiliary.read_speaker_map().await
     }
 
+    /// Whether anybody looks at the details: what is read after going online apart from the
+    /// speaker map, the HDMI values and the resolution. Wanted unless told otherwise. Holds for
+    /// every later connection, too. Without it they are left out when a connection goes online, and
+    /// read as soon as they are wanted, once per connection. What is being read already is read to
+    /// its end.
+    pub fn want_details(&self, wanted: bool) {
+        self.details_wanted.send_replace(wanted);
+    }
+
     /// Reads the TVs on the HDMI outputs and the HDMI signal again. Ignored unless online, in
     /// `Startup::Commands` and when the model left the first read of this connection
     /// unanswered. Nothing is queued while the main zone is off; the round runs when it
@@ -1068,25 +1150,6 @@ fn identity_told_by(capabilities: &Capabilities) -> Identity {
     }
 }
 
-/// What the receiver may keep curves of its own for; not measured.
-#[derive(PartialEq)]
-struct EqualizerPlace {
-    source: Option<Source>,
-    speaker_preset: Option<DeviceDetail>,
-    dirac_slot: Option<Option<u8>>,
-}
-
-impl EqualizerPlace {
-    fn of(state: &ReceiverState) -> Self {
-        let details = &state.device.details;
-        Self {
-            source: state.main.source.clone(),
-            speaker_preset: details.get(&DeviceDetailKind::SpeakerPreset).copied(),
-            dirac_slot: state.audio.dirac_active_slot,
-        }
-    }
-}
-
 enum Request {
     Command {
         command: Command,
@@ -1102,7 +1165,8 @@ enum Request {
 }
 
 type Connecting = Pin<Box<dyn Future<Output = Result<(TelnetReader, TelnetWriter), Error>> + Send>>;
-type DeviceInfoRead = Pin<Box<dyn Future<Output = DeviceInfo> + Send>>;
+type DeviceInfoRead = Pin<Box<dyn Future<Output = Result<Capabilities, Error>> + Send>>;
+type VolumeDisplayRead = Pin<Box<dyn Future<Output = Result<VolumeDisplay, Error>> + Send>>;
 type SpeakerMapRead = Pin<Box<dyn Future<Output = Result<SpeakerMap, Error>> + Send>>;
 /// The web services the actor reads from by itself.
 #[derive(Debug, Clone, Copy)]
@@ -1120,14 +1184,19 @@ type HeadphonesRead = Pin<Box<dyn Future<Output = Result<bool, Error>> + Send>>;
 type AvailabilityRead =
     Pin<Box<dyn Future<Output = Result<BTreeMap<SoundDetailKind, Availability>, Error>> + Send>>;
 
-struct DeviceInfo {
-    capabilities: Result<Capabilities, Error>,
-    volume_display: Result<VolumeDisplay, Error>,
-}
-
 enum SynchronisationPhase {
     ReadingDeviceInfo,
     Querying(Synchronisation),
+}
+
+/// How far the reads that `ReceiverHandle::want_details` is about came on this connection.
+enum Details {
+    /// Not asked for: the receiver is not online yet, or nobody wants them.
+    Withheld,
+    /// Asked for; the questions over Telnet without an answer yet.
+    Asked { outstanding: BTreeSet<u64> },
+    /// Every question was answered or ran out of time.
+    Read,
 }
 
 struct Actor {
@@ -1168,6 +1237,10 @@ struct Actor {
     queued_replies: HashMap<u64, Vec<Reply>>,
     confirmations: Confirmations,
     synchronisation: Option<SynchronisationPhase>,
+    asked_ahead: AskedAhead,
+    /// The source changed or the main zone went on during the first round, which may have asked
+    /// before for values the receiver never tells by itself.
+    first_round_outdated: bool,
     /// Unknown until `Deviceinfo.xml` was read; capability-gated commands are refused until then.
     capabilities: Option<Capabilities>,
     device_info_retry_at: Option<Instant>,
@@ -1177,6 +1250,8 @@ struct Actor {
     writer: Option<TelnetWriter>,
     connecting: Option<Connecting>,
     device_info_read: Option<DeviceInfoRead>,
+    /// Asked for together with the device info, which takes longer.
+    volume_display_read: Option<VolumeDisplayRead>,
     speaker_map_read: Option<SpeakerMapRead>,
     hdmi_page_read: Option<HdmiPageRead>,
     /// The outputs whose TV the information page was asked for; a read without an answer does
@@ -1224,6 +1299,8 @@ struct Actor {
     speaker_map_unsupported: bool,
     hdmi_reads: HdmiReads,
     setup_rereads: SetupRereads,
+    details_wanted: watch::Receiver<bool>,
+    details: Details,
     switched_off: SwitchedOff,
 }
 
@@ -1231,6 +1308,7 @@ impl Actor {
     async fn run(mut self) {
         self.start_connecting(Instant::now());
         loop {
+            self.note_details_read();
             let wake_at = self.next_wake_at(Instant::now());
             tokio::select! {
                 request = self.requests.recv() => {
@@ -1255,6 +1333,9 @@ impl Actor {
                         }
                     }
                 }
+                Ok(()) = self.details_wanted.changed() => {
+                    self.read_withheld_details(Instant::now());
+                }
                 connected = completion(&mut self.connecting) => {
                     self.connecting = None;
                     self.on_connected(connected);
@@ -1262,6 +1343,10 @@ impl Actor {
                 device_info = completion(&mut self.device_info_read) => {
                     self.device_info_read = None;
                     self.on_device_info(device_info);
+                }
+                volume_display = completion(&mut self.volume_display_read) => {
+                    self.volume_display_read = None;
+                    self.on_volume_display(volume_display);
                 }
                 speaker_map = completion(&mut self.speaker_map_read) => {
                     self.speaker_map_read = None;
@@ -1362,6 +1447,7 @@ impl Actor {
         self.publish_connection();
         self.synchronisation = Some(SynchronisationPhase::ReadingDeviceInfo);
         self.start_device_info_read();
+        self.ask_ahead_of_the_device_info();
     }
 
     /// Push-only values (channel volumes) would otherwise stay stale forever, old capabilities
@@ -1370,9 +1456,12 @@ impl Actor {
     /// connection state; the diagnostics buffer is history, not state, and is kept.
     fn forget_previous_connection(&mut self) {
         self.speaker_map_unsupported = false;
+        self.first_round_outdated = false;
+        self.asked_ahead = AskedAhead::default();
         self.hdmi_reads = HdmiReads::default();
         self.setup_rereads = SetupRereads::default();
-        let expects_speaker_map = self.startup != Startup::Commands;
+        self.details = Details::Withheld;
+        let reads_everything = self.startup != Startup::Commands;
         self.set_capabilities(None);
         self.clear_heos();
         self.device_info_failures = 0;
@@ -1382,35 +1471,67 @@ impl Actor {
                 unrecognised,
                 ..ReceiverState::default()
             };
-            snapshot.speaker_map_expected = expects_speaker_map;
+            snapshot.speaker_map_expected = reads_everything;
+            snapshot.details_expected = reads_everything;
             snapshot.hdmi_read = HdmiRead::default();
         });
         self.publish(Event::StateReset);
     }
 
-    fn start_device_info_read(&mut self) {
-        let auxiliary = Arc::clone(&self.auxiliary);
-        self.device_info_read = Some(Box::pin(async move {
-            let (capabilities, volume_display) = tokio::join!(
-                auxiliary.read_capabilities(),
-                auxiliary.read_volume_display()
-            );
-            DeviceInfo {
-                capabilities,
-                volume_display,
+    /// The device info can take a second or more over HTTP. In `Startup::Full` the round asks again
+    /// and counts on its own answers.
+    fn ask_ahead_of_the_device_info(&mut self) {
+        match self.startup {
+            Startup::Commands => {}
+            Startup::Full => {
+                for target in VOLUME_FIRST_QUERIES {
+                    self.read_unpushed(target);
+                }
             }
-        }));
+            Startup::FullEarly => {
+                for target in ASKED_AHEAD_QUERIES {
+                    let command = Command::Query(target);
+                    let ticket = self.enqueue(command, Priority::Internal, Vec::new());
+                    self.asked_ahead.track(ticket, target);
+                }
+            }
+        }
     }
 
-    fn on_device_info(&mut self, device_info: DeviceInfo) {
-        let now = Instant::now();
-        // Identity and volume display publish no event: no `Changed` variant carries them and
-        // subscribers read them from the snapshot.
-        if let Ok(display) = device_info.volume_display {
+    fn start_device_info_read(&mut self) {
+        let auxiliary = Arc::clone(&self.auxiliary);
+        self.device_info_read = Some(Box::pin(async move { auxiliary.read_capabilities().await }));
+        let auxiliary = Arc::clone(&self.auxiliary);
+        self.volume_display_read = Some(Box::pin(
+            async move { auxiliary.read_volume_display().await },
+        ));
+    }
+
+    /// Identity and volume display publish no event: no `Changed` variant carries them and
+    /// subscribers read them from the snapshot.
+    fn on_volume_display(&mut self, volume_display: Result<VolumeDisplay, Error>) {
+        if let Ok(display) = volume_display {
             self.snapshot
                 .send_modify(|snapshot| snapshot.state.main.volume_display = Some(display));
         }
-        let learned = match device_info.capabilities {
+        self.start_first_round_when_ready();
+    }
+
+    /// The round begins after both reads over HTTP.
+    fn start_first_round_when_ready(&mut self) {
+        let is_waiting = matches!(
+            self.synchronisation,
+            Some(SynchronisationPhase::ReadingDeviceInfo)
+        );
+        let has_read = self.device_info_read.is_none() && self.volume_display_read.is_none();
+        if is_waiting && has_read {
+            self.start_synchronisation_queries();
+        }
+    }
+
+    fn on_device_info(&mut self, device_info: Result<Capabilities, Error>) {
+        let now = Instant::now();
+        let learned = match device_info {
             Ok(capabilities) => {
                 self.establish_identity(&capabilities);
                 self.set_capabilities(Some(capabilities));
@@ -1427,16 +1548,17 @@ impl Actor {
             Some(SynchronisationPhase::ReadingDeviceInfo)
         );
         if reading_for_synchronisation {
-            self.start_synchronisation_queries();
-            return;
+            return self.start_first_round_when_ready();
         }
         if learned {
             // Queries for gated families were skipped while capabilities were unknown, and the
             // reads over HTTP failed while it was down.
             self.web_control_patience = Patience::default();
             self.app_command_patience = Patience::default();
+            let first = self.next_ticket;
             self.enqueue_queries();
             self.read_after_online(now);
+            self.await_details_since(first);
             return;
         }
         self.schedule_device_info_retry(now);
@@ -1470,18 +1592,23 @@ impl Actor {
     fn start_synchronisation_queries(&mut self) {
         let mut round = Synchronisation::default();
         let targets: &[QueryTarget] = match self.startup {
-            Startup::Full => &SYNCHRONISATION_QUERIES,
+            Startup::Full | Startup::FullEarly => &SYNCHRONISATION_QUERIES,
             Startup::Commands => &QUICK_START_QUERIES,
         };
         for &target in targets {
             let command = Command::Query(target);
-            if self.encode_for_device(&command).is_err() {
+            let is_answered = self.asked_ahead.is_answered(target);
+            if is_answered || self.encode_for_device(&command).is_err() {
                 continue;
             }
-            let ticket = self.enqueue(command, Priority::Internal, Vec::new());
+            let ticket = self
+                .asked_ahead
+                .ticket(target)
+                .unwrap_or_else(|| self.enqueue(command, Priority::Internal, Vec::new()));
             round.track(ticket, target);
         }
         self.synchronisation = Some(SynchronisationPhase::Querying(round));
+        self.machine.on_first_round_started(Instant::now());
     }
 
     fn enqueue_queries(&mut self) {
@@ -1673,12 +1800,14 @@ impl Actor {
         let mut search_ended = false;
         let mut preset_switched = false;
         let mut source_was_known = false;
+        let mut main_zone_was_off = false;
         self.snapshot.send_if_modified(|snapshot| {
             if let StateChange::DeviceDetail(DeviceDetail::SpeakerPreset(_)) = change {
                 let details = &snapshot.state.device.details;
                 preset_switched = details.contains_key(&DeviceDetailKind::SpeakerPreset);
             }
             source_was_known = snapshot.state.main.source.is_some();
+            main_zone_was_off = snapshot.state.main.power == Some(false);
             let availability_before = snapshot.state.audio.sound_detail_availability.clone();
             let was_searched = snapshot.state.device.headphones_searched;
             changed = snapshot.state.apply(change);
@@ -1776,6 +1905,11 @@ impl Actor {
             self.follow_heos_source();
         }
         let online = self.machine.state() == ConnectionState::Online;
+        let outdates_first_round = (main_source_changed && source_was_known)
+            || (main_zone_switched_on && main_zone_was_off);
+        if outdates_first_round && !online {
+            self.first_round_outdated = true;
+        }
         // During synchronisation the read that follows it covers the change.
         if signal_channels_changed && online {
             self.refresh_speaker_map();
@@ -1971,7 +2105,7 @@ impl Actor {
     /// The sound detail, device detail, zone 2 setting and setup value queries, after going
     /// online rather than in the round: several dozen more queries at the send spacing would
     /// delay every connection by seconds, and pushed lines keep most values current anyway.
-    fn read_details_after_online(&mut self) {
+    fn ask_for_details(&mut self) {
         if self.startup == Startup::Commands {
             return;
         }
@@ -2006,7 +2140,6 @@ impl Actor {
                 self.enqueue(command, Priority::Internal, Vec::new());
             }
         }
-        self.request_hdmi_round(Instant::now());
     }
 
     fn hdmi_wait_until(&self) -> Option<Instant> {
@@ -2035,7 +2168,7 @@ impl Actor {
     }
 
     fn may_reread(&self) -> bool {
-        self.startup == Startup::Full && self.machine.state() == ConnectionState::Online
+        self.startup != Startup::Commands && self.machine.state() == ConnectionState::Online
     }
 
     /// A round that may not start now is dropped: whoever still looks at the values asks again.
@@ -2228,6 +2361,7 @@ impl Actor {
         tracing::info!(?service, "answers again");
         match service {
             HttpService::WebControl => self.refresh_speaker_map(),
+            HttpService::AppCommand if matches!(self.details, Details::Withheld) => {}
             HttpService::AppCommand => {
                 self.read_device_services();
                 self.schedule_availability_read(Instant::now());
@@ -2382,8 +2516,9 @@ impl Actor {
         }
     }
 
+    /// Not while the details are withheld: reading them begins with this.
     fn schedule_availability_read(&mut self, now: Instant) {
-        if self.startup == Startup::Commands {
+        if self.startup == Startup::Commands || matches!(self.details, Details::Withheld) {
             return;
         }
         if tells_menu_masks(self.capabilities.as_ref()) {
@@ -2441,7 +2576,7 @@ impl Actor {
                 digits,
                 "menu mask not understood, asking over the web"
             );
-            if self.startup != Startup::Commands {
+            if self.startup != Startup::Commands && !matches!(self.details, Details::Withheld) {
                 self.read_availability_over_the_web(now + MENU_MASK_DEBOUNCE);
             }
             return;
@@ -2465,7 +2600,11 @@ impl Actor {
 
     fn schedule_dirac_list_read(&mut self, now: Instant) {
         let query = Command::Query(QueryTarget::DiracSlotsPerSource);
-        if self.startup == Startup::Commands || self.encode_for_device(&query).is_err() {
+        let is_withheld = matches!(self.details, Details::Withheld);
+        if self.startup == Startup::Commands
+            || is_withheld
+            || self.encode_for_device(&query).is_err()
+        {
             return;
         }
         self.dirac_list_due = Some(now + DIRAC_LIST_DEBOUNCE);
@@ -2623,7 +2762,7 @@ impl Actor {
     }
 
     fn submit(&mut self, command: Command, asked_at: u64, loud: bool, reply: Reply) {
-        if self.machine.state() != ConnectionState::Online {
+        if !self.takes_now(&command) {
             let error = Error::Connection(NOT_ONLINE.to_owned());
             return answer(vec![reply], &Err(error));
         }
@@ -2631,26 +2770,36 @@ impl Actor {
             return answer(vec![reply], &Err(error));
         }
         if self.switched_off.supersedes(&command, asked_at) {
+            self.switched_off.note_dropped(&command, asked_at);
             return answer(vec![reply], &Err(Error::Superseded));
         }
         self.switched_off.note(&command, asked_at);
         self.drop_pointless(&command);
-        self.enqueue_as_permitted(command, Priority::Application, vec![reply], loud);
+        self.enqueue_as_permitted(command, Priority::Application, vec![reply], asked_at, loud);
     }
 
-    /// The source requests of a zone about to be switched off and what waited for them; their
-    /// callers are answered.
+    fn takes_now(&self, command: &Command) -> bool {
+        if self.machine.state() == ConnectionState::Online {
+            return true;
+        }
+        basic_command_zone(command)
+            .is_some_and(|zone| self.snapshot.borrow().takes_basic_commands(zone))
+    }
+
+    /// The source requests and quick selects of a zone about to be switched off and what waited
+    /// for them; their callers are answered.
     fn drop_pointless(&mut self, later: &Command) {
         let mut dropping = Dropping::by(later);
         let dropped = self.queue.drop_commands(|earlier| dropping.drops(earlier));
         for item in dropped {
+            self.switched_off.note_dropped(&item.command, item.asked_at);
             let replies = self.queued_replies.remove(&item.ticket).unwrap_or_default();
             answer(replies, &Err(Error::Superseded));
         }
     }
 
     fn enqueue(&mut self, command: Command, priority: Priority, replies: Vec<Reply>) -> u64 {
-        self.enqueue_as_permitted(command, priority, replies, false)
+        self.enqueue_as_permitted(command, priority, replies, 0, false)
     }
 
     fn enqueue_as_permitted(
@@ -2658,6 +2807,7 @@ impl Actor {
         command: Command,
         priority: Priority,
         mut replies: Vec<Reply>,
+        asked_at: u64,
         loud: bool,
     ) -> u64 {
         let ticket = self.next_ticket;
@@ -2665,6 +2815,7 @@ impl Actor {
         let item = QueuedCommand {
             command,
             ticket,
+            asked_at,
             loud,
         };
         if let Some(replaced) = self.queue.push(item, priority) {
@@ -2707,7 +2858,7 @@ impl Actor {
         }
         if self.machine.connect_deadline_passed(now) {
             let error = Error::Connection(format!(
-                "connect and synchronisation took longer than {CONNECT_DEADLINE:?}"
+                "connecting or the first round of queries took longer than {CONNECT_DEADLINE:?}"
             ));
             return self.fail(now, error);
         }
@@ -2808,7 +2959,10 @@ impl Actor {
             return;
         }
         let mut waiting = Waiting::new(&self.confirmations, now);
-        let popped = self.queue.pop_ready(now, |command| waiting.waits(command));
+        let first_round_runs = self.synchronisation.is_some();
+        let popped = self
+            .queue
+            .pop_ready(now, first_round_runs, |command| waiting.waits(command));
         let Some(item) = popped else {
             return;
         };
@@ -2952,6 +3106,11 @@ impl Actor {
     fn on_resolved(&mut self, resolved: Resolved, now: Instant) {
         self.on_hdmi_resolved(resolved.ticket, resolved.confirmed, now);
         self.on_menu_mask_resolved(resolved.ticket, resolved.confirmed, now);
+        self.asked_ahead
+            .on_resolved(resolved.ticket, resolved.confirmed);
+        if let Details::Asked { outstanding } = &mut self.details {
+            outstanding.remove(&resolved.ticket);
+        }
         if self.setup_rereads.ends_round(resolved.ticket) {
             self.reread_setup_values();
         }
@@ -2974,7 +3133,20 @@ impl Actor {
             return;
         }
         self.publish_connection();
+        let first = self.next_ticket;
+        // Ahead of the several dozen reads that follow.
+        let is_outdated = std::mem::take(&mut self.first_round_outdated);
+        if is_outdated {
+            self.read_unpushed(QueryTarget::ChannelLayout);
+            self.read_unpushed(QueryTarget::Resolution);
+            self.read_unpushed(QueryTarget::OnScreenMenu);
+        }
         self.read_after_online(now);
+        self.await_details_since(first);
+        // Again, in case the source changed so late that the picture had not settled.
+        if is_outdated {
+            self.resolution_read_at = Some(now + RESOLUTION_SETTLE);
+        }
         if self.capabilities.is_none() {
             self.schedule_device_info_retry(now);
         }
@@ -2983,15 +3155,93 @@ impl Actor {
     /// Everything read once the receiver is online; run again when device info recovers, since
     /// the HTTP reads among them fail without retry while HTTP is down.
     fn read_after_online(&mut self, now: Instant) {
+        let is_wanted = *self.details_wanted.borrow_and_update();
         self.refresh_speaker_map();
-        self.read_audyssey();
+        if is_wanted {
+            self.begin_details();
+        } else {
+            self.details = Details::Withheld;
+        }
+        // Ahead of the rest: HDR and colour depth are looked at, most of the details seldom.
+        self.request_hdmi_round(now);
+        if is_wanted {
+            self.read_details(now);
+        }
+        self.schedule_resolution_poll(now);
+    }
+
+    fn begin_details(&mut self) {
+        self.details = Details::Asked {
+            outstanding: BTreeSet::new(),
+        };
         self.read_sound_mode_menu();
-        self.read_details_after_online();
+    }
+
+    fn read_details(&mut self, now: Instant) {
+        self.read_audyssey();
+        self.ask_for_details();
         self.schedule_availability_read(now);
         self.read_device_services();
         self.read_receiver_names();
-        self.schedule_resolution_poll(now);
         self.schedule_dirac_list_read(now);
+    }
+
+    /// Before the receiver is online nothing is withheld yet: going online decides.
+    fn read_withheld_details(&mut self, now: Instant) {
+        let is_wanted = *self.details_wanted.borrow_and_update();
+        let is_withheld = matches!(self.details, Details::Withheld);
+        if !(is_wanted && is_withheld && self.may_reread()) {
+            return;
+        }
+        let first = self.next_ticket;
+        self.begin_details();
+        self.read_details(now);
+        self.await_details_since(first);
+    }
+
+    /// Every question queued from the ticket `first` on belongs to the reads after going online.
+    fn await_details_since(&mut self, first: u64) {
+        if let Details::Asked { outstanding } = &mut self.details {
+            outstanding.extend(first..self.next_ticket);
+        }
+        self.publish_details_expected();
+    }
+
+    /// Later reads of the same values, after a change of the source for example, expect nothing new.
+    fn note_details_read(&mut self) {
+        let Details::Asked { outstanding } = &self.details else {
+            return;
+        };
+        let is_online = self.machine.state() == ConnectionState::Online;
+        if is_online && outstanding.is_empty() && !self.still_reads_details() {
+            self.details = Details::Read;
+            self.publish_details_expected();
+        }
+    }
+
+    /// Whether a read runs or is due whose questions are not among the outstanding ones.
+    fn still_reads_details(&self) -> bool {
+        let reads_over_http = self.audyssey_read.is_some()
+            || self.services_read.is_some()
+            || self.names_read.is_some()
+            || self.hdmi_page_read.is_some();
+        let reads_availability = self.availability_read.is_some()
+            || self.availability_due.is_some()
+            || self.menu_masks_due.is_some()
+            || self.menu_masks_again_due.is_some()
+            || !self.menu_mask_tickets.is_empty();
+        let reads_hdmi = matches!(self.hdmi_reads, HdmiReads::Running { .. });
+        reads_over_http || reads_availability || reads_hdmi
+    }
+
+    fn publish_details_expected(&self) {
+        let may_come = self.capabilities.is_none() || !matches!(self.details, Details::Read);
+        let expected = may_come && self.startup != Startup::Commands;
+        self.snapshot.send_if_modified(|snapshot| {
+            let changed = snapshot.details_expected != expected;
+            snapshot.details_expected = expected;
+            changed
+        });
     }
 
     /// Every error of the link — I/O, end of stream, an over-long line, a missed deadline —
@@ -3002,6 +3252,7 @@ impl Actor {
         self.writer = None;
         self.connecting = None;
         self.device_info_read = None;
+        self.volume_display_read = None;
         self.cancel_speaker_map_read();
         self.hdmi_page_read = None;
         self.hdmi_page_outputs.clear();

@@ -8,6 +8,7 @@ const PROTOCOL_PACKAGE: &str = "denon-protocol";
 const CORE_PACKAGE: &str = "denon-core";
 const CLI_PACKAGE: &str = "denon-cli";
 const DESKTOP_PACKAGE: &str = "denon-desktop";
+const MOBILE_PACKAGE: &str = "denon-mobile";
 const FORBIDDEN_IN_APPLICATIONS: &[&str] = &["reqwest", "rustls", "socket2"];
 
 #[test]
@@ -35,6 +36,10 @@ fn application_crates_use_only_core() {
     assert!(
         application_packages.contains(&DESKTOP_PACKAGE),
         "the guard must see the desktop crate, found: {application_packages:?}"
+    );
+    assert!(
+        application_packages.contains(&MOBILE_PACKAGE),
+        "the guard must see the Android crate, found: {application_packages:?}"
     );
     let violations = protocol_dependents(&packages);
     assert!(
@@ -74,7 +79,7 @@ fn filter_reports_protocol_dependent() {
 #[test]
 fn applications_have_no_direct_network_dependencies() {
     let metadata = MetadataCommand::new().exec().expect("cargo metadata");
-    for application in [CLI_PACKAGE, DESKTOP_PACKAGE] {
+    for application in [CLI_PACKAGE, DESKTOP_PACKAGE, MOBILE_PACKAGE] {
         let package = metadata
             .workspace_packages()
             .into_iter()

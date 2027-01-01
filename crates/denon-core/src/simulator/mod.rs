@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use denon_protocol::LibrarySection;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::OwnedWriteHalf;
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
@@ -28,6 +29,7 @@ use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Instant;
 
+pub use self::heos_browse::SimulatedMusic;
 use crate::actor::DevicePorts;
 use crate::telnet_io::{LineBuffer, LineTooLong, READ_CHUNK_LENGTH};
 
@@ -189,11 +191,15 @@ impl SimulatorProfile {
             Self::X3600h => Fixtures {
                 telnet: fixture!("telnet/x3600h.txt"),
                 sound_mode_menu: None,
-                sound_details: None,
-                device_details: None,
+                sound_details: Some(fixture!("telnet/x3600h_sound_details.txt")),
+                // It is assumed to take the sets the X3800H does; tried were those of Bluetooth.
+                device_details: Some(fixture!("telnet/x3600h_device_details.txt")),
                 zone2_settings: None,
                 speaker_setup: None,
-                setup_values: fixture!("telnet/x3600h_setup_values.txt"),
+                setup_values: concat!(
+                    fixture!("telnet/x3600h_setup_values.txt"),
+                    fixture!("telnet/x3600h_sound_settings.txt")
+                ),
                 device_info: fixture!("http/deviceinfo_x3600h.xml"),
                 status_lite: fixture!("http/statuslite_x3600h.xml"),
                 ajax: &[
@@ -254,6 +260,7 @@ impl SimulatedReceiver {
         if profile == SimulatorProfile::X3800h {
             telnet.send_curves_after_equalizer_speakers();
         }
+        telnet.set_audyssey_calibrated(profile == SimulatorProfile::X3600h);
         let telnet = Arc::new(telnet);
         let heos = Arc::new(heos::HeosSide::new(
             fixtures.heos_player_address,
@@ -384,6 +391,12 @@ impl SimulatedReceiver {
         self.http.replace_device_info(body);
     }
 
+    /// Answers `Deviceinfo.xml` only after `delay` from now on, like a real receiver, which can take
+    /// a second or more for it.
+    pub fn delay_device_info(&self, delay: Duration) {
+        self.http.delay_device_info(delay);
+    }
+
     /// Serves `body` as the Dirac slot list from now on.
     pub fn replace_dirac_slots(&self, body: String) {
         self.http.replace_dirac_slots(body);
@@ -392,6 +405,15 @@ impl SimulatedReceiver {
     /// The profile's `Deviceinfo.xml`.
     pub fn device_info(&self) -> &'static str {
         self.profile.fixtures().device_info
+    }
+
+    /// Whether the receiver has an Audyssey calibration, as its web page tells it: without one every
+    /// set of Audyssey is ignored. The X3600H profile has one at first, the X3800H profile never.
+    pub fn set_audyssey_calibrated(&self, calibrated: bool) {
+        let told = if calibrated { "1" } else { "2" };
+        let page = format!("<Audyssey><Setup>{told}</Setup></Audyssey>");
+        self.replace_ajax_page("audio", "9", page);
+        self.telnet.set_audyssey_calibrated(calibrated);
     }
 
     /// Serves `body` for the Web Control page `area` / `type=config_type` from now on, like a
@@ -524,6 +546,12 @@ impl SimulatedReceiver {
         self.telnet.inject_line(line);
     }
 
+    /// Offers the sound modes of `list`, lines of `OPSMLALL` with one of them active, and tells
+    /// every client, as the receiver does when a signal of another kind arrives.
+    pub fn replace_sound_mode_menu(&self, list: &str) {
+        self.telnet.replace_sound_mode_menu(list);
+    }
+
     /// Applies `line` like `inject_line`, but tells no client yet.
     pub fn change_unseen(&self, line: &str) {
         self.telnet.change_unseen(line);
@@ -545,6 +573,11 @@ impl SimulatedReceiver {
     /// line within 10 s of a source switch, but answered the new one when asked (2026-11-14).
     pub fn set_resolution(&self, input: &str, output: &str) {
         self.telnet.set_resolution(input, output);
+    }
+
+    /// Changes what `SSINFSIGHDR ?` answers without sending it; `---` stands for a plain picture.
+    pub fn set_hdr(&self, input: &str, output: &str) {
+        self.telnet.set_hdr(input, output);
     }
 
     /// Every line the Telnet clients sent, dropped ones included, with its arrival time.
@@ -658,6 +691,37 @@ impl SimulatedReceiver {
         self.heos.set_signed_in(signed_in);
     }
 
+    /// Replaces one list of the HEOS library, pictures included.
+    pub fn set_heos_library(&self, section: LibrarySection, entries: Vec<SimulatedMusic>) {
+        self.heos.set_library(section, entries);
+    }
+
+    /// Replaces one level of a music source: its top, or what `container` holds.
+    pub fn set_heos_level(
+        &self,
+        source_id: i64,
+        container: Option<&str>,
+        entries: Vec<SimulatedMusic>,
+    ) {
+        self.heos.set_level(source_id, container, entries);
+    }
+
+    /// Replaces how `source_id` can be searched: number and name of each kind, and what it can
+    /// find (by name, without case).
+    pub fn set_heos_searches(&self, source_id: i64, kinds: &[(i64, &str, Vec<SimulatedMusic>)]) {
+        self.heos.set_searches(source_id, kinds);
+    }
+
+    /// While set, every page of a level or search claims to start there.
+    pub fn set_heos_page_start(&self, start: Option<usize>) {
+        self.heos.set_claimed_start(start);
+    }
+
+    /// The picture of a music source in the list of sources.
+    pub fn set_heos_source_picture(&self, source_id: i64, url: &str) {
+        self.heos.set_source_picture(source_id, url);
+    }
+
     /// Replaces the stations a search in `source_id` finds (by name, without case).
     pub fn set_heos_search_results(&self, source_id: i64, names: &[&str]) {
         self.heos.set_search_results(source_id, names);
@@ -681,6 +745,11 @@ impl SimulatedReceiver {
     /// Later now-playing answers name `song` instead of the fixture's title.
     pub fn set_now_playing_song(&self, song: &str) {
         self.heos.set_now_playing_song(song);
+    }
+
+    /// HEOS has no title any more, as after its start, and announces it.
+    pub fn play_nothing_on_heos(&self) {
+        self.heos.play_nothing();
     }
 
     /// Later now-playing answers name `url` as the cover.

@@ -26,10 +26,14 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
+/// The last query of the first round on a model with Dirac.
+const LAST_QUERY_OF_THE_ROUND: &str = "SSPRS ?";
 /// The last query sent after going online.
 const LAST_ONLINE_READ: &str = "MNZST?";
 /// Sent every 10 s, so it can fall between the lines a test counts.
 const RESOLUTION_POLL_QUERY: &str = "SSINFSIGRES ?";
+/// Longer than an answer waits before something is asked again because of it.
+const QUIET: Duration = Duration::from_secs(3);
 /// Simulated time; generous because synchronisation alone takes a few seconds of it.
 const EVENT_DEADLINE: Duration = Duration::from_secs(60);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -125,10 +129,26 @@ async fn start_online(
     (receiver, handle, events)
 }
 
-/// Online and past the Telnet reads that follow going online (the sound mode menu query, then
-/// the detail queries, the last of which is `LAST_ONLINE_READ`, then the first HDMI read round,
-/// whose later queries depend on its answers), so a test can count the lines its own command
-/// sends.
+/// `start_online` with a receiver that leaves `queries` without an answer.
+async fn start_online_without(
+    profile: SimulatorProfile,
+    queries: &[&str],
+) -> (
+    SimulatedReceiver,
+    ReceiverHandle,
+    broadcast::Receiver<Event>,
+) {
+    let receiver = SimulatedReceiver::start(profile).await;
+    receiver.set_unanswered(queries);
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    (receiver, handle, events)
+}
+
+/// Online and past the Telnet reads that follow going online: the first HDMI read round, whose
+/// later queries depend on its answers, the detail queries, the last of which is
+/// `LAST_ONLINE_READ`, and what their answers ask for again. A test can then count the lines its
+/// own command sends.
 async fn start_online_settled(
     profile: SimulatorProfile,
 ) -> (
@@ -153,7 +173,26 @@ async fn start_online_settled(
         snapshot.hdmi_read.offered != HdmiOffered::Unknown
     })
     .await;
+    wait_until_quiet(&receiver).await;
     (receiver, handle, events)
+}
+
+/// Until the receiver was asked nothing but the resolution for `QUIET`.
+async fn wait_until_quiet(receiver: &SimulatedReceiver) {
+    let deadline = Instant::now() + EVENT_DEADLINE;
+    loop {
+        let last_sent = receiver
+            .sent_lines()
+            .into_iter()
+            .filter(|(_, line)| line != RESOLUTION_POLL_QUERY)
+            .map(|(sent_at, _)| sent_at)
+            .next_back();
+        if last_sent.is_none_or(|sent_at| sent_at.elapsed() >= QUIET) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the reads never ended");
+        tokio::time::sleep(SIMULATOR_INTERVAL).await;
+    }
 }
 
 /// Whether the filters are at risk is asked once per connection, and only where there is Dirac.
@@ -699,6 +738,30 @@ async fn selecting_the_active_entry_sends_nothing() {
     assert_eq!(receiver.sent_lines().len(), before);
 }
 
+/// The mode was changed at the remote: its line comes first, the list some 1.5 s later.
+#[tokio::test(start_paused = true)]
+async fn a_list_from_before_a_change_confirms_no_entry() {
+    let (receiver, handle, _events) = start_with_menu(SimulatorProfile::X3800h).await;
+    receiver.inject_line("MSSTEREO");
+    let stereo = SoundMode::Known(KnownSoundMode::Stereo);
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.audio.sound_mode == Some(stereo.clone())
+    })
+    .await;
+    assert_eq!(active_menu_entry(&handle).1, "Multi Ch In", "still");
+    let select = handle.select_sound_mode_entry(KnownSoundModeCategory::Movie, "Multi Ch In");
+    let list = async {
+        tokio::time::sleep(Duration::from_millis(1_500)).await;
+        receiver.replace_sound_mode_menu("OPSMLALL MOV011Stereo\nOPSMLALL MOV020Multi Ch In");
+    };
+    let (result, ()) = tokio::join!(select, list);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(
+        handle.snapshot().state.audio.sound_mode,
+        Some(SoundMode::Known(KnownSoundMode::MultiChIn))
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn selection_fails_on_unconfirmed_step() {
     let (receiver, handle, _events) = start_with_menu(SimulatorProfile::X3800h).await;
@@ -729,6 +792,11 @@ async fn selecting_an_entry_outside_the_menu_fails() {
 #[tokio::test(start_paused = true)]
 async fn lfe_dimmer_auto_standby_and_channel_steps_are_confirmed() {
     let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    // It takes no channel level while a filter is on.
+    handle
+        .send(Command::DiracSlot(None))
+        .await
+        .expect("Dirac off");
     for command in [
         Command::Lfe(-3),
         Command::Dimmer(KnownDimmerLevel::Bright),
@@ -2057,6 +2125,43 @@ async fn sound_details_are_read_after_going_online() {
     );
 }
 
+/// They came last once and were missing for about five seconds after connecting.
+#[tokio::test(start_paused = true)]
+async fn signal_values_are_asked_right_after_the_sound_mode() {
+    let (receiver, _handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let lines = sent(&receiver);
+    let place = |query: &str| {
+        lines
+            .iter()
+            .position(|line| line == query)
+            .unwrap_or_else(|| panic!("{query} not sent: {lines:?}"))
+    };
+    let first_zone2_query = place("Z2?");
+    for query in [
+        "SSINFAISFSV ?",
+        "SSINFAISFOR ?",
+        "OPINFINS ?",
+        "OPINFASP ?",
+        "SSINFSIGRES ?",
+    ] {
+        assert!(place(query) > place("MS?"), "{query}: {lines:?}");
+        assert!(place(query) < first_zone2_query, "{query}: {lines:?}");
+    }
+}
+
+/// HDR and colour depth waited behind several dozen sound and device questions.
+#[tokio::test(start_paused = true)]
+async fn hdmi_values_are_asked_before_sound_details() {
+    let (receiver, _handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let lines = sent(&receiver);
+    let first_hdmi = lines.iter().position(|line| line == HDMI_ROUND_START);
+    let first_detail = lines.iter().position(|line| is_detail_query(line));
+    assert!(
+        first_hdmi.is_some() && first_hdmi < first_detail,
+        "{lines:?}"
+    );
+}
+
 /// 22 more queries in the round would delay every connection by about 2.6 s.
 #[tokio::test(start_paused = true)]
 async fn sound_details_are_queried_after_the_synchronisation_round() {
@@ -2068,7 +2173,7 @@ async fn sound_details_are_queried_after_the_synchronisation_round() {
     let lines = sent(&receiver);
     let last_round_query = lines
         .iter()
-        .rposition(|line| line == "SSSOD ?")
+        .rposition(|line| line == LAST_QUERY_OF_THE_ROUND)
         .expect("round sent");
     let first_detail = lines
         .iter()
@@ -2079,7 +2184,12 @@ async fn sound_details_are_queried_after_the_synchronisation_round() {
 
 #[tokio::test(start_paused = true)]
 async fn receiver_with_one_sound_detail_still_goes_online() {
-    let (receiver, handle, mut events) = start_online(SimulatorProfile::X3600h).await;
+    let others = SoundDetailKind::ALL
+        .into_iter()
+        .filter(|kind| *kind != SoundDetailKind::DynamicCompression);
+    let others: Vec<&str> = others.map(SoundDetailKind::query).collect();
+    let (receiver, handle, mut events) =
+        start_online_without(SimulatorProfile::X3600h, &others).await;
     wait_for_sent(&receiver, "PSAUROMODE ?").await;
     tokio::time::sleep(EVENT_DEADLINE / 10).await;
     let details = handle.snapshot().state.audio.sound_details;
@@ -2640,8 +2750,8 @@ async fn first_sound_detail_reports_read_availability_once() {
     .await;
     tokio::time::sleep(Duration::from_secs(5)).await;
     assert_eq!(receiver.app_command_reads(AVAILABILITY_COMMAND), 0);
-    // One round before and one after the details, each asking for both masks.
-    assert!(mask_queries_sent(&receiver) <= 2 * MASK_QUERIES.len());
+    // Two rounds while the HDMI values are read and one after the details, each for both masks.
+    assert!(mask_queries_sent(&receiver) <= 3 * MASK_QUERIES.len());
 }
 
 /// On a model read over the web.
@@ -2733,7 +2843,7 @@ async fn device_details_are_queried_after_the_synchronisation_round() {
     let lines = sent(&receiver);
     let last_round_query = lines
         .iter()
-        .rposition(|line| line == "SSSOD ?")
+        .rposition(|line| line == LAST_QUERY_OF_THE_ROUND)
         .expect("round sent");
     let first_device_query = lines
         .iter()
@@ -2772,7 +2882,9 @@ async fn failed_device_services_read_leaves_them_unknown() {
 
 #[tokio::test(start_paused = true)]
 async fn receiver_without_device_details_still_goes_online() {
-    let (receiver, handle, _events) = start_online(SimulatorProfile::X3600h).await;
+    let queries = DeviceDetailKind::ALL.map(DeviceDetailKind::answering_query);
+    let (receiver, handle, _events) =
+        start_online_without(SimulatorProfile::X3600h, &queries).await;
     wait_for_sent(&receiver, "PSFRONT?").await;
     tokio::time::sleep(EVENT_DEADLINE / 10).await;
     assert!(handle.snapshot().state.device.details.is_empty());
@@ -3374,7 +3486,11 @@ async fn the_first_equalizer_set_without_an_answer_ends_the_call() {
     };
     assert_eq!(cut_short, Err(expected));
     assert_eq!(told_curves(&handle, &FIRST_FOUR), [Some(0); 4]);
-    assert_eq!(sent(&receiver).last().map(String::as_str), Some(front_left));
+    let lines = sent(&receiver);
+    let last_sent = lines
+        .iter()
+        .rfind(|line| line.as_str() != RESOLUTION_POLL_QUERY);
+    assert_eq!(last_sent.map(String::as_str), Some(front_left));
     receiver.set_unanswered(&[]);
     assert_eq!(handle.set_equalizer_curves(&wanted).await, Ok(true));
 }
@@ -3412,18 +3528,34 @@ async fn the_graphic_eq_read_tells_what_was_left_unanswered() {
     assert_eq!(handle.read_graphic_eq().await.expect("read"), []);
 }
 
-/// Sets of the curves were tried on the X3800H only.
+/// The X3600H lists the curves in the same form, and the front pair was set there (2027-01-01).
 #[tokio::test(start_paused = true)]
-async fn the_older_receiver_gets_no_equalizer_set() {
+async fn the_older_receiver_takes_equalizer_curves() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3600h).await;
+    let expected = [
+        SetupQuery::EqualizerSpeakers,
+        SetupQuery::EqualizerCurvesOfEach,
+    ];
+    let answered = handle.read_graphic_eq().await.expect("read");
+    assert_eq!(answered, expected.map(equalizer_query));
+    for (target, tenths) in [(EqualizerTarget::All, 10), (FRONT, 15), (FRONT_LEFT, 20)] {
+        let wanted = curve(target, tenths);
+        let set = handle.send(Command::SetEqualizerCurve(wanted)).await;
+        assert!(set.is_ok_and(|set| set.sent), "{target:?}");
+        let held = handle.snapshot().state.speaker_curves(target);
+        let held = held.and_then(|told| told.common());
+        assert_eq!(held, Some(wanted.tenths), "{target:?}");
+    }
+}
+
+/// Which speakers a curve is for was set on the X3800H only.
+#[tokio::test(start_paused = true)]
+async fn the_older_receiver_is_not_told_which_speakers_a_curve_is_for() {
     let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3600h).await;
     let before = sent(&receiver).len();
-    for command in [
-        Command::SetEqualizerCurve(curve(FRONT, 10)),
-        setup_set(SetupValueKind::EqualizerSpeakers, "ALL"),
-    ] {
-        let refused = handle.send(command).await;
-        assert!(matches!(refused, Err(Error::Unsupported(_))), "{refused:?}");
-    }
+    let speakers = setup_set(SetupValueKind::EqualizerSpeakers, "ALL");
+    let refused = handle.send(speakers).await;
+    assert!(matches!(refused, Err(Error::Unsupported(_))), "{refused:?}");
     let sets: Vec<String> = sent(&receiver)
         .split_off(before)
         .into_iter()
@@ -3664,7 +3796,7 @@ async fn zone2_settings_are_queried_after_the_synchronisation_round() {
     let lines = sent(&receiver);
     let last_round_query = lines
         .iter()
-        .rposition(|line| line == "SSSOD ?")
+        .rposition(|line| line == LAST_QUERY_OF_THE_ROUND)
         .expect("round sent");
     let first_zone2_query = lines
         .iter()

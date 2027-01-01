@@ -1,3 +1,4 @@
+use crate::audyssey::AudysseySettingKind;
 use crate::change::Source;
 use crate::change::{Channel, Zone};
 use crate::command::{Command, QueryTarget};
@@ -29,6 +30,7 @@ pub fn unread_value_query(state: &ReceiverState, command: &Command) -> Option<Qu
             zone_query(*zone, QueryTarget::MainSource),
         ),
         Command::SelectSoundMode(_) => (state.audio.sound_mode.is_some(), QueryTarget::SoundMode),
+        Command::SetAudyssey(setting) => audyssey(state, setting.kind()),
         Command::ToneControl(_) => (state.audio.tone_control.is_some(), QueryTarget::ToneControl),
         Command::Bass(_) => (state.audio.bass.is_some(), QueryTarget::Bass),
         Command::Treble(_) => (state.audio.treble.is_some(), QueryTarget::Treble),
@@ -172,6 +174,20 @@ fn zone_query(zone: Zone, main: QueryTarget) -> QueryTarget {
     match zone {
         Zone::Main => main,
         Zone::Zone2 => QueryTarget::Zone2,
+    }
+}
+
+fn audyssey(state: &ReceiverState, kind: AudysseySettingKind) -> (bool, QueryTarget) {
+    let audio = &state.audio;
+    match kind {
+        AudysseySettingKind::DynamicEq => (audio.dynamic_eq.is_some(), QueryTarget::DynamicEq),
+        AudysseySettingKind::DynamicVolume => {
+            (audio.dynamic_volume.is_some(), QueryTarget::DynamicVolume)
+        }
+        AudysseySettingKind::MultEq => (audio.mult_eq.is_some(), QueryTarget::MultEq),
+        AudysseySettingKind::ReferenceLevel => {
+            (audio.reference_level.is_some(), QueryTarget::ReferenceLevel)
+        }
     }
 }
 

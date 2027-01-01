@@ -62,6 +62,7 @@ fn model(entries: usize) -> DeviceModel {
             state,
             capabilities: None,
             speaker_map_expected: false,
+            details_expected: false,
             hdmi_read: Default::default(),
             dirac_slot_awaited: false,
         },

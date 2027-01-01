@@ -432,8 +432,11 @@ pub fn draw_item(
         | ItemId::Source(zone)
         | ItemId::QuickSelect(zone)
         | ItemId::Sleep(zone) => {
-            let is_zone2_source = matches!(item, ItemId::Source(Zone::Zone2));
-            let takes_it = !is_zone2_source || model.takes_zone2_source();
+            let chooses_zone2_source = matches!(
+                item,
+                ItemId::Source(Zone::Zone2) | ItemId::QuickSelect(Zone::Zone2)
+            );
+            let takes_it = !chooses_zone2_source || model.takes_zone2_source();
             let usable = takes_it && model.zone_is_on(*zone) != Some(false);
             ui.add_enabled_ui(usable, |ui| zone_control(ui, model, view, item, actions));
         }

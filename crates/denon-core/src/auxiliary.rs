@@ -427,7 +427,7 @@ impl Auxiliary {
     }
 
     pub(crate) async fn read_now_playing(&self) -> Result<Option<NowPlaying>, Error> {
-        let _turn = self.take_turn().await?;
+        let _turn = self.take_heos_turn().await?;
         let mut link = HeosLink::connect(&self.host, self.ports.heos).await?;
         link.find_own_player(&self.host).await?;
         link.now_playing().await
@@ -438,6 +438,13 @@ impl Auxiliary {
     /// source request held behind a quick select recall may wait for seconds and holds nothing
     /// up here.
     pub(crate) async fn take_turn(&self) -> Result<MutexGuard<'_, ()>, Error> {
+        self.take_turn_when(|load| matches!(load, QueueLoad::Empty | QueueLoad::OnlyHeld))
+            .await
+    }
+
+    /// For HEOS, which answers on a connection of its own. It lets commands go first, but does not
+    /// wait for the queries after connecting, which take some twenty seconds.
+    pub(crate) async fn take_heos_turn(&self) -> Result<MutexGuard<'_, ()>, Error> {
         self.take_turn_when(|load| load != QueueLoad::Sending).await
     }
 
@@ -754,6 +761,22 @@ mod tests {
             .expect("task")
             .expect("read after the queue emptied");
         assert_eq!(elements.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_web_read_waits_for_the_queries_after_connecting_too() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let harness = harness(&receiver);
+        harness.queue_load.send_replace(QueueLoad::OnlyQueries);
+        let auxiliary = Arc::clone(&harness.auxiliary);
+        let read = tokio::spawn(async move { auxiliary.read_overview(OverviewArea::Audio).await });
+        tokio::time::sleep(SETTLE).await;
+        assert!(
+            !read.is_finished(),
+            "read started while queries were queued"
+        );
+        harness.queue_load.send_replace(QueueLoad::Empty);
+        assert!(read.await.expect("task").is_ok());
     }
 
     #[tokio::test]
