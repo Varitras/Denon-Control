@@ -6,7 +6,7 @@ use std::time::Duration;
 use denon_core::{
     Command, Confirmation, ConnectionState, DeviceConfiguration, Error, Event, KnownSource,
     QuietRefusal, Receiver, ReceiverHandle, SimulatedReceiver, SimulatorProfile, Snapshot, Source,
-    Volume, Zone,
+    Startup, Volume, Zone,
 };
 use tokio::time::Instant;
 
@@ -316,4 +316,103 @@ async fn the_volume_is_asked_before_the_device_info_is_read() {
         let asked = lines.iter().position(|line| line == query);
         assert!(asked.is_some() && asked < first_of_the_round, "{lines:?}");
     }
+}
+
+/// How long a real receiver can take to tell its model.
+const SLOW_DEVICE_INFO: Duration = Duration::from_millis(2_500);
+/// Needs no model, in the order a person looks for it.
+const ASKED_AHEAD: [&str; 5] = ["ZM?", "MV?", "MU?", "SI?", "MS?"];
+
+async fn connect_with_slow_device_info(
+    startup: Startup,
+    profile: SimulatorProfile,
+) -> (SimulatedReceiver, ReceiverHandle) {
+    let receiver = SimulatedReceiver::start(profile).await;
+    receiver.delay_device_info(SLOW_DEVICE_INFO);
+    let ports = receiver.device_ports();
+    let handle = Receiver::spawn_with_ports_and_startup(device(&receiver), ports, startup);
+    (receiver, handle)
+}
+
+fn lines(receiver: &SimulatedReceiver) -> Vec<String> {
+    let sent = receiver.sent_lines().into_iter();
+    sent.map(|(_, line)| line).collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_early_startup_tells_source_mute_and_sound_mode_before_the_model_is_known() {
+    for profile in [SimulatorProfile::X3800h, SimulatorProfile::X3600h] {
+        let (receiver, handle) = connect_with_slow_device_info(Startup::FullEarly, profile).await;
+        wait_for(&handle, |snapshot| {
+            let state = &snapshot.state;
+            let main = &state.main;
+            let is_heard = main.power.is_some() && main.volume.is_some() && main.muted.is_some();
+            is_heard && main.source.is_some() && state.audio.sound_mode.is_some()
+        })
+        .await;
+        assert!(handle.snapshot().capabilities.is_none());
+        assert_eq!(lines(&receiver), ASKED_AHEAD);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_volume_display_is_told_before_the_model_is_known() {
+    let (_receiver, handle) =
+        connect_with_slow_device_info(Startup::FullEarly, SimulatorProfile::X3800h).await;
+    wait_for(&handle, |snapshot| {
+        snapshot.state.main.volume_display.is_some()
+    })
+    .await;
+    assert!(handle.snapshot().capabilities.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_was_asked_ahead_is_not_asked_again_in_the_first_round() {
+    let (receiver, handle) =
+        connect_with_slow_device_info(Startup::FullEarly, SimulatorProfile::X3800h).await;
+    wait_for(&handle, |snapshot| {
+        snapshot.connection == ConnectionState::Online
+    })
+    .await;
+    let asked = lines(&receiver);
+    for query in ASKED_AHEAD {
+        let count = asked.iter().filter(|line| *line == query).count();
+        assert_eq!(count, 1, "{query}");
+    }
+}
+
+/// The round waits for the answer, or it would end without it.
+#[tokio::test(start_paused = true)]
+async fn the_first_round_asks_again_for_what_stayed_unanswered_ahead() {
+    let (receiver, handle) =
+        connect_with_slow_device_info(Startup::FullEarly, SimulatorProfile::X3800h).await;
+    receiver.set_unanswered(&["SI?"]);
+    wait_for(&handle, |snapshot| {
+        snapshot.state.audio.sound_mode.is_some()
+    })
+    .await;
+    // Past the deadline of the unanswered question, before the round begins.
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    receiver.set_unanswered(&[]);
+    assert!(handle.snapshot().capabilities.is_none());
+    wait_for(&handle, |snapshot| {
+        snapshot.connection == ConnectionState::Online
+    })
+    .await;
+    assert!(handle.snapshot().state.main.source.is_some());
+}
+
+/// The desktop program and the command line wait for the model, as ever.
+#[tokio::test(start_paused = true)]
+async fn the_full_startup_asks_for_power_and_volume_only_before_the_model_is_known() {
+    let (receiver, handle) =
+        connect_with_slow_device_info(Startup::Full, SimulatorProfile::X3800h).await;
+    tokio::time::sleep(SLOW_DEVICE_INFO / 2).await;
+    assert_eq!(lines(&receiver), ["ZM?", "MV?"]);
+    wait_for(&handle, |snapshot| {
+        snapshot.connection == ConnectionState::Online
+    })
+    .await;
+    let round = ["SSINFFRM ?", "PW?", "ZM?", "MV?", "MU?", "SI?", "MS?"];
+    assert_eq!(lines(&receiver)[2..9], round);
 }

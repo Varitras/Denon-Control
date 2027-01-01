@@ -155,6 +155,7 @@ pub(super) struct HttpSide {
     bluetooth_status_reads: AtomicUsize,
     /// `Deviceinfo.xml` a test replaced, served instead of the fixture.
     replaced_device_info: Mutex<Option<String>>,
+    device_info_delay: Mutex<Duration>,
     replaced_dirac_slots: Mutex<Option<String>>,
     /// Targets answered 503 while HTTP was unavailable, in order.
     refused_targets: Mutex<Vec<String>>,
@@ -188,6 +189,7 @@ impl HttpSide {
             bluetooth_status: Mutex::new(Some("CONNECTED")),
             bluetooth_status_reads: AtomicUsize::new(0),
             replaced_device_info: Mutex::new(None),
+            device_info_delay: Mutex::new(Duration::ZERO),
             replaced_dirac_slots: Mutex::new(None),
             refused_targets: Mutex::new(Vec::new()),
             input_set_requests: Mutex::new(Vec::new()),
@@ -218,6 +220,10 @@ impl HttpSide {
         *lock(&self.replaced_device_info) = Some(body);
     }
 
+    pub(super) fn delay_device_info(&self, delay: Duration) {
+        *lock(&self.device_info_delay) = delay;
+    }
+
     pub(super) fn replace_dirac_slots(&self, body: String) {
         *lock(&self.replaced_dirac_slots) = Some(body);
     }
@@ -234,6 +240,9 @@ impl HttpSide {
     fn arrive(&self, request: &Request) -> Option<Duration> {
         if request.target == APP_COMMAND_0300_PATH {
             return Some(*lock(&self.app_command_0300_delay));
+        }
+        if request.target == DEVICE_INFO_PATH {
+            return Some(*lock(&self.device_info_delay));
         }
         let (path, query) = request.target.split_once('?')?;
         let page = ajax_page(path, query)?;

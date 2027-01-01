@@ -386,6 +386,12 @@ impl SimulatedReceiver {
         self.http.replace_device_info(body);
     }
 
+    /// Answers `Deviceinfo.xml` only after `delay` from now on, like a real receiver, which can take
+    /// a second or more for it.
+    pub fn delay_device_info(&self, delay: Duration) {
+        self.http.delay_device_info(delay);
+    }
+
     /// Serves `body` as the Dirac slot list from now on.
     pub fn replace_dirac_slots(&self, body: String) {
         self.http.replace_dirac_slots(body);
