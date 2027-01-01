@@ -288,13 +288,32 @@ class ReceiverConnectionTest {
     }
 
     @Test
+    fun `an address that would change a saved receiver is shown before it does`() {
+        val bench = bench(LIVING_ROOM)
+        val status = FoundStatus.Moved(LIVING_ROOM, "192.0.2.11")
+        val moved = FoundDevice(CINEMA, "AVR-X3800H", "192.0.2.9", null, status)
+        bench.link.inNetwork = listOf(moved)
+        bench.enterOnline()
+        bench.model.openSetup()
+        bench.pass(FakeReceiverLink.SEARCH_TIME)
+        repeat(2) {
+            bench.model.checkAddress("192.0.2.9")
+            bench.settle()
+        }
+        assertEquals(listOf(moved), bench.state.setup.found)
+        assertEquals(listOf(LIVING_ROOM), bench.link.saved.map { it.name })
+        assertTrue("still open, to choose it", bench.state.isAdding)
+    }
+
+    @Test
     fun `a receiver found at a new address is connected to again`() {
         val bench = bench(LIVING_ROOM)
         bench.enter()
         bench.link.report(waiting)
         bench.settle()
         bench.model.openSetup()
-        val moved = FoundDevice(LIVING_ROOM, "AVR-X3800H", "192.0.2.9", null, FoundStatus.Moved(LIVING_ROOM))
+        val moved =
+            FoundDevice(LIVING_ROOM, "AVR-X3800H", "192.0.2.9", null, FoundStatus.Moved(LIVING_ROOM, "192.0.2.11"))
         bench.model.add(moved)
         bench.settle()
         assertEquals(listOf("open $LIVING_ROOM", "open $LIVING_ROOM"), bench.link.calls)

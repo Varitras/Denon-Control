@@ -6,11 +6,14 @@ use std::sync::Arc;
 use denon_core::files::{
     ConfigurationEditError, ConfigurationLoadError, DeviceChange, HostAddresses, NameProblem,
     apply_changes, backup_file, check_device_name, create_configuration, load_configuration,
-    plan_changes, remove_device, rename_device,
+    plan_addition, plan_changes, remove_device, rename_device,
 };
 use denon_core::{Configuration, DeviceConfiguration, FoundReceiver, MacAddress};
 
 use crate::session::{Engine, Session, locked};
+
+#[cfg(test)]
+mod tests;
 
 /// Why a call about the saved receivers failed. `detail` is English and for a report of the
 /// problem, not for the screen.
@@ -30,6 +33,10 @@ pub enum DeviceError {
     /// `config.toml` cannot be read as a list of receivers; `Session::reset_devices` starts anew.
     #[error("the saved receivers are damaged: {detail}")]
     Damaged { detail: String },
+    /// The saved receivers changed since the search; nothing was changed, and the next search
+    /// compares anew.
+    #[error("the saved receivers have changed")]
+    ListChanged,
     /// Reading or writing `config.toml` failed; nothing was changed.
     #[error("the saved receivers cannot be reached: {detail}")]
     Storage { detail: String },
@@ -114,9 +121,10 @@ pub enum FoundStatus {
     New,
     /// Saved with this address already.
     Saved,
-    /// Saved as `name` with another address; `add_device` corrects that one.
+    /// Saved as `name` with the other address `host`; `add_device` corrects that one.
     Moved {
         name: String,
+        host: String,
     },
 }
 
@@ -177,14 +185,14 @@ impl Session {
     }
 
     /// Saves a receiver `search` or `check_address` returned, and returns it as saved: the name is
-    /// extended when another receiver has it. One that is saved already keeps its name and gets the
-    /// new address.
+    /// extended when another receiver has it. One shown as new never changes a saved one, and one
+    /// shown as moved corrects only the address of the one named there. `DeviceError::ListChanged`
+    /// when the saved receivers do not fit what was shown any more.
     pub async fn add_device(&self, found: FoundDevice) -> Result<Device, DeviceError> {
         let engine = Arc::clone(&self.engine);
-        let receiver = found.into_receiver();
         let addresses = self.on_runtime(async move { engine.saved_addresses().await });
         let addresses = addresses.await;
-        self.on_files(move |engine| engine.add(receiver, &addresses))
+        self.on_files(move |engine| engine.add(found, &addresses))
             .await
     }
 
@@ -271,9 +279,10 @@ impl Engine {
             match change {
                 None => FoundStatus::Saved,
                 Some(DeviceChange::Add(_)) => FoundStatus::New,
-                Some(DeviceChange::UpdateHost { name, .. }) => {
-                    FoundStatus::Moved { name: name.clone() }
-                }
+                Some(DeviceChange::UpdateHost { name, old_host, .. }) => FoundStatus::Moved {
+                    name: name.clone(),
+                    host: old_host.clone(),
+                },
             }
         };
         found
@@ -285,31 +294,33 @@ impl Engine {
             .collect()
     }
 
-    fn add(
-        &self,
-        receiver: FoundReceiver,
-        addresses: &HostAddresses,
-    ) -> Result<Device, DeviceError> {
+    fn add(&self, found: FoundDevice, addresses: &HostAddresses) -> Result<Device, DeviceError> {
         let path = self.configuration_path();
         let before = self.configuration()?;
-        let found = std::slice::from_ref(&receiver);
-        let changes = plan_changes(&before, found, addresses);
-        let after = if before.devices.is_empty() {
-            create_configuration(&path, found)?;
-            load_configuration(&path)?
-        } else if changes.is_empty() {
-            before
-        } else {
-            apply_changes(&path, &changes)?
-        };
-        // The entry that leaves nothing to change, also one saved by host name instead of address.
-        let is_saved_as = |device: &&DeviceConfiguration| {
-            let alone = Configuration {
-                devices: vec![(*device).clone()],
+        let status = found.status.clone();
+        let receiver = found.into_receiver();
+        let is_there =
+            |device: &&DeviceConfiguration| addresses.same_receiver(&device.host, &receiver.host);
+        if let Some(device) = before.devices.iter().find(is_there) {
+            let is_other =
+                matches!(&status, FoundStatus::Moved { name, .. } if *name != device.name);
+            return if is_other {
+                Err(DeviceError::ListChanged)
+            } else {
+                Ok(device.into())
             };
-            plan_changes(&alone, found, addresses).is_empty()
+        }
+        let change = change_as_shown(&before, &receiver, &status)?;
+        let after = match &change {
+            DeviceChange::Add(receiver) if before.devices.is_empty() => {
+                create_configuration(&path, std::slice::from_ref(receiver))?;
+                load_configuration(&path)?
+            }
+            _ => apply_changes(&path, std::slice::from_ref(&change))?,
         };
-        let saved = after.devices.iter().find(is_saved_as);
+        let (DeviceChange::Add(FoundReceiver { name, .. }) | DeviceChange::UpdateHost { name, .. }) =
+            change;
+        let saved = after.devices.iter().find(|device| device.name == name);
         saved.map(Device::from).ok_or(DeviceError::NoSuchDevice)
     }
 
@@ -350,6 +361,38 @@ impl Engine {
                 other?;
                 Ok(())
             }
+        }
+    }
+}
+
+/// What the user agreed to when `receiver` was shown as `status`, unless the saved receivers
+/// have changed since in a way that would make it another change.
+fn change_as_shown(
+    saved: &Configuration,
+    receiver: &FoundReceiver,
+    status: &FoundStatus,
+) -> Result<DeviceChange, DeviceError> {
+    let has_its_mac =
+        |device: &DeviceConfiguration| device.mac.is_some() && device.mac == receiver.mac;
+    match status {
+        FoundStatus::New if !saved.devices.iter().any(has_its_mac) => {
+            Ok(plan_addition(saved, receiver))
+        }
+        FoundStatus::New | FoundStatus::Saved => Err(DeviceError::ListChanged),
+        FoundStatus::Moved { name, host } => {
+            let mut devices = saved.devices.iter();
+            let device = devices.find(|device| device.name == *name && device.host == *host);
+            let device = device.ok_or(DeviceError::ListChanged)?;
+            let is_another = device.mac.is_some() && receiver.mac.is_some() && !has_its_mac(device);
+            if is_another {
+                return Err(DeviceError::ListChanged);
+            }
+            Ok(DeviceChange::UpdateHost {
+                name: name.clone(),
+                old_host: host.clone(),
+                new_host: receiver.host.clone(),
+                mac: receiver.mac.clone(),
+            })
         }
     }
 }

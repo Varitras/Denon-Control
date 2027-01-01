@@ -102,7 +102,7 @@ impl HostAddresses {
     }
 
     /// Whether the receiver found at `found` is the one configured as `configured`.
-    fn same_receiver(&self, configured: &str, found: &str) -> bool {
+    pub fn same_receiver(&self, configured: &str, found: &str) -> bool {
         if same_host(configured, found) {
             return true;
         }
@@ -127,12 +127,7 @@ pub fn plan_changes(
     found: &[FoundReceiver],
     addresses: &HostAddresses,
 ) -> Vec<DeviceChange> {
-    let mut taken: BTreeSet<String> = configuration
-        .devices
-        .iter()
-        .map(|device| device.name.to_ascii_lowercase())
-        .collect();
-    taken.insert(RESERVED_NAME.to_owned());
+    let mut taken = taken_names(configuration);
     let recognised: Vec<Option<&DeviceConfiguration>> = found
         .iter()
         .map(|receiver| recognise(configuration, found, receiver, addresses))
@@ -162,14 +157,31 @@ pub fn plan_changes(
             });
             continue;
         }
-        let name = unique_name(receiver, &taken);
-        taken.insert(name.to_ascii_lowercase());
-        changes.push(DeviceChange::Add(FoundReceiver {
-            name,
-            ..receiver.clone()
-        }));
+        let addition = with_free_name(receiver, &taken);
+        taken.insert(addition.name.to_ascii_lowercase());
+        changes.push(DeviceChange::Add(addition));
     }
     changes
+}
+
+/// Adds the receiver beside the configured ones, whichever of them it resembles; its name is made
+/// distinct as in [`plan_changes`]. For one the user was shown as new before.
+pub fn plan_addition(configuration: &Configuration, receiver: &FoundReceiver) -> DeviceChange {
+    DeviceChange::Add(with_free_name(receiver, &taken_names(configuration)))
+}
+
+/// In lower case.
+fn taken_names(configuration: &Configuration) -> BTreeSet<String> {
+    let devices = configuration.devices.iter();
+    let names = devices.map(|device| device.name.to_ascii_lowercase());
+    names.chain([RESERVED_NAME.to_owned()]).collect()
+}
+
+fn with_free_name(receiver: &FoundReceiver, taken: &BTreeSet<String>) -> FoundReceiver {
+    FoundReceiver {
+        name: unique_name(receiver, taken),
+        ..receiver.clone()
+    }
 }
 
 fn recognise<'a>(

@@ -93,6 +93,7 @@ fun deviceProblemText(resources: Resources, problem: DeviceException): String = 
         is DeviceException.NameReserved -> R.string.name_reserved
         is DeviceException.NameTaken -> R.string.name_taken
         is DeviceException.Damaged -> R.string.devices_damaged
+        is DeviceException.ListChanged -> R.string.devices_changed
         is DeviceException.Storage -> R.string.devices_not_saved
     }
 )

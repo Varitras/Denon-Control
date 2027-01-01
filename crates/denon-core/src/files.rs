@@ -14,8 +14,8 @@ mod edit;
 
 pub use edit::{
     ConfigurationEditError, DeviceChange, HostAddresses, NameProblem, apply_changes, backup_file,
-    check_device_name, configuration_snippet, create_configuration, plan_changes, remove_device,
-    rename_device,
+    check_device_name, configuration_snippet, create_configuration, plan_addition, plan_changes,
+    remove_device, rename_device,
 };
 
 pub const CONFIGURATION_FILE: &str = "config.toml";

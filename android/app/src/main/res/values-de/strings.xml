@@ -51,6 +51,7 @@
     <string name="name_reserved">„all“ ist für alle Geräte reserviert.</string>
     <string name="name_taken">Dieser Name wird schon verwendet.</string>
     <string name="devices_damaged">Die Liste der Receiver ist beschädigt.</string>
+    <string name="devices_changed">Die Liste der Receiver hat sich inzwischen geändert. Nichts wurde gespeichert; neu suchen.</string>
     <string name="devices_not_saved">Die Liste der Receiver konnte nicht gespeichert werden.</string>
     <string name="device_missing">Dieser Receiver steht nicht mehr in der Liste.</string>
     <string name="settings_reset">Die gespeicherten Einstellungen konnten nicht gelesen werden. Die App beginnt mit neuen.</string>

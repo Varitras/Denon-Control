@@ -197,7 +197,8 @@ fn the_search_tells_new_saved_and_moved_receivers_apart() {
     bench.write_configuration(&text.replace(HOST, "192.0.2.10"));
     let moved = search();
     let name = device.name.clone();
-    assert_eq!(moved.status, FoundStatus::Moved { name });
+    let host = "192.0.2.10".to_owned();
+    assert_eq!(moved.status, FoundStatus::Moved { name, host });
     let corrected = wait(bench.session.add_device(moved)).unwrap();
     assert_eq!(corrected, device);
     assert_eq!(bench.names().len(), 1);

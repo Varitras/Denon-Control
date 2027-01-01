@@ -3,6 +3,7 @@ package io.github.varitras.denoncontrol.receiver
 import io.github.varitras.denoncontrol.core.Device
 import io.github.varitras.denoncontrol.core.DeviceException
 import io.github.varitras.denoncontrol.core.FoundDevice
+import io.github.varitras.denoncontrol.core.FoundStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -46,7 +47,7 @@ class DeviceSetup(
         }
     }
 
-    /** Asks whether a receiver answers at [address], and saves it. */
+    /** Asks whether a receiver answers at [address], and saves it; one that would change a saved one is only shown. */
     fun check(address: String) {
         val host = address.trim()
         if (host.isEmpty() || state.isChecking) return
@@ -54,8 +55,17 @@ class DeviceSetup(
         checking = scope.launch {
             val found = link.checkAddress(host)
             state = state.copy(isChecking = false, problem = SetupProblem.NoReceiverAt(host).takeIf { found == null })
-            found?.let(::add)
+            when (found?.status) {
+                null -> Unit
+                is FoundStatus.Moved -> showFound(found)
+                FoundStatus.New, FoundStatus.Saved -> add(found)
+            }
         }
+    }
+
+    private fun showFound(found: FoundDevice) {
+        val others = state.found.orEmpty().filter { it.host != found.host }
+        state = state.copy(found = others + found)
     }
 
     fun add(found: FoundDevice) {
