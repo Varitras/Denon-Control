@@ -406,7 +406,8 @@ private fun PagesScope.SoundHeader(tab: SoundTab, isLow: Boolean) {
     }
     if (isLow) {
         return PageTitle(stringResource(R.string.nav_sound)) {
-            tabs(Modifier.width(TABS_BESIDE_TITLE))
+            // In line with the rows below.
+            tabs(Modifier.padding(end = Spacing.gap).width(TABS_BESIDE_TITLE))
             ConnectionProgress(hasRoom = false)
         }
     }
