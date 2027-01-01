@@ -21,7 +21,7 @@ import io.github.varitras.denoncontrol.core.ZoneView
  */
 fun ReceiverView.completedFrom(before: ReceiverView): ReceiverView {
     val isSameSource = main.source == null || main.source.token == before.main.source?.token
-    val named = copy(
+    val named = writtenAs(before).copy(
         sources = sources.ifEmpty { before.sources },
         sound = sound.namedFrom(before.sound),
         playing = playing ?: before.playing.takeIf { isSameSource },
@@ -32,9 +32,7 @@ fun ReceiverView.completedFrom(before: ReceiverView): ReceiverView {
     if (connection == Connection.Online) return named
     return named.copy(
         model = model ?: before.model,
-        // Told together with the volume; before, the library reports one of the two all the same.
-        volumeScale = if (main.volume == null) before.volumeScale else volumeScale,
-        main = main.completedFrom(before.main),
+        main = named.main.completedFrom(before.main),
         zone2 = zone2?.let { now -> before.zone2?.let(now::completedFrom) ?: now } ?: before.zone2,
         sound = named.sound.completedFrom(before.sound),
         signal = signal.completedFrom(before.signal),
@@ -49,7 +47,7 @@ private fun ZoneView.completedFrom(before: ZoneView) = copy(
     fixedVolume = fixedVolume ?: before.fixedVolume,
     // With the volume the main zone can be controlled, and what is shown then is that of now.
     muted = muted ?: before.muted.takeIf { volume == null },
-    source = source?.namedFrom(before.source) ?: before.source,
+    source = source?.namedFrom(listOfNotNull(before.source)) ?: before.source,
     sleep = if (sleep == SleepView.Unknown) before.sleep else sleep,
     quickSelect = quickSelect ?: before.quickSelect,
     // A step from an old volume could end anywhere.
@@ -57,7 +55,17 @@ private fun ZoneView.completedFrom(before: ZoneView) = copy(
 )
 
 /** The receiver tells the names it gave its sources a little later than the source. */
-private fun SourceView.namedFrom(before: SourceView?) = if (name == token && before?.token == token) before else this
+private fun SourceView.namedFrom(known: List<SourceView>) =
+    if (name == token) known.find { it.token == token } ?: this else this
+
+/** What was told, with nothing [before] had but how things are called and written. */
+fun ReceiverView.writtenAs(before: ReceiverView): ReceiverView {
+    val knownSources = listOfNotNull(before.main.source) + before.sources
+    return copy(
+        volumeScale = volumeScale ?: before.volumeScale,
+        main = main.copy(source = main.source?.namedFrom(knownSources))
+    )
+}
 
 private fun SoundView.namedFrom(before: SoundView): SoundView {
     // Without its menu the receiver tells the mode by a code in capitals.

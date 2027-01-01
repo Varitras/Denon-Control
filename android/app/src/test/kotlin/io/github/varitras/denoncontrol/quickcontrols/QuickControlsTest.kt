@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
@@ -47,7 +48,8 @@ class QuickControlsTest {
         VolumeState(minimum = -80f, decibels = -34.5f, isMuted = false, canSet = true),
         ConnectionState.Connected,
         receiver = "Living room",
-        view = Scenes.film
+        view = Scenes.film,
+        told = Scenes.film
     )
     private var state by mutableStateOf(film)
 
@@ -71,7 +73,7 @@ class QuickControlsTest {
     fun `in standby nothing can be moved or switched on`() {
         state = film.copy(
             volume = film.volume.copy(canSet = false),
-            view = Scenes.film.run { copy(main = main.copy(power = false)) }
+            told = Scenes.film.run { copy(main = main.copy(power = false)) }
         )
         show()
         screen.onNodeWithText("Standby").assertExists()
@@ -81,9 +83,19 @@ class QuickControlsTest {
 
     @Test
     fun `old sources cannot be chosen while the receiver is not there`() {
-        state = film.copy(connection = ConnectionState.Connecting)
+        state = film.copy(connection = ConnectionState.Connecting, told = null)
         show()
         source("TV Audio").assertIsNotEnabled()
+        source("Media Player").assertIsNotSelected()
+        screen.onNodeWithText("−34.5 dB", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a source can be chosen as soon as the receiver says that it is on`() {
+        state = film.copy(connection = ConnectionState.Reading, told = Scenes.nothing)
+        show()
+        source("TV Audio").performClick()
+        assertEquals(listOf("TV"), asked)
     }
 
     @Test

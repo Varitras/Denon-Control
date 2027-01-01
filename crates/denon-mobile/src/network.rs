@@ -1,9 +1,12 @@
 //! Where receivers are reached: at their fixed ports, or at a simulator's in tests.
 
 use denon_core::{
-    DeviceConfiguration, FoundReceiver, Receiver, ReceiverHandle, confirm_receiver,
+    DeviceConfiguration, FoundReceiver, Receiver, ReceiverHandle, Startup, confirm_receiver,
     discover_receivers,
 };
+
+/// A card on the lock screen shows every value as it arrives.
+const STARTUP: Startup = Startup::FullEarly;
 
 /// A simulated receiver's own ports.
 #[cfg(feature = "test-support")]
@@ -29,9 +32,9 @@ impl Network {
     pub fn connect(&self, device: DeviceConfiguration) -> ReceiverHandle {
         #[cfg(feature = "test-support")]
         if let Some(simulated) = &self.simulated {
-            return Receiver::spawn_with_ports(device, simulated.ports);
+            return Receiver::spawn_with_ports_and_startup(device, simulated.ports, STARTUP);
         }
-        Receiver::spawn(device)
+        Receiver::spawn_with(device, STARTUP)
     }
 
     pub async fn search(&self) -> Vec<FoundReceiver> {

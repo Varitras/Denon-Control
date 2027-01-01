@@ -16,6 +16,8 @@
 //! - `standby on|off`, `drop` (connections end and nothing answers), `back`
 //! - `sent`, `heos`: what the app sent so far, without its questions; `library`: what it asked of
 //!   the music lists and what it started there
+//! - `asked`: every line the app sent, each with how many milliseconds ago
+//! - `info <milliseconds>`: how long the receiver takes to tell its model
 //! - `nothing`: HEOS plays nothing any more
 //! - `account in|out`: whether somebody is signed in to HEOS
 //! - `service on|off`: whether Amazon, which nobody signed in to at first, lets the app in
@@ -597,6 +599,15 @@ impl Remote {
         sets.join(";")
     }
 
+    fn asked(&self) -> String {
+        let lines = self.receiver.sent_lines();
+        let asked: Vec<String> = lines
+            .iter()
+            .map(|(at, line)| format!("{} {line}", at.elapsed().as_millis()))
+            .collect();
+        asked.join(";")
+    }
+
     fn carry_out(&self, line: &str) -> Result<String, &'static str> {
         let receiver = &self.receiver;
         let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
@@ -618,6 +629,11 @@ impl Remote {
             }
             "back" => receiver.set_answering(true),
             "sent" => return Ok(self.sent()),
+            "asked" => return Ok(self.asked()),
+            "info" => {
+                let milliseconds = rest.parse().map_err(|_| "needs milliseconds")?;
+                receiver.delay_device_info(Duration::from_millis(milliseconds));
+            }
             "nothing" => receiver.play_nothing_on_heos(),
             "account" => receiver.set_heos_signed_in(rest == "in"),
             "service" => receiver.set_heos_service_refusing(AMAZON, rest != "on"),
@@ -722,6 +738,8 @@ mod tests {
             "account out",
             "service on",
             "delay 4000",
+            "info 800",
+            "asked",
             "favourites",
             "favourites Radio North|Radio South",
         ] {

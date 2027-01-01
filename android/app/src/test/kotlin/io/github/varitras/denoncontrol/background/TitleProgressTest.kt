@@ -7,6 +7,7 @@ import io.github.varitras.denoncontrol.receiver.ConnectionState
 import io.github.varitras.denoncontrol.receiver.Scenes
 import io.github.varitras.denoncontrol.receiver.VolumeState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -15,11 +16,12 @@ class TitleProgressTest {
         VolumeState(minimum = -80f),
         ConnectionState.Connected,
         view = Scenes.music,
-        viewAt = 7
+        viewAt = 7,
+        told = Scenes.music
     )
 
     private fun playing(change: PlayingView.() -> PlayingView) =
-        TitleProgress.of(music.copy(view = Scenes.music.run { copy(playing = playing?.change()) }))
+        TitleProgress.of(music.copy(told = Scenes.music.run { copy(playing = playing?.change()) }))
 
     @Test
     fun `a title goes on from where it was told, and stands still while paused`() {
@@ -34,14 +36,15 @@ class TitleProgressTest {
         assertNull(playing { copy(durationMs = 0u) })
         assertNull(playing { copy(positionMs = null) })
         assertNull("nothing plays", playing { copy(title = null, station = null) })
-        assertNull(TitleProgress.of(music.copy(view = Scenes.station)))
-        assertNull(TitleProgress.of(music.copy(view = Scenes.film)))
+        assertNull(TitleProgress.of(music.copy(told = Scenes.station)))
+        assertNull(TitleProgress.of(music.copy(told = Scenes.film)))
     }
 
     @Test
     fun `there is none from an earlier time`() {
-        assertNull(TitleProgress.of(music.copy(isPlayingOld = true)))
-        assertNull(TitleProgress.of(music.copy(connection = ConnectionState.Reading)))
-        assertNull(TitleProgress.of(music.copy(view = Scenes.music.run { copy(main = main.copy(power = false)) })))
+        assertNull(TitleProgress.of(music.copy(told = Scenes.music.copy(playing = null))))
+        assertNull(TitleProgress.of(music.copy(connection = ConnectionState.Connecting, told = null)))
+        assertNotNull(TitleProgress.of(music.copy(connection = ConnectionState.Reading)))
+        assertNull(TitleProgress.of(music.copy(told = Scenes.music.run { copy(main = main.copy(power = false)) })))
     }
 }

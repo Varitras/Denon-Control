@@ -85,15 +85,39 @@ data class AppState(
     val hasLiveHdmi: Boolean = false,
     /** What [view] says is playing comes from an earlier connection, this one has not told it yet. */
     val isPlayingOld: Boolean = false,
-    /** The source as told on this connection; `null` before, while [view] still names the last known. */
-    val source: SourceView? = null,
+    /**
+     * All that was told on this connection, and nothing from before: no more than a source whose name
+     * is still to come has the one it had, and the volume the scale it was written in.
+     */
+    val told: ReceiverView? = null,
     val setup: SetupState = SetupState(),
     /** Whether the phone is in a network where a receiver can be. */
     val hasNetwork: Boolean = true,
     /** The user adds a receiver besides the saved ones. */
     val isAdding: Boolean = false,
     val notice: Notice? = null
-)
+) {
+    /** The source as told on this connection; `null` before, while [view] still names the last known. */
+    val source: SourceView? get() = told?.main?.source
+
+    /**
+     * [told] as soon as it says what goes on, for places that name no old value as one of now: the
+     * receiver is off, or on with a source. What else it has to tell may still be to come.
+     */
+    val now: ReceiverView?
+        get() {
+            val main = told?.main ?: return null
+            val isEnough = main.power == false || (main.power == true && main.source != null)
+            return told.takeIf { isEnough || connection == ConnectionState.Connected }
+        }
+
+    /** The same for the [volume]. */
+    val volumeNow: VolumeState
+        get() {
+            val main = told?.main
+            return if (main?.volume == null) volume.copy(decibels = null, isMuted = main?.muted) else volume
+        }
+}
 
 /** What [ConnectionState] follows from. */
 data class ConnectionFacts(

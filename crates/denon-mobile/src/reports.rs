@@ -19,6 +19,8 @@ const REPORT_INTERVAL: Duration = Duration::from_millis(50);
 /// The core ends two marks of its snapshot, `details_expected` and `dirac_slot_awaited`, without an
 /// event of their own.
 const LOOK_AGAIN: Duration = Duration::from_secs(1);
+/// Nor does it tell the volume display, model and name it reads before the first round.
+const LOOK_AGAIN_WHILE_READ: Duration = Duration::from_millis(250);
 
 /// Told what the app shows. Kotlin implements it.
 #[uniffi::export(with_foreign)]
@@ -142,7 +144,11 @@ impl Follower {
                 self.views.send_replace(Some(view));
                 reported = Some(still);
             }
-            let look_again = is_online.then_some(now + LOOK_AGAIN);
+            let look_again = match snapshot.connection {
+                ConnectionState::Online => Some(now + LOOK_AGAIN),
+                ConnectionState::Synchronising => Some(now + LOOK_AGAIN_WHILE_READ),
+                _ => None,
+            };
             let deadlines = [history_due, hdmi.next(is_visible), look_again];
             let next = deadlines.into_iter().flatten().min();
             tokio::select! {

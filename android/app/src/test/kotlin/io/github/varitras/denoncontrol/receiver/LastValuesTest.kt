@@ -22,7 +22,7 @@ class LastValuesTest {
         before.copy(
             connection = Connection.Reading,
             model = null,
-            volumeScale = VolumeScale.ABSOLUTE,
+            volumeScale = null,
             main = before.main.copy(
                 power = null,
                 volume = null,
@@ -103,6 +103,23 @@ class LastValuesTest {
         val other = nameless.copy(token = "DVD", name = "DVD")
         val changed = empty.copy(main = empty.main.copy(source = other))
         assertEquals(other, changed.completedFrom(before).main.source)
+    }
+
+    @Test
+    fun `a source chosen meanwhile has the name it had in the list`() {
+        val phono = Scenes.film.sources.last()
+        val now = empty.copy(main = empty.main.copy(source = phono.copy(name = phono.token)))
+        assertEquals("Phono", now.completedFrom(Scenes.film).main.source?.name)
+    }
+
+    @Test
+    fun `what is only written as before says nothing else of before`() {
+        val named = empty.copy(main = empty.main.copy(source = before.main.source!!.copy(name = "MPLAY")))
+        val expected = named.copy(
+            volumeScale = VolumeScale.DECIBELS,
+            main = named.main.copy(source = before.main.source)
+        )
+        assertEquals(expected, named.writtenAs(before))
     }
 
     @Test

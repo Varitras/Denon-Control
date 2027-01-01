@@ -141,7 +141,7 @@ fun Zone2Tile(content: HomeContent, isNarrow: Boolean) {
         return SingleValue(name, Shown(text), isNarrow)
     }
     val volume = zone.volume?.takeIf { zone.fixedVolume != true }?.let {
-        volumeText(it, content.minimumVolume, zone.step, content.view.volumeScale).main
+        volumeText(it, content.minimumVolume, zone.step, content.view.volumeScale)?.main
     }
     val on = stringResource(R.string.on)
     if (isNarrow) return SingleValue(name, Shown(volume ?: on), isNarrow = true)

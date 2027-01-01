@@ -22,7 +22,8 @@ data class VolumeState(
     val step: Float = 0.5f,
     /** What the user asks for right now, else what the receiver told; `null` until read. */
     val decibels: Float? = null,
-    val scale: VolumeScale = VolumeScale.ABSOLUTE,
+    /** How the receiver writes it; `null` while that is not known, and then there is no number to show. */
+    val scale: VolumeScale? = VolumeScale.ABSOLUTE,
     val isMuted: Boolean? = null,
     /** Whether the receiver takes a volume now. */
     val canSet: Boolean = false,
@@ -43,7 +44,7 @@ class VolumeControl(
     private val changed: () -> Unit
 ) {
     private var zone: ZoneView? = null
-    private var scale = VolumeScale.ABSOLUTE
+    private var scale: VolumeScale? = null
     private var isUp = false
     private var isLoudAllowed = false
 
@@ -97,7 +98,7 @@ class VolumeControl(
     fun follow(view: ReceiverView?, isUp: Boolean) {
         if (!isUp || view?.main?.volume != zone?.volume) steppedTo = null
         zone = view?.main
-        scale = view?.volumeScale ?: VolumeScale.ABSOLUTE
+        scale = view?.volumeScale
         this.isUp = isUp
         if (!isUp) {
             endLoud()

@@ -70,7 +70,7 @@ class HomeModelTest {
         connection = ConnectionState.Connected,
         receiver = LIVING_ROOM,
         view = receiverView(),
-        source = source
+        told = receiverView().run { copy(main = main.copy(source = source)) }
     )
 
     private fun model(disk: CoroutineDispatcher = dispatcher, isNewStart: Boolean = true): HomeModel {

@@ -5,6 +5,7 @@ import io.github.varitras.denoncontrol.core.DeviceException
 import io.github.varitras.denoncontrol.core.FoundDevice
 import io.github.varitras.denoncontrol.core.FoundStatus
 import io.github.varitras.denoncontrol.core.RemoteKey
+import io.github.varitras.denoncontrol.core.VolumeScale
 import io.github.varitras.denoncontrol.settings.SettingsStore
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -643,6 +644,49 @@ class ReceiverConnectionTest {
         assertEquals(-20f, bench.volume.decibels)
         assertEquals("MPLAY", bench.state.source?.token)
         assertTrue(bench.volume.canSet)
+    }
+
+    @Test
+    fun `what was told on this connection stands apart from the last values`() {
+        val bench = bench(LIVING_ROOM)
+        bench.enter()
+        bench.link.goOnline(Scenes.music.copy(volumeScale = VolumeScale.DECIBELS))
+        bench.settle()
+        bench.model.reconnect()
+        bench.settle()
+        assertNull("nobody knows whether it is still so", bench.state.told)
+        assertNull(bench.state.now)
+        assertNull(bench.state.volumeNow.decibels)
+
+        val empty = receiverView(
+            Connection.Reading,
+            volume = null,
+            power = null
+        ).copy(volumeScale = null, sources = emptyList())
+        bench.link.report(empty.copy(main = empty.main.copy(source = null)))
+        bench.settle()
+        assertNull("nothing to show yet", bench.state.now)
+        val nameless = Scenes.film.sources.last().run { copy(name = token) }
+        val some = receiverView(Connection.Reading, volume = -20f).copy(volumeScale = null, sources = emptyList())
+        bench.link.report(some.copy(main = some.main.copy(source = nameless)))
+        bench.settle()
+        assertEquals("the name is known from the list", "Phono", bench.state.now?.main?.source?.name)
+        assertNull("the title is the one of before", bench.state.now?.playing)
+        assertEquals(-20f, bench.state.volumeNow.decibels)
+        assertEquals(VolumeScale.DECIBELS, bench.state.volumeNow.scale)
+    }
+
+    @Test
+    fun `a volume without a known scale has none until it was asked for`() {
+        val bench = bench(LIVING_ROOM)
+        bench.enter()
+        bench.link.report(receiverView(Connection.Reading).copy(volumeScale = null))
+        bench.settle()
+        assertEquals(-40f, bench.volume.decibels)
+        assertNull(bench.volume.scale)
+        bench.link.goOnline(receiverView().copy(volumeScale = null))
+        bench.settle()
+        assertEquals(VolumeScale.ABSOLUTE, bench.volume.scale)
     }
 
     @Test

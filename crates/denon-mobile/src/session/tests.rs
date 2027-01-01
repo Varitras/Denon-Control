@@ -29,6 +29,23 @@ async fn the_reports_lead_from_connecting_to_every_value() {
     assert_eq!(view.history.len(), 1);
 }
 
+/// The receiver takes its time to tell its model, and a card on the lock screen need not wait.
+#[tokio::test(start_paused = true)]
+async fn the_volume_and_its_scale_are_told_before_the_model() {
+    let bench = Bench::new(X3800h).await;
+    bench
+        .receiver
+        .delay_device_info(Duration::from_millis(2_500));
+    bench.open(LIVING_ROOM, &bench.listener).await;
+    let is_scaled = |view: &ReceiverView| view.volume_scale.is_some();
+    let view = bench.listener.wait_for(is_scaled).await;
+    assert_eq!((view.connection, view.model), (Connection::Reading, None));
+    let has_source = |view: &ReceiverView| view.main.source.is_some();
+    let view = bench.listener.wait_for(has_source).await;
+    assert!(view.main.takes_commands && view.main.muted.is_some());
+    assert_eq!(view.model, None);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_control_is_called_missing_only_after_the_receiver_was_asked() {
     let bench = Bench::new(X3800h).await;

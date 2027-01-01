@@ -35,7 +35,6 @@ import androidx.compose.ui.unit.dp
 import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.background.LockScreenCard
 import io.github.varitras.denoncontrol.receiver.AppState
-import io.github.varitras.denoncontrol.receiver.ConnectionState
 import io.github.varitras.denoncontrol.tiles.recentSources
 import io.github.varitras.denoncontrol.tiles.withUsedSource
 import io.github.varitras.denoncontrol.ui.VolumeActions
@@ -81,7 +80,7 @@ fun QuickControls(state: AppState, recent: List<String>, actions: QuickActions) 
             Arrangement.spacedBy(Spacing.page)
         ) {
             Heading(state)
-            VolumeBar(state.volume, actions.volume, Modifier.fillMaxWidth())
+            VolumeBar(state.volumeNow, actions.volume, Modifier.fillMaxWidth())
             sourceChoices(state, recent, actions.selectSource).takeIf { it.isNotEmpty() }?.let { ChoiceStrip(it) }
             TextButton(actions.openApp, Modifier.align(Alignment.End)) { Text(stringResource(R.string.open_app)) }
         }
@@ -102,10 +101,11 @@ private fun Heading(state: AppState) {
 @Composable
 private fun sourceChoices(state: AppState, recent: List<String>, select: (String) -> Unit): List<Choice> {
     val view = state.view ?: return emptyList()
-    val current = view.main.source?.token
+    val current = state.source?.token
     // A source would switch on a receiver that is off.
-    val takesSource = state.connection == ConnectionState.Connected && view.main.power == true
-    val usedLast = if (current == null) recent else withUsedSource(recent, current)
+    val takesSource = state.told?.main?.power == true
+    // The last known one keeps its place until the receiver has told another.
+    val usedLast = view.main.source?.let { withUsedSource(recent, it.token) } ?: recent
     return recentSources(view.sources, usedLast).map {
         Choice(
             listOf(sourceName(it)),

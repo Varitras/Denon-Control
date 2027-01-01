@@ -7,6 +7,7 @@ import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.core.PlayingState
 import io.github.varitras.denoncontrol.core.PlayingView
 import io.github.varitras.denoncontrol.core.ReceiverView
+import io.github.varitras.denoncontrol.core.SourceKind
 import io.github.varitras.denoncontrol.receiver.AppState
 import io.github.varitras.denoncontrol.receiver.ConnectionState
 import io.github.varitras.denoncontrol.receiver.VolumeState
@@ -48,17 +49,16 @@ data class LockScreenCard(
         /** [isScreenOn]: whether values can be named that the receiver tells only when asked. */
         fun of(state: AppState, isScreenOn: Boolean, resources: Resources): LockScreenCard {
             val receiver = state.receiver.orEmpty()
-            val view = state.view.takeIf { state.connection == ConnectionState.Connected }
-            if (view == null) return LockScreenCard(resources.getString(missing(state)), receiver)
+            val view = state.now ?: return LockScreenCard(resources.getString(missing(state)), receiver)
             if (view.main.power == false) return LockScreenCard(resources.getString(R.string.standby), receiver)
             val playing = view.playing
             val heading = playing?.heading
             val card = if (heading == null) {
-                ofSignal(view, receiver, isScreenOn, resources)
+                ofSignal(view, receiver, isScreenOn, resources).copy(buttons = signalButtons(view, state.connection))
             } else {
                 ofMusic(view, playing, heading, receiver)
             }
-            return card.copy(volume = volumeWords(state.volume, resources))
+            return card.copy(volume = volumeWords(state.volumeNow, resources))
         }
     }
 }
@@ -101,9 +101,19 @@ private fun ofSignal(view: ReceiverView, receiver: String, isScreenOn: Boolean, 
     return LockScreenCard(
         title = sound ?: source ?: receiver,
         detail = joined(source.takeIf { sound != null }, picture, receiver),
-        isPlaying = true,
-        buttons = listOf(CardButton.Softer, CardButton.Louder, mute(view), CardButton.End)
+        isPlaying = true
     )
+}
+
+/**
+ * The player's buttons come with its title, a moment after the source. Until then others would only
+ * change under the finger.
+ */
+private fun signalButtons(view: ReceiverView, connection: ConnectionState): List<CardButton> {
+    val isStreaming = view.main.source?.kind == SourceKind.STREAMING
+    val isTitleToCome = isStreaming && view.playing == null && connection == ConnectionState.Reading
+    val volume = if (isTitleToCome) emptyList() else listOf(CardButton.Softer, CardButton.Louder)
+    return volume + mute(view) + CardButton.End
 }
 
 private const val BETWEEN = " · "

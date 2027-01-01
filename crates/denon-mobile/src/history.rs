@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use denon_core::{ConnectionState, ReceiverState, Snapshot, Source};
+use denon_core::{ConnectionState, Snapshot, Source};
 use tokio::time::Instant;
 
 use crate::types::{HistoryEntry, Reading};
@@ -26,8 +26,8 @@ struct Signal {
 }
 
 impl Signal {
-    fn of(state: &ReceiverState) -> Self {
-        let signal = signal(state);
+    fn of(snapshot: &Snapshot) -> Self {
+        let signal = signal(snapshot);
         Self {
             format: signal.format,
             channels: signal.channels_in,
@@ -97,7 +97,7 @@ impl SignalHistory {
         let is_read =
             snapshot.connection == ConnectionState::Online && !snapshot.speaker_map_expected;
         let is_playing = is_read && state.main.power != Some(false);
-        let signal = Signal::of(state);
+        let signal = Signal::of(snapshot);
         if !is_playing || signal.is_unknown() {
             self.candidate = None;
             return;
@@ -183,7 +183,9 @@ impl SignalHistory {
 
 #[cfg(test)]
 mod tests {
-    use denon_core::{ChannelCell, ChannelPresence, HdmiRead, NO_RESOLUTION, SpeakerMap};
+    use denon_core::{
+        ChannelCell, ChannelPresence, HdmiRead, NO_RESOLUTION, ReceiverState, SpeakerMap,
+    };
 
     use super::*;
 

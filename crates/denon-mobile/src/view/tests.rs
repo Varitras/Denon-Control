@@ -174,9 +174,32 @@ fn the_model_comes_from_the_receiver() {
 #[test]
 fn the_volume_scale_follows_the_receivers_display() {
     let scale = |told| shown(&online_with(|state| state.main.volume_display = told)).volume_scale;
-    assert_eq!(scale(None), VolumeScale::Absolute);
-    assert_eq!(scale(Some(VolumeDisplay::Absolute)), VolumeScale::Absolute);
-    assert_eq!(scale(Some(VolumeDisplay::Relative)), VolumeScale::Decibels);
+    assert_eq!(scale(None), None, "the number would jump once it is told");
+    let absolute = Some(VolumeDisplay::Absolute);
+    assert_eq!(scale(absolute), Some(VolumeScale::Absolute));
+    let relative = Some(VolumeDisplay::Relative);
+    assert_eq!(scale(relative), Some(VolumeScale::Decibels));
+}
+
+/// Without its rate nobody can tell whether `PCM ZERO` is silence.
+#[test]
+fn a_format_waits_for_its_sample_rate_while_the_receiver_is_read() {
+    let format = |connection, told: &str, rate: Option<&str>| {
+        let mut snapshot = online_with(|state| {
+            state.signal.input_format = Some(told.to_owned());
+            state.signal.sample_rate = rate.map(str::to_owned);
+        });
+        snapshot.connection = connection;
+        shown(&snapshot).signal.format
+    };
+    let reading = ConnectionState::Synchronising;
+    assert_eq!(format(reading, "PCM ZERO", None), Reading::Unknown);
+    assert_eq!(format(reading, "PCM", None), Reading::Unknown);
+    let silent = format(reading, "PCM ZERO", Some(NO_SAMPLE_RATE));
+    assert_eq!(silent, Reading::NoSignal);
+    assert_eq!(format(reading, "PCM", Some("48K")), text("PCM"));
+    let untold = format(ConnectionState::Online, "PCM", None);
+    assert_eq!(untold, text("PCM"), "asked, and the model does not tell it");
 }
 
 #[test]

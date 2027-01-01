@@ -34,18 +34,21 @@ data class Overview(
             if (state.connection == ConnectionState.NoReceiver) return Overview(receiver = null)
             val receiver = state.receiver ?: return null
             val freshness = freshness(state)
-            val main = state.view?.main
+            val isNow = freshness == Freshness.Now
+            val shown = state.now ?: state.view
+            val main = shown?.main
             return Overview(
                 receiver,
                 freshness,
-                at = if (freshness == Freshness.Now) now else state.valuesAt,
+                at = if (isNow) now else state.valuesAt,
                 isOn = main?.power,
                 source = main?.source,
                 isMuted = main?.muted,
-                volume = state.volume.takeIf { it.decibels != null },
-                signal = state.view?.signal,
+                volume = (if (isNow) state.volumeNow else state.volume).takeIf { it.decibels != null },
+                signal = shown?.signal,
                 hasLiveHdmi = state.hasLiveHdmi,
-                playing = state.view?.playing,
+                playing = shown?.playing,
+                // What there is to choose from stays the same.
                 sources = state.view?.sources.orEmpty()
             )
         }
@@ -56,7 +59,7 @@ data class Overview(
                     state.connection == ConnectionState.NoWifi ||
                     state.connection is ConnectionState.PermissionMissing
             return when {
-                state.connection == ConnectionState.Connected -> Freshness.Now
+                state.now != null -> Freshness.Now
                 state.isWanted -> if (isOutOfReach) Freshness.Unreachable else Freshness.Updating
                 state.isUnreachable -> Freshness.Unreachable
                 else -> Freshness.Earlier

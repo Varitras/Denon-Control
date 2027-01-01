@@ -46,7 +46,7 @@ pub enum Connection {
 /// How the receiver's own display writes the volume. The app writes the big number the same way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum VolumeScale {
-    /// 0 to 98, see `absolute_volume`. Also reported while the receiver has not told its setting.
+    /// 0 to 98, see `absolute_volume`.
     Absolute,
     /// Decibels, -80 to +18.
     Decibels,
@@ -66,7 +66,8 @@ pub struct ReceiverView {
     pub connection: Connection,
     /// The receiver's model, for example `AVR-X3800H`; `None` until it was read.
     pub model: Option<String>,
-    pub volume_scale: VolumeScale,
+    /// `None` until read: the same volume would be another number in the other scale.
+    pub volume_scale: Option<VolumeScale>,
     pub main: ZoneView,
     /// `None` for a receiver without a second zone, and until the model is known.
     pub zone2: Option<ZoneView>,
@@ -286,7 +287,8 @@ pub enum DiracActive {
 /// What arrives and what leaves.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SignalView {
-    /// The sound format, for example `Dolby TrueHD` or `PCM`.
+    /// The sound format, for example `Dolby TrueHD` or `PCM`; while the values arrive, `Unknown` until
+    /// its sample rate is there too.
     pub format: Reading,
     /// For example `48 kHz`.
     pub sample_rate: Reading,

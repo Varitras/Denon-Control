@@ -28,9 +28,12 @@ fun writtenNumber(value: Float, step: Float, locale: Locale): String {
 /** The volume in the receiver's own scale, and in the other one. */
 data class VolumeText(val main: String, val other: String)
 
-/** [minimum] is the volume at which the receiver's other scale begins; all in decibels. */
+/**
+ * [minimum] is the volume at which the receiver's other scale begins; all in decibels. `null` while
+ * it is not known which of the two scales the receiver uses.
+ */
 @Composable
-fun volumeText(decibels: Float, minimum: Float, step: Float, scale: VolumeScale): VolumeText {
+fun volumeText(decibels: Float, minimum: Float, step: Float, scale: VolumeScale?): VolumeText? {
     val resources = LocalResources.current
     val locale = LocalConfiguration.current.locales[0]
     return remember(decibels, minimum, step, scale, resources, locale) {
@@ -42,15 +45,16 @@ private fun volumeText(
     decibels: Float,
     minimum: Float,
     step: Float,
-    scale: VolumeScale,
+    scale: VolumeScale?,
     resources: Resources
-): VolumeText {
+): VolumeText? {
     val locale = resources.configuration.locales[0]
     val absolute = writtenNumber(decibels - minimum, step, locale)
     val relative = resources.getString(R.string.decibels, writtenNumber(decibels, step, locale))
     return when (scale) {
         VolumeScale.ABSOLUTE -> VolumeText(main = absolute, other = relative)
         VolumeScale.DECIBELS -> VolumeText(main = relative, other = absolute)
+        null -> null
     }
 }
 

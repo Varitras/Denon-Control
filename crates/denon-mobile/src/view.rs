@@ -58,15 +58,15 @@ pub(crate) fn view(snapshot: &Snapshot, extras: Extras) -> ReceiverView {
         session: extras.session,
         connection: connection(snapshot.connection, extras.now),
         model: identity.map(|identity| identity.model.clone()),
-        volume_scale: match state.main.volume_display {
-            Some(VolumeDisplay::Relative) => VolumeScale::Decibels,
-            Some(VolumeDisplay::Absolute) | None => VolumeScale::Absolute,
-        },
+        volume_scale: state.main.volume_display.map(|display| match display {
+            VolumeDisplay::Relative => VolumeScale::Decibels,
+            VolumeDisplay::Absolute => VolumeScale::Absolute,
+        }),
         main: zone(snapshot, Zone::Main),
         zone2: has_zone2.then(|| zone(snapshot, Zone::Zone2)),
         sources: sources(state, has_zone2),
         sound: sound(snapshot),
-        signal: signal(state),
+        signal: signal(snapshot),
         menu_open: state.on_screen_menu.filter(|_| takes_remote_keys(snapshot)),
         playing: playing(state, extras.position),
         headphones: headphones(state),
@@ -496,7 +496,8 @@ fn converted(input: Reading, output: Reading) -> VideoValue {
     }
 }
 
-pub(crate) fn signal(state: &ReceiverState) -> SignalView {
+pub(crate) fn signal(snapshot: &Snapshot) -> SignalView {
+    let state = &snapshot.state;
     let told = &state.signal;
     let map = state.speaker_map.as_ref();
     let layout = told.channel_layout.as_deref();
@@ -506,7 +507,11 @@ pub(crate) fn signal(state: &ReceiverState) -> SignalView {
     );
     let hdmi = &state.hdmi.signal;
     let sample_rate = reading(told.sample_rate.as_deref());
+    // The rate is asked for after the format, and only both together tell silence.
+    let is_half_read =
+        sample_rate == Reading::Unknown && snapshot.connection != ConnectionState::Online;
     let format = match told.input_format.as_deref() {
+        _ if is_half_read => Reading::Unknown,
         Some(SILENCE) if sample_rate == Reading::NoSignal => Reading::NoSignal,
         format => reading(format),
     };

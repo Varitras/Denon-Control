@@ -13,7 +13,7 @@ import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.RemoteKey
 import io.github.varitras.denoncontrol.core.SoundCategory
 import io.github.varitras.denoncontrol.core.SoundModeChoice
-import io.github.varitras.denoncontrol.core.SourceView
+import io.github.varitras.denoncontrol.core.VolumeScale
 import io.github.varitras.denoncontrol.core.ZoneId
 import io.github.varitras.denoncontrol.settings.SettingsStore
 import java.io.IOException
@@ -54,9 +54,6 @@ class ReceiverConnection(
     private var view: ReceiverView? = null
     private var valuesAt: Long? = null
     private var isUnreachable = false
-
-    /** Told on this connection, unlike the one in [view]. */
-    private var source: SourceView? = null
 
     /** The last report as it came, without what stands in [view] from an earlier connection. */
     private var told: ReceiverView? = null
@@ -411,7 +408,6 @@ class ReceiverConnection(
         valuesAt = last?.at
         isUnreachable = false
         told = null
-        source = null
         change(facts)
         scope.launch {
             if (name != null && last == null) showLastValues(name)
@@ -482,12 +478,14 @@ class ReceiverConnection(
             onlineAt = clock()
             keepValuesSoon()
         }
-        told = new
+        val written = view?.let(new::writtenAs) ?: new
+        // Asked and not told, so the usual one has to do.
+        val scale = written.volumeScale ?: VolumeScale.ABSOLUTE.takeIf { isOnline }
+        val now = written.copy(volumeScale = scale)
+        told = now
         // Once everything was read, a name or title missing is one the receiver really does not tell.
         val isComplete = isOnline && clock() - onlineAt >= EVERYTHING_READ
-        view = if (isComplete) new else view?.let(new::completedFrom) ?: new
-        val isUp = isOnline || new.connection == Connection.Reading
-        source = new.main.source.takeIf { isUp }
+        view = if (isComplete) now else view?.let(now::completedFrom) ?: now
         change(facts.copy(connection = new.connection, reportedAt = clock()))
     }
 
@@ -556,7 +554,7 @@ class ReceiverConnection(
             isUnreachable = isUnreachable,
             hasLiveHdmi = isCurrent(facts) && hasHdmiViewer,
             isPlayingOld = view?.playing != null && told?.playing == null,
-            source = source.takeIf { facts.state().isUp },
+            told = told.takeIf { facts.state().isUp },
             setup = setup.state,
             hasNetwork = facts.hasNetwork,
             isAdding = isAdding,

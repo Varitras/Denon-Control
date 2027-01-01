@@ -60,7 +60,8 @@ class ReceiverWidgetTest {
             receiver = "Living room",
             view = view,
             valuesAt = EVENING - HOUR,
-            isWanted = true
+            isWanted = true,
+            told = view.takeIf { connection.isUp }
         )
 
     private fun content(state: AppState, vararg recent: String) = content(state, recent.asList())
@@ -92,6 +93,20 @@ class ReceiverWidgetTest {
         assertEquals("Not reachable\nThu 8:05\u202fPM", content(silent).brief)
         val withoutWifi = state(connection = ConnectionState.NoWifi)
         assertEquals("Living room · Not reachable · Thu 8:05\u202fPM", content(withoutWifi).origin)
+    }
+
+    @Test
+    fun `the last values stay with their time until the receiver tells what goes on, and then none of them`() {
+        val unread = Scenes.nothing.run { copy(main = main.copy(volume = null)) }
+        val reading = state(connection = ConnectionState.Reading).copy(told = unread)
+        assertEquals("Living room · Updating… · Thu 8:05\u202fPM", content(reading).origin)
+        assertEquals("Dolby Atmos", content(reading).headline)
+        val onPhono = unread.copy(main = unread.main.copy(source = Scenes.film.sources.last()))
+        val now = content(reading.copy(told = onPhono))
+        assertEquals("Living room · 9:05\u202fPM", now.origin)
+        assertEquals("Phono", now.headline)
+        assertEquals("–", now.level)
+        assertEquals("Phono", now.sources.single { it.isChosen }.name)
     }
 
     @Test
