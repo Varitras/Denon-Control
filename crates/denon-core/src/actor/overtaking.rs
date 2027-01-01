@@ -45,6 +45,7 @@ fn place(command: &Command) -> (&'static [Zone], Order) {
         Command::SelectSoundMode(_)
         | Command::SelectSoundModeCategory(_)
         | Command::StepSoundMode { .. }
+        | Command::SubwooferLevel { .. }
         | Command::DiracSlot(_) => (MAIN, Order::PerSource),
         Command::SetSoundDetail(detail) if detail.kind() == SoundDetailKind::BassSync => {
             (MAIN, Order::PerSource)
@@ -72,7 +73,6 @@ fn place(command: &Command) -> (&'static [Zone], Order) {
         Command::ToneControl(_)
         | Command::Bass(_)
         | Command::Treble(_)
-        | Command::SubwooferLevel { .. }
         | Command::SubwooferMode(_)
         | Command::Lfe(_)
         | Command::StepChannelLevel { .. }
@@ -150,7 +150,7 @@ pub(super) fn sets_sound_mode(command: &Command) -> bool {
     )
 }
 
-/// Besides these, the Dirac slot, Bass Sync (`PCBSC`) and, by the owner's manual, Auto Lip Sync.
+/// Besides these, the Dirac slot, the subwoofer level, Bass Sync (`PCBSC`) and, by the owner's manual, Auto Lip Sync.
 fn is_kept_per_source(kind: DeviceDetailKind) -> bool {
     matches!(
         kind,
@@ -379,6 +379,7 @@ fn is_moved_by_all_zone_stereo(change: &StateChange) -> bool {
 fn is_per_source_value(change: &StateChange) -> bool {
     match change {
         StateChange::SoundMode(_)
+        | StateChange::SubwooferLevel { .. }
         | StateChange::DiracActiveSlot(_)
         | StateChange::DynamicEq(_)
         | StateChange::DynamicVolume(_)
@@ -486,6 +487,10 @@ mod tests {
             Command::SelectSoundModeCategory(KnownSoundModeCategory::Movie),
             Command::StepSoundMode { forward: true },
             Command::DiracSlot(Some(1)),
+            Command::SubwooferLevel {
+                index: 1,
+                level: level(),
+            },
             Command::SetAudyssey(AudysseySetting::DynamicEq(true)),
             Command::SetAudyssey(AudysseySetting::MultEq(
                 denon_protocol::KnownMultEqMode::Flat,
@@ -550,10 +555,6 @@ mod tests {
                 Command::ToneControl(true),
                 Command::Bass(1),
                 Command::Treble(1),
-                Command::SubwooferLevel {
-                    index: 1,
-                    level: level(),
-                },
                 Command::SubwooferMode(true),
                 Command::Lfe(-1),
                 Command::StepChannelLevel {

@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use denon_core::{
-    Command, Confirmation, ConnectionState, DeviceConfiguration, DeviceDetail, Error, Event,
-    KnownSoundMode, KnownSource, PlaybackCommand, QuietRefusal, Receiver, ReceiverHandle,
+    ChannelLevel, Command, Confirmation, ConnectionState, DeviceConfiguration, DeviceDetail, Error,
+    Event, KnownSoundMode, KnownSource, PlaybackCommand, QuietRefusal, Receiver, ReceiverHandle,
     SetupValue, SetupValueKind, SimulatedReceiver, SimulatorProfile, SoundDetail, SoundMode,
     Source, SpeakerPreset, Startup, Volume, Zone,
 };
@@ -124,6 +124,10 @@ async fn switching_off_drops_what_waited_for_the_held_source() {
         for command in [
             Command::SelectSoundMode(SoundMode::Known(KnownSoundMode::Direct)),
             Command::DiracSlot(None),
+            Command::SubwooferLevel {
+                index: 1,
+                level: ChannelLevel::from_decibels(1.0).expect("a level"),
+            },
             Command::SetSoundDetail(SoundDetail::BassSync(3)),
             Command::SetDeviceDetail(DeviceDetail::Upscaler(false)),
         ] {

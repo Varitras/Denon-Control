@@ -361,6 +361,7 @@ pub fn moved_by(key: &GroupKey) -> &'static [ControlId] {
             ALL_ZONE_STEREO,
         ],
         ControlId::Source
+        | ControlId::SubwooferLevel(_)
         | ControlId::SoundDetail(SoundDetailKind::BassSync)
         | ControlId::DeviceDetail(DeviceDetailKind::Upscaler)
         | ControlId::SetupValue(SetupValueKind::AutoLipSync | SetupValueKind::VideoSelect) => &[
@@ -1893,7 +1894,7 @@ mod tests {
                 kept.push(group_key(&action));
             }
         }
-        assert_eq!(kept.len(), 7, "{kept:?}");
+        assert_eq!(kept.len(), 8, "{kept:?}");
         let entry = Action::SoundModeEntry {
             category: KnownSoundModeCategory::Movie,
             name: "Dolby Surround".to_owned(),

@@ -7295,10 +7295,11 @@ mod tests {
     }
 
     /// For each value the receiver keeps per source, a change from one value to another.
-    fn changes_kept_per_source() -> [(Action, Action); 7] {
+    fn changes_kept_per_source() -> [(Action, Action); 8] {
         use denon_core::SoundDetail;
         let upscaler = |on| Action::SetDeviceDetail(DeviceDetail::Upscaler(on));
         let bass_sync = |value| Action::SetSoundDetail(SoundDetail::BassSync(value));
+        let subwoofer = |decibels| Action::SubwooferLevel { index: 1, decibels };
         let setup = |kind, value: &str| Action::SetSetupValue {
             kind,
             value: value.to_owned(),
@@ -7312,6 +7313,7 @@ mod tests {
             ),
             (movie_entry("Multi Ch In"), movie_entry("Mono Movie")),
             (Action::Dirac(Some(2)), Action::Dirac(Some(1))),
+            (subwoofer(0.0), subwoofer(1.5)),
             (bass_sync(0), bass_sync(3)),
             (upscaler(false), upscaler(true)),
             (lip_sync("OFF"), lip_sync("ON")),
@@ -7330,6 +7332,10 @@ mod tests {
                 audio.sound_mode_menu = Some(pcm_menu("MOV", name));
             }
             Action::Dirac(slot) => audio.dirac_active_slot = Some(*slot),
+            Action::SubwooferLevel { index, decibels } => {
+                let level = denon_core::ChannelLevel::from_decibels(*decibels).expect("a level");
+                audio.subwoofer_levels.insert(*index, level);
+            }
             Action::SetSoundDetail(detail) => {
                 audio.sound_details.insert(detail.kind(), *detail);
             }
