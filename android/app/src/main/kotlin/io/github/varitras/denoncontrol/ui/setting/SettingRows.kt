@@ -62,7 +62,7 @@ private class RowState(
     val name: String,
     val note: String?,
     val isEnabled: Boolean,
-    /** Greyed by itself, unlike all of them while the page or this row still waits for the receiver. */
+    /** Greyed by itself, unlike all of them while the page still waits for the receiver. */
     val isGreyed: Boolean
 )
 
@@ -106,7 +106,7 @@ private fun SettingRow(
         settingName(setting.id),
         reason ?: note ?: aboutSetting(setting.id),
         isEnabled = isCurrent && setting.block == null,
-        isGreyed = isCurrent && setting.block != null && setting.block != BlockReason.NOT_READ_YET
+        isGreyed = isCurrent && setting.block != null
     )
     val send: SendSetting = { change, answered -> controls.setSetting(setting.id, change, answered) }
     when (val value = setting.value) {

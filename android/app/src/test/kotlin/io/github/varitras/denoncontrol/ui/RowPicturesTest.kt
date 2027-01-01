@@ -17,12 +17,16 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.lifecycle.SavedStateHandle
+import io.github.varitras.denoncontrol.core.BlockReason
+import io.github.varitras.denoncontrol.core.SettingId
+import io.github.varitras.denoncontrol.core.SettingOption
 import io.github.varitras.denoncontrol.music.MusicModel
 import io.github.varitras.denoncontrol.music.Pictures
 import io.github.varitras.denoncontrol.receiver.AppState
 import io.github.varitras.denoncontrol.receiver.FakeReceiverLink
 import io.github.varitras.denoncontrol.receiver.Scenes
 import io.github.varitras.denoncontrol.receiver.VolumeState
+import io.github.varitras.denoncontrol.receiver.choiceSetting
 import io.github.varitras.denoncontrol.receiver.level
 import io.github.varitras.denoncontrol.receiver.station
 import io.github.varitras.denoncontrol.ui.music.MusicRow
@@ -106,5 +110,32 @@ class RowPicturesTest {
         isCurrent = false
         screen.waitForIdle()
         for (name in names) assertArrayEquals(name, now[name], pixels(name))
+    }
+
+    /** For seconds after connecting a value is there, but not whether the receiver takes another. */
+    @Test
+    fun `a setting that is still locked looks locked`() {
+        val compression = { block: BlockReason? ->
+            val id = SettingId.DYNAMIC_COMPRESSION
+            val setting = choiceSetting(id, SettingOption.Off, SettingOption.Off, SettingOption.High, block = block)
+            contentOf(Scenes.film.copy(settings = listOf(setting)))
+        }
+        var content by mutableStateOf(compression(null))
+        screen.setContent {
+            Phone(1f, Locale.ENGLISH, isDark = true) {
+                Column(Modifier.verticalScroll(rememberScrollState())) { SoundControls(SoundTab.Mode, content) {} }
+            }
+        }
+        val names = listOf("Dynamic compression", "High")
+        val free = names.associateWith(::pixels)
+        content = compression(BlockReason.NOT_FOR_THIS_SIGNAL)
+        screen.waitForIdle()
+        val locked = names.associateWith(::pixels)
+        content = compression(BlockReason.NOT_READ_YET)
+        screen.waitForIdle()
+        for (name in names) {
+            assertFalse(name, free.getValue(name).contentEquals(locked[name]))
+            assertArrayEquals(name, locked[name], pixels(name))
+        }
     }
 }
