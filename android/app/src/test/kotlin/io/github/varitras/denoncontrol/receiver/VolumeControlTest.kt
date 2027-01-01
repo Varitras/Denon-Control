@@ -247,6 +247,83 @@ class VolumeControlTest {
         assertEquals("volume -30.0", bench.set.last())
     }
 
+    /** One movement: to -70 dB, then a tap at the top end after [pause]. */
+    private fun loudestAfterSofter(pause: Long, between: ConnectionBench.() -> Unit): String {
+        val bench = online(volume = -10f, maximum = 0f)
+        bench.slideTo(-70f)
+        bench.between()
+        bench.pass(pause)
+        bench.slideTo(0f)
+        return bench.set.last()
+    }
+
+    @Test
+    fun `down and up again in one movement ends 5 dB above the lowest place`() {
+        for (pause in listOf(200L, 500L, 999L, 1_000L, 1_500L)) {
+            assertEquals("$pause", "volume -65.0", loudestAfterSofter(pause) { tell(-70f, maximum = 0f) })
+        }
+    }
+
+    @Test
+    fun `what was asked for counts before the receiver has answered`() {
+        val bench = online(volume = -10f)
+        bench.link.volumeAnswers = mutableListOf()
+        bench.slideTo(-70f)
+        bench.slideTo(0f)
+        assertEquals(listOf("volume -70.0", "volume -65.0"), bench.set)
+    }
+
+    /** More than a second later the first 5 dB are still only asked for. */
+    @Test
+    fun `a volume not reached yet is no start for 5 dB more`() {
+        val bench = online(volume = -40f)
+        bench.link.volumeAnswers = mutableListOf()
+        bench.slideTo(0f)
+        bench.pass(1_500)
+        bench.slideTo(0f)
+        assertEquals(listOf("volume -35.0"), bench.set)
+    }
+
+    @Test
+    fun `made softer elsewhere the movement ends lower, made louder elsewhere no higher`() {
+        val bench = online(volume = -40f)
+        bench.slideTo(-38f)
+        bench.tell(-55f)
+        bench.pass(200)
+        bench.slideTo(0f)
+        assertEquals("volume -50.0", bench.set.last())
+        bench.tell(-50f)
+        bench.tell(-20f)
+        bench.pass(200)
+        bench.slideTo(0f)
+        assertEquals("volume -50.0", bench.set.last())
+    }
+
+    @Test
+    fun `after a lost connection, standby or a change of receiver a movement begins anew`() {
+        val breaks = mapOf<String, ConnectionBench.() -> Unit>(
+            "connection" to { link.report(receiverView(Connection.Waiting(1_000u))) },
+            "standby" to { link.goOnline(receiverView(power = false)) },
+            "receiver" to { model.choose(if (state.receiver == "Cinema") "Living room" else "Cinema") }
+        )
+        for ((name, interrupt) in breaks) {
+            val bench = online(volume = -10f)
+            bench.link.saved += bench.link.saved.single().copy(name = "Cinema")
+            bench.slideTo(-12f)
+            bench.interrupt()
+            bench.settle()
+            bench.tell(-60f)
+            bench.slideTo(0f)
+            assertEquals(name, "volume -55.0", bench.set.last())
+            bench.link.calls.clear()
+            bench.interrupt()
+            bench.settle()
+            bench.tell(-30f)
+            bench.slideTo(0f)
+            assertEquals("$name, louder now", "volume -25.0", bench.set.last())
+        }
+    }
+
     @Test
     fun `that slider ends at the quiet limit, also with loud allowed in the app`() {
         val bench = online(volume = -2f)

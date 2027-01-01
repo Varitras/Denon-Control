@@ -31,6 +31,9 @@ data class VolumeState(
     val offersLoud: Boolean = false
 )
 
+/** A finger on Android's volume slider: the [lowest] volume since it began, and when it [last] moved. */
+private data class Slide(val lowest: Float, val last: Long)
+
 /**
  * Turns finger, keys and the receiver's reports into one volume. Everything runs on the main thread.
  *
@@ -65,9 +68,8 @@ class VolumeControl(
     /** Where the last step from outside ended, until the receiver has told it. */
     private var steppedTo: Float? = null
 
-    /** Where a finger on Android's slider began, and when it was last there. */
-    private var slideStart = 0f
-    private var lastSlide: Long? = null
+    /** The finger on Android's slider; `null` once nothing can be set any more. */
+    private var slide: Slide? = null
 
     val state: VolumeState
         get() {
@@ -102,10 +104,14 @@ class VolumeControl(
         this.isUp = isUp
         if (!isUp) {
             endLoud()
-            forgetWanted()
             // Its answer may never come.
             stepFromOutside?.cancel()
         }
+        if (!canSet) {
+            forgetWanted()
+            slide = null
+        }
+        zone?.volume?.let(::lowerSlide)
         if (!isDragging && isAnswered && wanted == zone?.volume) forgetWanted()
     }
 
@@ -171,19 +177,25 @@ class VolumeControl(
     }
 
     /**
-     * A finger on Android's own volume slider. A tap jumps to its place there, so one
-     * movement makes it only a little louder, and never louder than what needs no permission.
+     * A finger on Android's own volume slider. A tap jumps to its place there, so one movement ends
+     * a little above the lowest volume since it began, and never louder than what needs no permission.
      */
     fun slideFromOutside(step: Int) {
         val shown = state
         val from = shown.decibels?.takeIf { shown.canSet } ?: return
         val now = clock()
-        val isSameMovement = lastSlide?.let { now - it < SLIDE_PAUSE } == true
-        if (!isSameMovement) slideStart = from
-        lastSlide = now
+        val isSameMovement = slide?.let { now - it.last < SLIDE_PAUSE } == true
+        val before = if (isSameMovement) slide?.lowest else zone?.volume
+        val lowest = minOf(from, before ?: from)
         steppedTo = null
-        val loudest = minOf(shown.quietMaximum, slideStart + LOUDER_AT_ONCE)
-        want((shown.minimum + step * shown.step).coerceIn(shown.minimum, loudest))
+        val loudest = minOf(shown.quietMaximum, lowest + LOUDER_AT_ONCE)
+        val wanted = (shown.minimum + step * shown.step).coerceIn(shown.minimum, loudest)
+        slide = Slide(minOf(lowest, wanted), now)
+        want(wanted)
+    }
+
+    private fun lowerSlide(volume: Float) {
+        slide = slide?.let { it.copy(lowest = minOf(it.lowest, volume)) }
     }
 
     private fun stepOnce(isUpKey: Boolean) {
@@ -270,7 +282,7 @@ class VolumeControl(
         /** Milliseconds. */
         const val REPORT_GRACE = 300L
 
-        /** Decibels for one movement on Android's slider. */
+        /** Decibels above the lowest volume of one movement on Android's slider. */
         const val LOUDER_AT_ONCE = 5f
 
         /** Milliseconds without a new place, after which the next one is another movement. */
