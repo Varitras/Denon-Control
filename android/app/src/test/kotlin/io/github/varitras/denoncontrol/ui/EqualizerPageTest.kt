@@ -136,6 +136,39 @@ class EqualizerPageTest : AppScreen() {
     }
 
     @Test
+    fun `a move that something else takes over sends nothing`() {
+        start(with(equalizer(List(9) { 40 })))
+        fun moveAndLose() {
+            band(500).performScrollTo().performTouchInput {
+                down(center)
+                repeat(5) { moveBy(Offset(0f, height / 20f)) }
+                cancel()
+            }
+            screen.waitForIdle()
+        }
+        moveAndLose()
+        band(500).assert(says("+4 dB"))
+        assertEquals(emptyList<String>(), link.calls)
+        band(500).performSemanticsAction(SemanticsActions.SetProgress) { it(10f) }
+        screen.waitForIdle()
+        moveAndLose()
+        assertEquals("the change before stays", listOf("band 3 of all to 10, reading 7"), link.calls)
+        band(500).assert(says("+1 dB"))
+    }
+
+    @Test
+    fun `while curves are read again the page says so`() {
+        start(with(equalizer(List(9) { 40 }, state = CurvesState.READING)))
+        screen.onNodeWithText("Reading…").performScrollTo().assertIsDisplayed()
+        band(500).performScrollTo().assertIsNotEnabled()
+        tell(with(equalizer(List(9) { 40 }, block = BlockReason.NOT_READ_YET)))
+        screen.onNodeWithText("Reading…").assertExists()
+        tell(with(equalizer(List(9) { 40 })))
+        screen.onNodeWithText("Reading…").assertDoesNotExist()
+        band(500).assertIsEnabled()
+    }
+
+    @Test
     fun `pairs and single speakers have curves of their own`() {
         val bands = listOf(0, 40, 0, -125, 0, 0, 30, 60, 0)
         start(with(equalizer(bands)))

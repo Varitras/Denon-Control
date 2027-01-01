@@ -3,6 +3,7 @@ package io.github.varitras.denoncontrol.ui.sound
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -45,6 +46,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.varitras.denoncontrol.R
+import io.github.varitras.denoncontrol.core.BlockReason
 import io.github.varitras.denoncontrol.core.CurvesState
 import io.github.varitras.denoncontrol.core.EqualizerCurveView
 import io.github.varitras.denoncontrol.core.EqualizerSpeakerChoice
@@ -82,6 +84,9 @@ private val AROUND_THE_BANDS = 640.dp
 private val BAND_GAP = 5.dp
 private val MARK_HEIGHT = 6.dp
 
+/** Keeps the numbers of two bands apart when the text is large. */
+private val NUMBER_MARGIN = 2.dp
+
 /** The switch of the graphic EQ and its curves. What is locked can still be read. */
 @Composable
 fun EqualizerControls(content: HomeContent) {
@@ -102,7 +107,11 @@ fun EqualizerControls(content: HomeContent) {
     SpeakerChoice(equalizer.curves, curve.speakers) { chosen = it.key }
     if (curve.differs) Note(stringResource(R.string.equalizer_differs))
     Bands(equalizer, curve, content)
-    FlattenButton(equalizer, curve, content)
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(Spacing.gap), Alignment.CenterVertically) {
+        FlattenButton(equalizer, curve, content)
+        // Beside the button, so that the bands stay where they are.
+        if (content.isCurrent && equalizer.isStillRead) Note(stringResource(R.string.music_reading))
+    }
 }
 
 /** Names the speakers of a curve; a pair and a single speaker may have the same letters. */
@@ -112,6 +121,10 @@ private val EqualizerSpeakerChoice.key
         is EqualizerSpeakerChoice.Pair -> "pair $group"
         is EqualizerSpeakerChoice.Single -> "single $channel"
     }
+
+/** The curves, or whether they can be set now. */
+private val EqualizerView.isStillRead
+    get() = state == CurvesState.NOT_READ || state == CurvesState.READING || block == BlockReason.NOT_READ_YET
 
 private fun EqualizerView.takesChanges(content: HomeContent) =
     content.isCurrent && block == null && state == CurvesState.READ
@@ -184,7 +197,9 @@ private fun Bands(equalizer: EqualizerView, curve: EqualizerCurveView, content: 
         val send = { value: Int, answered: (Boolean) -> Unit ->
             content.controls.setEqualizerBand(equalizer.reading, curve.speakers, index, value, answered)
         }
-        val moves = BandMoves(finger::hold, letGo = { finger.letGo(tenths, send) }) { finger.ask(it, tenths, send) }
+        val moves = BandMoves(finger::hold, letGo = { finger.letGo(tenths, send) }, finger::drop) {
+            finger.ask(it, tenths, send)
+        }
         BandColumn(band, moves.takeIf { isEnabled }, finger, Modifier.weight(1f))
     }
 }
@@ -204,7 +219,7 @@ private class Band(val hertz: Int, val value: Int, val range: IntRange, val step
     fun nearest(value: Float): Int = ((value / step).roundToInt() * step).coerceIn(range)
 }
 
-private class BandMoves(val hold: (Int) -> Unit, val letGo: () -> Unit, val set: (Int) -> Unit)
+private class BandMoves(val hold: (Int) -> Unit, val letGo: () -> Unit, val drop: () -> Unit, val set: (Int) -> Unit)
 
 /**
  * Nine of them stand side by side and are narrower than a finger, so all of the column takes it.
@@ -232,7 +247,7 @@ private fun BandColumn(band: Band, moves: BandMoves?, gesture: Any, modifier: Mo
                 if (moves == null) return@pointerInput
                 detectVerticalDragGestures(
                     onDragEnd = { current?.letGo() },
-                    onDragCancel = { current?.letGo() }
+                    onDragCancel = { current?.drop() }
                 ) { change, _ ->
                     change.consume()
                     current?.hold(valueAt(change.position))
@@ -257,7 +272,7 @@ private fun BandColumn(band: Band, moves: BandMoves?, gesture: Any, modifier: Mo
         FittingText(
             number,
             type.labelLarge.withTabularDigits,
-            Modifier.fillMaxWidth(),
+            Modifier.fillMaxWidth().padding(horizontal = NUMBER_MARGIN),
             colours.primary,
             textAlign = TextAlign.Center
         )
@@ -275,7 +290,7 @@ private fun BandColumn(band: Band, moves: BandMoves?, gesture: Any, modifier: Mo
         FittingText(
             hertzText(band.hertz),
             type.labelMedium,
-            Modifier.fillMaxWidth(),
+            Modifier.fillMaxWidth().padding(horizontal = NUMBER_MARGIN),
             colours.onSurfaceVariant,
             textAlign = TextAlign.Center
         )

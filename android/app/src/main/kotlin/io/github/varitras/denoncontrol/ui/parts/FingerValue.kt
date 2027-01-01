@@ -57,6 +57,12 @@ class FingerValue<T : Any> {
         }
     }
 
+    /** Something else took the finger over, which then asks for nothing. */
+    fun drop() {
+        isHeld = false
+        wanted = sent
+    }
+
     /** At once, without a way to hold it. */
     fun ask(value: T, told: T?, send: (T, answered: (Boolean) -> Unit) -> Unit) {
         hold(value)
