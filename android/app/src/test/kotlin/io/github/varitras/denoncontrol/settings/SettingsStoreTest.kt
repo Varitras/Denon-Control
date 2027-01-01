@@ -44,7 +44,8 @@ class SettingsStoreTest {
         followsSource = false,
         takesCoverColour = false,
         brightness = Brightness.Dark,
-        accent = AccentSource.Wallpaper
+        accent = AccentSource.Wallpaper,
+        opening = OpeningPage.Last
     )
 
     @Test
@@ -179,6 +180,14 @@ class SettingsStoreTest {
         store().saveHome(HomeSettings(page = PageId.Signal))
         assertEquals(PageId.Signal, store().home.page)
         assertEquals(setOf("cinema", "music"), saved.getJSONObject("home").getJSONArray("pages").byId().keys)
+    }
+
+    @Test
+    fun `an opening page this version does not know is the usual one`() {
+        file.writeText("""{"home": {"opening": "garden"}}""")
+        val store = store()
+        assertEquals(OpeningPage.Source, store.home.opening)
+        assertFalse(store.takeDamage())
     }
 
     @Test

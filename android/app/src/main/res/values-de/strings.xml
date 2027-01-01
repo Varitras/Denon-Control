@@ -304,7 +304,7 @@
     <string name="page_hidden">ausgeblendet</string>
     <string name="receivers_about">Wechseln, hinzufügen, umbenennen</string>
     <string name="appearance">Aussehen</string>
-    <string name="appearance_about">Hell oder dunkel, Farben, Sprache</string>
+    <string name="appearance_about">Hell oder dunkel, Farben, Seite beim Öffnen, Sprache</string>
     <string name="brightness">Hell oder dunkel</string>
     <string name="brightness_system">Wie das Handy</string>
     <string name="brightness_light">Hell</string>
@@ -312,6 +312,9 @@
     <string name="accent">Akzentfarbe</string>
     <string name="accent_blue">Blau</string>
     <string name="accent_wallpaper">Vom Hintergrundbild</string>
+    <string name="opening">Beim Öffnen zeigen</string>
+    <string name="opening_source">Passend zur Quelle</string>
+    <string name="opening_last">Zuletzt benutzt</string>
     <string name="cover_colour">Farbe aus dem Cover</string>
     <string name="cover_colour_about">Auf der Seite Musik und im Player</string>
     <string name="follow_source">Seite folgt der Quelle</string>

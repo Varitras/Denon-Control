@@ -37,13 +37,15 @@ class MainActivity : ComponentActivity() {
     private val connection get() = app.connection
 
     private val home: HomeModel by viewModels {
-        viewModelFactory { initializer { app.homeModel() } }
+        viewModelFactory { initializer { app.homeModel(isNewStart) } }
     }
 
     private val music: MusicModel by viewModels {
         viewModelFactory { initializer { app.musicModel(createSavedStateHandle()) } }
     }
 
+    /** The user opened the app, as opposed to coming back to where he was. */
+    private var isNewStart = true
     private var number = 0
 
     /** The volume keys that went down for the receiver: their way up is not for the phone either. */
@@ -57,7 +59,11 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+        // What Android kept of an app it ended meanwhile is a place the user left long ago.
+        val place = savedInstanceState.takeIf { hasRun }
+        hasRun = true
+        isNewStart = place == null
+        super.onCreate(place)
         enableEdgeToEdge()
         val system = SystemActions(
             askForLocalNetwork = { permissionQuestion.launch(LocalNetworkPermission.NAME) },
@@ -161,5 +167,8 @@ class MainActivity : ComponentActivity() {
     private companion object {
         /** The number of the screen started last. */
         var newest = 0
+
+        /** Since Android started the app's process. */
+        var hasRun = false
     }
 }

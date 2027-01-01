@@ -21,8 +21,12 @@ import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.settings.AccentSource
 import io.github.varitras.denoncontrol.settings.Brightness
 import io.github.varitras.denoncontrol.settings.HomeSettings
+import io.github.varitras.denoncontrol.settings.OpeningPage
 import io.github.varitras.denoncontrol.tiles.HomeModel
+import io.github.varitras.denoncontrol.tiles.PageId
+import io.github.varitras.denoncontrol.ui.home.pageName
 import io.github.varitras.denoncontrol.ui.parts.Choice
+import io.github.varitras.denoncontrol.ui.parts.ChoiceList
 import io.github.varitras.denoncontrol.ui.parts.ChoiceStrip
 import io.github.varitras.denoncontrol.ui.parts.DetailRow
 import io.github.varitras.denoncontrol.ui.parts.PageTitle
@@ -60,6 +64,18 @@ fun AppearancePage(settings: HomeSettings, model: HomeModel, openLanguage: (() -
                 Choice(listOf(stringResource(name)), accent == settings.accent, isEnabled = true) {
                     model.setAccent(accent)
                 }
+            }
+        )
+        SectionHeading(stringResource(R.string.opening))
+        ChoiceList(
+            OpeningPage.entries.map { opening ->
+                val name = when (opening) {
+                    OpeningPage.Source -> stringResource(R.string.opening_source)
+                    OpeningPage.Last -> stringResource(R.string.opening_last)
+                    OpeningPage.Cinema -> pageName(settings.pages[PageId.Cinema])
+                    OpeningPage.Music -> pageName(settings.pages[PageId.Music])
+                }
+                Choice(listOf(name), opening == settings.opening, isEnabled = true) { model.setOpening(opening) }
             }
         )
         val switches = listOf<@Composable (Modifier) -> Unit>(

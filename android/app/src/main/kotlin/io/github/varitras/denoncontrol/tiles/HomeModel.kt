@@ -10,6 +10,7 @@ import io.github.varitras.denoncontrol.receiver.Notice
 import io.github.varitras.denoncontrol.settings.AccentSource
 import io.github.varitras.denoncontrol.settings.Brightness
 import io.github.varitras.denoncontrol.settings.HomeSettings
+import io.github.varitras.denoncontrol.settings.OpeningPage
 import io.github.varitras.denoncontrol.settings.SettingsStore
 import java.io.IOException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -46,6 +47,8 @@ sealed interface ValueSheet : HomeSheet
 data class HomeState(
     /** `null` until read. */
     val settings: HomeSettings? = null,
+    /** The page to open with is found; before that none may be shown. */
+    val isOpened: Boolean = false,
     /** What the receiver has. */
     val offered: Set<TileKind> = TileKind.entries.toSet(),
     val isArranging: Boolean = false,
@@ -69,6 +72,7 @@ data class HomeState(
 /**
  * The start pages: what lies on them, which one is shown, and what follows from the receiver's
  * reports in [connection]. Call it on the main thread. [afterwards] outlives this model and saves.
+ * Without [isNewStart] the page shown last is there again, as the user left it.
  */
 class HomeModel(
     private val connection: StateFlow<AppState>,
@@ -77,6 +81,7 @@ class HomeModel(
     isSoundOnly: (SourceKind) -> Boolean,
     private val tell: (Notice) -> Unit,
     private val afterwards: CoroutineScope,
+    private val isNewStart: Boolean,
     private val disk: CoroutineDispatcher = Dispatchers.IO,
     clock: () -> Long = SystemClock::elapsedRealtime
 ) : ViewModel() {
@@ -119,12 +124,16 @@ class HomeModel(
         return true
     }
 
-    fun openSheet(sheet: HomeSheet) = current.update { it.copy(sheet = sheet) }
+    fun openSheet(sheet: HomeSheet) {
+        jump.used()
+        current.update { it.copy(sheet = sheet) }
+    }
 
     fun closeSheet() = current.update { it.copy(sheet = null) }
 
     fun startArranging() {
         if (!current.value.page.id.hasTiles) return
+        jump.used()
         current.update { it.copy(isArranging = true, sheet = null) }
     }
 
@@ -169,6 +178,8 @@ class HomeModel(
 
     fun setAccent(accent: AccentSource) = change { it.copy(accent = accent) }
 
+    fun setOpening(opening: OpeningPage) = change { it.copy(opening = opening) }
+
     fun undo() = change { it.copy(pages = it.pages.undo()) }
 
     private fun show(id: PageId) {
@@ -192,12 +203,24 @@ class HomeModel(
     }
 
     private suspend fun follow(app: AppState) {
+        open(app)
         val offered = offeredTiles(app.view)
         if (offered != current.value.offered) current.update { it.copy(offered = offered) }
         if (app.view?.main?.power == false) closeSheetOfMainZone()
         followReceiver(app.receiver)
         followSource(app)
         followCover(app)
+    }
+
+    /** The receiver arrives together with its last values, if they are known. */
+    private fun open(app: AppState) {
+        val settings = current.value.settings ?: return
+        if (current.value.isOpened || app.receiver == null) return
+        if (isNewStart) {
+            val shown = current.value.pages.shown.map { it.id }
+            show(jump.open(settings.opening, settings.page, app.view?.main?.source, shown))
+        }
+        current.update { it.copy(isOpened = true) }
     }
 
     /** What a zone that is off would refuse; the other zone plays on. */
@@ -213,6 +236,7 @@ class HomeModel(
 
     private suspend fun followReceiver(name: String?) {
         if (name == receiver) return
+        if (receiver != null) jump.receiverChanged()
         receiver = name
         source = null
         val recent = name?.let { withContext(disk) { store.recentSources(it) } }.orEmpty()

@@ -29,7 +29,7 @@ private const val RECENT = "recent music"
 
 /**
  * The way through the music of HEOS: which lists the user went into, what was read of them, and what
- * was asked for. Call it on the main thread. [saved] outlives the app's process.
+ * was asked for. Call it on the main thread. [saved] outlives this model.
  */
 class MusicModel(
     private val link: SessionInterface,

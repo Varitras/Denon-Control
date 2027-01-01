@@ -24,6 +24,17 @@ enum class AccentSource(val key: String) {
     Wallpaper("wallpaper")
 }
 
+/** Which start page the app opens with; [key] is the name in the settings. */
+enum class OpeningPage(val key: String) {
+    /** The one that suits the source. */
+    Source("source"),
+
+    /** The one shown last. */
+    Last("last"),
+    Cinema("cinema"),
+    Music("music")
+}
+
 /** How the user set up the start pages and the look of the app. */
 data class HomeSettings(
     val pages: HomePages = HomePages(),
@@ -34,7 +45,8 @@ data class HomeSettings(
     /** The music page and the player take their accent colour from the cover. */
     val takesCoverColour: Boolean = true,
     val brightness: Brightness = Brightness.System,
-    val accent: AccentSource = AccentSource.Blue
+    val accent: AccentSource = AccentSource.Blue,
+    val opening: OpeningPage = OpeningPage.Source
 )
 
 private const val PAGES = "pages"
@@ -43,6 +55,7 @@ private const val FOLLOWS_SOURCE = "followsSource"
 private const val TAKES_COVER_COLOUR = "takesCoverColour"
 private const val BRIGHTNESS = "brightness"
 private const val ACCENT = "accent"
+private const val OPENING = "opening"
 private const val ID = "id"
 private const val NAME = "name"
 private const val IS_HIDDEN = "hidden"
@@ -69,7 +82,8 @@ internal fun homeSettingsOf(saved: JSONObject): HomeSettings {
         followsSource = saved.optBoolean(FOLLOWS_SOURCE, usual.followsSource),
         takesCoverColour = saved.optBoolean(TAKES_COVER_COLOUR, usual.takesCoverColour),
         brightness = Brightness.entries.find { it.key == saved.optString(BRIGHTNESS) } ?: usual.brightness,
-        accent = AccentSource.entries.find { it.key == saved.optString(ACCENT) } ?: usual.accent
+        accent = AccentSource.entries.find { it.key == saved.optString(ACCENT) } ?: usual.accent,
+        opening = OpeningPage.entries.find { it.key == saved.optString(OPENING) } ?: usual.opening
     )
 }
 
@@ -102,6 +116,7 @@ internal fun HomeSettings.writeTo(saved: JSONObject) {
     saved.put(TAKES_COVER_COLOUR, takesCoverColour)
     saved.put(BRIGHTNESS, brightness.key)
     saved.put(ACCENT, accent.key)
+    saved.put(OPENING, opening.key)
 }
 
 private fun tilesOf(page: HomePage): JSONArray {

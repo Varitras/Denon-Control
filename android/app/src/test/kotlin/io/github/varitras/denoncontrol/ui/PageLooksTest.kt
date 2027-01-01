@@ -13,8 +13,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
@@ -47,6 +49,8 @@ import io.github.varitras.denoncontrol.settings.HomeSettings
 import io.github.varitras.denoncontrol.settings.SettingsStore
 import io.github.varitras.denoncontrol.tiles.Covers
 import io.github.varitras.denoncontrol.tiles.HomeModel
+import io.github.varitras.denoncontrol.tiles.HomePages
+import io.github.varitras.denoncontrol.tiles.PageId
 import io.github.varitras.denoncontrol.ui.home.ArrangeBar
 import io.github.varitras.denoncontrol.ui.home.HomeContent
 import io.github.varitras.denoncontrol.ui.home.RunningZone2
@@ -82,7 +86,8 @@ private data class PageLook(
     val locale: Locale = Locale.GERMAN,
     val width: Dp = 411.dp,
     val isCurrent: Boolean = true,
-    val music: MusicState = MusicState()
+    val music: MusicState = MusicState(),
+    val settings: HomeSettings = HomeSettings()
 )
 
 private const val PAGE = "page"
@@ -109,6 +114,7 @@ class PageLooksTest {
             ::isSoundOnlyInTests,
             tell = {},
             afterwards = CoroutineScope(Dispatchers.Unconfined),
+            isNewStart = true,
             disk = Dispatchers.Unconfined
         )
     }
@@ -133,7 +139,7 @@ class PageLooksTest {
         Shown.Sound -> SoundControls(content)
         Shown.Player -> PlayerPage(content, close = {}, saveStation = {}) {}
         Shown.More -> MorePage(home.state.value.pages.pages, isOnLockScreen = true, MoreActions({}, {}, {}, {}, {}))
-        Shown.Appearance -> AppearancePage(HomeSettings(), home, openLanguage = {}, back = {})
+        Shown.Appearance -> AppearancePage(look.settings, home, openLanguage = {}, back = {})
         Shown.About -> AboutPage(openLink = {}, openLicences = {}, back = {})
         Shown.Music -> MusicPage(look.music, musicModel, back = {}, hasTabsBeside = false)
         Shown.Volume -> VolumeBar(volume, VolumeActions({}, {}, {}, {}, {}))
@@ -240,6 +246,25 @@ class PageLooksTest {
     fun `the page More and what lies below it cut nothing off`() = assertLegible(
         listOf(Shown.More, Shown.Appearance, Shown.About).flatMap { looks(it, Scenes.film) }
     )
+
+    private val longPageNames = HomeSettings(
+        HomePages().rename(PageId.Cinema, "Filme auf der Leinwand 1").rename(PageId.Music, "Schallplatten & Tonband")
+    )
+
+    @Test
+    fun `pages with long names can be read where the app is told to open with them`() = assertLegible(
+        looks(Shown.Appearance, Scenes.film).map { it.copy(settings = longPageNames) }
+    )
+
+    @Test
+    fun `the pages to open with stand below one another where they have no room side by side`() {
+        screen.setContent { Page(look) }
+        fun top(name: String) = screen.onNodeWithText(name).getUnclippedBoundsInRoot().top
+        see(PageLook(Shown.Appearance))
+        assertEquals(top("Kino"), top("Musik"))
+        see(PageLook(Shown.Appearance, fontScale = 2f))
+        assertTrue(top("Passend zur Quelle") < top("Zuletzt benutzt") && top("Kino") < top("Musik"))
+    }
 
     @Test
     fun `standby cuts nothing off`() = assertLegible(looks(Shown.Standby, Scenes.film))

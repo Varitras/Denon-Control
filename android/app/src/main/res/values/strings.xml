@@ -332,7 +332,7 @@
     <string name="page_hidden">hidden</string>
     <string name="receivers_about">Switch, add, rename</string>
     <string name="appearance">Appearance</string>
-    <string name="appearance_about">Light or dark, colours, language</string>
+    <string name="appearance_about">Light or dark, colours, page on opening, language</string>
     <string name="brightness">Light or dark</string>
     <string name="brightness_system">Like the phone</string>
     <string name="brightness_light">Light</string>
@@ -340,6 +340,9 @@
     <string name="accent">Accent colour</string>
     <string name="accent_blue">Blue</string>
     <string name="accent_wallpaper">From the wallpaper</string>
+    <string name="opening">Show on opening</string>
+    <string name="opening_source">To suit the source</string>
+    <string name="opening_last">Last used</string>
     <string name="cover_colour">Colour from the cover</string>
     <string name="cover_colour_about">On the page Music and in the player</string>
     <string name="follow_source">Page follows the source</string>

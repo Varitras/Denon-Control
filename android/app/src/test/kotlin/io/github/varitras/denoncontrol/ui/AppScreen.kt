@@ -77,6 +77,7 @@ abstract class AppScreen {
             ::isSoundOnlyInTests,
             model::tell,
             afterwards = CoroutineScope(Dispatchers.Unconfined),
+            isNewStart = true,
             disk = Dispatchers.Unconfined
         )
         music = MusicModel(link, model.state, Pictures { null }, model::tell, SavedStateHandle())

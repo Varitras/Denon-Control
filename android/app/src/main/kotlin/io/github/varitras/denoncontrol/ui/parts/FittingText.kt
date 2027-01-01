@@ -71,25 +71,28 @@ private fun TextLayoutResult.isWhole(space: Constraints): Boolean {
     return !hasVisualOverflow && size.height <= space.maxHeight && !breaksWord && !leavesNumber
 }
 
-private fun TextMeasurer.fit(
-    texts: List<String>,
-    style: TextStyle,
-    space: Constraints,
-    maxLines: Int,
-    density: Density
-): FittedText {
-    fun fitting(least: Float): FittedText? = texts.firstNotNullOfOrNull { text ->
-        style.sizes(density, least)
-            .firstOrNull { size ->
-                val room = Constraints(maxWidth = space.maxWidth)
-                measure(text, size, TextOverflow.Clip, maxLines > 1, maxLines, room).isWhole(space)
-            }
-            ?.let { FittedText(text, it) }
+/** In how many lines of which room a text has to fit. */
+internal class TextRoom(val space: Constraints, val maxLines: Int, val density: Density)
+
+private fun TextMeasurer.fitting(text: String, style: TextStyle, room: TextRoom, least: Float): TextStyle? =
+    style.sizes(room.density, least).firstOrNull { size ->
+        val width = Constraints(maxWidth = room.space.maxWidth)
+        measure(text, size, TextOverflow.Clip, room.maxLines > 1, room.maxLines, width).isWhole(room.space)
     }
 
-    val smallest = with(density) { SMALLEST_TEXT.toPx() }
-    val comfortable = with(density) { maxOf(smallest, style.fontSize.toPx() * COMFORTABLE) }
-    return fitting(comfortable) ?: fitting(smallest) ?: FittedText(texts.last(), density.smallest(style))
+private fun Density.comfortable(style: TextStyle) = maxOf(SMALLEST_TEXT.toPx(), style.fontSize.toPx() * COMFORTABLE)
+
+/** Whether [text] can be read in this room in much the size it asks for. */
+internal fun TextMeasurer.fitsWell(text: String, style: TextStyle, room: TextRoom): Boolean =
+    fitting(text, style, room, room.density.comfortable(style)) != null
+
+private fun TextMeasurer.fit(texts: List<String>, style: TextStyle, room: TextRoom): FittedText {
+    val density = room.density
+    val sizes = listOf(density.comfortable(style), with(density) { SMALLEST_TEXT.toPx() })
+    val fitting = sizes.firstNotNullOfOrNull { least ->
+        texts.firstNotNullOfOrNull { text -> fitting(text, style, room, least)?.let { FittedText(text, it) } }
+    }
+    return fitting ?: FittedText(texts.last(), density.smallest(style))
 }
 
 /** For a text with a box of its own around it, as [FittingText] has: the heading is what it says. */
@@ -121,7 +124,7 @@ fun FittingText(
     val measurer = rememberMeasurer()
     val density = LocalDensity.current
     val fitted = remember(measurer, texts, style, constraints, maxLines, density) {
-        measurer.fit(texts, style, constraints, maxLines, density)
+        measurer.fit(texts, style, TextRoom(constraints, maxLines, density))
     }
     Text(
         fitted.text,

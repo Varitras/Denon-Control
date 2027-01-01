@@ -44,7 +44,7 @@ fun App(
 
             else -> when {
                 state.isAdding -> Setup(state, model, system, model::closeSetup)
-                home.settings == null -> Box(Modifier.fillMaxSize())
+                !home.isOpened -> Box(Modifier.fillMaxSize())
                 else -> Pages(state, model, home, homeModel, musicModel, navigation, status, system)
             }
         }

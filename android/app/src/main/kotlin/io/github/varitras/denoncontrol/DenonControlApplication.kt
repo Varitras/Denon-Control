@@ -89,13 +89,15 @@ class DenonControlApplication : Application() {
         null
     }
 
-    fun homeModel() = HomeModel(
+    /** [isNewStart] as [HomeModel] takes it. */
+    fun homeModel(isNewStart: Boolean) = HomeModel(
         connection.state,
         settings,
         covers,
         ::isSoundOnly,
         connection::tell,
-        afterwards = scope
+        afterwards = scope,
+        isNewStart = isNewStart
     )
 
     fun musicModel(saved: SavedStateHandle) = MusicModel(link, connection.state, pictures, connection::tell, saved)

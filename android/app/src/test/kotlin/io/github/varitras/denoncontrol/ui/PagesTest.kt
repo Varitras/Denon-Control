@@ -45,6 +45,7 @@ import io.github.varitras.denoncontrol.receiver.level
 import io.github.varitras.denoncontrol.receiver.queueItem
 import io.github.varitras.denoncontrol.settings.AccentSource
 import io.github.varitras.denoncontrol.settings.Brightness
+import io.github.varitras.denoncontrol.settings.OpeningPage
 import io.github.varitras.denoncontrol.settings.SettingsStore
 import io.github.varitras.denoncontrol.tiles.PageId
 import org.junit.Assert.assertEquals
@@ -533,12 +534,17 @@ class PagesTest : AppScreen() {
         turnTo("More")
         tap("Appearance")
         for (choice in listOf("Dark", "From the wallpaper")) tap(choice)
+        for (choice in listOf("Cinema", "Music", "To suit the source", "Last used")) {
+            tapScrolled(choice)
+            screen.onNodeWithText(choice).assertIsSelected()
+        }
         for (switch in listOf("Colour from the cover", "Page follows the source")) tapScrolled(switch)
         tapScrolled("Language")
         assertEquals(listOf("language settings"), asked)
         val saved = SettingsStore(folder.root).home
         assertEquals(Brightness.Dark, saved.brightness)
         assertEquals(AccentSource.Wallpaper, saved.accent)
+        assertEquals(OpeningPage.Last, saved.opening)
         assertFalse(saved.takesCoverColour || saved.followsSource)
     }
 

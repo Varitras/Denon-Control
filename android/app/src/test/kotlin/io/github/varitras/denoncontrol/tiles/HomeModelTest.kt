@@ -14,6 +14,7 @@ import io.github.varitras.denoncontrol.receiver.receiverView
 import io.github.varitras.denoncontrol.receiver.song
 import io.github.varitras.denoncontrol.receiver.source
 import io.github.varitras.denoncontrol.settings.Brightness
+import io.github.varitras.denoncontrol.settings.OpeningPage
 import io.github.varitras.denoncontrol.settings.SettingsStore
 import java.io.ByteArrayOutputStream
 import kotlin.coroutines.CoroutineContext
@@ -23,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -71,7 +73,7 @@ class HomeModelTest {
         source = source
     )
 
-    private fun model(disk: CoroutineDispatcher = dispatcher): HomeModel {
+    private fun model(disk: CoroutineDispatcher = dispatcher, isNewStart: Boolean = true): HomeModel {
         val covers = Covers(dispatcher) { url ->
             loaded += url
             pictures[url]
@@ -83,6 +85,7 @@ class HomeModelTest {
             ::isSoundOnlyInTests,
             tell = { notices += it },
             afterwards = CoroutineScope(dispatcher),
+            isNewStart = isNewStart,
             disk = disk,
             clock = { dispatcher.scheduler.currentTime }
         ).also { settle() }
@@ -111,6 +114,84 @@ class HomeModelTest {
         assertEquals(PageId.Music, model.page.id)
         settle()
         assertEquals(PageId.Music, model().page.id)
+    }
+
+    private fun appLastAt(source: SourceView) = app().run {
+        val last = checkNotNull(view)
+        copy(connection = ConnectionState.Connecting, view = last.copy(main = last.main.copy(source = source)))
+    }
+
+    /** What a screen would be drawn with first, and all that came after it. */
+    private fun pagesShown(model: HomeModel, act: () -> Unit): List<PageId> {
+        val pages = mutableListOf<PageId>()
+        val watching = CoroutineScope(Dispatchers.Unconfined).launch {
+            model.state.collect { if (it.isOpened) pages += it.page.id }
+        }
+        act()
+        watching.cancel()
+        return pages.fold(emptyList()) { all, page -> if (page == all.lastOrNull()) all else all + page }
+    }
+
+    @Test
+    fun `the first page shown suits the source known from last time`() {
+        connection.value = app().copy(receiver = null, view = null, connection = ConnectionState.Starting)
+        val model = model()
+        assertFalse(model.state.value.isOpened)
+        assertEquals(listOf(PageId.Music), pagesShown(model) { report(appLastAt(turntable)) })
+    }
+
+    @Test
+    fun `another source than last time turns the page once, and never again`() {
+        val model = model()
+        model.setFollowsSource(false)
+        connection.value = appLastAt(turntable)
+        val opened = model()
+        val pages = pagesShown(opened) {
+            report(app(film))
+            report(app(turntable))
+        }
+        assertEquals(listOf(PageId.Music, PageId.Cinema), pages)
+    }
+
+    @Test
+    fun `a list opened and closed since the start keeps the page`() {
+        connection.value = appLastAt(film)
+        val model = model()
+        model.openSheet(HomeSheet.Remote)
+        model.closeSheet()
+        report(app(turntable))
+        assertEquals(PageId.Cinema, model.page.id)
+    }
+
+    @Test
+    fun `arranging since the start keeps the page`() {
+        connection.value = appLastAt(film)
+        val model = model()
+        model.startArranging()
+        model.endArranging()
+        report(app(turntable))
+        assertEquals(PageId.Cinema, model.page.id)
+    }
+
+    @Test
+    fun `another receiver since the start keeps the page`() {
+        connection.value = appLastAt(film)
+        val model = model()
+        report(app().copy(receiver = "Den", view = null))
+        report(app(turntable).copy(receiver = "Den"))
+        assertEquals(PageId.Cinema, model.page.id)
+    }
+
+    @Test
+    fun `a screen that comes back has the page it had, a new start the one chosen`() {
+        model().run {
+            setOpening(OpeningPage.Cinema)
+            turnTo(PageId.Signal)
+        }
+        settle()
+        connection.value = appLastAt(turntable)
+        assertEquals(PageId.Signal, model(isNewStart = false).page.id)
+        assertEquals(PageId.Cinema, model().page.id)
     }
 
     @Test
@@ -218,7 +299,10 @@ class HomeModelTest {
 
     @Test
     fun `back from the signal leads to the first page while the one before is unknown or hidden`() {
-        model().turnTo(PageId.Signal)
+        model().run {
+            setOpening(OpeningPage.Last)
+            turnTo(PageId.Signal)
+        }
         settle()
         val restarted = model()
         assertEquals(PageId.Signal, restarted.page.id)
