@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -72,7 +73,8 @@ fun MusicRow(item: MusicItem, isBusy: Boolean, isEnabled: Boolean, model: MusicM
         Arrangement.spacedBy(Spacing.page),
         Alignment.CenterVertically
     ) {
-        RowPicture(item, model.pictures)
+        // Else the picture of the entry before stays until the new one is there.
+        key(item.imageUrl) { RowPicture(item, model.pictures) }
         Column(Modifier.weight(1f)) {
             val style = MaterialTheme.typography
             Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = style.titleMedium)

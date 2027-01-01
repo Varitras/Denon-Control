@@ -141,8 +141,8 @@ private fun LevelRow(name: String, level: LevelView, control: LevelControl, cont
     val shown = finger.wanted ?: level.value
     val text = levelText(shown, level.step)
     Column(modifier.padding(horizontal = Spacing.page, vertical = 10.dp)) {
-        // The slider says both.
-        NameAndValue(name, text, isEnabled, Modifier.unspoken())
+        // The slider says both. Without a connection the page greys all of it.
+        NameAndValue(name, text, isEnabled || !content.isCurrent, Modifier.unspoken())
         Reason(level.block)
         ValueSlider(
             name,
@@ -177,7 +177,7 @@ private fun StepRow(
             NameAndValue(
                 name,
                 levelText(value, level.step),
-                isEnabled,
+                isEnabled || !isCurrent,
                 Modifier.semantics(mergeDescendants = true) {}
             )
             Reason(level.block.unlessSaid(shared))
