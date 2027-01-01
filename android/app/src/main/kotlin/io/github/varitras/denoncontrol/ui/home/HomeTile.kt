@@ -120,7 +120,7 @@ private fun tapOf(tile: Tile, content: HomeContent): (() -> Unit)? {
     return when (tile.kind) {
         TileKind.NowPlaying -> when {
             view.playing?.heading != null -> content.navigation.openPlayer
-            content.isWaitingForMusic -> content.navigation.openMusic
+            content.isWaitingForMusic -> content.navigation.openLibrary
             else -> content.navigation.openSignal
         }
 

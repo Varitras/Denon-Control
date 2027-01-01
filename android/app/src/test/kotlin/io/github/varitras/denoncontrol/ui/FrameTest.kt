@@ -6,8 +6,11 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -17,6 +20,9 @@ import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import io.github.varitras.denoncontrol.core.CommandOutcome
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.receiver.FakeReceiverLink
@@ -151,6 +157,85 @@ class FrameTest : AppScreen() {
         assertTrue(navigation("Signal").getUnclippedBoundsInRoot().right <= 81.dp)
         assertTrue("the volume stands below the tiles", volume.top >= tiles.bottom)
     }
+
+    private fun assertPageNamesAreWhole() {
+        show(link, fontScale = 2f)
+        screen.runOnIdle { link.report(Scenes.film) }
+        screen.waitForIdle()
+        val isTab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
+        val problems = listOf("Start", "Bibliothek", "Signal", "Klang", "Mehr").flatMap { name ->
+            screen.onNode(hasText(name) and hasAnyAncestor(isTab), useUnmergedTree = true)
+                .fetchSemanticsNode().textProblems()
+        }
+        assertEquals(problems.joinToString(), 0, problems.size)
+    }
+
+    @Test
+    @Config(qualifiers = "de-w360dp-h800dp-xhdpi")
+    fun `in the largest type every page is named in full below`() = assertPageNamesAreWhole()
+
+    @Test
+    @Config(qualifiers = "de-$TURNED")
+    fun `in the largest type every page is named in full at the side`() = assertPageNamesAreWhole()
+
+    private fun openLibrary() {
+        start()
+        navigation("Library").performClick()
+        screen.waitForIdle()
+    }
+
+    private val libraryTitle get() = screen.onNode(hasText("Library") and isHeading()).getUnclippedBoundsInRoot()
+    private val favourites get() = screen.onNodeWithText("Favourites").getUnclippedBoundsInRoot()
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    fun `on a short upright phone the tabs of the library have the whole width`() {
+        openLibrary()
+        assertTrue("$favourites below $libraryTitle", favourites.top >= libraryTitle.bottom)
+    }
+
+    @Test
+    @Config(qualifiers = TURNED)
+    fun `on a turned phone the tabs of the library stand beside its name`() {
+        openLibrary()
+        assertTrue("$favourites beside $libraryTitle", favourites.left >= libraryTitle.right)
+        assertTrue("the volume stands beside the library", volume.left >= favourites.right)
+    }
+
+    /** As Android tells of a keyboard of this [height] in pixels. */
+    private fun showKeyboard(height: Int) {
+        val insets = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, height))
+            .setVisible(WindowInsetsCompat.Type.ime(), height > 0)
+            .build()
+        screen.runOnIdle { ViewCompat.dispatchApplyWindowInsets(view, insets) }
+        screen.waitForIdle()
+    }
+
+    private val favouriteList: DpRect
+        get() = screen.onNode(hasScrollAction() and hasAnyDescendant(hasText("No favourites yet")))
+            .getUnclippedBoundsInRoot()
+
+    private fun assertOnlyThePageAboveTheKeyboard() {
+        openLibrary()
+        val whole = favouriteList
+        showKeyboard(height = 300)
+        val above = screen.onRoot().getUnclippedBoundsInRoot().bottom - with(screen.density) { 300.toDp() }
+        val list = favouriteList
+        assertEquals("$list ends above the keyboard", above.value, list.bottom.value, 1f)
+        screen.onNodeWithContentDescription("Volume").assertDoesNotExist()
+        navigation("Library").assertDoesNotExist()
+        showKeyboard(height = 0)
+        assertEquals(whole, favouriteList)
+        navigation("Library").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a keyboard has only the page above it`() = assertOnlyThePageAboveTheKeyboard()
+
+    @Test
+    @Config(qualifiers = TURNED)
+    fun `on a turned phone, too`() = assertOnlyThePageAboveTheKeyboard()
 
     private fun assertMessageKeepsClear() {
         start()

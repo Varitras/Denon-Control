@@ -309,7 +309,7 @@ class HomeTileTest {
                 val opensSignal = tile.kind in setOf(TileKind.Sound, TileKind.History)
                 if (opensSignal) assertEquals(tile.tag, listOf("signal"), tapped)
                 val opensMusic = tile.kind == TileKind.NowPlaying && scene == Scenes.waitingForMusic
-                if (opensMusic) assertEquals(tile.tag, listOf("music"), tapped)
+                if (opensMusic) assertEquals(tile.tag, listOf("library"), tapped)
             }
         }
     }

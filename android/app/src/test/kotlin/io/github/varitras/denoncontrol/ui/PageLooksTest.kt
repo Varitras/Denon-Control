@@ -132,10 +132,10 @@ class PageLooksTest {
         Shown.Signal -> SignalValues(content, volume)
         Shown.Sound -> SoundControls(content)
         Shown.Player -> PlayerPage(content, close = {}, saveStation = {}) {}
-        Shown.More -> MorePage(home.state.value.pages.pages, isOnLockScreen = true, MoreActions({}, {}, {}, {}, {}, {}))
+        Shown.More -> MorePage(home.state.value.pages.pages, isOnLockScreen = true, MoreActions({}, {}, {}, {}, {}))
         Shown.Appearance -> AppearancePage(HomeSettings(), home, openLanguage = {}, back = {})
         Shown.About -> AboutPage(openLink = {}, openLicences = {}, back = {})
-        Shown.Music -> MusicPage(look.music, musicModel, back = {}, switchOn = null)
+        Shown.Music -> MusicPage(look.music, musicModel, back = {}, hasTabsBeside = false)
         Shown.Volume -> VolumeBar(volume, VolumeActions({}, {}, {}, {}, {}))
         Shown.Arranging -> ArrangeBar(home.state.value, home)
         Shown.Standby -> StatusPage(standbyStatus {}) { RunningZone2(content) }

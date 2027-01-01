@@ -253,8 +253,7 @@
     <string name="queue_read_again">Neu lesen</string>
     <string name="queue_more">Weitere Titel lesen</string>
 
-    <string name="music">Musik</string>
-    <string name="music_about">Favoriten, Playlists und Musikdienste von HEOS</string>
+    <string name="library">Bibliothek</string>
     <string name="music_choose">Musik auswählen</string>
     <string name="music_favourites">Favoriten</string>
     <string name="music_recent">Verlauf</string>

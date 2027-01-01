@@ -6,6 +6,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cable
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
@@ -24,6 +25,7 @@ import kotlinx.coroutines.launch
 
 enum class Page(val icon: ImageVector, val label: Int) {
     Start(Icons.Rounded.Dashboard, R.string.nav_start),
+    Library(Icons.Rounded.LibraryMusic, R.string.library),
     Signal(Icons.Rounded.Cable, R.string.signal),
     Sound(Icons.Rounded.GraphicEq, R.string.nav_sound),
     More(Icons.Rounded.Menu, R.string.nav_more)
@@ -40,12 +42,7 @@ enum class MorePart(val above: MorePart?) {
 
 /** Where the user is in the app. */
 @Stable
-class Navigation(
-    page: Page = Page.Start,
-    morePart: MorePart = MorePart.Overview,
-    isPlayerOpen: Boolean = false,
-    isMusicOpen: Boolean = false
-) {
+class Navigation(page: Page = Page.Start, morePart: MorePart = MorePart.Overview, isPlayerOpen: Boolean = false) {
     var page by mutableStateOf(page)
         private set
     var morePart by mutableStateOf(morePart)
@@ -55,11 +52,7 @@ class Navigation(
     var isPlayerOpen by mutableStateOf(isPlayerOpen)
         private set
 
-    /** The music to choose from lies over everything, the player included. */
-    var isMusicOpen by mutableStateOf(isMusicOpen)
-        private set
-
-    val canGoBack: Boolean get() = isMusicOpen || isPlayerOpen || page != Page.Start
+    val canGoBack: Boolean get() = isPlayerOpen || page != Page.Start
 
     fun show(page: Page) {
         this.page = page
@@ -79,19 +72,16 @@ class Navigation(
         isPlayerOpen = false
     }
 
-    fun openMusic() {
-        isMusicOpen = true
+    /** From wherever there is music to choose, the player included. */
+    fun openLibrary() {
+        closePlayer()
+        show(Page.Library)
     }
 
-    fun closeMusic() {
-        isMusicOpen = false
-    }
-
-    /** Out of the music and the player, up within "More", then to the start page. */
+    /** Out of the player, up within "More", then to the start page. */
     fun back() {
         val above = morePart.above
         when {
-            isMusicOpen -> closeMusic()
             isPlayerOpen -> closePlayer()
             page == Page.More && above != null -> show(above)
             else -> show(Page.Start)
@@ -100,13 +90,12 @@ class Navigation(
 
     companion object {
         val Saver = Saver<Navigation, List<Any>>(
-            save = { listOf(it.page.name, it.morePart.name, it.isPlayerOpen, it.isMusicOpen) },
-            restore = { (page, part, isPlayerOpen, isMusicOpen) ->
+            save = { listOf(it.page.name, it.morePart.name, it.isPlayerOpen) },
+            restore = { (page, part, isPlayerOpen) ->
                 Navigation(
                     Page.valueOf(page as String),
                     MorePart.valueOf(part as String),
-                    isPlayerOpen as Boolean,
-                    isMusicOpen as Boolean
+                    isPlayerOpen as Boolean
                 )
             }
         )

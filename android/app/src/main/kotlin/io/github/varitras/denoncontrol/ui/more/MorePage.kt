@@ -16,7 +16,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Router
@@ -51,8 +50,6 @@ import io.github.varitras.denoncontrol.ui.theme.Spacing
 
 /** Where the entries of the page lead. */
 class MoreActions(
-    /** `null` while there is no receiver to play it. */
-    val openMusic: (() -> Unit)?,
     /** `null` while there is no receiver whose tiles could be shown. */
     val arrange: ((PageId) -> Unit)?,
     val openAppearance: () -> Unit,
@@ -67,11 +64,6 @@ fun MorePage(pages: List<HomePage>, isOnLockScreen: Boolean, actions: MoreAction
     ScrollingPage(header = { PageTitle(stringResource(R.string.nav_more)) }) {
         RowGroup(
             listOf(
-                { shape ->
-                    val open = actions.openMusic
-                    val about = if (open == null) R.string.not_connected else R.string.music_about
-                    Entry(Icons.Rounded.LibraryMusic, R.string.music, about, shape, open)
-                },
                 { shape ->
                     val open = { isChoosingPage = true }.takeIf { actions.arrange != null }
                     val about = if (open == null) R.string.not_connected else R.string.arrange_home_about

@@ -281,8 +281,7 @@
     <string name="queue_read_again">Read again</string>
     <string name="queue_more">Read more titles</string>
 
-    <string name="music">Music</string>
-    <string name="music_about">Favourites, playlists and music services of HEOS</string>
+    <string name="library">Library</string>
     <string name="music_choose">Choose music</string>
     <string name="music_favourites">Favourites</string>
     <string name="music_recent">History</string>

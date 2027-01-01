@@ -47,6 +47,8 @@ class MusicModel(
     val state: StateFlow<MusicState> = current.asStateFlow()
 
     private var lastId = 0
+    private var receiver: String? = null
+    private var work: Job? = null
 
     /** By the number of their list. */
     private val reads = mutableMapOf<Int, Job>()
@@ -55,16 +57,19 @@ class MusicModel(
         viewModelScope.launch { connection.collect(::follow) }
     }
 
-    /** Shows the tab that was open last. */
+    /** Shows the list that was open last. */
     fun open() {
         if (current.value.isOpen) return
         current.update { it.copy(isOpen = true) }
-        showTab()
+        if (current.value.levels.isEmpty()) showTab() else readWhatIsDue()
     }
 
+    /** The lists stay for the next time. */
     fun close() {
         endReads()
-        current.update { it.copy(isOpen = false, question = null) }
+        current.update { it.copy(isOpen = false) }
+        // Whatever plays in the meantime belongs to them.
+        markOld(MusicSection.RECENT_STATIONS, MusicSection.RECENT_TRACKS)
     }
 
     fun show(tab: MusicTab) {
@@ -123,12 +128,20 @@ class MusicModel(
 
     /** Up to the list above; `false` when there is none. */
     fun back(): Boolean {
-        val levels = current.value.levels
-        if (levels.size < 2) return false
-        reads.remove(levels.last().id)?.cancel()
-        current.update { it.copy(levels = levels.dropLast(1)) }
-        readIfNeverRead()
+        val depth = current.value.levels.size
+        if (depth < 2) return false
+        backTo(depth - 1)
         return true
+    }
+
+    /** Up to the list of the tab. */
+    fun toTop() = backTo(depth = 1)
+
+    private fun backTo(depth: Int) {
+        val levels = current.value.levels
+        levels.drop(depth).forEach { reads.remove(it.id)?.cancel() }
+        current.update { it.copy(levels = levels.take(depth)) }
+        readWhatIsDue()
     }
 
     fun refresh() {
@@ -148,16 +161,35 @@ class MusicModel(
     }
 
     private fun follow(app: AppState) {
+        followReceiver(app.receiver)
         val isReachable = app.connection == ConnectionState.Connected && app.view?.main?.power != false
         if (isReachable == current.value.isReachable) return
         current.update { it.copy(isReachable = isReachable) }
-        if (isReachable) readIfNeverRead() else endReads()
+        if (isReachable) readWhatIsDue() else endReads()
     }
 
-    private fun readIfNeverRead() {
+    /** Lists, questions and tasks belong to one receiver. */
+    private fun followReceiver(name: String?) {
+        // There is none for a moment when the app starts, and after the last one was removed.
+        if (name == null || name == receiver) return
+        val isAnother = receiver != null
+        receiver = name
+        if (!isAnother) return
+        endReads()
+        work?.cancel()
+        current.update { it.copy(levels = emptyList(), question = null, task = null) }
+        if (current.value.isOpen) showTab()
+    }
+
+    private fun readWhatIsDue() {
         if (!current.value.isOpen) return
-        val level = current.value.level ?: return
-        if (!level.isRead && !level.isReading) read(level, start = 0u)
+        val shown = listOfNotNull(current.value.levels.firstOrNull(), current.value.level).distinct()
+        shown.filter { (!it.isRead || it.isOld) && !it.isReading }.forEach { read(it, start = 0u) }
+    }
+
+    private fun markOld(vararg sections: MusicSection) = current.update { state ->
+        val places = sections.map(MusicPlace::Account)
+        state.copy(levels = state.levels.map { if (it.place in places) it.copy(isOld = true) else it })
     }
 
     /** What was on its way would come too late; what is there stays. */
@@ -191,7 +223,8 @@ class MusicModel(
         items = if (isFirst) page.items else items + page.items,
         next = page.next,
         total = page.total.toInt(),
-        isRead = true
+        isRead = true,
+        isOld = isOld && !isFirst
     )
 
     private suspend fun pageAt(place: MusicPlace, start: UInt): MusicPage = when (place) {
@@ -250,7 +283,7 @@ class MusicModel(
     private fun start(task: MusicTask, mayChooseSource: Boolean = false) {
         if (current.value.task != null) return
         current.update { it.copy(task = task) }
-        viewModelScope.launch {
+        work = viewModelScope.launch {
             val problem = problemOf {
                 when (task) {
                     is MusicTask.Play -> link.playMusic(task.item, task.how, mayChooseSource)
@@ -276,16 +309,17 @@ class MusicModel(
 
     private fun failed(task: MusicTask, problem: MusicException) {
         if (problem is MusicException.OtherSource && task is MusicTask.Play) {
-            if (current.value.isOpen) current.update { it.copy(question = MusicQuestion.ChooseSource(task)) }
-            return
+            return current.update { it.copy(question = MusicQuestion.ChooseSource(task)) }
         }
         tell(Notice.Music(problem))
         if (problem is MusicException.Changed) favouritesChanged()
     }
 
     private fun favouritesChanged() {
+        markOld(MusicSection.FAVOURITES)
         val list = current.value.levels.firstOrNull()?.takeIf { current.value.isOpen } ?: return
-        if (list.place == MusicPlace.Account(MusicSection.FAVOURITES)) read(list, start = 0u)
+        // Also while it is being read, which may have begun too early.
+        if (list.isOld) read(list, start = 0u)
     }
 }
 

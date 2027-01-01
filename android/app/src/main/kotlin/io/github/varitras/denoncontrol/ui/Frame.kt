@@ -5,12 +5,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -20,11 +22,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,6 +34,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.varitras.denoncontrol.ui.parts.Centred
+import io.github.varitras.denoncontrol.ui.parts.FittingText
 import io.github.varitras.denoncontrol.ui.theme.Spacing
 
 /** Where the way to the other pages and the volume have room. */
@@ -65,29 +68,35 @@ class Surroundings(
     val offer: @Composable () -> Unit
 )
 
-/** The page keeps its place in the composition in every shape, and with it what it remembers. */
+/**
+ * The page keeps its place in the composition in every shape, and with it what it remembers. While
+ * the user types, it has all the room the keyboard leaves.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Frame(around: Surroundings, page: @Composable (FrameShape) -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
     val shape = frameShape(maxWidth, maxHeight)
     val isUpright = shape == FrameShape.Upright
     val isLow = shape == FrameShape.Low
+    val isTyping = WindowInsets.isImeVisible
+    val pages = around.pages.takeUnless { isTyping }
     Row {
-        if (!isUpright) around.pages?.invoke(shape)
+        if (!isUpright) pages?.invoke(shape)
         Column(Modifier.weight(1f)) {
             // What stands at a side takes the room for the system's bars there upon itself.
-            val atStart = if (isUpright || around.pages == null) WindowInsetsSides.Start else null
-            val atEnd = if (isLow) null else WindowInsetsSides.End
-            val atBottom = if (isLow) WindowInsetsSides.Bottom else null
+            val atStart = if (isUpright || pages == null) WindowInsetsSides.Start else null
+            val atEnd = if (isLow && !isTyping) null else WindowInsetsSides.End
+            val atBottom = if (isLow || isTyping) WindowInsetsSides.Bottom else null
             val sides = listOfNotNull(atStart, atEnd, atBottom).fold(WindowInsetsSides.Top) { all, one -> all + one }
             Box(
                 Modifier.weight(1f).windowInsetsPadding(WindowInsets.safeDrawing.only(sides)),
                 Alignment.TopCenter
             ) { page(shape) }
-            around.offer()
-            if (!isLow) around.controls(shape)
-            if (isUpright) around.pages?.invoke(shape)
+            if (!isTyping) around.offer()
+            if (!isLow && !isTyping) around.controls(shape)
+            if (isUpright) pages?.invoke(shape)
         }
-        if (isLow) around.controls(shape)
+        if (isLow && !isTyping) around.controls(shape)
     }
 }
 
@@ -100,10 +109,13 @@ fun PageBar(current: Page, choose: (Page) -> Unit) = NavigationBar(
             page == current,
             { choose(page) },
             { Icon(page.icon, null) },
-            label = { Text(stringResource(page.label)) }
+            label = { PageName(page) }
         )
     }
 }
+
+@Composable
+private fun PageName(page: Page) = FittingText(stringResource(page.label), LocalTextStyle.current)
 
 private val RAIL_WIDTH = 80.dp
 
@@ -127,7 +139,7 @@ fun PageRail(current: Page, choose: (Page) -> Unit) = Column(
             page == current,
             { choose(page) },
             { Icon(page.icon, null) },
-            label = { Text(stringResource(page.label), maxLines = 1) }
+            label = { PageName(page) }
         )
     }
 }

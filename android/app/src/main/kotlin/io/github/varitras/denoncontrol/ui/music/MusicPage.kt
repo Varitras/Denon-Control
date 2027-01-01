@@ -60,54 +60,50 @@ private const val COMES_MILLISECONDS = 200
 private const val GOES_MILLISECONDS = 120
 private const val OUTDATED_ALPHA = 0.5f
 
-/** On a turned phone the tabs stand beside the title, to leave room for the list. */
-private val LEAST_HIGH = 480.dp
 private val TITLE_BESIDE_TABS = 160.dp
 
 private const val PATH_SEPARATOR = " › "
 
 /**
- * Music of HEOS to choose from, over the whole screen. [switchOn] is there while the receiver is off;
- * [problem] says where the connection stands, if there is anything to say.
+ * The library: music of HEOS to choose from. [hasTabsBeside] puts the tabs beside the title, to leave
+ * room for the list where the page is low. [progress] and [problem] say where the connection stands.
  */
 @Composable
 fun MusicPage(
     state: MusicState,
     model: MusicModel,
     back: () -> Unit,
-    switchOn: (() -> Unit)?,
+    hasTabsBeside: Boolean,
     modifier: Modifier = Modifier,
+    progress: @Composable () -> Unit = {},
     problem: @Composable () -> Unit = {}
 ) = Centred(modifier) {
-    BoxWithConstraints {
-        val isLow = maxHeight < LEAST_HIGH
-        Column(Modifier.fillMaxSize()) {
-            Header(state, model, back, hasTabsBeside = isLow && switchOn == null)
-            if (switchOn != null) return@Column StatusPage(receiverOff(switchOn))
-            Box(Modifier.padding(horizontal = Spacing.page)) { problem() }
-            Lists(state, model, Modifier.weight(1f))
-        }
+    Column(Modifier.fillMaxSize()) {
+        Header(state, model, back, hasTabsBeside, progress)
+        Box(Modifier.padding(horizontal = Spacing.page)) { problem() }
+        Lists(state, model, Modifier.weight(1f))
     }
-    state.question?.let { Question(it, model::answer) }
 }
 
 @Composable
-private fun receiverOff(switchOn: () -> Unit) = Status(
-    Icons.Rounded.PowerSettingsNew,
-    stringResource(R.string.receiver_off),
-    steps = listOf(Step(stringResource(R.string.switch_on), switchOn))
-)
-
-@Composable
-private fun Header(state: MusicState, model: MusicModel, back: () -> Unit, hasTabsBeside: Boolean) {
+private fun Header(
+    state: MusicState,
+    model: MusicModel,
+    back: () -> Unit,
+    hasTabsBeside: Boolean,
+    progress: @Composable () -> Unit
+) {
     val place = state.level?.place
     val isTop = state.levels.size < 2
     Row(
-        Modifier.fillMaxWidth().heightIn(min = Sizes.control).padding(horizontal = Spacing.gap),
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = Sizes.control)
+            .padding(start = if (isTop) Spacing.section else Spacing.gap, end = Spacing.gap),
         Arrangement.spacedBy(Spacing.gap),
         Alignment.CenterVertically
     ) {
-        IconButton(back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back)) }
+        if (!isTop) IconButton(back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back)) }
         val hasTabs = isTop && hasTabsBeside
         Column(if (hasTabs) Modifier.widthIn(max = TITLE_BESIDE_TABS) else Modifier.weight(1f)) {
             FittingText(titleOf(place), MaterialTheme.typography.headlineLarge, Modifier.asHeading())
@@ -115,6 +111,7 @@ private fun Header(state: MusicState, model: MusicModel, back: () -> Unit, hasTa
         }
         // In line with the rows below.
         if (hasTabs) MainTabs(state, model, Modifier.weight(1f).padding(horizontal = Spacing.gap))
+        progress()
     }
     if (!isTop) return
     Column(
@@ -128,7 +125,7 @@ private fun Header(state: MusicState, model: MusicModel, back: () -> Unit, hasTa
 
 @Composable
 private fun titleOf(place: MusicPlace?): String = when (place) {
-    null, is MusicPlace.Account, MusicPlace.Services -> stringResource(R.string.music)
+    null, is MusicPlace.Account, MusicPlace.Services -> stringResource(R.string.library)
     is MusicPlace.Folder -> place.path.last().name
     is MusicPlace.Hits -> stringResource(R.string.music_hits, place.text)
 }
@@ -193,7 +190,7 @@ private fun Lists(state: MusicState, model: MusicModel, modifier: Modifier) {
 }
 
 @Composable
-private fun Question(question: MusicQuestion, answer: (Boolean) -> Unit) {
+fun MusicQuestionDialog(question: MusicQuestion, answer: (Boolean) -> Unit) {
     val (title, name, yes) = when (question) {
         is MusicQuestion.ChooseSource ->
             Triple(R.string.music_choose_source, question.wanted.item.title, R.string.music_choose_source_yes)

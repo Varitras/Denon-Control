@@ -143,7 +143,7 @@ private fun Header(content: HomeContent, playing: PlayingView, close: () -> Unit
         )
         Icon(Icons.Rounded.ArrowDropDown, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    IconButton(content.navigation.openMusic) { Icon(Icons.Rounded.LibraryMusic, stringResource(R.string.music)) }
+    IconButton(content.navigation.openLibrary) { Icon(Icons.Rounded.LibraryMusic, stringResource(R.string.library)) }
     if (playing.queueTotal == 0u) return@Row
     IconButton(openQueue) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, stringResource(R.string.queue)) }
 }

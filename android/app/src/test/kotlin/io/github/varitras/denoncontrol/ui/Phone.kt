@@ -75,7 +75,7 @@ fun contentOf(
     navigation = HomeNavigation(
         openSignal = { tapped("signal") },
         openPlayer = { tapped("player") },
-        openMusic = { tapped("music") }
+        openLibrary = { tapped("library") }
     ),
     open = { sheet: HomeSheet -> tapped("sheet $sheet") }
 )

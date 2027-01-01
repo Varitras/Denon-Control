@@ -1,8 +1,5 @@
 package io.github.varitras.denoncontrol.ui.music
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -38,7 +35,6 @@ import io.github.varitras.denoncontrol.receiver.track
 import io.github.varitras.denoncontrol.tiles.PageId
 import io.github.varitras.denoncontrol.ui.AppScreen
 import io.github.varitras.denoncontrol.ui.LIVING_ROOM
-import io.github.varitras.denoncontrol.ui.MusicOfOneReceiver
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -66,17 +62,21 @@ class MusicPageTest : AppScreen() {
         screen.waitForIdle()
     }
 
-    /** From the page "More", which is there whatever plays. */
-    private fun openMusic(view: ReceiverView = Scenes.film) {
+    /** One of the pages in the bar below. */
+    private fun turnTo(page: String) {
+        screen.onNode(hasText(page) and isSelectable()).performClick()
+        screen.waitForIdle()
+    }
+
+    private fun openLibrary(view: ReceiverView = Scenes.film) {
         show(link)
         tell(view)
-        screen.onNode(hasText("More") and isSelectable()).performClick()
-        tap("Music")
+        turnTo("Library")
         link.calls.clear()
     }
 
     private fun openRadio() {
-        openMusic()
+        openLibrary()
         tap("Services")
         tap("Radio")
         link.calls.clear()
@@ -100,16 +100,16 @@ class MusicPageTest : AppScreen() {
 
     @Test
     fun `a tap plays a station, says so and leaves the page open`() {
-        openMusic()
+        openLibrary()
         screen.onNodeWithText("Jazz").assertIsDisplayed()
         tap("Radio North")
         assertEquals(listOf("play Radio North NOW"), newCalls())
         screen.onNodeWithText("Playing: Radio North").assertIsDisplayed()
-        title("Music").assertIsDisplayed()
+        title("Library").assertIsDisplayed()
     }
 
     @Test
-    fun `back goes up to where the list was left, then out`() {
+    fun `back goes up to where the list was left, then to the start page`() {
         openRadio()
         tap("Jazz")
         title("Jazz").assertIsDisplayed()
@@ -130,10 +130,44 @@ class MusicPageTest : AppScreen() {
         goBack()
         title("Radio").assertIsDisplayed()
         goBack()
-        title("Music").assertIsDisplayed()
+        title("Library").assertIsDisplayed()
+        describedAs("Back").assertDoesNotExist()
         screen.onNode(hasText("Services") and isSelectable()).assertIsSelected()
         goBack()
-        title("More").assertIsDisplayed()
+        title(LIVING_ROOM).assertIsDisplayed()
+    }
+
+    @Test
+    fun `another page between leaves the library where it was`() {
+        link.music.pages["Radio/Jazz 0"] = pageOf((1..60).map { folder("Folder $it") })
+        openRadio()
+        tap("Jazz")
+        scrollTo("Folder 40")
+        newCalls()
+        turnTo("Sound")
+        turnTo("Library")
+        title("Jazz").assertIsDisplayed()
+        screen.onNodeWithText("Folder 40").assertIsDisplayed()
+        assertEquals(emptyList<String>(), newCalls())
+    }
+
+    @Test
+    fun `the library tapped once more goes to its top`() {
+        openRadio()
+        tap("Jazz")
+        turnTo("Library")
+        title("Library").assertIsDisplayed()
+        screen.onNode(hasText("Services") and isSelectable()).assertIsSelected()
+        screen.onNodeWithText("Radio").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the library reads nothing before it is shown`() {
+        show(link)
+        tell(Scenes.film)
+        assertEquals(emptyList<String>(), newCalls().filter { "list" in it })
+        turnTo("Library")
+        assertEquals(listOf("list FAVOURITES"), newCalls().filter { "list" in it })
     }
 
     @Test
@@ -151,24 +185,21 @@ class MusicPageTest : AppScreen() {
     }
 
     @Test
-    fun `the music opens from the player and stays when its title goes`() {
+    fun `the library opens from the player, which closes`() {
         show(link)
         tell(Scenes.music)
         screen.runOnIdle { home.turnTo(PageId.Music) }
         tap("Paper Boats")
-        press("Music")
+        press("Library")
         screen.onNodeWithText("Radio North").assertIsDisplayed()
-        goBack()
-        describedAs("Close the player").assertIsDisplayed()
-        press("Music")
-        tell(Scenes.film)
-        screen.onNodeWithText("Radio North").assertIsDisplayed()
+        describedAs("Volume").assertIsDisplayed()
         goBack()
         describedAs("Close the player").assertDoesNotExist()
+        title(LIVING_ROOM).assertIsDisplayed()
     }
 
     @Test
-    fun `the tile of an idle HEOS leads to the music`() {
+    fun `the tile of an idle HEOS leads to the library`() {
         show(link)
         tell(Scenes.waitingForMusic)
         screen.runOnIdle { home.turnTo(PageId.Music) }
@@ -178,7 +209,7 @@ class MusicPageTest : AppScreen() {
 
     @Test
     fun `another source is only changed after a question`() {
-        openMusic()
+        openLibrary()
         link.music.taskProblem = MusicException.OtherSource()
         tap("Radio South")
         screen.onNodeWithText("Choose HEOS as the source?").assertIsDisplayed()
@@ -188,6 +219,21 @@ class MusicPageTest : AppScreen() {
         link.music.taskProblem = MusicException.OtherSource()
         tap("Radio South")
         newCalls()
+        tap("Choose")
+        assertEquals(listOf("play Radio South NOW on HEOS"), newCalls())
+    }
+
+    @Test
+    fun `the question about the source comes on whatever page the user is then`() {
+        openLibrary()
+        val end = CompletableDeferred<Unit>()
+        link.music.taskEnds = end
+        link.music.taskProblem = MusicException.OtherSource()
+        tap("Radio South")
+        turnTo("Sound")
+        newCalls()
+        screen.runOnIdle { end.complete(Unit) }
+        screen.onNodeWithText("Choose HEOS as the source?").assertIsDisplayed()
         tap("Choose")
         assertEquals(listOf("play Radio South NOW on HEOS"), newCalls())
     }
@@ -208,7 +254,7 @@ class MusicPageTest : AppScreen() {
 
     @Test
     fun `a favourite goes after a question`() {
-        openMusic()
+        openLibrary()
         press("More about Radio North")
         screen.onNodeWithText("Play now").assertDoesNotExist()
         tap("Remove")
@@ -238,7 +284,7 @@ class MusicPageTest : AppScreen() {
 
     @Test
     fun `a failure says why and can be tried again`() {
-        openMusic()
+        openLibrary()
         for ((problem, text) in listOf(
             MusicException.SignedOut() to "Sign in with the HEOS app",
             MusicException.NoAnswer() to "HEOS does not answer"
@@ -254,7 +300,7 @@ class MusicPageTest : AppScreen() {
 
     @Test
     fun `pulling down reads the list again`() {
-        openMusic()
+        openLibrary()
         link.music.sections[MusicSection.FAVOURITES] = pageOf(listOf(favourite("Radio West", 1)))
         screen.onNode(hasScrollAction()).performTouchInput { swipeDown() }
         screen.waitForIdle()
@@ -264,8 +310,8 @@ class MusicPageTest : AppScreen() {
 
     @Test
     fun `a receiver that is off can be switched on from here`() {
-        openMusic(Scenes.film.run { copy(main = main.copy(power = false)) })
-        screen.onNodeWithText("Receiver is off").assertIsDisplayed()
+        openLibrary(Scenes.film.run { copy(main = main.copy(power = false)) })
+        screen.onNodeWithText("Standby").assertIsDisplayed()
         screen.onNodeWithText("Radio North").assertDoesNotExist()
         tap("Switch on")
         assertEquals(listOf("power true"), newCalls())
@@ -274,8 +320,20 @@ class MusicPageTest : AppScreen() {
     }
 
     @Test
+    fun `back leaves the library at once while its lists cannot be seen`() {
+        openRadio()
+        tap("Jazz")
+        tell(Scenes.film.run { copy(main = main.copy(power = false)) })
+        goBack()
+        title(LIVING_ROOM).assertIsDisplayed()
+        tell(Scenes.film)
+        turnTo("Library")
+        title("Jazz").assertIsDisplayed()
+    }
+
+    @Test
     fun `without a connection the list stays and waits`() {
-        openMusic()
+        openLibrary()
         tell(Scenes.film.copy(connection = Connection.Waiting(60_000u)))
         screen.onNodeWithText("Receiver not reachable").assertIsDisplayed()
         screen.onNode(hasText("Radio North")).assertIsNotEnabled()
@@ -304,26 +362,29 @@ class MusicPageTest : AppScreen() {
     }
 
     @Test
-    fun `only another receiver closes the music, not the name of the first one arriving`() {
-        var receiver by mutableStateOf<String?>(null)
-        var closed = 0
-        screen.setContent { MusicOfOneReceiver(receiver) { closed++ } }
-        fun closedWith(name: String?): Int {
-            receiver = name
-            screen.waitForIdle()
-            return closed
-        }
-        assertEquals(0, closedWith(LIVING_ROOM))
-        assertEquals(0, closedWith(null))
-        assertEquals(0, closedWith(LIVING_ROOM))
-        assertEquals(1, closedWith("Bedroom"))
+    fun `a station saved in the player is among the favourites afterwards`() {
+        openLibrary(Scenes.station)
+        turnTo("Start")
+        screen.runOnIdle { home.turnTo(PageId.Music) }
+        tap("The Evening Programme")
+        press("Save the station as a favourite")
+        link.music.sections[MusicSection.FAVOURITES] = pageOf(listOf(favourite("Radio West", 1)))
+        // Until the message above the button is gone.
+        screen.mainClock.advanceTimeBy(5_000)
+        press("Library")
+        screen.onNodeWithText("Radio West").assertIsDisplayed()
     }
 
     @Test
-    fun `the music of a removed receiver closes`() {
-        openMusic()
+    fun `with another receiver the library stays and reads anew`() {
+        openRadio()
+        tap("Jazz")
+        link.music.services = listOf(service("Other", RADIO))
         screen.runOnIdle { connection.remove(LIVING_ROOM) }
         screen.waitForIdle()
-        title("More").assertIsDisplayed()
+        title("Library").assertIsDisplayed()
+        screen.onNodeWithText("Title 1").assertDoesNotExist()
+        tell(Scenes.film)
+        screen.onNodeWithText("Other").assertIsDisplayed()
     }
 }

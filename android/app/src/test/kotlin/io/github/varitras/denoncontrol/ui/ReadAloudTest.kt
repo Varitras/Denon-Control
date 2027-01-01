@@ -75,7 +75,7 @@ class ReadAloudTest : AppScreen() {
         screen.runOnIdle { home.turnTo(PageId.Music) }
         problems += listen("music")
         tell(Scenes.film)
-        for (page in listOf("Signal", "Klang", "Mehr")) {
+        for (page in listOf("Bibliothek", "Signal", "Klang", "Mehr")) {
             turnTo(page)
             problems += listen(page)
         }
@@ -110,10 +110,13 @@ class ReadAloudTest : AppScreen() {
         link.music.pages["Radio 0"] = pageOf(listOf(folder("Jazz"), album("Open Water")))
         link.music.searchKinds[RADIO] = listOf(MusicSearchKind(1, "Station"), MusicSearchKind(2, "Album"))
         start(Scenes.station)
-        turnTo("Mehr")
-        tap("Musik")
+        turnTo("Bibliothek")
         val problems = listen("favourites").toMutableList()
         val favourites = stops().map { "$it" }
+        listOf("Bibliothek [selected, Tab]", "Bibliothek [heading]", "Klang [not selected, Tab]").forEach {
+            assertTrue("$it in $favourites", it in favourites)
+        }
+        assertTrue("$favourites", favourites.none { "Zurück" in it })
         listOf("Radio North, Jazz [Button]", "Mehr zu Radio North [Button]", "+ 129 weitere []").forEach {
             assertTrue("$it in $favourites", it in favourites)
         }

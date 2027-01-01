@@ -37,6 +37,8 @@ data class MusicLevel(
     val total: Int = 0,
     /** An answer came, so that a list without entries is an empty one. */
     val isRead: Boolean = false,
+    /** What was read may be out of date. */
+    val isOld: Boolean = false,
     /** Where the read under way began, `null` while there is none. */
     val readingFrom: UInt? = null,
     val failure: FailedRead? = null,

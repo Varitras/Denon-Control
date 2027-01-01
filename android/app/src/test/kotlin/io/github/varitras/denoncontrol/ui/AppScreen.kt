@@ -1,15 +1,20 @@
 package io.github.varitras.denoncontrol.ui
 
+import android.view.View
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
 import androidx.lifecycle.SavedStateHandle
 import io.github.varitras.denoncontrol.music.MusicModel
 import io.github.varitras.denoncontrol.music.Pictures
@@ -52,7 +57,8 @@ abstract class AppScreen {
     protected fun show(
         link: FakeReceiverLink,
         access: LocalNetworkAccess = LocalNetworkAccess.Allowed,
-        network: FakeNetwork = FakeNetwork()
+        network: FakeNetwork = FakeNetwork(),
+        fontScale: Float = 1f
     ): ReceiverConnection {
         val settings = SettingsStore(folder.root)
         val model = ReceiverConnection(
@@ -75,14 +81,20 @@ abstract class AppScreen {
         )
         music = MusicModel(link, model.state, Pictures { null }, model::tell, SavedStateHandle())
         screen.setContent {
+            view = LocalView.current
             backPresses = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
             val state by model.state.collectAsState()
             val pages by home.state.collectAsState()
-            App(state, model, pages, home, music, system)
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                App(state, model, pages, home, music, system)
+            }
         }
         screen.runOnIdle { model.enter(access) }
         return model
     }
+
+    /** The one the whole app is drawn in. */
+    protected lateinit var view: View
 
     private var backPresses: OnBackPressedDispatcher? = null
 

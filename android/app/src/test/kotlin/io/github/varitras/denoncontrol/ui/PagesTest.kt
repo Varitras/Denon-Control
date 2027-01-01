@@ -307,7 +307,7 @@ class PagesTest : AppScreen() {
     @Test
     fun `in standby every page of values offers to switch on, and a running zone 2 stays usable`() {
         start(standby(Scenes.film))
-        for (page in listOf("Signal", "Sound", "Start")) {
+        for (page in listOf("Library", "Signal", "Sound", "Start")) {
             turnTo(page)
             screen.onNodeWithText("Standby").assertIsDisplayed()
             tap("Switch on")
@@ -316,7 +316,7 @@ class PagesTest : AppScreen() {
             screen.runOnIdle { home.closeSheet() }
             screen.waitForIdle()
         }
-        assertEquals(List(3) { listOf("power true", "step up in zone 2") }.flatten(), link.calls)
+        assertEquals(List(4) { listOf("power true", "step up in zone 2") }.flatten(), link.calls)
         tell(standby(Scenes.television))
         screen.onNodeWithText("Zone 2").assertDoesNotExist()
         turnTo("More")
@@ -344,7 +344,7 @@ class PagesTest : AppScreen() {
         start(Scenes.film)
         tell(Scenes.film.copy(connection = Connection.Waiting(60_000u)))
         link.calls.clear()
-        for (page in listOf("Start", "Signal", "Sound")) {
+        for (page in listOf("Start", "Library", "Signal", "Sound")) {
             turnTo(page)
             screen.onNodeWithText("Receiver not reachable").assertIsDisplayed()
             screen.onNodeWithText("Try now").assertIsEnabled()
@@ -361,14 +361,14 @@ class PagesTest : AppScreen() {
     @Test
     fun `before a receiver answers for the first time every page says so`() {
         show(link)
-        for (page in listOf("Start", "Signal", "Sound")) {
+        for (page in listOf("Start", "Library", "Signal", "Sound")) {
             turnTo(page)
             screen.onNodeWithText("Connecting…").assertIsDisplayed()
         }
         turnTo("More")
         screen.onNodeWithText("Arrange the start page").performClick()
         screen.onNodeWithText("Cinema").assertDoesNotExist()
-        screen.onAllNodesWithText("Receiver not connected").assertCountEquals(2)
+        screen.onNodeWithText("Receiver not connected").assertIsDisplayed()
     }
 
     @Test

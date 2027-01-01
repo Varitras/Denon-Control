@@ -47,6 +47,7 @@ class MusicModelTest {
     private val online = AppState(
         VolumeState(minimum = -80f),
         ConnectionState.Connected,
+        receiver = "Living room",
         view = receiverView(connection = Connection.Online)
     )
     private val connection = MutableStateFlow(online)
@@ -286,22 +287,139 @@ class MusicModelTest {
     }
 
     @Test
-    fun `a question comes too late for a page that was closed`() {
+    fun `a question comes also when the page was left meanwhile`() {
+        act { open() }
+        val north = level.items[0]
+        val end = CompletableDeferred<Unit>()
+        music.taskEnds = end
+        music.taskProblem = MusicException.OtherSource()
+        act { play(north) }
+        act { close() }
+        end.complete(Unit)
+        settle()
+        assertEquals(MusicQuestion.ChooseSource(MusicTask.Play(north, PlayHow.NOW)), state.question)
+    }
+
+    @Test
+    fun `nothing is read while the page is not shown`() {
+        act { open() }
+        act { close() }
+        newCalls()
+        act { saveStation() }
+        tell(online.copy(connection = ConnectionState.Connecting))
+        tell(online)
+        assertEquals(listOf("save station"), newCalls())
+    }
+
+    @Test
+    fun `the way through the lists is still there when the page comes back`() {
+        openRadio()
+        enter("Jazz")
+        act { readOn() }
+        val before = state
+        newCalls()
+        act { close() }
+        act { open() }
+        assertEquals(before, state)
+        assertEquals(emptyList<String>(), newCalls())
+    }
+
+    @Test
+    fun `a list cut off by leaving the page is read when it comes back`() {
+        openRadio()
+        music.waiting = mutableListOf()
+        enter("Jazz")
+        act { close() }
+        music.waiting = null
+        act { open() }
+        assertEquals(listOf("One", "Two"), names)
+    }
+
+    @Test
+    fun `a favourite saved elsewhere is there when the page comes back`() {
+        act { open() }
+        act { close() }
+        act { saveStation() }
+        newCalls()
+        act { open() }
+        assertEquals(listOf("list FAVOURITES"), newCalls())
+        act { close() }
+        act { open() }
+        assertEquals("they are up to date now", emptyList<String>(), newCalls())
+    }
+
+    @Test
+    fun `favourites that changed without a connection are read once it is back`() {
+        act { open() }
+        act { close() }
+        act { saveStation() }
+        newCalls()
+        tell(online.copy(connection = ConnectionState.Connecting))
+        act { open() }
+        assertEquals(emptyList<String>(), newCalls())
+        tell(online)
+        assertEquals(listOf("list FAVOURITES"), newCalls())
+    }
+
+    @Test
+    fun `what was played last is read each time it is shown`() {
+        act { open() }
+        act { show(MusicTab.Recent) }
+        act { close() }
+        newCalls()
+        act { open() }
+        assertEquals(listOf("list RECENT_STATIONS"), newCalls())
+    }
+
+    @Test
+    fun `another receiver begins with empty lists of its own`() {
+        openRadio()
+        enter("Jazz")
+        newCalls()
+        tell(online.copy(receiver = "Bedroom", connection = ConnectionState.Connecting))
+        assertEquals(listOf(MusicPlace.Services), state.levels.map { it.place })
+        assertEquals(emptyList<String>(), names)
+        tell(online.copy(receiver = "Bedroom"))
+        assertEquals(listOf("services"), newCalls())
+        assertEquals(listOf("Radio"), names)
+    }
+
+    @Test
+    fun `another receiver empties the lists of a page that is not shown, too`() {
+        openRadio()
+        act { close() }
+        newCalls()
+        tell(online.copy(receiver = null, connection = ConnectionState.NoReceiver))
+        tell(online.copy(receiver = "Bedroom"))
+        assertEquals(emptyList<MusicLevel>(), state.levels)
+        assertEquals(emptyList<String>(), newCalls())
+        act { open() }
+        assertEquals(listOf("Radio"), names)
+    }
+
+    @Test
+    fun `what was asked of one receiver is not asked of the next`() {
         act { open() }
         val end = CompletableDeferred<Unit>()
         music.taskEnds = end
         music.taskProblem = MusicException.OtherSource()
         act { play(level.items[0]) }
-        act { close() }
-        newCalls()
+        tell(online.copy(receiver = "Bedroom"))
+        assertNull(state.task)
         end.complete(Unit)
         settle()
         assertNull(state.question)
-        act { saveStation() }
-        tell(online.copy(connection = ConnectionState.Connecting))
+    }
+
+    @Test
+    fun `the first name of a receiver arriving changes nothing`() {
+        connection.value = online.copy(receiver = null)
+        model = newModel()
+        settle()
+        openRadio()
+        val before = state
         tell(online)
-        assertEquals("nothing is read for it either", listOf("save station"), newCalls())
-        assertNull(state.task)
+        assertEquals(before, state)
     }
 
     @Test
