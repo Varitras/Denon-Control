@@ -126,7 +126,7 @@ class SoundPageTest : AppScreen() {
         tap("Dolby Atmos")
         tap("Stereo")
         tapDescribed("Dialogue Enhancer, High")
-        tapDescribed("Compression, Low")
+        tapDescribed("Dynamic compression, Low")
         tapScrolled("Cinema EQ")
         tapScrolled("Loudness management")
         slide("Audio delay", 127f)
@@ -170,7 +170,7 @@ class SoundPageTest : AppScreen() {
         start(audyssey, ROOM)
         screen.onNode(hasText("Audyssey") and isHeading()).assertIsDisplayed()
         tapDescribed("MultEQ, Flat")
-        tapDescribed("Reference level, 10 dB")
+        tapDescribed("Reference level offset, 10 dB")
         tapDescribed("Dynamic Volume, Heavy")
         tapScrolled("Dynamic EQ")
         val expected = listOf(
@@ -181,7 +181,7 @@ class SoundPageTest : AppScreen() {
         )
         assertEquals(expected, link.calls)
         tell(audyssey.copy(settings = audysseySettings(isDynamicEqOn = false)))
-        describedAs("Reference level, 10 dB").assertIsNotEnabled()
+        describedAs("Reference level offset, 10 dB").assertIsNotEnabled()
         screen.onNodeWithText("Works only while Dynamic EQ is on").assertExists()
     }
 
@@ -292,7 +292,7 @@ class SoundPageTest : AppScreen() {
     fun `what cannot be changed now is greyed, with the reason`() {
         start(Scenes.television)
         screen.onNodeWithText("Dialogue Enhancer").assertDoesNotExist()
-        describedAs("Compression, High").performScrollTo().assertIsNotEnabled()
+        describedAs("Dynamic compression, High").performScrollTo().assertIsNotEnabled()
         screen.onNodeWithText("Cinema EQ").assertIsNotEnabled()
         assertEquals(3, screen.onAllNodes(hasText("The receiver does not offer this now.")).fetchSemanticsNodes().size)
         turnTo(LEVELS)
@@ -367,7 +367,7 @@ class SoundPageTest : AppScreen() {
         screen.onAllNodesWithText("–").assertCountEquals(3 + levelsOfSpeakers)
         turnTo(MODE)
         screen.onNode(hasText("Cinema EQ") and hasText("–")).assertIsNotEnabled()
-        describedAs("Compression, High").assertIsNotEnabled()
+        describedAs("Dynamic compression, High").assertIsNotEnabled()
         turnTo(LEVELS)
         tell(withBlock(BlockReason.NOT_OFFERED))
         screen.onAllNodesWithText("The receiver does not offer this.").assertCountEquals(3)

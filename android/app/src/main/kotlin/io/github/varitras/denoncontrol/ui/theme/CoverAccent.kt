@@ -89,6 +89,5 @@ private fun ColorScheme.signs(): List<ColourPair> = listOf(
     ColourPair("sign on a control", onSurfaceVariant, surfaceContainerHighest, SIGN_CONTRAST),
     ColourPair("accent sign on a control", primary, surfaceContainerHighest, SIGN_CONTRAST),
     ColourPair("switched off", outline, surface, SIGN_CONTRAST),
-    ColourPair("edge of a silent speaker", outline, surfaceContainer, SIGN_CONTRAST),
-    ColourPair("chosen speaker", tertiary, surfaceContainer, SIGN_CONTRAST)
+    ColourPair("edge of a silent speaker", outline, surfaceContainer, SIGN_CONTRAST)
 )

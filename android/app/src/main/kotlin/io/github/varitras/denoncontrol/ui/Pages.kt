@@ -296,7 +296,6 @@ private fun PagesScope.PageInFrame() {
             Modifier.fillMaxSize(),
             transitionSpec = { fade(COMES_MILLISECONDS, GOES_MILLISECONDS) }
         ) { page ->
-            // By its name: what an older version saved may belong to a page that is gone.
             pages.SaveableStateProvider(page.name) {
                 when (page) {
                     Page.Start -> StartPage(shape)

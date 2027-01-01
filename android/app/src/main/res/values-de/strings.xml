@@ -242,11 +242,11 @@
     <string name="sound_mode_short">Modus</string>
     <string name="film_and_speech">Film und Sprache</string>
     <string name="of_this_sound_mode">Zu diesem Klangmodus</string>
-    <string name="every_speaker">Jeder Lautsprecher</string>
-    <string name="compression">Kompression</string>
+    <string name="every_speaker">Lautsprecher, die gerade spielen</string>
+    <string name="compression">Dynamikkompression</string>
     <string name="cinema_eq_about">Mildert scharfe Höhen im Film</string>
     <string name="loudness_management">Loudness Management</string>
-    <string name="audio_delay">Audio Delay</string>
+    <string name="audio_delay">Audio-Verzögerung</string>
     <string name="headphone_eq">Kopfhörer-EQ</string>
     <string name="imax_audio">IMAX-Audio</string>
     <string name="imax_high_pass">IMAX-Hochpass</string>
@@ -254,13 +254,14 @@
     <string name="imax_subwoofer_output">IMAX-Subwoofer-Ausgang</string>
     <string name="effect_level">Effektpegel</string>
     <string name="delay_time">Verzögerungszeit</string>
-    <string name="reference_level">Referenzpegel</string>
+    <string name="graphic_eq">Grafik-EQ</string>
+    <string name="reference_level">Referenzpegel-Offset</string>
     <string name="speaker_preset">Lautsprecher-Preset</string>
     <string name="speaker_preset_question">Anderes Lautsprecher-Preset laden?</string>
     <string name="speaker_preset_about">Das lädt dessen ganzes Lautsprecher-Setup, eventuell ohne Dirac-Filter.</string>
     <string name="speaker_preset_load">Laden</string>
     <string name="device">Gerät</string>
-    <string name="display_brightness">Helligkeit der Anzeige</string>
+    <string name="display_brightness">Display-Helligkeit</string>
     <string name="display_bright">Hell</string>
     <string name="display_dim">Gedimmt</string>
     <string name="display_dark">Dunkel</string>
@@ -330,7 +331,7 @@
     <string name="music_no_hits">Keine Treffer</string>
     <string name="music_no_answer">HEOS antwortet nicht</string>
     <string name="music_signed_out">In der HEOS-App anmelden</string>
-    <string name="music_service_signed_out">Dieser Dienst ist in der HEOS-App nicht angemeldet</string>
+    <string name="music_service_signed_out">Bei diesem Dienst in der HEOS-App anmelden</string>
     <string name="music_favourites_changed">Die Favoriten haben sich geändert</string>
     <string name="music_open">Öffnen</string>
     <string name="music_item_menu">Mehr zu %1$s</string>
@@ -353,7 +354,7 @@
     <string name="page_hidden">ausgeblendet</string>
     <string name="receivers_about">Wechseln, hinzufügen, umbenennen</string>
     <string name="appearance">Aussehen</string>
-    <string name="appearance_about">Hell oder dunkel, Farben, Seite beim Öffnen, Sprache</string>
+    <string name="appearance_about">Hell oder dunkel, Farben, Seite beim Öffnen</string>
     <string name="brightness">Hell oder dunkel</string>
     <string name="brightness_system">Wie das Handy</string>
     <string name="brightness_light">Hell</string>
@@ -365,16 +366,16 @@
     <string name="opening_source">Passend zur Quelle</string>
     <string name="opening_last">Zuletzt benutzt</string>
     <string name="cover_colour">Farbe aus dem Cover</string>
-    <string name="cover_colour_about">Auf der Seite Musik und im Player</string>
+    <string name="cover_colour_about">Auf der Seite „%1$s“ und im Player</string>
     <string name="follow_source">Seite folgt der Quelle</string>
-    <string name="follow_source_about">Zeigt bei reinen Tonquellen Musik, sonst Kino</string>
+    <string name="follow_source_about">Zeigt bei reinen Tonquellen „%1$s“, sonst „%2$s“</string>
     <string name="language">Sprache</string>
     <string name="language_about">In den Einstellungen von Android</string>
 
     <string name="lock_screen">Sperrbildschirm</string>
     <string name="lock_screen_about">Lautstärke, Musik und Quellen bei gesperrtem Handy. Hält die Verbindung im Hintergrund.</string>
     <string name="volume_keys">Lautstärketasten stellen den Receiver</string>
-    <string name="volume_keys_about">„Immer“ gilt auch gesperrt und in anderen Apps. Ohne das fehlt dort Androids eigener Regler für den Receiver.</string>
+    <string name="volume_keys_about">„Immer“ wirkt gesperrt und in anderen Apps nur mit „Sperrbildschirm“. Android zeigt dort dann einen eigenen Regler für den Receiver. „Nur in der App“ gilt auch im Bedienfeld auf dem Sperrbildschirm.</string>
     <string name="volume_keys_always">Immer</string>
     <string name="volume_keys_in_app">Nur in der App</string>
     <string name="volume_keys_never">Nie</string>
@@ -386,7 +387,7 @@
 
     <string name="widget_no_receiver">Kein Receiver</string>
     <string name="receiver_unreachable">Nicht erreichbar</string>
-    <string name="widget_about">Lautstärke, Stumm und Ein/Aus auf dem Startbildschirm</string>
+    <string name="widget_about">Lautstärke, Stumm, Ein/Aus und Quellen auf dem Startbildschirm</string>
     <string name="widget_look">Jetzigen Stand lesen</string>
     <string name="chosen">gewählt</string>
 

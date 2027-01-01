@@ -41,6 +41,8 @@ import io.github.varitras.denoncontrol.ui.theme.Spacing
 @Composable
 fun AppearancePage(settings: HomeSettings, model: HomeModel, openLanguage: (() -> Unit)?, back: () -> Unit) =
     ScrollingPage(header = { PageTitle(stringResource(R.string.appearance), back) }) {
+        val cinema = pageName(settings.pages[PageId.Cinema])
+        val music = pageName(settings.pages[PageId.Music])
         SectionHeading(stringResource(R.string.brightness))
         ChoiceStrip(
             Brightness.entries.map { brightness ->
@@ -72,8 +74,8 @@ fun AppearancePage(settings: HomeSettings, model: HomeModel, openLanguage: (() -
                 val name = when (opening) {
                     OpeningPage.Source -> stringResource(R.string.opening_source)
                     OpeningPage.Last -> stringResource(R.string.opening_last)
-                    OpeningPage.Cinema -> pageName(settings.pages[PageId.Cinema])
-                    OpeningPage.Music -> pageName(settings.pages[PageId.Music])
+                    OpeningPage.Cinema -> cinema
+                    OpeningPage.Music -> music
                 }
                 Choice(listOf(name), opening == settings.opening, isEnabled = true) { model.setOpening(opening) }
             }
@@ -82,7 +84,7 @@ fun AppearancePage(settings: HomeSettings, model: HomeModel, openLanguage: (() -
             { shape ->
                 SwitchRow(
                     stringResource(R.string.cover_colour),
-                    stringResource(R.string.cover_colour_about),
+                    stringResource(R.string.cover_colour_about, music),
                     settings.takesCoverColour,
                     shape,
                     model::setTakesCoverColour
@@ -91,7 +93,7 @@ fun AppearancePage(settings: HomeSettings, model: HomeModel, openLanguage: (() -
             { shape ->
                 SwitchRow(
                     stringResource(R.string.follow_source),
-                    stringResource(R.string.follow_source_about),
+                    stringResource(R.string.follow_source_about, music, cinema),
                     settings.followsSource,
                     shape,
                     model::setFollowsSource

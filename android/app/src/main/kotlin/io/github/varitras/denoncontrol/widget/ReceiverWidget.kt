@@ -139,7 +139,7 @@ private fun viewsWithButtons(context: Context, content: WidgetContent, @LayoutRe
     button(R.id.widget_power, powerLabel(content.isOn), content.power, hasReceiver)
     button(R.id.widget_softer, R.string.softer, Order.Softer, content.takesVolume)
     button(R.id.widget_louder, R.string.louder, Order.Louder, content.takesVolume)
-    button(R.id.widget_mute, if (content.isMuted) R.string.unmute else R.string.mute, content.mute, content.takesVolume)
+    button(R.id.widget_mute, muteLabel(content), content.mute, content.takesVolume)
     val power = if (content.isOn == true) R.color.widget_accent else R.color.widget_quiet
     views.setColorStateList(R.id.widget_power, "setImageTintList", power)
     val mute = if (content.isMuted) R.color.widget_accent else R.color.widget_text
@@ -152,6 +152,13 @@ private fun powerLabel(isOn: Boolean?): Int = when (isOn) {
     true -> R.string.switch_off
     false -> R.string.switch_on
     null -> R.string.widget_look
+}
+
+@StringRes
+private fun muteLabel(content: WidgetContent): Int = when {
+    content.mute == null -> R.string.widget_look
+    content.isMuted -> R.string.unmute
+    else -> R.string.mute
 }
 
 private fun orderIntent(context: Context, order: Order?, receiver: String?): PendingIntent =

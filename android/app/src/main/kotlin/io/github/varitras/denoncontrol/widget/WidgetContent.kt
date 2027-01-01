@@ -35,7 +35,7 @@ data class WidgetContent(
     val sources: List<SourceButton>,
     val isOn: Boolean?,
     val isMuted: Boolean,
-    /** Whom the buttons are for; without one they lead to the app. */
+    /** Whom the buttons are for; without one they do nothing. */
     val receiver: String?,
     /** `null` asks how things are before anything is switched. */
     val power: Order?,

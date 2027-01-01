@@ -311,6 +311,14 @@ class PageLooksTest {
     )
 
     @Test
+    fun `what a switch says of a page names it as the user does`() {
+        screen.setContent { Page(look) }
+        val words = see(PageLook(Shown.Appearance, settings = longPageNames)).words().joinToString()
+        val (music, cinema) = listOf("„Schallplatten & Tonband“", "„Filme auf der Leinwand 1“")
+        assertTrue(words, "Seite $music und" in words && "Tonquellen $music, sonst $cinema" in words)
+    }
+
+    @Test
     fun `the pages to open with stand below one another where they have no room side by side`() {
         screen.setContent { Page(look) }
         fun top(name: String) = screen.onNodeWithText(name).getUnclippedBoundsInRoot().top

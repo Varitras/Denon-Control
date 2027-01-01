@@ -39,7 +39,8 @@ pub enum RefusalReason {
     ValueUnknown,
     /// The main zone is off, or it is not known whether it is on.
     MainZoneOff,
-    /// Zone 2 is off, and this would switch it on.
+    /// Zone 2 is off: a source or quick select would switch it on, and a sleep timer has nothing to
+    /// end.
     Zone2Off,
     /// The same sound plays in all zones, which fixes the sound mode.
     AllZoneStereoRuns,

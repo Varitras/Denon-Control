@@ -118,10 +118,9 @@ class Navigation(
     companion object {
         val Saver = Saver<Navigation, List<Any>>(
             save = { listOf(it.page.name, it.morePart.name, it.isPlayerOpen, it.soundTab.name, it.isEqualizerOpen) },
-            // A page an older version had may be gone.
             restore = { (page, part, isPlayerOpen, tab, isEqualizerOpen) ->
                 Navigation(
-                    Page.entries.find { it.name == page } ?: Page.Start,
+                    Page.valueOf(page as String),
                     MorePart.valueOf(part as String),
                     isPlayerOpen as Boolean,
                     SoundTab.valueOf(tab as String),

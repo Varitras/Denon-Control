@@ -269,8 +269,8 @@
     <string name="sound_mode_short">Mode</string>
     <string name="film_and_speech">Film and speech</string>
     <string name="of_this_sound_mode">For this sound mode</string>
-    <string name="every_speaker">Every speaker</string>
-    <string name="compression">Compression</string>
+    <string name="every_speaker">Speakers playing now</string>
+    <string name="compression">Dynamic compression</string>
     <string name="cinema_eq" translatable="false">Cinema EQ</string>
     <string name="cinema_eq_about">Softens harsh treble in films</string>
     <string name="loudness_management">Loudness management</string>
@@ -287,10 +287,10 @@
     <string name="delay_time">Delay time</string>
     <string name="restorer" translatable="false">Restorer</string>
     <string name="center_spread" translatable="false">Center Spread</string>
-    <string name="graphic_eq" translatable="false">Graphic EQ</string>
+    <string name="graphic_eq">Graphic EQ</string>
     <string name="mult_eq" translatable="false">MultEQ</string>
     <string name="dynamic_eq" translatable="false">Dynamic EQ</string>
-    <string name="reference_level">Reference level</string>
+    <string name="reference_level">Reference level offset</string>
     <string name="speaker_preset">Speaker preset</string>
     <string name="speaker_preset_question">Load the other speaker preset?</string>
     <string name="speaker_preset_about">It loads that preset’s whole speaker setup, possibly without the Dirac filter.</string>
@@ -397,7 +397,7 @@
     <string name="page_hidden">hidden</string>
     <string name="receivers_about">Switch, add, rename</string>
     <string name="appearance">Appearance</string>
-    <string name="appearance_about">Light or dark, colours, page on opening, language</string>
+    <string name="appearance_about">Light or dark, colours, page on opening</string>
     <string name="brightness">Light or dark</string>
     <string name="brightness_system">Like the phone</string>
     <string name="brightness_light">Light</string>
@@ -409,16 +409,16 @@
     <string name="opening_source">To suit the source</string>
     <string name="opening_last">Last used</string>
     <string name="cover_colour">Colour from the cover</string>
-    <string name="cover_colour_about">On the page Music and in the player</string>
+    <string name="cover_colour_about">On the page “%1$s” and in the player</string>
     <string name="follow_source">Page follows the source</string>
-    <string name="follow_source_about">Shows Music for sound only, else Cinema</string>
+    <string name="follow_source_about">Shows “%1$s” for sound only, else “%2$s”</string>
     <string name="language">Language</string>
     <string name="language_about">In Android’s settings</string>
 
     <string name="lock_screen">Lock screen</string>
     <string name="lock_screen_about">Volume, music and sources while the phone is locked. Keeps the connection in the background.</string>
     <string name="volume_keys">The volume keys set the receiver</string>
-    <string name="volume_keys_about">“Always” counts while locked and in other apps, too. Without it Android’s own slider for the receiver is missing there.</string>
+    <string name="volume_keys_about">“Always” works while locked and in other apps only with “Lock screen”. Android then shows its own slider for the receiver there. “In the app only” includes the controls over the lock screen.</string>
     <string name="volume_keys_always">Always</string>
     <string name="volume_keys_in_app">In the app only</string>
     <string name="volume_keys_never">Never</string>
@@ -430,7 +430,7 @@
 
     <string name="widget_no_receiver">No receiver</string>
     <string name="receiver_unreachable">Not reachable</string>
-    <string name="widget_about">Volume, mute and power on the start screen</string>
+    <string name="widget_about">Volume, mute, power and sources on the start screen</string>
     <string name="widget_look">Read the present state</string>
     <string name="chosen">chosen</string>
 

@@ -192,6 +192,19 @@ class ReceiverWidgetTest {
     }
 
     @Test
+    fun `a button that only looks says so, whatever it is not known of`() {
+        val untold = Scenes.film.run { copy(main = main.copy(power = null, muted = null)) }
+        val muted = Scenes.film.run { copy(main = main.copy(muted = true)) }
+        for (draw in listOf<(WidgetContent) -> View>({ widget(it, height = 64) }, { large(it) })) {
+            fun names(view: ReceiverView) = draw(content(state(view))).run {
+                listOf(R.id.widget_power, R.id.widget_mute).map { find(it).contentDescription }
+            }
+            assertEquals(listOf("Read the present state", "Read the present state"), names(untold))
+            assertEquals(listOf("Switch off", "Unmute"), names(muted))
+        }
+    }
+
+    @Test
     fun `the large one names HDR only while it is that of now`() {
         assertEquals("7.1 → 7.1.4 · 4K24 HDR10", content(state().copy(hasLiveHdmi = true)).facts)
         assertEquals("7.1 → 7.1.4 · 4K24", content(state()).facts)
