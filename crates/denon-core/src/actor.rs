@@ -248,9 +248,10 @@ pub struct Snapshot {
     /// keep room for the grids instead of adding them when they arrive.
     pub speaker_map_expected: bool,
     /// Values are still to be asked for on this connection: from the start until every question
-    /// that follows going online was answered or ran out of time, and as long as the model is not
-    /// known, whose own values are not asked for before. A value missing until then may still
-    /// come. Ends without an event, like `dirac_slot_awaited`. Never set for `Startup::Commands`.
+    /// that follows going online was answered or ran out of time, as long as nobody wants the
+    /// details (`ReceiverHandle::want_details`), and as long as the model is not known, whose own
+    /// values are not asked for before. A value missing until then may still come. Ends without an
+    /// event, like `dirac_slot_awaited`. Never set for `Startup::Commands`.
     pub details_expected: bool,
     /// How the HDMI read rounds of this connection went; the values are in `state.hdmi`.
     pub hdmi_read: HdmiRead,
@@ -388,6 +389,7 @@ impl Receiver {
             dirac_slot_awaited: false,
         });
         let (queue_load, queue_load_receiver) = watch::channel(QueueLoad::Empty);
+        let (details_wanted, details_wanted_receiver) = watch::channel(true);
         let (published_capabilities, capabilities_receiver) = watch::channel(None);
         let auxiliary = Arc::new(Auxiliary::new(
             &device,
@@ -457,7 +459,8 @@ impl Receiver {
             speaker_map_unsupported: false,
             hdmi_reads: HdmiReads::default(),
             setup_rereads: SetupRereads::default(),
-            outstanding_details: BTreeSet::new(),
+            details_wanted: details_wanted_receiver,
+            details: Details::Withheld,
             switched_off: SwitchedOff::default(),
         };
         tokio::spawn(actor.run().instrument(span));
@@ -466,6 +469,7 @@ impl Receiver {
             asked: Arc::default(),
             events,
             snapshot: snapshot_receiver,
+            details_wanted,
             auxiliary,
         }
     }
@@ -479,6 +483,7 @@ pub struct ReceiverHandle {
     asked: Arc<AtomicU64>,
     events: broadcast::Sender<Event>,
     snapshot: watch::Receiver<Snapshot>,
+    details_wanted: watch::Sender<bool>,
     auxiliary: Arc<Auxiliary>,
 }
 
@@ -858,7 +863,7 @@ impl ReceiverHandle {
     }
 
     /// Whether each sound detail applies in the current mode, read now. After going online it
-    /// is read in the background once the detail queries of `read_details_after_online` have
+    /// is read in the background once the detail queries of `ask_for_details` have
     /// left the queue. A kind missing from the map is unknown.
     pub async fn read_sound_detail_availability(
         &self,
@@ -1074,6 +1079,15 @@ impl ReceiverHandle {
         self.auxiliary.read_speaker_map().await
     }
 
+    /// Whether anybody looks at the details: what is read after going online apart from the
+    /// speaker map, the HDMI values and the resolution. Wanted unless told otherwise. Holds for
+    /// every later connection, too. Without it they are left out when a connection goes online, and
+    /// read as soon as they are wanted, once per connection. What is being read already is read to
+    /// its end.
+    pub fn want_details(&self, wanted: bool) {
+        self.details_wanted.send_replace(wanted);
+    }
+
     /// Reads the TVs on the HDMI outputs and the HDMI signal again. Ignored unless online, in
     /// `Startup::Commands` and when the model left the first read of this connection
     /// unanswered. Nothing is queued while the main zone is off; the round runs when it
@@ -1179,6 +1193,16 @@ enum SynchronisationPhase {
     Querying(Synchronisation),
 }
 
+/// How far the reads that `ReceiverHandle::want_details` is about came on this connection.
+enum Details {
+    /// Not asked for: the receiver is not online yet, or nobody wants them.
+    Withheld,
+    /// Asked for; the questions over Telnet without an answer yet.
+    Asked { outstanding: BTreeSet<u64> },
+    /// Every question was answered or ran out of time.
+    Read,
+}
+
 struct Actor {
     startup: Startup,
     host: String,
@@ -1279,8 +1303,8 @@ struct Actor {
     speaker_map_unsupported: bool,
     hdmi_reads: HdmiReads,
     setup_rereads: SetupRereads,
-    /// The questions behind `Snapshot::details_expected` without an answer yet.
-    outstanding_details: BTreeSet<u64>,
+    details_wanted: watch::Receiver<bool>,
+    details: Details,
     switched_off: SwitchedOff,
 }
 
@@ -1288,6 +1312,7 @@ impl Actor {
     async fn run(mut self) {
         self.start_connecting(Instant::now());
         loop {
+            self.note_details_read();
             let wake_at = self.next_wake_at(Instant::now());
             tokio::select! {
                 request = self.requests.recv() => {
@@ -1311,6 +1336,9 @@ impl Actor {
                             return;
                         }
                     }
+                }
+                Ok(()) = self.details_wanted.changed() => {
+                    self.read_withheld_details(Instant::now());
                 }
                 connected = completion(&mut self.connecting) => {
                     self.connecting = None;
@@ -1436,7 +1464,7 @@ impl Actor {
         self.asked_ahead = AskedAhead::default();
         self.hdmi_reads = HdmiReads::default();
         self.setup_rereads = SetupRereads::default();
-        self.outstanding_details.clear();
+        self.details = Details::Withheld;
         let reads_everything = self.startup != Startup::Commands;
         self.set_capabilities(None);
         self.clear_heos();
@@ -2081,12 +2109,10 @@ impl Actor {
     /// The sound detail, device detail, zone 2 setting and setup value queries, after going
     /// online rather than in the round: several dozen more queries at the send spacing would
     /// delay every connection by seconds, and pushed lines keep most values current anyway.
-    fn read_details_after_online(&mut self) {
+    fn ask_for_details(&mut self) {
         if self.startup == Startup::Commands {
             return;
         }
-        // Ahead of the rest: HDR and colour depth are looked at, most of the details seldom.
-        self.request_hdmi_round(Instant::now());
         for kind in SoundDetailKind::ALL {
             let command = Command::Query(QueryTarget::SoundDetail(kind));
             if self.encode_for_device(&command).is_ok() {
@@ -2339,6 +2365,7 @@ impl Actor {
         tracing::info!(?service, "answers again");
         match service {
             HttpService::WebControl => self.refresh_speaker_map(),
+            HttpService::AppCommand if matches!(self.details, Details::Withheld) => {}
             HttpService::AppCommand => {
                 self.read_device_services();
                 self.schedule_availability_read(Instant::now());
@@ -2493,8 +2520,9 @@ impl Actor {
         }
     }
 
+    /// Not while the details are withheld: reading them begins with this.
     fn schedule_availability_read(&mut self, now: Instant) {
-        if self.startup == Startup::Commands {
+        if self.startup == Startup::Commands || matches!(self.details, Details::Withheld) {
             return;
         }
         if tells_menu_masks(self.capabilities.as_ref()) {
@@ -2552,7 +2580,7 @@ impl Actor {
                 digits,
                 "menu mask not understood, asking over the web"
             );
-            if self.startup != Startup::Commands {
+            if self.startup != Startup::Commands && !matches!(self.details, Details::Withheld) {
                 self.read_availability_over_the_web(now + MENU_MASK_DEBOUNCE);
             }
             return;
@@ -2576,7 +2604,11 @@ impl Actor {
 
     fn schedule_dirac_list_read(&mut self, now: Instant) {
         let query = Command::Query(QueryTarget::DiracSlotsPerSource);
-        if self.startup == Startup::Commands || self.encode_for_device(&query).is_err() {
+        let is_withheld = matches!(self.details, Details::Withheld);
+        if self.startup == Startup::Commands
+            || is_withheld
+            || self.encode_for_device(&query).is_err()
+        {
             return;
         }
         self.dirac_list_due = Some(now + DIRAC_LIST_DEBOUNCE);
@@ -3080,8 +3112,8 @@ impl Actor {
         self.on_menu_mask_resolved(resolved.ticket, resolved.confirmed, now);
         self.asked_ahead
             .on_resolved(resolved.ticket, resolved.confirmed);
-        if self.outstanding_details.remove(&resolved.ticket) {
-            self.publish_details_expected();
+        if let Details::Asked { outstanding } = &mut self.details {
+            outstanding.remove(&resolved.ticket);
         }
         if self.setup_rereads.ends_round(resolved.ticket) {
             self.reread_setup_values();
@@ -3127,25 +3159,87 @@ impl Actor {
     /// Everything read once the receiver is online; run again when device info recovers, since
     /// the HTTP reads among them fail without retry while HTTP is down.
     fn read_after_online(&mut self, now: Instant) {
+        let is_wanted = *self.details_wanted.borrow_and_update();
         self.refresh_speaker_map();
-        self.read_audyssey();
+        if is_wanted {
+            self.begin_details();
+        } else {
+            self.details = Details::Withheld;
+        }
+        // Ahead of the rest: HDR and colour depth are looked at, most of the details seldom.
+        self.request_hdmi_round(now);
+        if is_wanted {
+            self.read_details(now);
+        }
+        self.schedule_resolution_poll(now);
+    }
+
+    fn begin_details(&mut self) {
+        self.details = Details::Asked {
+            outstanding: BTreeSet::new(),
+        };
         self.read_sound_mode_menu();
-        self.read_details_after_online();
+    }
+
+    fn read_details(&mut self, now: Instant) {
+        self.read_audyssey();
+        self.ask_for_details();
         self.schedule_availability_read(now);
         self.read_device_services();
         self.read_receiver_names();
-        self.schedule_resolution_poll(now);
         self.schedule_dirac_list_read(now);
+    }
+
+    /// Before the receiver is online nothing is withheld yet: going online decides.
+    fn read_withheld_details(&mut self, now: Instant) {
+        let is_wanted = *self.details_wanted.borrow_and_update();
+        let is_withheld = matches!(self.details, Details::Withheld);
+        if !(is_wanted && is_withheld && self.may_reread()) {
+            return;
+        }
+        let first = self.next_ticket;
+        self.begin_details();
+        self.read_details(now);
+        self.await_details_since(first);
     }
 
     /// Every question queued from the ticket `first` on belongs to the reads after going online.
     fn await_details_since(&mut self, first: u64) {
-        self.outstanding_details.extend(first..self.next_ticket);
+        if let Details::Asked { outstanding } = &mut self.details {
+            outstanding.extend(first..self.next_ticket);
+        }
         self.publish_details_expected();
     }
 
+    /// Later reads of the same values, after a change of the source for example, expect nothing new.
+    fn note_details_read(&mut self) {
+        let Details::Asked { outstanding } = &self.details else {
+            return;
+        };
+        let is_online = self.machine.state() == ConnectionState::Online;
+        if is_online && outstanding.is_empty() && !self.still_reads_details() {
+            self.details = Details::Read;
+            self.publish_details_expected();
+        }
+    }
+
+    /// Whether a read runs or is due whose questions are not among the outstanding ones.
+    fn still_reads_details(&self) -> bool {
+        let reads_over_http = self.audyssey_read.is_some()
+            || self.services_read.is_some()
+            || self.names_read.is_some()
+            || self.hdmi_page_read.is_some();
+        let reads_availability = self.availability_read.is_some()
+            || self.availability_due.is_some()
+            || self.menu_masks_due.is_some()
+            || self.menu_masks_again_due.is_some()
+            || !self.menu_mask_tickets.is_empty();
+        let reads_hdmi = matches!(self.hdmi_reads, HdmiReads::Running { .. });
+        reads_over_http || reads_availability || reads_hdmi
+    }
+
     fn publish_details_expected(&self) {
-        let may_come = self.capabilities.is_none() || !self.outstanding_details.is_empty();
+        let may_come = self.capabilities.is_none() || !matches!(self.details, Details::Read);
         let expected = may_come && self.startup != Startup::Commands;
         self.snapshot.send_if_modified(|snapshot| {
             let changed = snapshot.details_expected != expected;
