@@ -198,14 +198,20 @@ class ReceiverService : Service() {
         val session = session ?: enterLockScreen()
         val card = LockScreenCard.of(state, isScreenOn, resources)
         followCover(card.coverUrl)
-        session.show(card, cover ?: calmSurface, CardProgress.of(state).takeIf { card.isMusic })
-        session.setVolume(VolumeSteps.of(state.volume))
+        val volume = VolumeSteps.of(state.volume)
+        session.show(card, cover ?: calmSurface, volume)
+        session.setVolume(volume)
         shown = card
         return notifications.controls(card, session.token)
     }
 
     private fun enterLockScreen(): ReceiverMediaSession {
-        val new = ReceiverMediaSession(this, ::press, connection::stepVolumeFromOutside)
+        val new = ReceiverMediaSession(
+            this,
+            ::press,
+            connection::stepVolumeFromOutside,
+            connection::slideVolumeFromOutside
+        )
         session = new
         connection.enter(LocalNetworkPermission.accessNow(this), ConnectionUser.LockScreen)
         connection.showHdmiValues(isScreenOn, ConnectionUser.LockScreen)

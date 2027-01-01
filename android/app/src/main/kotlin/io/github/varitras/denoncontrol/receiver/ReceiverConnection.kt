@@ -345,6 +345,9 @@ class ReceiverConnection(
 
     fun stepVolumeFromOutside(isUp: Boolean) = volume.stepFromOutside(isUp)
 
+    /** [step] counts as [VolumeSteps] does. */
+    fun slideVolumeFromOutside(step: Int) = volume.slideFromOutside(step)
+
     fun allowLoud() = volume.allowLoud()
 
     /**

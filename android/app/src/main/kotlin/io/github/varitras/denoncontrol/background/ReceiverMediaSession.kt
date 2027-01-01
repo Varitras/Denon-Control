@@ -9,7 +9,10 @@ import android.media.VolumeProvider
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import io.github.varitras.denoncontrol.receiver.VolumeSteps
+import kotlin.math.roundToInt
 
 /** The buttons that Android knows by itself and places on its own; the others are named by the app. */
 private val KNOWN_ACTIONS = mapOf(
@@ -21,18 +24,21 @@ private val KNOWN_ACTIONS = mapOf(
 
 /**
  * The receiver as something that plays, which is what Android shows on the lock screen and gives
- * the volume keys to. [press] and [step] are called on the main thread.
+ * the volume keys to. Android's bar for the place in a title shows the volume, one second for each
+ * step: it is the only one a finger can move on the lock screen. All calls back are on the main thread.
  */
 class ReceiverMediaSession(
     private val context: Context,
     private val press: (CardButton) -> Unit,
-    private val step: (isUp: Boolean) -> Unit
+    private val step: (isUp: Boolean) -> Unit,
+    private val slide: (toStep: Int) -> Unit
 ) {
     private val session = MediaSession(context, TAG)
     private var volume: VolumeProvider? = null
     private var shownCard: LockScreenCard? = null
     private var shownCover: Bitmap? = null
-    private var shownProgress: CardProgress? = null
+    private var shownBar: VolumeSteps? = null
+    private val handler = Handler(Looper.getMainLooper())
 
     val token: MediaSession.Token get() = session.sessionToken
 
@@ -47,6 +53,12 @@ class ReceiverMediaSession(
 
                 override fun onSkipToPrevious() = press(CardButton.Previous)
 
+                override fun onSeekTo(position: Long) {
+                    slide((position.toFloat() / MILLISECONDS_PER_STEP).roundToInt())
+                    // Android leaves the bar where the finger was, which may be louder than what was taken.
+                    handler.post(::showState)
+                }
+
                 override fun onCustomAction(action: String, extras: Bundle?) {
                     CardButton.entries.find { it.name == action }?.let(press)
                 }
@@ -55,15 +67,21 @@ class ReceiverMediaSession(
         session.isActive = true
     }
 
-    fun show(card: LockScreenCard, cover: Bitmap, progress: CardProgress?) {
+    /** Without [bar] there is none. */
+    fun show(card: LockScreenCard, cover: Bitmap, bar: VolumeSteps?) {
         val hasNewWords = card.title != shownCard?.title || card.detail != shownCard?.detail
-        if (hasNewWords || cover !== shownCover || progress?.duration != shownProgress?.duration) {
-            session.setMetadata(metadata(card, cover, progress))
+        if (hasNewWords || cover !== shownCover || bar?.maximum != shownBar?.maximum) {
+            session.setMetadata(metadata(card, cover, bar))
         }
-        if (card != shownCard || progress != shownProgress) session.setPlaybackState(playbackState(card, progress))
+        val isNewState = card != shownCard || bar != shownBar
         shownCard = card
         shownCover = cover
-        shownProgress = progress
+        shownBar = bar
+        if (isNewState) showState()
+    }
+
+    private fun showState() {
+        shownCard?.let { session.setPlaybackState(playbackState(it, shownBar)) }
     }
 
     /** Without [steps] the volume keys are the phone's. */
@@ -87,9 +105,12 @@ class ReceiverMediaSession(
         session.setPlaybackToLocal(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
     }
 
-    fun release() = session.release()
+    fun release() {
+        handler.removeCallbacksAndMessages(null)
+        session.release()
+    }
 
-    /** Android's own slider moves nothing: a finger on it could ask for any volume at once. */
+    /** Android's own volume slider moves nothing: nothing there keeps a finger from asking for any volume. */
     private inner class StepsOnly(steps: VolumeSteps) :
         VolumeProvider(VOLUME_CONTROL_RELATIVE, steps.maximum, steps.current) {
         override fun onAdjustVolume(direction: Int) {
@@ -100,22 +121,23 @@ class ReceiverMediaSession(
         }
     }
 
-    private fun metadata(card: LockScreenCard, cover: Bitmap, progress: CardProgress?) = MediaMetadata.Builder()
+    private fun metadata(card: LockScreenCard, cover: Bitmap, bar: VolumeSteps?) = MediaMetadata.Builder()
         .putString(MediaMetadata.METADATA_KEY_TITLE, card.title)
         .putString(MediaMetadata.METADATA_KEY_ARTIST, card.detail)
         .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, cover)
-        .apply { progress?.duration?.let { putLong(MediaMetadata.METADATA_KEY_DURATION, it) } }
+        .apply { bar?.let { putLong(MediaMetadata.METADATA_KEY_DURATION, it.maximum * MILLISECONDS_PER_STEP) } }
         .build()
 
-    private fun playbackState(card: LockScreenCard, progress: CardProgress?): PlaybackState {
+    private fun playbackState(card: LockScreenCard, bar: VolumeSteps?): PlaybackState {
         val state = PlaybackState.Builder()
-        val position = progress?.position ?: PlaybackState.PLAYBACK_POSITION_UNKNOWN
-        if (card.isPlaying) {
-            state.setState(PlaybackState.STATE_PLAYING, position, 1f, progress?.at ?: 0)
-        } else {
-            state.setState(PlaybackState.STATE_PAUSED, position, 0f, progress?.at ?: 0)
-        }
-        state.setActions(card.buttons.mapNotNull(KNOWN_ACTIONS::get).fold(0L, Long::or))
+        val position = bar?.let { it.current * MILLISECONDS_PER_STEP } ?: PlaybackState.PLAYBACK_POSITION_UNKNOWN
+        state.setState(
+            if (card.isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
+            position,
+            STANDS_STILL
+        )
+        val moves = if (bar == null) 0L else PlaybackState.ACTION_SEEK_TO
+        state.setActions(card.buttons.mapNotNull(KNOWN_ACTIONS::get).fold(moves, Long::or))
         card.buttons.filterNot(KNOWN_ACTIONS::containsKey).forEach {
             state.addCustomAction(it.name, context.getString(it.label), it.icon)
         }
@@ -124,5 +146,7 @@ class ReceiverMediaSession(
 
     private companion object {
         const val TAG = "receiver"
+        const val MILLISECONDS_PER_STEP = 1_000L
+        const val STANDS_STILL = 0f
     }
 }

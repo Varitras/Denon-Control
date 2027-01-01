@@ -64,6 +64,10 @@ class VolumeControl(
     /** Where the last step from outside ended, until the receiver has told it. */
     private var steppedTo: Float? = null
 
+    /** Where a finger on the bar outside the app began, and when it was last there. */
+    private var slideStart = 0f
+    private var lastSlide: Long? = null
+
     val state: VolumeState
         get() {
             val shown = wanted ?: zone?.volume
@@ -165,6 +169,22 @@ class VolumeControl(
         }
     }
 
+    /**
+     * A finger on the bar that Android shows outside the app. A tap jumps to its place there, so one
+     * movement makes it only a little louder, and never louder than what needs no permission.
+     */
+    fun slideFromOutside(step: Int) {
+        val shown = state
+        val from = shown.decibels?.takeIf { shown.canSet } ?: return
+        val now = clock()
+        val isSameMovement = lastSlide?.let { now - it < SLIDE_PAUSE } == true
+        if (!isSameMovement) slideStart = from
+        lastSlide = now
+        steppedTo = null
+        val loudest = minOf(shown.quietMaximum, slideStart + LOUDER_AT_ONCE)
+        want((shown.minimum + step * shown.step).coerceIn(shown.minimum, loudest))
+    }
+
     private fun stepOnce(isUpKey: Boolean) {
         forgetWanted()
         lastKeyStep = clock()
@@ -248,5 +268,11 @@ class VolumeControl(
 
         /** Milliseconds. */
         const val REPORT_GRACE = 300L
+
+        /** Decibels for one movement on the bar outside the app. */
+        const val LOUDER_AT_ONCE = 5f
+
+        /** Milliseconds without a new place, after which the next one is another movement. */
+        const val SLIDE_PAUSE = 1_000L
     }
 }

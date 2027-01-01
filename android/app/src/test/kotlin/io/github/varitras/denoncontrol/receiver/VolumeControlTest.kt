@@ -175,6 +175,52 @@ class VolumeControlTest {
         assertEquals(listOf("step down"), bench.steps)
     }
 
+    private fun ConnectionBench.slideTo(decibels: Float) {
+        model.slideVolumeFromOutside(((decibels - volume.minimum) / volume.step).toInt())
+        settle()
+    }
+
+    private val ConnectionBench.set get() = link.calls.filter { it.startsWith("volume") }
+
+    @Test
+    fun `a finger on the bar outside the app makes it softer at once`() {
+        val bench = online(volume = -40f)
+        bench.slideTo(-70f)
+        assertEquals(listOf("volume -70.0"), bench.set)
+    }
+
+    /** Android sends several places for one drag, and a tap anywhere on the bar jumps there. */
+    @Test
+    fun `one movement on the bar is no more than 5 dB louder`() {
+        val bench = online(volume = -40f)
+        for (place in listOf(-38f, -20f, 0f)) {
+            bench.slideTo(place)
+            bench.tell(bench.volume.decibels ?: -40f)
+            bench.pass(200)
+        }
+        assertEquals(listOf("volume -38.0", "volume -35.0"), bench.set)
+        bench.pass(1_500)
+        bench.slideTo(0f)
+        assertEquals("volume -30.0", bench.set.last())
+    }
+
+    @Test
+    fun `the bar ends at the quiet limit, also with loud allowed in the app`() {
+        val bench = online(volume = -2f)
+        bench.model.allowLoud()
+        bench.slideTo(10f)
+        assertEquals(listOf("volume 0.0"), bench.set)
+    }
+
+    @Test
+    fun `the bar moves nothing in standby`() {
+        val bench = online()
+        bench.link.report(receiverView().run { copy(main = main.copy(power = false)) })
+        bench.settle()
+        bench.slideTo(-70f)
+        assertEquals(emptyList<String>(), bench.set)
+    }
+
     @Test
     fun `a volume the receiver did not take goes back to its own`() {
         val bench = online()

@@ -27,30 +27,11 @@ enum class CardButton(@param:DrawableRes val icon: Int, @param:StringRes val lab
     End(R.drawable.action_end, R.string.controls_end)
 }
 
-/** Where a title stands, for Android to count on from. */
-data class CardProgress(
-    val position: Long,
-    /** `null` for a station. */
-    val duration: Long?,
-    /** When it stood there, on the phone's running time. */
-    val at: Long
-) {
-    companion object {
-        fun of(state: AppState): CardProgress? {
-            val playing = state.view?.playing ?: return null
-            val position = playing.positionMs ?: return null
-            return CardProgress(position.toLong(), playing.durationMs?.toLong(), state.viewAt)
-        }
-    }
-}
-
 /** What the controls on the lock screen show and offer. This is the only place that decides it. */
 data class LockScreenCard(
     val title: String,
     val detail: String,
     val coverUrl: String? = null,
-    /** Whether it is a title, which has a place to stand at. */
-    val isMusic: Boolean = false,
     /** Whether something is on, be it music or a film. */
     val isPlaying: Boolean = false,
     /** In the order Android gives them their places. */
@@ -69,7 +50,6 @@ data class LockScreenCard(
                 title = heading,
                 detail = joined(playing.artist ?: playing.station.takeIf { it != heading }, receiver),
                 coverUrl = playing.coverUrl,
-                isMusic = true,
                 isPlaying = playing.state == PlayingState.PLAYING,
                 buttons = musicButtons(playing) + mute(view) + CardButton.End
             )
