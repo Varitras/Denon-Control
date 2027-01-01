@@ -69,6 +69,7 @@ import io.github.varitras.denoncontrol.ui.home.TileStore
 import io.github.varitras.denoncontrol.ui.home.showsHdmiValues
 import io.github.varitras.denoncontrol.ui.more.AboutPage
 import io.github.varitras.denoncontrol.ui.more.AppearancePage
+import io.github.varitras.denoncontrol.ui.more.DeviceSettings
 import io.github.varitras.denoncontrol.ui.more.LicenceList
 import io.github.varitras.denoncontrol.ui.more.LicencePage
 import io.github.varitras.denoncontrol.ui.more.MoreActions
@@ -423,6 +424,16 @@ private fun PagesScope.Values(content: HomeContent, header: @Composable () -> Un
         ) { show() }
     }
 
+private fun PagesScope.deviceSettings(content: HomeContent): DeviceSettings {
+    val problem = progressText(state.connection) ?: R.string.not_connected
+    return DeviceSettings(
+        content.view.settings,
+        content.isCurrent,
+        problem.takeUnless { content.isCurrent },
+        content.controls
+    )
+}
+
 @Composable
 private fun PagesScope.More() {
     var isChoosing by rememberSaveable { mutableStateOf(false) }
@@ -433,6 +444,7 @@ private fun PagesScope.More() {
             MorePart.Overview -> MorePage(
                 home.pages.ofTiles,
                 state.isOnLockScreen,
+                content?.let { deviceSettings(it) },
                 MoreActions(
                     arrange = content?.let {
                         { id ->

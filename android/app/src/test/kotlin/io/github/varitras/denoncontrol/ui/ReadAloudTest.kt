@@ -98,7 +98,7 @@ class ReadAloudTest : AppScreen() {
             HomeSheet.SoundModes,
             HomeSheet.DiracSlots,
             HomeSheet.Zone2,
-            HomeSheet.Sleep,
+            HomeSheet.Sleep(ZoneId.MAIN),
             HomeSheet.Remote
         )) {
             screen.runOnIdle { home.openSheet(sheet) }

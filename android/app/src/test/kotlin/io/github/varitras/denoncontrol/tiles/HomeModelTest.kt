@@ -202,14 +202,14 @@ class HomeModelTest {
             HomeSheet.Sources(ZoneId.MAIN),
             HomeSheet.SoundModes,
             HomeSheet.DiracSlots,
-            HomeSheet.Sleep
+            HomeSheet.Sleep(ZoneId.MAIN)
         )) {
             report(app(film))
             model.openSheet(sheet)
             report(off)
             assertNull(model.state.value.sheet)
         }
-        for (sheet in listOf(HomeSheet.Zone2, HomeSheet.Sources(ZoneId.ZONE2))) {
+        for (sheet in listOf(HomeSheet.Zone2, HomeSheet.Sources(ZoneId.ZONE2), HomeSheet.Sleep(ZoneId.ZONE2))) {
             report(app(film))
             model.openSheet(sheet)
             report(off)

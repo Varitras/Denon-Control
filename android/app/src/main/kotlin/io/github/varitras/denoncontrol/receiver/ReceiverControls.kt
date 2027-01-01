@@ -21,7 +21,7 @@ interface ReceiverControls {
     /** [token] as in the receiver's list of sources. */
     fun selectSource(token: String, zone: ZoneId = ZoneId.MAIN)
 
-    fun quickSelect(slot: UByte)
+    fun quickSelect(slot: UByte, zone: ZoneId = ZoneId.MAIN)
 
     fun selectSoundCategory(category: SoundCategory)
 
@@ -60,7 +60,7 @@ interface ReceiverControls {
     fun readEqualizerAgain()
 
     /** `null` ends the timer. */
-    fun setSleep(minutes: Int?)
+    fun setSleep(minutes: Int?, zone: ZoneId = ZoneId.MAIN)
 
     fun playback(task: PlaybackTask)
 

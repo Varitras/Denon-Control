@@ -258,6 +258,7 @@
     <string name="speaker_preset_question">Anderes Lautsprecher-Preset laden?</string>
     <string name="speaker_preset_about">Das lädt dessen ganzes Lautsprecher-Setup, eventuell ohne Dirac-Filter.</string>
     <string name="speaker_preset_load">Laden</string>
+    <string name="device">Gerät</string>
     <string name="display_brightness">Helligkeit der Anzeige</string>
     <string name="display_bright">Hell</string>
     <string name="display_dim">Gedimmt</string>

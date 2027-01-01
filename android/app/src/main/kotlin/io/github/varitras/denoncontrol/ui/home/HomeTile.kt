@@ -133,7 +133,7 @@ private fun tapOf(tile: Tile, content: HomeContent): (() -> Unit)? {
 
         TileKind.Zone2 -> open(HomeSheet.Zone2)
 
-        TileKind.Sleep -> open(HomeSheet.Sleep)
+        TileKind.Sleep -> open(HomeSheet.Sleep(ZoneId.MAIN))
 
         TileKind.QuickSelect, TileKind.Remote -> null
 

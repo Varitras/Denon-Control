@@ -45,6 +45,8 @@ import io.github.varitras.denoncontrol.core.ZoneId
 import io.github.varitras.denoncontrol.core.ZoneView
 import io.github.varitras.denoncontrol.tiles.HomeSheet
 import io.github.varitras.denoncontrol.tiles.ValueSheet
+import io.github.varitras.denoncontrol.ui.parts.Choice
+import io.github.varitras.denoncontrol.ui.parts.ChoiceGrid
 import io.github.varitras.denoncontrol.ui.parts.FittingText
 import io.github.varitras.denoncontrol.ui.parts.Sheet
 import io.github.varitras.denoncontrol.ui.parts.SheetTitle
@@ -72,7 +74,7 @@ fun HomeSheets(sheet: ValueSheet, content: HomeContent, close: () -> Unit) {
                 HomeSheet.SoundModes -> SoundModeList(content, close)
                 HomeSheet.DiracSlots -> DiracList(content, close)
                 HomeSheet.Zone2 -> content.view.zone2?.let { Zone2Controls(it, content) }
-                HomeSheet.Sleep -> SleepList(content, close)
+                is HomeSheet.Sleep -> SleepList(sheet.zone, content, close)
             }
         }
     }
@@ -178,8 +180,10 @@ private fun DiracList(content: HomeContent, close: () -> Unit) {
 }
 
 @Composable
-private fun SleepList(content: HomeContent, close: () -> Unit) {
-    val sleep = content.view.main.sleep
+private fun SleepList(zone: ZoneId, content: HomeContent, close: () -> Unit) {
+    val isMain = zone == ZoneId.MAIN
+    val sleep = if (isMain) content.view.main.sleep else content.view.zone2?.sleep
+    val isEnabled = if (isMain) content.isCurrent else content.view.zone2.canBeSet(content)
     SheetTitle(stringResource(R.string.sleep_timer))
     // A running timer stands between the times that can be set.
     if (sleep is SleepView.Minutes && sleep.minutes.toInt() !in SLEEP_MINUTES) {
@@ -191,14 +195,14 @@ private fun SleepList(content: HomeContent, close: () -> Unit) {
         )
     }
     Column(Modifier.selectableGroup()) {
-        OptionRow(stringResource(R.string.off), sleep == SleepView.Off, content.isCurrent) {
-            content.controls.setSleep(null)
+        OptionRow(stringResource(R.string.off), sleep == SleepView.Off, isEnabled) {
+            content.controls.setSleep(null, zone)
             close()
         }
         SLEEP_MINUTES.forEach { minutes ->
             val isChosen = sleep == SleepView.Minutes(minutes.toUShort())
-            OptionRow(stringResource(R.string.minutes, minutes), isChosen, content.isCurrent) {
-                content.controls.setSleep(minutes)
+            OptionRow(stringResource(R.string.minutes, minutes), isChosen, isEnabled) {
+                content.controls.setSleep(minutes, zone)
                 close()
             }
         }
@@ -245,18 +249,50 @@ private fun Zone2Controls(zone: ZoneView, content: HomeContent) {
         }
     }
     val source = zone.source?.let { sourceName(it) } ?: stringResource(R.string.value_unknown)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = Sizes.option)
-            .clickable(canSet, role = Role.Button) { content.open(HomeSheet.Sources(ZoneId.ZONE2)) }
-            .padding(horizontal = Spacing.section),
-        Arrangement.spacedBy(Spacing.page),
-        Alignment.CenterVertically
-    ) {
-        Text(stringResource(R.string.source), style = MaterialTheme.typography.titleMedium)
-        FittingText(source, MaterialTheme.typography.bodyLarge, Modifier.weight(1f), LocalContentColor.current)
-    }
+    ListRow(stringResource(R.string.source), source, canSet) { content.open(HomeSheet.Sources(ZoneId.ZONE2)) }
+    Zone2QuickSelects(zone, content)
+    val sleep = stringResource(R.string.sleep_timer)
+    ListRow(sleep, sleepText(zone.sleep), canSet) { content.open(HomeSheet.Sleep(ZoneId.ZONE2)) }
+}
+
+/** The receiver tells no more of them than their names. */
+@Composable
+private fun Zone2QuickSelects(zone: ZoneView, content: HomeContent) {
+    val quickSelects = content.view.quickSelects
+    if (quickSelects.isEmpty()) return
+    val title = stringResource(R.string.tile_quick_select)
+    Text(
+        title,
+        Modifier.padding(horizontal = Spacing.section, vertical = Spacing.gap),
+        style = MaterialTheme.typography.titleMedium
+    )
+    ChoiceGrid(
+        quickSelects.map { quickSelect ->
+            val name = quickSelect.name ?: quickSelect.slot.toString()
+            Choice(
+                listOf(name),
+                isChosen = quickSelect.slot == zone.quickSelect,
+                isEnabled = zone.canBeSet(content),
+                spoken = stringResource(R.string.setting_option, title, name)
+            ) { content.controls.quickSelect(quickSelect.slot, ZoneId.ZONE2) }
+        },
+        Modifier.padding(horizontal = Spacing.page)
+    )
+}
+
+/** Opens the list [value] is chosen from. */
+@Composable
+private fun ListRow(name: String, value: String, isEnabled: Boolean, open: () -> Unit) = Row(
+    Modifier
+        .fillMaxWidth()
+        .heightIn(min = Sizes.option)
+        .clickable(isEnabled, role = Role.Button, onClick = open)
+        .padding(horizontal = Spacing.section),
+    Arrangement.spacedBy(Spacing.page),
+    Alignment.CenterVertically
+) {
+    Text(name, style = MaterialTheme.typography.titleMedium)
+    FittingText(value, MaterialTheme.typography.bodyLarge, Modifier.weight(1f), LocalContentColor.current)
 }
 
 @Composable

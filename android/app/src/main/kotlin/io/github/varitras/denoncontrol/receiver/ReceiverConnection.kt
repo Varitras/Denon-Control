@@ -308,7 +308,7 @@ class ReceiverConnection(
 
     override fun selectSource(token: String, zone: ZoneId) = command { link.selectSource(zone, token) }
 
-    override fun quickSelect(slot: UByte) = command { link.quickSelect(ZoneId.MAIN, slot) }
+    override fun quickSelect(slot: UByte, zone: ZoneId) = command { link.quickSelect(zone, slot) }
 
     override fun selectSoundCategory(category: SoundCategory) = command { link.selectSoundCategory(category) }
 
@@ -341,7 +341,7 @@ class ReceiverConnection(
 
     override fun readEqualizerAgain() = link.readEqualizerAgain()
 
-    override fun setSleep(minutes: Int?) = command { link.setSleep(ZoneId.MAIN, minutes?.toUShort()) }
+    override fun setSleep(minutes: Int?, zone: ZoneId) = command { link.setSleep(zone, minutes?.toUShort()) }
 
     override fun playback(task: PlaybackTask) = command { link.playback(task) }
 

@@ -36,15 +36,22 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.varitras.denoncontrol.R
+import io.github.varitras.denoncontrol.core.SettingId
+import io.github.varitras.denoncontrol.core.SettingView
+import io.github.varitras.denoncontrol.receiver.ReceiverControls
 import io.github.varitras.denoncontrol.tiles.HomePage
 import io.github.varitras.denoncontrol.tiles.PageId
 import io.github.varitras.denoncontrol.ui.home.pageName
 import io.github.varitras.denoncontrol.ui.parts.DetailRow
+import io.github.varitras.denoncontrol.ui.parts.Note
 import io.github.varitras.denoncontrol.ui.parts.PageTitle
 import io.github.varitras.denoncontrol.ui.parts.RowGroup
 import io.github.varitras.denoncontrol.ui.parts.ScrollingPage
+import io.github.varitras.denoncontrol.ui.parts.SectionHeading
 import io.github.varitras.denoncontrol.ui.parts.Sheet
 import io.github.varitras.denoncontrol.ui.parts.SwitchRow
+import io.github.varitras.denoncontrol.ui.parts.greyedUnless
+import io.github.varitras.denoncontrol.ui.setting.SettingGroup
 import io.github.varitras.denoncontrol.ui.theme.Sizes
 import io.github.varitras.denoncontrol.ui.theme.Spacing
 
@@ -58,8 +65,18 @@ class MoreActions(
     val openAbout: () -> Unit
 )
 
+/** What the receiver told of itself. */
+class DeviceSettings(
+    val settings: List<SettingView>,
+    /** They are those of now and can be changed. */
+    val isCurrent: Boolean,
+    /** Why they are not. */
+    val problem: Int?,
+    val controls: ReceiverControls
+)
+
 @Composable
-fun MorePage(pages: List<HomePage>, isOnLockScreen: Boolean, actions: MoreActions) {
+fun MorePage(pages: List<HomePage>, isOnLockScreen: Boolean, device: DeviceSettings?, actions: MoreActions) {
     var isChoosingPage by remember { mutableStateOf(false) }
     ScrollingPage(header = { PageTitle(stringResource(R.string.nav_more)) }) {
         RowGroup(
@@ -95,11 +112,31 @@ fun MorePage(pages: List<HomePage>, isOnLockScreen: Boolean, actions: MoreAction
             ),
             Modifier.padding(top = Spacing.gap)
         )
+        device?.let { Device(it) }
     }
     if (!isChoosingPage) return
     PageChoice(pages, close = { isChoosingPage = false }) {
         isChoosingPage = false
         actions.arrange?.invoke(it)
+    }
+}
+
+private val OF_THE_DEVICE = setOf(
+    SettingId.DIMMER,
+    SettingId.HDMI_MONITOR,
+    SettingId.BLUETOOTH_TRANSMITTER,
+    SettingId.BLUETOOTH_OUTPUT
+)
+
+/** Nothing at all for a receiver that has none of it. */
+@Composable
+private fun Device(device: DeviceSettings) {
+    val settings = device.settings.filter { it.id in OF_THE_DEVICE }
+    if (settings.isEmpty()) return
+    SectionHeading(stringResource(R.string.device))
+    device.problem?.let { Note(stringResource(it)) }
+    Column(Modifier.greyedUnless(device.isCurrent), Arrangement.spacedBy(Spacing.gap)) {
+        SettingGroup(settings, device.isCurrent, device.controls)
     }
 }
 

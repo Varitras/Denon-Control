@@ -155,12 +155,14 @@ fun Zone2Tile(content: HomeContent, isNarrow: Boolean) {
 }
 
 @Composable
+fun sleepText(sleep: SleepView): String = when (sleep) {
+    SleepView.Unknown -> stringResource(R.string.value_unknown)
+    SleepView.Off -> stringResource(R.string.off)
+    is SleepView.Minutes -> stringResource(R.string.minutes, sleep.minutes.toInt())
+}
+
+@Composable
 fun SleepTile(sleep: SleepView, isNarrow: Boolean) {
-    val text = when (sleep) {
-        SleepView.Unknown -> stringResource(R.string.value_unknown)
-        SleepView.Off -> stringResource(R.string.off)
-        is SleepView.Minutes -> stringResource(R.string.minutes, sleep.minutes.toInt())
-    }
     val names = listOf(stringResource(R.string.sleep_timer), stringResource(R.string.sleep_short))
-    SingleValue(names, Shown(text), isNarrow)
+    SingleValue(names, Shown(sleepText(sleep)), isNarrow)
 }

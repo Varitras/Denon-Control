@@ -294,6 +294,7 @@
     <string name="speaker_preset_question">Load the other speaker preset?</string>
     <string name="speaker_preset_about">It loads that preset’s whole speaker setup, possibly without the Dirac filter.</string>
     <string name="speaker_preset_load">Load</string>
+    <string name="device">Device</string>
     <string name="display_brightness">Display brightness</string>
     <string name="display_bright">Bright</string>
     <string name="display_dim">Dim</string>

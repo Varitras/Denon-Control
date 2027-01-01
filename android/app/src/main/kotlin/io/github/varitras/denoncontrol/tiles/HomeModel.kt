@@ -36,7 +36,7 @@ sealed interface HomeSheet {
 
     data object Zone2 : ValueSheet
 
-    data object Sleep : ValueSheet
+    data class Sleep(val zone: ZoneId) : ValueSheet
 
     data object Remote : HomeSheet
 }
@@ -226,11 +226,13 @@ class HomeModel(
     /** What a zone that is off would refuse; the other zone plays on. */
     private fun closeSheetOfMainZone() {
         when (current.value.sheet) {
-            is HomeSheet.Sources, HomeSheet.SoundModes, HomeSheet.DiracSlots, HomeSheet.Sleep ->
-                if (current.value.sheet != HomeSheet.Sources(ZoneId.ZONE2)) closeSheet()
+            HomeSheet.Sources(ZoneId.MAIN),
+            HomeSheet.Sleep(ZoneId.MAIN),
+            HomeSheet.SoundModes,
+            HomeSheet.DiracSlots -> closeSheet()
 
-            // The remote control says itself why it does nothing.
-            HomeSheet.Zone2, HomeSheet.Remote, null -> Unit
+            // The others are of zone 2, and the remote control says itself why it does nothing.
+            else -> Unit
         }
     }
 

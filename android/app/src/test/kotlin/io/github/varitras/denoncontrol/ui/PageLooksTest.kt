@@ -60,6 +60,7 @@ import io.github.varitras.denoncontrol.ui.home.textProblems
 import io.github.varitras.denoncontrol.ui.home.words
 import io.github.varitras.denoncontrol.ui.more.AboutPage
 import io.github.varitras.denoncontrol.ui.more.AppearancePage
+import io.github.varitras.denoncontrol.ui.more.DeviceSettings
 import io.github.varitras.denoncontrol.ui.more.MoreActions
 import io.github.varitras.denoncontrol.ui.more.MorePage
 import io.github.varitras.denoncontrol.ui.music.MusicPage
@@ -154,17 +155,34 @@ class PageLooksTest {
     @Composable
     private fun Content(look: PageLook, content: HomeContent) = when (look.page) {
         Shown.Signal -> SignalValues(content, volume)
+
         Shown.Equalizer -> EqualizerControls(content)
+
         Shown.SoundMode -> SoundControls(SoundTab.Mode, content) {}
+
         Shown.SoundLevels -> SoundControls(SoundTab.Levels, content) {}
+
         Shown.SoundRoom -> SoundControls(SoundTab.Room, content) {}
+
         Shown.Player -> PlayerPage(content, close = {}, saveStation = {}) {}
-        Shown.More -> MorePage(home.state.value.pages.pages, isOnLockScreen = true, MoreActions({}, {}, {}, {}, {}))
+
+        Shown.More -> MorePage(
+            home.state.value.pages.pages,
+            isOnLockScreen = true,
+            DeviceSettings(look.scene.settings, look.isCurrent, problem = null, content.controls),
+            MoreActions({}, {}, {}, {}, {})
+        )
+
         Shown.Appearance -> AppearancePage(look.settings, home, openLanguage = {}, back = {})
+
         Shown.About -> AboutPage(openLink = {}, openLicences = {}, back = {})
+
         Shown.Music -> MusicPage(look.music, musicModel, back = {}, hasTabsBeside = false)
+
         Shown.Volume -> VolumeBar(volume, VolumeActions({}, {}, {}, {}, {}))
+
         Shown.Arranging -> ArrangeBar(home.state.value, home)
+
         Shown.Standby -> StatusPage(standbyStatus {}) { RunningZone2(content) }
     }
 
