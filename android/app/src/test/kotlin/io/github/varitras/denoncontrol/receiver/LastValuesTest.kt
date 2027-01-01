@@ -231,6 +231,27 @@ class LastValuesTest {
     }
 
     @Test
+    fun `what the receiver offered last counts until it says it again`() {
+        fun imax(isOffered: Boolean?, block: BlockReason? = null) =
+            switch(SettingId.IMAX, true, block).copy(isOffered = isOffered)
+        for (offered in listOf(true, false)) {
+            val last = before.copy(settings = listOf(imax(offered)))
+            val offline = imax(null, BlockReason.OFFLINE)
+            val unread = imax(null, BlockReason.NOT_READ_YET)
+            val reading = empty.copy(model = before.model, settings = listOf(offline))
+            val online = reading.copy(connection = Connection.Online, settings = listOf(unread))
+            for (now in listOf(empty.copy(settings = listOf(offline)), reading, online)) {
+                val kept = now.filledFrom(last)
+                assertEquals(offered, now.completedFrom(last).settings.single().isOffered)
+                assertEquals(offered, kept.settings.single().isOffered)
+                assertEquals(offered, now.completedFrom(kept).settings.single().isOffered)
+            }
+            val told = online.copy(settings = listOf(imax(!offered)))
+            assertEquals(!offered, told.completedFrom(last).settings.single().isOffered)
+        }
+    }
+
+    @Test
     fun `channel levels keep their last value by their name`() {
         fun row(channel: String, value: Float?, block: BlockReason? = null) =
             ChannelLevelView(channel, level(value, block, step = 0.5f))

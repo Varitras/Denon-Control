@@ -31,6 +31,7 @@ import io.github.varitras.denoncontrol.core.SettingUnit
 import io.github.varitras.denoncontrol.core.SettingValue
 import io.github.varitras.denoncontrol.core.SettingView
 import io.github.varitras.denoncontrol.receiver.ReceiverControls
+import io.github.varitras.denoncontrol.receiver.isKnown
 import io.github.varitras.denoncontrol.ui.blockText
 import io.github.varitras.denoncontrol.ui.equalizerBlockText
 import io.github.varitras.denoncontrol.ui.parts.Choice
@@ -98,7 +99,9 @@ private fun SettingRow(
     modifier: Modifier
 ) {
     val words = if (setting.id == SettingId.GRAPHIC_EQ) ::equalizerBlockText else ::blockText
-    val reason = dashOrReason(setting.block.unlessSaid(shared), words)
+    // The value of before, or of now and without word yet whether it can be changed, needs no dash.
+    val isValueThere = setting.block == BlockReason.NOT_READ_YET && setting.value.isKnown
+    val reason = dashOrReason(setting.block.unlessSaid(shared).takeUnless { isValueThere }, words)
     val state = RowState(
         settingName(setting.id),
         reason ?: note ?: aboutSetting(setting.id),

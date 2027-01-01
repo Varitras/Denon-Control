@@ -9,14 +9,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use denon_core::{
     ConnectionState, EQUALIZER_BAND_HERTZ, EQUALIZER_STEP_TENTHS, EQUALIZER_TENTHS, EqualizerBands,
     EqualizerPlace, EqualizerSpeakers, EqualizerTarget, QueryTarget, ReceiverHandle, SetupQuery,
-    Snapshot, SpeakerCurves, graphic_eq_refusal, offered_equalizer_targets, shown_equalizer_curves,
-    takes_equalizer_curves,
+    Snapshot, SoundDetailKind, SpeakerCurves, graphic_eq_refusal, offered_equalizer_targets,
+    shown_equalizer_curves, takes_equalizer_curves,
 };
 use tokio::sync::Notify;
 
 use crate::outcome::{CommandOutcome, RefusalReason};
 use crate::session::locked;
-use crate::settings::{general_block, refusal_block};
+use crate::settings::{general_block, is_offered, refusal_block};
 use crate::types::BlockReason;
 
 const FLAT: EqualizerBands = [0; EQUALIZER_BAND_HERTZ.len()];
@@ -149,7 +149,9 @@ pub(crate) fn equalizer(snapshot: &Snapshot, reading: Reading) -> Option<Equaliz
 
 fn block(snapshot: &Snapshot) -> Option<BlockReason> {
     let refusal = || graphic_eq_refusal(&snapshot.state).map(refusal_block);
-    general_block(snapshot).or_else(refusal)
+    let is_undecided = is_offered(snapshot, SoundDetailKind::GraphicEq).is_none();
+    let undecided = is_undecided.then_some(BlockReason::NotReadYet);
+    general_block(snapshot).or_else(refusal).or(undecided)
 }
 
 /// The speakers named by the app, if the receiver told a curve of them.

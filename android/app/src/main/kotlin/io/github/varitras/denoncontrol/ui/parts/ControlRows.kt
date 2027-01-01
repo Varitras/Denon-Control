@@ -36,7 +36,7 @@ private const val BLOCKED_ALPHA = 0.5f
  * value still to come, where a dash stands.
  */
 @Composable
-private fun reasonText(block: BlockReason?, words: (BlockReason) -> Int = ::blockText): String? =
+fun reasonText(block: BlockReason?, words: (BlockReason) -> Int = ::blockText): String? =
     block?.takeUnless { it == BlockReason.OFFLINE || it == BlockReason.NOT_READ_YET }
         ?.let { stringResource(words(it)) }
 

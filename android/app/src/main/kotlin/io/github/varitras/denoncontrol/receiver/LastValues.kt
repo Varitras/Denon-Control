@@ -25,7 +25,7 @@ import io.github.varitras.denoncontrol.core.ZoneView
 /**
  * A new connection reads its values one after the other, and until it has one, the last known stands
  * in from [before]. Once it is online its values look like those of now, so from then on only names,
- * lists and whether zone 2 takes a volume do that, and the title, which the app greys while it is
+ * lists, which settings the sound mode offers and whether zone 2 takes a volume do that, and the title, which the app greys while it is
  * an old one. What can be done is always that of now.
  */
 fun ReceiverView.completedFrom(before: ReceiverView): ReceiverView =
@@ -40,6 +40,7 @@ private fun ReceiverView.namedFrom(before: ReceiverView): ReceiverView {
         playing = playing ?: before.playing.takeIf { isSameSource },
         history = history.ifEmpty { before.history },
         quickSelects = quickSelects.namedFrom(before.quickSelects),
+        settings = settings.offeredAs(before.settings),
         televisions = televisions.ifEmpty { before.televisions }
     )
 }
@@ -54,7 +55,7 @@ fun ReceiverView.filledFrom(before: ReceiverView): ReceiverView {
     if (connection == Connection.Online) {
         return named.copy(
             sound = named.sound.completedFrom(before.sound),
-            settings = settings.filledFrom(before.settings)
+            settings = named.settings.filledFrom(before.settings)
         )
     }
     return named.copy(
@@ -64,7 +65,7 @@ fun ReceiverView.filledFrom(before: ReceiverView): ReceiverView {
         sound = named.sound.completedFrom(before.sound),
         signal = signal.completedFrom(before.signal),
         // Which settings there are only the model tells.
-        settings = if (model == null) before.settings.locked() else settings.filledFrom(before.settings),
+        settings = if (model == null) before.settings.locked() else named.settings.filledFrom(before.settings),
         equalizer = equalizer?.filledFrom(before.equalizer) ?: before.equalizer?.locked().takeIf { model == null },
         hasDirac = if (model == null) before.hasDirac else hasDirac
     )
@@ -145,21 +146,27 @@ private fun List<ChannelLevelView>.filledFrom(before: List<ChannelLevelView>): L
 
 private fun List<SettingView>.locked() = map { it.copy(block = BlockReason.OFFLINE) }
 
+/** What the sound mode offered last, or a list of it would come and go with every connection. */
+private fun List<SettingView>.offeredAs(before: List<SettingView>): List<SettingView> {
+    val last = before.associate { it.id to it.isOffered }
+    return map { it.copy(isOffered = it.isOffered ?: last[it.id]) }
+}
+
 /** A setting of which nothing is known now is left out when the receiver did not have it before. */
 @JvmName("settingsFilledFrom")
 private fun List<SettingView>.filledFrom(before: List<SettingView>): List<SettingView> {
     if (isEmpty() || before.isEmpty()) return ifEmpty { before.locked() }
     val known = before.associate { it.id to it.value }
     return mapNotNull { setting ->
-        if (!setting.value.isUnknown) setting else known[setting.id]?.let { setting.copy(value = it) }
+        if (setting.value.isKnown) setting else known[setting.id]?.let { setting.copy(value = it) }
     }
 }
 
-private val SettingValue.isUnknown
+val SettingValue.isKnown
     get() = when (this) {
-        is SettingValue.Switch -> on == null
-        is SettingValue.Choice -> chosen == null
-        is SettingValue.Number -> value == null
+        is SettingValue.Switch -> on != null
+        is SettingValue.Choice -> chosen != null
+        is SettingValue.Number -> value != null
     }
 
 private fun EqualizerView.locked() = copy(state = CurvesState.NOT_READ, block = BlockReason.OFFLINE)

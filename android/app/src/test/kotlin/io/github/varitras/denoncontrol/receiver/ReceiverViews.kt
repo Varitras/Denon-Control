@@ -41,14 +41,20 @@ fun level(value: Float?, block: BlockReason? = null, step: Float = 1f) =
 fun channel(name: String, value: Float?, block: BlockReason? = null) =
     ChannelLevelView(name, level(value, block, step = 0.5f))
 
+private fun offeredWith(block: BlockReason?): Boolean? = when (block) {
+    BlockReason.NOT_FOR_THIS_SIGNAL, BlockReason.HEADPHONES_MISSING -> false
+    BlockReason.NOT_READ_YET, BlockReason.OFFLINE -> null
+    else -> true
+}
+
 fun switchSetting(id: SettingId, isOn: Boolean?, block: BlockReason? = null) =
-    SettingView(id, SettingValue.Switch(isOn), block)
+    SettingView(id, SettingValue.Switch(isOn), block, offeredWith(block))
 
 fun choiceSetting(id: SettingId, chosen: SettingOption?, vararg options: SettingOption, block: BlockReason? = null) =
-    SettingView(id, SettingValue.Choice(options.toList(), chosen), block)
+    SettingView(id, SettingValue.Choice(options.toList(), chosen), block, offeredWith(block))
 
 fun numberSetting(id: SettingId, value: Int?, range: IntRange, unit: SettingUnit, block: BlockReason? = null) =
-    SettingView(id, SettingValue.Number(value, range.first, range.last, step = 1, unit), block)
+    SettingView(id, SettingValue.Number(value, range.first, range.last, step = 1, unit), block, offeredWith(block))
 
 /** With [changed] in place of the settings of the same kind. */
 fun ReceiverView.withSettings(vararg changed: SettingView) =

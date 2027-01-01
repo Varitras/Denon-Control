@@ -191,6 +191,8 @@ class EqualizerPageTest : AppScreen() {
         row("Off").assertIsDisplayed()
         tell(with(equalizer()))
         row("On").assertIsDisplayed()
+        tell(with(equalizer(block = BlockReason.NOT_READ_YET)))
+        row("On").assertIsDisplayed()
     }
 
     @Test

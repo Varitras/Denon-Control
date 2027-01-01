@@ -325,6 +325,101 @@ fn each_setting_says_why_it_cannot_be_changed() {
     }
 }
 
+/// The receiver tells last of all whether it takes a setting now.
+#[test]
+fn a_setting_is_not_free_before_the_receiver_has_told_what_it_depends_on() {
+    let tell = |state: &mut ReceiverState| {
+        let details = [
+            SoundDetail::CinemaEq(true),
+            SoundDetail::HeadphoneEq(false),
+            SoundDetail::GraphicEq(false),
+        ];
+        let details = details.map(|detail| (detail.kind(), detail));
+        state.audio.sound_details.extend(details);
+        state.audio.dynamic_eq = Some(true);
+        let output = DeviceDetail::BluetoothOutput(BluetoothOutput::WithSpeakers);
+        state.device.details.insert(output.kind(), output);
+    };
+    let answer = |state: &mut ReceiverState| {
+        let offers = &mut state.audio.sound_detail_availability;
+        offers.insert(SoundDetailKind::CinemaEq, Availability::Available);
+        offers.insert(SoundDetailKind::HeadphoneEq, Availability::Available);
+        offers.insert(SoundDetailKind::GraphicEq, Availability::Available);
+        state.audio.audyssey_calibrated = Some(true);
+        let transmitter = DeviceDetail::BluetoothTransmitter(true);
+        state.device.details.insert(transmitter.kind(), transmitter);
+    };
+    let reading = Snapshot {
+        details_expected: true,
+        ..snapshot_with(false, tell)
+    };
+    let mut answered = reading.clone();
+    answer(&mut answered.state);
+    let unanswered = snapshot_with(false, tell);
+    for id in [
+        SettingId::CinemaEq,
+        SettingId::HeadphoneEq,
+        SettingId::GraphicEq,
+        SettingId::DynamicEq,
+        SettingId::BluetoothOutput,
+    ] {
+        let block = |snapshot| find(&settings(snapshot), id).unwrap().block;
+        assert_eq!(block(&reading), Some(BlockReason::NotReadYet), "{id:?}");
+        assert_eq!(block(&answered), None, "{id:?}");
+        assert_eq!(
+            block(&unanswered),
+            None,
+            "{id:?}: nothing said, nothing known"
+        );
+    }
+}
+
+#[test]
+fn a_setting_tells_whether_the_receiver_offers_it_apart_from_other_reasons() {
+    let offered = |offer: Option<Availability>, details_expected| {
+        let mut snapshot = snapshot_with(false, |state| {
+            let detail = SoundDetail::CinemaEq(true);
+            state.audio.sound_details.insert(detail.kind(), detail);
+            let offer = offer.map(|offer| (detail.kind(), offer));
+            state.audio.sound_detail_availability.extend(offer);
+        });
+        snapshot.details_expected = details_expected;
+        let setting = find(&settings(&snapshot), SettingId::CinemaEq);
+        setting.unwrap().is_offered
+    };
+    assert_eq!(offered(None, true), None);
+    assert_eq!(offered(None, false), Some(true));
+    for expected in [true, false] {
+        assert_eq!(offered(Some(Availability::Available), expected), Some(true));
+        let greyed = Some(Availability::NotAdjustable);
+        assert_eq!(offered(greyed, expected), Some(false));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn while_reading_no_setting_is_free_and_then_refused() {
+    for profile in [X3800h, X3600h] {
+        let bench = Bench::new(profile).await;
+        bench.receiver.set_audyssey_calibrated(false);
+        bench.open(LIVING_ROOM, &bench.listener).await;
+        bench.listener.wait_for(|view| view.everything_read).await;
+        let mut free = Vec::new();
+        for (_, view) in bench.listener.reports() {
+            for setting in view.settings {
+                match setting.block {
+                    None => free.push(setting.id),
+                    Some(block) => assert!(
+                        !free.contains(&setting.id),
+                        "{profile:?}: {:?} was free, then {block:?}",
+                        setting.id
+                    ),
+                }
+            }
+        }
+        assert!(!free.is_empty());
+    }
+}
+
 /// The settings that wait for something are opened up first, as a person would do it.
 async fn every_setting_is_set_on(bench: Bench, ignored: &[SettingId]) -> Vec<SettingId> {
     let link = bench.engine.link().unwrap();

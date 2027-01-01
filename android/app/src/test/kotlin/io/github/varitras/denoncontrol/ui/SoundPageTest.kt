@@ -22,6 +22,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import io.github.varitras.denoncontrol.core.BlockReason
 import io.github.varitras.denoncontrol.core.CommandOutcome
+import io.github.varitras.denoncontrol.core.Connection
 import io.github.varitras.denoncontrol.core.LevelControl
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.RoomCorrection
@@ -323,6 +324,31 @@ class SoundPageTest : AppScreen() {
         screen.onNodeWithText("Headphone EQ").assertDoesNotExist()
         tell(Scenes.television)
         screen.onNodeWithText("For this sound mode").assertDoesNotExist()
+    }
+
+    @Test
+    fun `the details of a sound mode stay greyed while the connection comes back`() {
+        start(Scenes.film)
+        val ofThisMode = setOf(SettingId.IMAX_HIGH_PASS, SettingId.RESTORER)
+        fun everyOne(block: BlockReason) = Scenes.film.settings.map { setting ->
+            setting.copy(block = block, isOffered = null.takeIf { setting.id in ofThisMode } ?: setting.isOffered)
+        }
+        val offered = Scenes.film.settings.filter { it.isOffered == true }.map { it.id }
+        assertTrue("$offered", SettingId.IMAX_HIGH_PASS in offered && SettingId.RESTORER !in offered)
+        val away = Scenes.film.copy(connection = Connection.Connecting, model = null)
+        for (now in listOf(
+            away.copy(settings = everyOne(BlockReason.OFFLINE)),
+            Scenes.film.copy(connection = Connection.Reading, settings = everyOne(BlockReason.OFFLINE)),
+            Scenes.film.copy(settings = everyOne(BlockReason.NOT_READ_YET), everythingRead = false)
+        )) {
+            tell(now)
+            screen.onNodeWithText("For this sound mode").performScrollTo().assertIsDisplayed()
+            describedAs("IMAX high-pass, 120 Hz").performScrollTo().assertIsNotEnabled()
+            screen.onNodeWithText("Restorer").assertDoesNotExist()
+            assertEquals("the value is known", 0, count("–"))
+        }
+        tell(Scenes.film)
+        describedAs("IMAX high-pass, 120 Hz").performScrollTo().assertIsEnabled()
     }
 
     @Test

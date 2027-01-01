@@ -11,7 +11,7 @@ use denon_core::{
     ImaxMode, ImaxSubwooferOutput, Intensity, KnownDimmerLevel, KnownDynamicVolumeLevel,
     KnownMultEqMode, MultEqMode, REFERENCE_LEVEL_DECIBELS, ReceiverState, SETTABLE_MULT_EQ_MODES,
     SettingRefusal, Snapshot, SoundDetail, SoundDetailKind, SpeakerPreset, audyssey_refusal,
-    device_detail_refusal, sound_detail_refusal,
+    device_detail_refusal, missing_offer, sound_detail_refusal,
 };
 
 use crate::outcome::{CommandOutcome, RefusalReason};
@@ -92,6 +92,10 @@ pub struct SettingView {
     pub value: SettingValue,
     /// Why it cannot be changed now; `None` while it can.
     pub block: Option<BlockReason>,
+    /// Whether the receiver offers it with the present signal and sound mode, also while something
+    /// else blocks it. `None` while it has still to say so.
+    #[uniffi(default = Some(true))]
+    pub is_offered: Option<bool>,
 }
 
 /// What a setting holds and what it takes. What it holds is `None` until the receiver told it, and
@@ -595,6 +599,33 @@ fn refusal(state: &ReceiverState, origin: Origin) -> Option<BlockReason> {
     }
 }
 
+/// Whether the receiver offers `kind` with the present signal and sound mode; `None` while it has
+/// still to say so. What it leaves out once everything was asked counts as offered.
+pub(crate) fn is_offered(snapshot: &Snapshot, kind: SoundDetailKind) -> Option<bool> {
+    let audio = &snapshot.state.audio;
+    let is_told = audio.sound_detail_availability.contains_key(&kind);
+    (is_told || !snapshot.details_expected).then(|| missing_offer(audio, kind).is_none())
+}
+
+/// Whether something `refusal` goes by is still to come. The receiver tells the values first, and
+/// last whether it takes them now.
+fn is_undecided(snapshot: &Snapshot, origin: Origin) -> bool {
+    let audio = &snapshot.state.audio;
+    let is_open = match origin {
+        Origin::Sound(kind) => is_offered(snapshot, kind).is_none(),
+        Origin::Audyssey(kind) => {
+            let needs_dynamic_eq = kind == AudysseySettingKind::ReferenceLevel;
+            audio.audyssey_calibrated.is_none() || needs_dynamic_eq && audio.dynamic_eq.is_none()
+        }
+        Origin::Device(DeviceDetailKind::BluetoothOutput) => {
+            let transmitter = DeviceDetailKind::BluetoothTransmitter;
+            !snapshot.state.device.details.contains_key(&transmitter)
+        }
+        Origin::Device(_) | Origin::Dimmer => false,
+    };
+    is_open && snapshot.details_expected
+}
+
 /// `None` for a setting the receiver does not have.
 fn setting(snapshot: &Snapshot, id: SettingId) -> Option<SettingView> {
     let origin = origin(id);
@@ -603,13 +634,20 @@ fn setting(snapshot: &Snapshot, id: SettingId) -> Option<SettingView> {
     if is_missing || is_of_another_model(snapshot, origin) {
         return None;
     }
-    let unread = told.is_none().then_some(BlockReason::NotReadYet);
+    let not_read = Some(BlockReason::NotReadYet);
+    let unread = not_read.filter(|_| told.is_none());
+    let undecided = || not_read.filter(|_| is_undecided(snapshot, origin));
     Some(SettingView {
         id,
         value: setting_value(id, told.flatten()),
         block: general_block(snapshot)
             .or(unread)
-            .or_else(|| refusal(&snapshot.state, origin)),
+            .or_else(|| refusal(&snapshot.state, origin))
+            .or_else(undecided),
+        is_offered: match origin {
+            Origin::Sound(kind) => is_offered(snapshot, kind),
+            Origin::Device(_) | Origin::Audyssey(_) | Origin::Dimmer => Some(true),
+        },
     })
 }
 

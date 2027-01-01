@@ -817,6 +817,9 @@ class ReceiverConnectionTest {
 
     private fun cinemaEq(isOn: Boolean?, block: BlockReason? = null) = switchSetting(SettingId.CINEMA_EQ, isOn, block)
 
+    /** As it stands after a connection that offered it. */
+    private fun unreadCinemaEq(isOn: Boolean?) = cinemaEq(isOn, BlockReason.NOT_READ_YET).copy(isOffered = true)
+
     private val everything = Scenes.film.run {
         copy(
             settings = listOf(cinemaEq(true)),
@@ -843,7 +846,7 @@ class ReceiverConnectionTest {
         assertEquals("what was told is the newer", -20f, kept.main.volume)
         val sound = everything.sound
         assertEquals(sound.mode to sound.menu, kept.sound.mode to kept.sound.menu)
-        assertEquals(listOf(cinemaEq(true, BlockReason.NOT_READ_YET)), kept.settings)
+        assertEquals(listOf(unreadCinemaEq(true)), kept.settings)
         assertEquals(everything.quickSelects, kept.quickSelects)
         assertEquals(everything.televisions, kept.televisions)
         assertEquals(everything.signal, kept.signal)
@@ -867,7 +870,7 @@ class ReceiverConnectionTest {
         assertEquals(everything.sound.menu, sound.menu)
         assertEquals(everything.quickSelects, bench.state.view?.quickSelects)
         assertEquals("a setting of the receiver", true, bench.state.view?.zone2?.fixedVolume)
-        val unread = listOf(cinemaEq(null, BlockReason.NOT_READ_YET))
+        val unread = listOf(unreadCinemaEq(null))
         assertEquals("an old value does not stand as one of now", unread, bench.state.view?.settings)
         val now = everything.copy(quickSelects = Scenes.film.quickSelects)
         bench.link.goOnline(now)

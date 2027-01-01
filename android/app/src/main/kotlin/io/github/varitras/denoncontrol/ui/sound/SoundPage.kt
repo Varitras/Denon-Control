@@ -47,7 +47,7 @@ import io.github.varitras.denoncontrol.ui.parts.Note
 import io.github.varitras.denoncontrol.ui.parts.RowGroup
 import io.github.varitras.denoncontrol.ui.parts.SectionHeading
 import io.github.varitras.denoncontrol.ui.parts.categoryName
-import io.github.varitras.denoncontrol.ui.parts.dashOrReason
+import io.github.varitras.denoncontrol.ui.parts.reasonText
 import io.github.varitras.denoncontrol.ui.parts.roomCorrectionNames
 import io.github.varitras.denoncontrol.ui.setting.SettingGroup
 import io.github.varitras.denoncontrol.ui.theme.Shapes
@@ -102,7 +102,7 @@ private fun ModeTab(content: HomeContent) {
     RowGroup(listOf { shape -> SoundModeRow(content, shape) })
     Section(R.string.film_and_speech, settings.filter { it.id in FILM_AND_SPEECH }, content)
     // The receiver has far more of them than it takes in any one sound mode.
-    val offered = settings.filter { it.id in OF_THE_SOUND_MODE && it.block == null }
+    val offered = settings.filter { it.id in OF_THE_SOUND_MODE && it.isOffered == true }
     Section(R.string.of_this_sound_mode, offered, content)
 }
 
@@ -147,7 +147,7 @@ private fun EqualizerRow(content: HomeContent, modifier: Modifier, open: () -> U
         false -> stringResource(R.string.off)
         null -> stringResource(R.string.value_unknown)
     }
-    val reason = dashOrReason(content.view.equalizer?.block ?: setting?.block, ::equalizerBlockText)
+    val reason = reasonText(content.view.equalizer?.block ?: setting?.block, ::equalizerBlockText)
     DetailRow(stringResource(R.string.graphic_eq), modifier, reason ?: state, open) {
         Icon(
             Icons.AutoMirrored.Rounded.KeyboardArrowRight,
