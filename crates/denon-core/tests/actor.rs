@@ -129,6 +129,22 @@ async fn start_online(
     (receiver, handle, events)
 }
 
+/// `start_online` with a receiver that leaves `queries` without an answer.
+async fn start_online_without(
+    profile: SimulatorProfile,
+    queries: &[&str],
+) -> (
+    SimulatedReceiver,
+    ReceiverHandle,
+    broadcast::Receiver<Event>,
+) {
+    let receiver = SimulatedReceiver::start(profile).await;
+    receiver.set_unanswered(queries);
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    (receiver, handle, events)
+}
+
 /// Online and past the Telnet reads that follow going online: the first HDMI read round, whose
 /// later queries depend on its answers, the detail queries, the last of which is
 /// `LAST_ONLINE_READ`, and what their answers ask for again. A test can then count the lines its
@@ -752,6 +768,11 @@ async fn selecting_an_entry_outside_the_menu_fails() {
 #[tokio::test(start_paused = true)]
 async fn lfe_dimmer_auto_standby_and_channel_steps_are_confirmed() {
     let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    // It takes no channel level while a filter is on.
+    handle
+        .send(Command::DiracSlot(None))
+        .await
+        .expect("Dirac off");
     for command in [
         Command::Lfe(-3),
         Command::Dimmer(KnownDimmerLevel::Bright),
@@ -2139,7 +2160,12 @@ async fn sound_details_are_queried_after_the_synchronisation_round() {
 
 #[tokio::test(start_paused = true)]
 async fn receiver_with_one_sound_detail_still_goes_online() {
-    let (receiver, handle, mut events) = start_online(SimulatorProfile::X3600h).await;
+    let others = SoundDetailKind::ALL
+        .into_iter()
+        .filter(|kind| *kind != SoundDetailKind::DynamicCompression);
+    let others: Vec<&str> = others.map(SoundDetailKind::query).collect();
+    let (receiver, handle, mut events) =
+        start_online_without(SimulatorProfile::X3600h, &others).await;
     wait_for_sent(&receiver, "PSAUROMODE ?").await;
     tokio::time::sleep(EVENT_DEADLINE / 10).await;
     let details = handle.snapshot().state.audio.sound_details;
@@ -2832,7 +2858,9 @@ async fn failed_device_services_read_leaves_them_unknown() {
 
 #[tokio::test(start_paused = true)]
 async fn receiver_without_device_details_still_goes_online() {
-    let (receiver, handle, _events) = start_online(SimulatorProfile::X3600h).await;
+    let queries = DeviceDetailKind::ALL.map(DeviceDetailKind::answering_query);
+    let (receiver, handle, _events) =
+        start_online_without(SimulatorProfile::X3600h, &queries).await;
     wait_for_sent(&receiver, "PSFRONT?").await;
     tokio::time::sleep(EVENT_DEADLINE / 10).await;
     assert!(handle.snapshot().state.device.details.is_empty());

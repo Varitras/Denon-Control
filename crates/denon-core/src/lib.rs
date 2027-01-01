@@ -50,14 +50,14 @@ pub use cover::fetch_cover;
 /// re-exported here. Protocol methods that exist for denon-core itself and name types outside
 /// this list (`Command::confirmation`, `ReceiverState::apply` …) are `#[doc(hidden)]`.
 pub use denon_protocol::{
-    AUDIO_DELAY_MILLISECONDS, AudioState, AuroMaticMode, AuroMaticPreset, AutoStandby,
-    Availability, BASS_SYNC_LEVELS, BASS_TREBLE_DECIBELS, BluetoothOutput, BrowseContainer,
-    BrowseEntry, BrowseEntryKind, BrowseLocation, BrowsePage, CROSSOVER_HERTZ, CableRate,
-    Capabilities, Changed, Channel, ChannelCell, ChannelLevel, ChannelPresence, Colorimetry,
-    ColourSpace, Command, Connector, ConnectorKind, CrossoverGroup, CrossoverSetting,
-    DELAY_TIME_MILLISECONDS, DIRAC_SLOTS, DeviceDetail, DeviceDetailKind, DeviceIdentifier,
-    DeviceServices, DeviceSettings, DimmerLevel, DiracChannel, DiracSlot, DiracSlotState,
-    DistanceUnit, DynamicCompression, DynamicVolumeLevel, EFFECT_LEVEL_DECIBELS,
+    AUDIO_DELAY_MILLISECONDS, AudioState, AudysseySetting, AudysseySettingKind, AuroMaticMode,
+    AuroMaticPreset, AutoStandby, Availability, BASS_SYNC_LEVELS, BASS_TREBLE_DECIBELS,
+    BluetoothOutput, BrowseContainer, BrowseEntry, BrowseEntryKind, BrowseLocation, BrowsePage,
+    CROSSOVER_HERTZ, CableRate, Capabilities, Changed, Channel, ChannelCell, ChannelLevel,
+    ChannelPresence, Colorimetry, ColourSpace, Command, Connector, ConnectorKind, CrossoverGroup,
+    CrossoverSetting, DELAY_TIME_MILLISECONDS, DIRAC_SLOTS, DeviceDetail, DeviceDetailKind,
+    DeviceIdentifier, DeviceServices, DeviceSettings, DimmerLevel, DiracChannel, DiracSlot,
+    DiracSlotState, DistanceUnit, DynamicCompression, DynamicVolumeLevel, EFFECT_LEVEL_DECIBELS,
     EQUALIZER_BAND_HERTZ, EQUALIZER_STEP_TENTHS, EQUALIZER_TENTHS, EcoMode, EqualizerBands,
     EqualizerCurve, EqualizerSpeakers, EqualizerTarget, EqualizerTargets, FeetRatio, FrameRate,
     FrontSpeakers, HDMI_SETTING_SOURCES, HdcpSetting, HdmiAudioOutput, HdmiFault, HdmiFaultPart,
@@ -72,22 +72,22 @@ pub use denon_protocol::{
     MenuMode, MultEqMode, MusicSource, MusicSourceKind, NO_RESOLUTION, NO_SAMPLE_RATE, NowPlaying,
     OverviewArea, OverviewEntry, OverviewGroup, OverviewPage, PixelDepth, PlayMode, PlayState,
     PlaybackCommand, Progress, ProtocolError, QUICK_SELECT_SLOTS, QueryTarget, QueueCommand,
-    QueueEntry, QueueMode, QuickSelectName, RATELESS_FAMILIES, ReceiverNames, ReceiverState,
-    Repeat, Resolution, ResolutionEntry, SETTABLE_DEVICE_DETAILS, SETTABLE_ON_THE_X3800H,
-    SETTABLE_SETUP_VALUES, SETTABLE_SOUND_DETAILS, SETTABLE_ZONE2_SETTINGS, SLEEP_MINUTES,
-    SOURCE_LEVEL_DECIBELS, SOURCE_NAME_LIMIT, SUBWOOFER_INDICES, SUBWOOFER_OUTPUT_LFE,
-    SearchCriterion, SetupEntry, SetupQuery, SetupValue, SetupValueKind, SignalFormat, SignalSide,
-    SignalState, SleepTimer, SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory,
-    SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SourceInputMode, SourceName,
-    SourceNameProblem, SpeakerCurves, SpeakerLayout, SpeakerMap, SpeakerPreset, SpeakerSelection,
-    SpeakerSetup, SpeakerSetupKind, SpeakerSetupLine, TACTILE_LEVEL_DECIBELS, TactileTransducer,
-    TestedSignal, TestedSignals, TriggerEntry, UNRECOGNISED_LINE_CAPACITY, VideoProcessing, Volume,
-    VolumeDisplay, XmlElement, ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone,
-    Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind,
-    Zone2Settings, ZoneState, equalizer_decibels, equalizer_targets, is_all_zone_stereo_mode,
-    is_directly_settable, is_settable_setup_value, menu_sound_mode, offered_crossover_hertz,
-    offers_hdmi_diagnostics, settable_setup_tokens, setup_volume, starts_all_zone_stereo,
-    takes_trigger_sets,
+    QueueEntry, QueueMode, QuickSelectName, RATELESS_FAMILIES, REFERENCE_LEVEL_DECIBELS,
+    ReceiverNames, ReceiverState, Repeat, Resolution, ResolutionEntry, SETTABLE_DEVICE_DETAILS,
+    SETTABLE_MULT_EQ_MODES, SETTABLE_ON_THE_X3800H, SETTABLE_SETUP_VALUES, SETTABLE_SOUND_DETAILS,
+    SETTABLE_ZONE2_SETTINGS, SLEEP_MINUTES, SOURCE_LEVEL_DECIBELS, SOURCE_NAME_LIMIT,
+    SUBWOOFER_INDICES, SUBWOOFER_OUTPUT_LFE, SearchCriterion, SetupEntry, SetupQuery, SetupValue,
+    SetupValueKind, SignalFormat, SignalSide, SignalState, SleepTimer, SoundDetail,
+    SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source,
+    SourceInfo, SourceInputMode, SourceName, SourceNameProblem, SpeakerCurves, SpeakerLayout,
+    SpeakerMap, SpeakerPreset, SpeakerSelection, SpeakerSetup, SpeakerSetupKind, SpeakerSetupLine,
+    TACTILE_LEVEL_DECIBELS, TactileTransducer, TestedSignal, TestedSignals, TriggerEntry,
+    UNRECOGNISED_LINE_CAPACITY, VideoProcessing, Volume, VolumeDisplay, XmlElement,
+    ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2AutoStandby, Zone2Channel,
+    Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind, Zone2Settings, ZoneState,
+    equalizer_decibels, equalizer_targets, is_all_zone_stereo_mode, is_directly_settable,
+    is_settable_setup_value, menu_sound_mode, offered_crossover_hertz, offers_hdmi_diagnostics,
+    settable_setup_tokens, setup_volume, starts_all_zone_stereo, takes_trigger_sets,
 };
 #[cfg(feature = "test-support")]
 pub use devices::discover_via_heos_with_port;
@@ -106,8 +106,8 @@ pub use mac::MacAddress;
 pub use pacing::{HDMI_PERIODIC, VOLUME_SEND_INTERVAL_SECONDS, VolumeThrottle};
 pub use receiver_mark::{is_receiver_key, significant_identifier};
 pub use refusal::{
-    SettingRefusal, all_zone_stereo_runs, device_detail_refusal, missing_offer,
-    sound_detail_refusal, takes_channel_levels,
+    AudysseyRefusal, SettingRefusal, all_zone_stereo_runs, audyssey_refusal, device_detail_refusal,
+    missing_offer, sound_detail_refusal, takes_channel_levels,
 };
 #[cfg(feature = "test-support")]
 pub use simulator::{SimulatedMusic, SimulatedReceiver, SimulatorProfile, SsdpAnswer};

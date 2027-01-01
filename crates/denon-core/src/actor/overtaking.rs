@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use denon_protocol::{
-    CoalescingKey, Command, DeviceDetail, DeviceDetailKind, SetupValueKind, SoundDetailKind,
-    StateChange, Zone,
+    AudysseySetting, CoalescingKey, Command, DeviceDetail, DeviceDetailKind, SetupValueKind,
+    SoundDetailKind, StateChange, Zone,
 };
 use tokio::time::Instant;
 
@@ -56,12 +56,13 @@ fn place(command: &Command) -> (&'static [Zone], Order) {
             kind: SetupValueKind::AutoLipSync | SetupValueKind::VideoSelect,
             ..
         } => (MAIN, Order::PerSource),
-        // Not measured: the receiver may keep the graphic EQ per source.
+        // Not measured: the receiver may keep the graphic EQ and Audyssey per source.
         Command::SetSetupValue {
             kind: SetupValueKind::EqualizerSpeakers,
             ..
         }
-        | Command::SetEqualizerCurve(_) => (MAIN, Order::PerSource),
+        | Command::SetEqualizerCurve(_)
+        | Command::SetAudyssey(_) => (MAIN, Order::PerSource),
         _ if starts_all_zone_stereo(command) => (EVERY_ZONE, Order::PerSource),
         _ if is_all_zone_stereo(command) => (EVERY_ZONE, Order::AfterSource),
         Command::SetVolume { zone, .. }
@@ -352,6 +353,9 @@ pub(super) fn moves_besides(command: &Command, change: &StateChange) -> bool {
                 StateChange::SpeakerSetup(_) | StateChange::DiracActiveSlot(_)
             ) || is_of_the_graphic_eq(change)
         }
+        Command::SetAudyssey(AudysseySetting::DynamicEq(true)) => {
+            matches!(change, StateChange::MultEq(_))
+        }
         _ => false,
     }
 }
@@ -374,7 +378,12 @@ fn is_moved_by_all_zone_stereo(change: &StateChange) -> bool {
 /// The values the receiver keeps per source, as the receiver reports them.
 fn is_per_source_value(change: &StateChange) -> bool {
     match change {
-        StateChange::SoundMode(_) | StateChange::DiracActiveSlot(_) => true,
+        StateChange::SoundMode(_)
+        | StateChange::DiracActiveSlot(_)
+        | StateChange::DynamicEq(_)
+        | StateChange::DynamicVolume(_)
+        | StateChange::MultEq(_)
+        | StateChange::ReferenceLevel(_) => true,
         StateChange::SoundDetail(detail) => detail.kind() == SoundDetailKind::BassSync,
         StateChange::DeviceDetail(detail) => is_kept_per_source(detail.kind()),
         StateChange::SetupValue(line) => {
@@ -477,6 +486,10 @@ mod tests {
             Command::SelectSoundModeCategory(KnownSoundModeCategory::Movie),
             Command::StepSoundMode { forward: true },
             Command::DiracSlot(Some(1)),
+            Command::SetAudyssey(AudysseySetting::DynamicEq(true)),
+            Command::SetAudyssey(AudysseySetting::MultEq(
+                denon_protocol::KnownMultEqMode::Flat,
+            )),
             Command::SetSoundDetail(SoundDetail::BassSync(1)),
             Command::SetDeviceDetail(DeviceDetail::Upscaler(true)),
             Command::SetSetupValue {
@@ -897,6 +910,12 @@ mod tests {
                 Vec::new(),
             ),
             (Command::Lfe(-1), Vec::new()),
+            (
+                Command::SetAudyssey(AudysseySetting::DynamicEq(true)),
+                vec![Command::SetAudyssey(AudysseySetting::MultEq(
+                    denon_protocol::KnownMultEqMode::Flat,
+                ))],
+            ),
         ];
         let sets = || {
             ZONES

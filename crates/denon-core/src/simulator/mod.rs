@@ -191,11 +191,15 @@ impl SimulatorProfile {
             Self::X3600h => Fixtures {
                 telnet: fixture!("telnet/x3600h.txt"),
                 sound_mode_menu: None,
-                sound_details: None,
-                device_details: None,
+                sound_details: Some(fixture!("telnet/x3600h_sound_details.txt")),
+                // It is assumed to take the sets the X3800H does; tried were those of Bluetooth.
+                device_details: Some(fixture!("telnet/x3600h_device_details.txt")),
                 zone2_settings: None,
                 speaker_setup: None,
-                setup_values: fixture!("telnet/x3600h_setup_values.txt"),
+                setup_values: concat!(
+                    fixture!("telnet/x3600h_setup_values.txt"),
+                    fixture!("telnet/x3600h_sound_settings.txt")
+                ),
                 device_info: fixture!("http/deviceinfo_x3600h.xml"),
                 status_lite: fixture!("http/statuslite_x3600h.xml"),
                 ajax: &[
@@ -256,6 +260,7 @@ impl SimulatedReceiver {
         if profile == SimulatorProfile::X3800h {
             telnet.send_curves_after_equalizer_speakers();
         }
+        telnet.set_audyssey_calibrated(profile == SimulatorProfile::X3600h);
         let telnet = Arc::new(telnet);
         let heos = Arc::new(heos::HeosSide::new(
             fixtures.heos_player_address,
@@ -400,6 +405,15 @@ impl SimulatedReceiver {
     /// The profile's `Deviceinfo.xml`.
     pub fn device_info(&self) -> &'static str {
         self.profile.fixtures().device_info
+    }
+
+    /// Whether the receiver has an Audyssey calibration, as its web page tells it: without one every
+    /// set of Audyssey is ignored. The X3600H profile has one at first, the X3800H profile never.
+    pub fn set_audyssey_calibrated(&self, calibrated: bool) {
+        let told = if calibrated { "1" } else { "2" };
+        let page = format!("<Audyssey><Setup>{told}</Setup></Audyssey>");
+        self.replace_ajax_page("audio", "9", page);
+        self.telnet.set_audyssey_calibrated(calibrated);
     }
 
     /// Serves `body` for the Web Control page `area` / `type=config_type` from now on, like a

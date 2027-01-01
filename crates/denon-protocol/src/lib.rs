@@ -45,7 +45,10 @@ pub use appcommand::{
     MAXIMUM_APP_COMMANDS_PER_REQUEST, app_command_0300_commands_request, app_command_0300_request,
     app_command_request, parse_app_command_response,
 };
-pub use audyssey::parse_audyssey_setup;
+pub use audyssey::{
+    AudysseySetting, AudysseySettingKind, REFERENCE_LEVEL_DECIBELS, SETTABLE_MULT_EQ_MODES,
+    parse_audyssey_setup,
+};
 pub use bluetooth_status::{
     BLUETOOTH_STATUS_ACTION, BLUETOOTH_STATUS_PATH, bluetooth_status_request,
     parse_headphones_searched,

@@ -1,3 +1,4 @@
+use crate::audyssey::AudysseySetting;
 use crate::change::{
     AutoStandby, Channel, DimmerLevel, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
     KnownSoundModeCategory, SleepTimer, SoundMode, Source, StateChange, Zone,
@@ -18,8 +19,7 @@ use crate::{ChannelLevel, Volume};
 
 /// A request to the receiver. Set commands are only those whose echo was verified on a device.
 /// Left out because the X3800H answers nothing and keeps the value (probes 2026-10-20 and
-/// 2026-10-23, Dirac on and off, 5 s wait): Dynamic EQ, Dynamic Volume, MultEQ, reference
-/// level (Audyssey not calibrated), Cinema EQ, loudness management, dynamic compression, ECO.
+/// 2026-10-23, Dirac on and off, 5 s wait): ECO.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     /// Power of one zone; never switches the other zone.
@@ -63,6 +63,8 @@ pub enum Command {
     StepSoundMode {
         forward: bool,
     },
+    /// Taken only after an Audyssey calibration, and by no model with Dirac.
+    SetAudyssey(AudysseySetting),
     ToneControl(bool),
     /// Decibels relative to flat, whole steps.
     Bass(i8),
@@ -597,6 +599,7 @@ impl Command {
                 source: source.clone(),
             },
             Self::SelectSoundMode(mode) => StateChange::SoundMode(mode.clone()),
+            Self::SetAudyssey(setting) => setting.state_change(),
             Self::ToneControl(on) => StateChange::ToneControl(*on),
             Self::Bass(decibels) => StateChange::Bass(*decibels),
             Self::Treble(decibels) => StateChange::Treble(*decibels),

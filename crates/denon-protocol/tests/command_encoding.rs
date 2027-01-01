@@ -2,11 +2,12 @@ use std::collections::BTreeSet;
 
 use denon_protocol::HdmiList;
 use denon_protocol::{
-    CROSSOVER_HERTZ, Capabilities, ChannelLevel, CoalescingKey, Command, ConfirmationRule,
-    Connector, ConnectorKind, CrossoverGroup, DeviceDetail, DeviceDetailKind, EqualizerCurve,
-    EqualizerTarget, HdcpSetting, HdmiOutput, HdmiSignalField, HdmiTelevisionField,
-    KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory,
-    KnownSource, MENU_NAMES, MenuKey, MenuMask, ProtocolError, QueryTarget, ReceiverState,
+    AudysseySetting, CROSSOVER_HERTZ, Capabilities, ChannelLevel, CoalescingKey, Command,
+    ConfirmationRule, Connector, ConnectorKind, CrossoverGroup, DeviceDetail, DeviceDetailKind,
+    EqualizerCurve, EqualizerTarget, HdcpSetting, HdmiOutput, HdmiSignalField, HdmiTelevisionField,
+    KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownDynamicVolumeLevel, KnownMultEqMode,
+    KnownSoundMode, KnownSoundModeCategory, KnownSource, MENU_NAMES, MenuKey, MenuMask,
+    ProtocolError, QueryTarget, REFERENCE_LEVEL_DECIBELS, ReceiverState, SETTABLE_MULT_EQ_MODES,
     SETTABLE_SETUP_VALUES, SetupQuery, SetupValueKind, SignalFormat, SoundDetail, SoundDetailKind,
     SoundMode, Source, SourceInputMode, SourceName, SpeakerSetupKind, StateChange, TriggerEntry,
     Volume, Zone, Zone2Channel, Zone2Setting, Zone2SettingKind, encode, parse_line,
@@ -50,7 +51,12 @@ fn level(digits: &str) -> ChannelLevel {
 }
 
 fn encoded(command: Command) -> String {
-    encode(&command, Some(&dirac_model())).unwrap_or_else(|error| panic!("{command:?}: {error}"))
+    // No model takes the sets of both room corrections.
+    let model = match command {
+        Command::SetAudyssey(_) => audyssey_model(),
+        _ => dirac_model(),
+    };
+    encode(&command, Some(&model)).unwrap_or_else(|error| panic!("{command:?}: {error}"))
 }
 
 fn is_out_of_range(command: Command, capabilities: &Capabilities) -> bool {
@@ -356,6 +362,69 @@ fn sound_mode_steps_are_confirmed_by_the_resulting_mode() {
     let menu = Command::Query(QueryTarget::SoundModeMenu);
     assert!(!confirms(&menu, "OPSMLALL MUS091Stereo"));
     assert!(confirms(&menu, "OPSMLALL END"));
+}
+
+/// The form of each was set and echoed on the X3600H (2027-01-01).
+#[test]
+fn audyssey_values_are_set_in_the_form_the_receiver_tells_them() {
+    let lines: Vec<String> = audyssey_settings()
+        .into_iter()
+        .map(|setting| encoded(Command::SetAudyssey(setting)))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "PSDYNEQ ON",
+            "PSDYNEQ OFF",
+            "PSDYNVOL OFF",
+            "PSDYNVOL LIT",
+            "PSDYNVOL MED",
+            "PSDYNVOL HEV",
+            "PSMULTEQ:AUDYSSEY",
+            "PSMULTEQ:BYP.LR",
+            "PSMULTEQ:FLAT",
+            "PSMULTEQ:OFF",
+            "PSREFLEV 0",
+            "PSREFLEV 5",
+            "PSREFLEV 10",
+            "PSREFLEV 15",
+        ]
+    );
+}
+
+#[test]
+fn an_audyssey_value_the_receiver_does_not_offer_is_refused() {
+    let mut refused = vec![AudysseySetting::MultEq(KnownMultEqMode::Manual)];
+    refused.extend([1, 4, 20, u8::MAX].map(AudysseySetting::ReferenceLevel));
+    for setting in refused {
+        let command = Command::SetAudyssey(setting);
+        assert!(
+            is_unsupported(command, Some(&audyssey_model())),
+            "{setting:?}"
+        );
+    }
+}
+
+/// The X3800H answers the queries of these values and names Audyssey among its functions, but takes
+/// none of the sets (2026-10-23).
+#[test]
+fn audyssey_is_set_on_a_model_with_audyssey_and_without_dirac_only() {
+    let both = Capabilities {
+        has_audyssey: true,
+        ..dirac_model()
+    };
+    let neither = Capabilities {
+        has_audyssey: false,
+        ..audyssey_model()
+    };
+    for model in [Some(&both), Some(&neither), None] {
+        for setting in audyssey_settings() {
+            assert!(
+                is_unsupported(Command::SetAudyssey(setting), model),
+                "{setting:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -1167,6 +1236,7 @@ fn set_command_prototypes() -> Vec<Command> {
             source: Source::Known(KnownSource::Tv),
         },
         Command::SelectSoundMode(SoundMode::Known(KnownSoundMode::Stereo)),
+        Command::SetAudyssey(AudysseySetting::DynamicEq(true)),
         Command::ToneControl(true),
         Command::Bass(0),
         Command::Treble(0),
@@ -1540,6 +1610,10 @@ fn command_samples(prototype: &Command) -> Vec<Command> {
                 format,
             })
             .to_vec(),
+        Command::SetAudyssey(_) => audyssey_settings()
+            .into_iter()
+            .map(Command::SetAudyssey)
+            .collect(),
         Command::MenuKey(_) => MenuKey::ALL.map(Command::MenuKey).to_vec(),
         Command::OnScreenMenu { .. } => SWITCH_STATES
             .map(|open| Command::OnScreenMenu { open })
@@ -1549,6 +1623,20 @@ fn command_samples(prototype: &Command) -> Vec<Command> {
             .map(Command::Query)
             .collect(),
     }
+}
+
+/// Every value that can be set.
+fn audyssey_settings() -> Vec<AudysseySetting> {
+    let dynamic_eq = SWITCH_STATES.map(AudysseySetting::DynamicEq);
+    let volumes = KnownDynamicVolumeLevel::ALL.iter().copied();
+    let modes = SETTABLE_MULT_EQ_MODES.map(AudysseySetting::MultEq);
+    let levels = REFERENCE_LEVEL_DECIBELS.map(AudysseySetting::ReferenceLevel);
+    dynamic_eq
+        .into_iter()
+        .chain(volumes.map(AudysseySetting::DynamicVolume))
+        .chain(modes)
+        .chain(levels)
+        .collect()
 }
 
 fn set_commands() -> Vec<Command> {

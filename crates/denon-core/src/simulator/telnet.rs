@@ -90,6 +90,13 @@ const DIRAC_OFF_LINE: &str = "PSDIRAC OFF";
 const DIRAC_SWITCH_FALLS_OFF_AFTER: Duration = Duration::from_millis(225);
 const MULTEQ_PREFIX: &str = "PSMULTEQ:";
 const MULTEQ_OFF_LINE: &str = "PSMULTEQ:OFF";
+const MULTEQ_ON_LINE: &str = "PSMULTEQ:AUDYSSEY";
+const DYNAMIC_EQ_PREFIX: &str = "PSDYNEQ ";
+const DYNAMIC_EQ_ON_LINE: &str = "PSDYNEQ ON";
+const DYNAMIC_VOLUME_PREFIX: &str = "PSDYNVOL ";
+const REFERENCE_LEVEL_PREFIX: &str = "PSREFLEV ";
+/// Measured 2027-01-01 on the X3600H: a set of an Audyssey value is echoed after 0.05-0.13 s.
+const AUDYSSEY_ECHO: Duration = Duration::from_millis(100);
 const CHANNEL_LAYOUT_PREFIX: &str = "SSINFAISFOR ";
 const INPUT_RESOLUTION_PREFIX: &str = "SSINFSIGRES I";
 const OUTPUT_RESOLUTION_PREFIX: &str = "SSINFSIGRES O";
@@ -524,6 +531,10 @@ impl TelnetSide {
         lock(&self.inner).unanswered = lines.iter().map(|line| (*line).to_owned()).collect();
     }
 
+    pub(super) fn set_audyssey_calibrated(&self, calibrated: bool) {
+        lock(&self.inner).state.takes_audyssey_sets = calibrated;
+    }
+
     pub(super) fn set_silently_taken(&self, lines: &[&str]) {
         lock(&self.inner).silently_taken = lines.iter().map(|line| (*line).to_owned()).collect();
     }
@@ -589,6 +600,7 @@ pub(super) struct TelnetState {
     /// Lines the simulator only replays as query answers, in fixture order.
     static_lines: Vec<String>,
     curves_follow_equalizer_speakers: bool,
+    takes_audyssey_sets: bool,
 }
 
 impl TelnetState {
@@ -611,6 +623,7 @@ impl TelnetState {
             device_details: Vec::new(),
             static_lines: Vec::new(),
             curves_follow_equalizer_speakers: false,
+            takes_audyssey_sets: false,
         };
         let lines: Vec<&str> = fixture.lines().filter(|line| !line.is_empty()).collect();
         let mut seen_families: HashSet<&str> = HashSet::new();
@@ -1094,6 +1107,9 @@ impl TelnetState {
         if let StateChange::SetupValue(setup) = change {
             return self.apply_setup_value(setup, line);
         }
+        if let Some(lines) = self.apply_audyssey(change, line) {
+            return Some(lines);
+        }
         if let Some(lines) = self.apply_source_setup(change) {
             return Some(lines);
         }
@@ -1116,6 +1132,33 @@ impl TelnetState {
         };
         self.replace_static(prefix, line);
         Some(vec![line.to_owned()])
+    }
+
+    /// Measured 2027-01-01 on the X3600H: with a calibration every value is echoed, the reference level
+    /// only while Dynamic EQ is on. Dynamic EQ switches MultEQ on first, in the mode it had before;
+    /// only the reference mode was seen to come back. Without a calibration nothing is taken (X3800H,
+    /// 2026-10-23).
+    fn apply_audyssey(&mut self, change: &StateChange, line: &str) -> Option<Vec<String>> {
+        let prefix = match change {
+            StateChange::DynamicEq(_) => DYNAMIC_EQ_PREFIX,
+            StateChange::DynamicVolume(_) => DYNAMIC_VOLUME_PREFIX,
+            StateChange::MultEq(_) => MULTEQ_PREFIX,
+            StateChange::ReferenceLevel(_) => REFERENCE_LEVEL_PREFIX,
+            _ => return None,
+        };
+        let holds = |held: &str| self.static_lines.iter().any(|known| known == held);
+        let needs_dynamic_eq = prefix == REFERENCE_LEVEL_PREFIX;
+        let is_ignored = needs_dynamic_eq && !holds(DYNAMIC_EQ_ON_LINE);
+        if !self.takes_audyssey_sets || is_ignored {
+            return Some(Vec::new());
+        }
+        let wakes_mult_eq = line == DYNAMIC_EQ_ON_LINE && holds(MULTEQ_OFF_LINE);
+        self.replace_static(prefix, line);
+        if !wakes_mult_eq {
+            return Some(vec![line.to_owned()]);
+        }
+        self.replace_static(MULTEQ_PREFIX, MULTEQ_ON_LINE);
+        Some(vec![MULTEQ_ON_LINE.to_owned(), line.to_owned()])
     }
 
     /// Measured 2026-10-25: zone 2 tone and levels are set with zone 2 off too, and a level set
@@ -1455,7 +1498,8 @@ impl TelnetState {
         }
     }
 
-    /// Measured: a step answers with the whole channel level list.
+    /// Measured: a step answers with the whole channel level list, and with a Dirac filter on with
+    /// nothing (X3800H, 2026-12-24).
     fn step_channel_level(&mut self, line: &str) -> Option<Vec<String>> {
         let body = line.strip_prefix(CHANNEL_LEVEL_PREFIX)?;
         let (channel, step) = if let Some(channel) = body.strip_suffix(STEP_UP_SUFFIX) {
@@ -1463,6 +1507,10 @@ impl TelnetState {
         } else {
             (body.strip_suffix(STEP_DOWN_SUFFIX)?, -CHANNEL_STEP_DECIBELS)
         };
+        let dirac = self.static_answer(DIRAC_PREFIX);
+        if dirac.iter().any(|line| line != DIRAC_OFF_LINE) {
+            return Some(Vec::new());
+        }
         let prefix = format!("{CHANNEL_LEVEL_PREFIX}{channel} ");
         let current = self.static_answer(&prefix).into_iter().next()?;
         let level = ChannelLevel::from_telnet(&current[prefix.len()..]).ok()?;
@@ -1672,6 +1720,10 @@ fn echo_delay(line: &str) -> Option<Duration> {
         } => Some(MAIN_QUICK_SELECT_SLOW_ECHO),
         StateChange::SoundMode(_) => Some(SOUND_MODE_SLOW_ECHO),
         StateChange::DeviceDetail(DeviceDetail::SpeakerPreset(_)) => Some(SPEAKER_PRESET_ECHO),
+        StateChange::DynamicEq(_)
+        | StateChange::DynamicVolume(_)
+        | StateChange::MultEq(_)
+        | StateChange::ReferenceLevel(_) => Some(AUDYSSEY_ECHO),
         _ => None,
     }
 }

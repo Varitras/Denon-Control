@@ -2,8 +2,9 @@
 //! an application asks here first and says the reason in its own words.
 
 use denon_protocol::{
-    AudioState, Availability, DeviceDetail, DeviceDetailKind, DeviceSettings, ReceiverState,
-    SetupValue, SetupValueKind, SoundDetailKind, is_all_zone_stereo_mode, starts_all_zone_stereo,
+    AudioState, AudysseySettingKind, Availability, DeviceDetail, DeviceDetailKind, DeviceSettings,
+    ReceiverState, SetupValue, SetupValueKind, SoundDetailKind, is_all_zone_stereo_mode,
+    starts_all_zone_stereo,
 };
 
 use crate::graphic_eq::graphic_eq_refusal;
@@ -63,6 +64,29 @@ pub fn device_detail_refusal(
     }
     let is_searched = kind == DeviceDetailKind::BluetoothHeadphones && device.headphones_searched;
     is_searched.then_some(SettingRefusal::HeadphonesSearched)
+}
+
+/// Why the receiver would not take a change of an Audyssey value now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudysseyRefusal {
+    NotCalibrated,
+    DynamicEqOff,
+}
+
+/// Why the receiver would not take a change of `kind` now; whether the model takes it at all is the
+/// encoder's to say. Without an answer of the web page the calibration is not known and gives no
+/// reason.
+pub fn audyssey_refusal(
+    state: &ReceiverState,
+    kind: AudysseySettingKind,
+) -> Option<AudysseyRefusal> {
+    let audio = &state.audio;
+    if audio.audyssey_calibrated == Some(false) {
+        return Some(AudysseyRefusal::NotCalibrated);
+    }
+    let needs_dynamic_eq = kind == AudysseySettingKind::ReferenceLevel;
+    let is_off = audio.dynamic_eq == Some(false);
+    (needs_dynamic_eq && is_off).then_some(AudysseyRefusal::DynamicEqOff)
 }
 
 /// Whether the receiver takes a channel level step: with a Dirac filter on it ignored one without an
@@ -152,6 +176,46 @@ mod tests {
         let searched = Some(SettingRefusal::HeadphonesSearched);
         assert_eq!(refusal(DeviceDetailKind::BluetoothHeadphones), searched);
         assert_eq!(refusal(DeviceDetailKind::BluetoothOutput), None);
+    }
+
+    #[test]
+    fn only_the_reference_level_needs_dynamic_eq() {
+        let mut state = ReceiverState::default();
+        let reference = AudysseySettingKind::ReferenceLevel;
+        let others = [
+            AudysseySettingKind::DynamicEq,
+            AudysseySettingKind::DynamicVolume,
+            AudysseySettingKind::MultEq,
+        ];
+        for (dynamic_eq, expected) in [
+            (None, None),
+            (Some(true), None),
+            (Some(false), Some(AudysseyRefusal::DynamicEqOff)),
+        ] {
+            state.audio.dynamic_eq = dynamic_eq;
+            assert_eq!(audyssey_refusal(&state, reference), expected);
+            let refusals = others.map(|kind| audyssey_refusal(&state, kind));
+            assert_eq!(refusals, [None; 3], "{dynamic_eq:?}");
+        }
+        state.audio.audyssey_calibrated = Some(true);
+        let off = Some(AudysseyRefusal::DynamicEqOff);
+        assert_eq!(audyssey_refusal(&state, reference), off);
+    }
+
+    #[test]
+    fn audyssey_needs_a_calibration_before_anything_else() {
+        let mut state = ReceiverState::default();
+        state.audio.dynamic_eq = Some(false);
+        state.audio.audyssey_calibrated = Some(false);
+        for kind in [
+            AudysseySettingKind::DynamicEq,
+            AudysseySettingKind::DynamicVolume,
+            AudysseySettingKind::MultEq,
+            AudysseySettingKind::ReferenceLevel,
+        ] {
+            let refusal = audyssey_refusal(&state, kind);
+            assert_eq!(refusal, Some(AudysseyRefusal::NotCalibrated), "{kind:?}");
+        }
     }
 
     #[test]
