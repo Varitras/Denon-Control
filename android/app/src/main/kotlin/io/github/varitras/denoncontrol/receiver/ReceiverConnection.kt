@@ -318,9 +318,12 @@ class ReceiverConnection(
     override fun setPower(isOn: Boolean, zone: ZoneId) {
         val isMain = zone == ZoneId.MAIN
         if (isMain && notice == Notice.SwitchedOff) noticeShown(Notice.SwitchedOff)
+        // Stays the same while the receiver does, also under a new name.
+        val asked = listener
         command {
             val outcome = link.setPower(zone, isOn)
-            if (isMain && !isOn && outcome == CommandOutcome.Confirmed) tell(Notice.SwitchedOff)
+            val isSwitchedOff = isMain && !isOn && outcome == CommandOutcome.Confirmed
+            if (isSwitchedOff && listener === asked) tell(Notice.SwitchedOff)
             outcome
         }
     }
@@ -477,6 +480,8 @@ class ReceiverConnection(
         valuesAt = kept?.at
         isUnreachable = false
         told = null
+        // It offers to switch on the one left here.
+        if (notice == Notice.SwitchedOff) notice = null
         change(facts)
         scope.launch {
             if (name != null && kept == null) showLastValues(name)

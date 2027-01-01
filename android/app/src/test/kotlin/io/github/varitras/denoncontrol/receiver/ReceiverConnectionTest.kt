@@ -433,6 +433,33 @@ class ReceiverConnectionTest {
     }
 
     @Test
+    fun `the offer to switch on again goes with the receiver that was switched off`() {
+        for (isLate in listOf(false, true)) {
+            val bench = bench(LIVING_ROOM, CINEMA)
+            bench.enterOnline()
+            bench.link.powerTime = if (isLate) 1_000 else 0
+            bench.model.setPower(false)
+            bench.settle()
+            val offer = Notice.SwitchedOff.takeUnless { isLate }
+            assertEquals(offer, bench.state.notice)
+            bench.model.choose(if (bench.state.receiver == CINEMA) LIVING_ROOM else CINEMA)
+            bench.pass(2_000)
+            assertNull("confirmed late: $isLate", bench.state.notice)
+        }
+    }
+
+    @Test
+    fun `a receiver renamed meanwhile is still offered to be switched on again`() {
+        val bench = bench(LIVING_ROOM)
+        bench.enterOnline()
+        bench.link.powerTime = 1_000
+        bench.model.setPower(false)
+        bench.model.rename(LIVING_ROOM, "Kitchen") {}
+        bench.pass(2_000)
+        assertEquals(Notice.SwitchedOff, bench.state.notice)
+    }
+
+    @Test
     fun `closing the app for good ends the connection`() {
         val bench = bench(LIVING_ROOM)
         bench.enterOnline()

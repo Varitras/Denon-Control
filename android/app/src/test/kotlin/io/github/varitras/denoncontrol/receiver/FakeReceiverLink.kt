@@ -48,6 +48,9 @@ class FakeReceiverLink(vararg names: String) :
     /** Milliseconds until the receiver has taken a step of the volume. */
     var stepTime = 0L
 
+    /** Milliseconds until the receiver has confirmed that it goes on or off. */
+    var powerTime = 0L
+
     /** Milliseconds until a connection has ended. */
     var endTime = 0L
 
@@ -148,7 +151,10 @@ class FakeReceiverLink(vararg names: String) :
         return outcome
     }
 
-    override suspend fun setPower(zone: ZoneId, on: Boolean) = note("power $on", zone)
+    override suspend fun setPower(zone: ZoneId, on: Boolean): CommandOutcome {
+        delay(powerTime)
+        return note("power $on", zone)
+    }
 
     override suspend fun setMuted(zone: ZoneId, muted: Boolean) = note("muted $muted", zone)
 
