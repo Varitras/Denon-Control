@@ -10,6 +10,7 @@ mod http;
 mod sound_mode_menu;
 mod ssdp;
 mod telnet;
+mod transport;
 
 pub use ssdp::SsdpAnswer;
 
@@ -266,7 +267,11 @@ impl SimulatedReceiver {
             fixtures.heos_player_address,
             SIMULATOR_HOST,
         ));
-        let http = Arc::new(http::HttpSide::new(fixtures, Arc::clone(&telnet)));
+        let http = Arc::new(http::HttpSide::new(
+            fixtures,
+            Arc::clone(&telnet),
+            transport::Transport::new(Arc::clone(&heos)),
+        ));
         let tls = http::tls_acceptor();
         let (telnet_listener, telnet_address) = bind().await;
         let (http_listener, http_address) = bind().await;
@@ -771,6 +776,36 @@ impl SimulatedReceiver {
     pub fn inject_heos_progress(&self, position_milliseconds: u64, duration_milliseconds: u64) {
         self.heos
             .inject_progress(position_milliseconds, duration_milliseconds);
+    }
+
+    /// Whether a title offers a jump from now on, as the UPnP service tells; a station never does.
+    pub fn set_seek_offered(&self, offered: bool) {
+        self.http.transport.set_offers_seek(offered);
+    }
+
+    /// While `true`, the UPnP service offers the jump and refuses each one.
+    pub fn set_seek_refused(&self, refused: bool) {
+        self.http.transport.set_refuses_seek(refused);
+    }
+
+    /// While `false`, the UPnP service knows nothing of what plays.
+    pub fn set_transport_answering(&self, answering: bool) {
+        self.http.transport.set_answering(answering);
+    }
+
+    /// Every later answer about what plays waits `delay`; a jump is carried out before.
+    pub fn delay_transport(&self, delay: Duration) {
+        self.http.transport.set_delay(delay);
+    }
+
+    /// How often the UPnP service was asked what it offers for the title that plays.
+    pub fn seek_offer_reads(&self) -> usize {
+        self.http.transport.offer_reads()
+    }
+
+    /// The target of every jump asked for, refused ones included, in order.
+    pub fn seeks(&self) -> Vec<String> {
+        self.http.transport.seeks()
     }
 
     /// Every queue editing line received (play_queue, remove_from_queue, move_queue_item,

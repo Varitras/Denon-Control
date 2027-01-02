@@ -30,6 +30,7 @@ const PLAYERS_RESPONSE: &str = fixture!("http/heos_get_players.json");
 const NOW_PLAYING_RESPONSE: &str = fixture!("http/heos_now_playing.json");
 const MUSIC_SOURCES_RESPONSE: &str = fixture!("http/heos_get_music_sources.json");
 const LINE_END: &str = "\r\n";
+const MILLISECONDS_PER_SECOND: u64 = 1000;
 const SUCCESS: &str = "success";
 const FAILURE: &str = "fail";
 /// Error id 1 of the HEOS CLI specification.
@@ -62,6 +63,9 @@ const QUEUE_EDIT_DELAY: Duration = Duration::from_millis(50);
 /// Measured 2026-12-15: `player_queue_changed` followed the replies to `add_to_queue`,
 /// `play_preset` and `play_stream` after 22 ms.
 const PLAY_QUEUE_EVENT_DELAY: Duration = Duration::from_millis(22);
+/// The X3800H told the new place 1.3 s after a jump, as where the title stood by then
+/// (2027-01-02).
+const JUMP_TOLD_AFTER: Duration = Duration::from_millis(1300);
 const QUEUE_EDIT_COMMANDS: [&str; 5] = [
     PLAY_QUEUE_COMMAND,
     REMOVE_FROM_QUEUE_COMMAND,
@@ -88,6 +92,8 @@ struct PlayerModel {
     shuffle: String,
     queue: Vec<String>,
     position: usize,
+    /// The length of the title told last.
+    duration_milliseconds: u64,
     /// The next request of each named command answers `fail` with this text.
     failures: BTreeMap<String, String>,
     reply_delay: Duration,
@@ -117,6 +123,7 @@ impl PlayerModel {
             shuffle: SHUFFLE_OFF.to_owned(),
             queue: Vec::new(),
             position: 0,
+            duration_milliseconds: 0,
             failures: BTreeMap::new(),
             reply_delay: Duration::ZERO,
             playback_requests: Vec::new(),
@@ -283,7 +290,39 @@ impl HeosSide {
         self.inject_event(&self.event(NOW_PLAYING_CHANGED_EVENT, ""));
     }
 
+    pub(super) fn plays_station(&self) -> bool {
+        lock(&self.player).is_station()
+    }
+
+    /// Plays on from `position`, unless another title starts before the new place is told.
+    pub(super) fn jump(self: &Arc<Self>, position: Duration) {
+        let (state, title) = {
+            let player = lock(&self.player);
+            (player.state, player.now_playing.clone())
+        };
+        self.inject_event(&self.event(PLAY_STATE_CHANGED_EVENT, &format!("&{STATE_KEY}={state}")));
+        let side = Arc::clone(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(JUMP_TOLD_AFTER).await;
+            let duration = {
+                let player = lock(&side.player);
+                (player.now_playing == title).then_some(player.duration_milliseconds)
+            };
+            let Some(duration) = duration else {
+                return;
+            };
+            let played = if state == PLAY {
+                JUMP_TOLD_AFTER
+            } else {
+                Duration::ZERO
+            };
+            let position = (position + played).as_secs() * MILLISECONDS_PER_SECOND;
+            side.inject_progress(position, duration);
+        });
+    }
+
     pub(super) fn inject_progress(&self, position_milliseconds: u64, duration_milliseconds: u64) {
+        lock(&self.player).duration_milliseconds = duration_milliseconds;
         let fields = format!("&cur_pos={position_milliseconds}&duration={duration_milliseconds}");
         self.inject_event(&self.event(PROGRESS_EVENT, &fields));
     }

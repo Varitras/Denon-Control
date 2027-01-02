@@ -1,5 +1,6 @@
 mod appcommand;
 mod audyssey;
+mod av_transport;
 mod bluetooth_status;
 mod cable_test_page;
 mod capabilities;
@@ -25,6 +26,7 @@ mod menu_mask;
 mod receiver_names;
 mod setup_overview;
 mod setup_value;
+mod soap;
 mod sound_detail;
 mod sound_detail_availability;
 mod sound_mode_menu;
@@ -48,6 +50,10 @@ pub use appcommand::{
 pub use audyssey::{
     AudysseySetting, AudysseySettingKind, REFERENCE_LEVEL_DECIBELS, SETTABLE_MULT_EQ_MODES,
     parse_audyssey_setup,
+};
+pub use av_transport::{
+    AV_TRANSPORT_PATH, SEEK_ACTION, TRANSPORT_ACTIONS_ACTION, parse_seek_offered, seek_request,
+    transport_actions_request,
 };
 pub use bluetooth_status::{
     BLUETOOTH_STATUS_ACTION, BLUETOOTH_STATUS_PATH, bluetooth_status_request,

@@ -55,7 +55,9 @@ use self::sync::{
     ASKED_AHEAD_QUERIES, AskedAhead, Progress, QUICK_START_QUERIES, SYNCHRONISATION_QUERIES,
     Synchronisation, VOLUME_FIRST_QUERIES,
 };
-use crate::auxiliary::{Auxiliary, HeosSession, HeosUpdate, NOT_ONLINE, is_heos_source};
+use crate::auxiliary::{
+    Auxiliary, HeosSession, HeosUpdate, NOT_ONLINE, is_heos_source, is_session_end,
+};
 use crate::configuration::DeviceConfiguration;
 use crate::connection::{
     BACKOFF_STEPS, CONNECT_DEADLINE, ConnectionMachine, ConnectionState, LIVENESS_DEADLINE,
@@ -923,6 +925,25 @@ impl ReceiverHandle {
     pub async fn control_playback(&self, command: PlaybackCommand) -> Result<(), Error> {
         self.require_heos_source().await?;
         self.auxiliary.control_playback(command).await
+    }
+
+    /// Jumps to `position` in the title `HeosPlayback::title_revision` names, at most to its end
+    /// and in whole seconds; the playback then shows the target until HEOS tells the new place.
+    /// Refused off the HEOS source like `control_playback`, and with `Error::Unsupported` where
+    /// `HeosPlayback::can_seek` is not set. `Error::Superseded` when that title or the HEOS source
+    /// is gone.
+    pub async fn seek(&self, position: Duration, title_revision: u64) -> Result<(), Error> {
+        self.require_heos_source().await?;
+        let result = self.auxiliary.seek(position, title_revision).await;
+        // Unknown again after a lost connection, which is an error to tell.
+        let left_heos = || {
+            let source = self.snapshot().state.main.source;
+            source.is_some_and(|source| !is_heos_source(Some(&source)))
+        };
+        match result {
+            Err(error) if is_session_end(&error) && left_heos() => Err(Error::Superseded),
+            result => result,
+        }
     }
 
     /// Plays, removes or moves a queue entry, clears the queue or saves it as a playlist;
@@ -3359,8 +3380,8 @@ fn resolved(ticket: u64, confirmed: bool) -> Resolved {
     Resolved { ticket, confirmed }
 }
 
-async fn completion<Output>(
-    slot: &mut Option<Pin<Box<dyn Future<Output = Output> + Send>>>,
+pub(crate) async fn completion<Output>(
+    slot: &mut Option<Pin<Box<dyn Future<Output = Output> + Send + '_>>>,
 ) -> Output {
     match slot {
         Some(future) => future.await,

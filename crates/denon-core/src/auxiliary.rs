@@ -6,6 +6,7 @@
 mod heos_browse;
 mod heos_library;
 mod heos_playback;
+mod heos_seek;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -38,7 +39,7 @@ use crate::http::{
 use crate::queue::QueueLoad;
 
 use heos_playback::SessionRequest;
-pub(crate) use heos_playback::{HeosSession, HeosUpdate};
+pub(crate) use heos_playback::{HeosSession, HeosUpdate, is_session_end};
 
 pub(crate) const DEVICE_INFO_PATH: &str = "/goform/Deviceinfo.xml";
 pub(crate) const STATUS_LITE_PATH: &str = "/goform/formMainZone_MainZoneXmlStatusLite.xml";

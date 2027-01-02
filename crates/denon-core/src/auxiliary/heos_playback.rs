@@ -2,18 +2,22 @@
 //! HEOS source, and runs the playback commands and library requests of every handle over the
 //! same connection.
 
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use denon_protocol::{
     BrowseRequest, HeosMessage, HeosPlayback, LibraryPage, LibraryRequest, LibrarySection,
-    MediaKind, NowPlaying, PlayMode, PlaybackCommand, PlaybackEvent, QUEUE_PAGE_SIZE, QueueCommand,
-    QueueEntry,
+    MediaKind, NowPlaying, PlayMode, PlayState, PlaybackCommand, PlaybackEvent, Progress,
+    QUEUE_PAGE_SIZE, QueueCommand, QueueEntry,
 };
 use tokio::sync::{MutexGuard, mpsc, oneshot};
+use tokio::time::Instant;
 
 use super::Auxiliary;
+use super::heos_seek::Places;
+use crate::actor::completion;
 use crate::error::Error;
 use crate::heos_link::{BrowseAnswer, HeosLink};
 
@@ -33,6 +37,13 @@ static LAST_QUEUE_REVISION: AtomicU64 = AtomicU64::new(0);
 
 fn next_queue_revision() -> u64 {
     LAST_QUEUE_REVISION.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+/// Counted across all sessions, as `LAST_QUEUE_REVISION`.
+static LAST_TITLE_REVISION: AtomicU64 = AtomicU64::new(0);
+
+fn next_title_revision() -> u64 {
+    LAST_TITLE_REVISION.fetch_add(1, Ordering::Relaxed) + 1
 }
 
 pub(crate) enum SessionRequest {
@@ -64,6 +75,11 @@ pub(crate) enum SessionRequest {
     },
     ReadQueue {
         reply: oneshot::Sender<Result<Vec<QueueEntry>, Error>>,
+    },
+    Seek {
+        position: Duration,
+        title_revision: u64,
+        reply: oneshot::Sender<Result<(), Error>>,
     },
 }
 
@@ -128,9 +144,77 @@ struct Followed {
     playback: HeosPlayback,
     queue_next: usize,
     player_id: i64,
+    places: Places,
+    /// Whether the receiver was asked what it offers for this title.
+    asked_for_offer: bool,
 }
 
 impl Followed {
+    /// What was told about the title before says nothing about this one; the next progress event
+    /// names its position and length.
+    fn start_title(&mut self) {
+        self.playback.progress = None;
+        self.playback.title_revision = next_title_revision();
+        self.playback.can_seek = false;
+        self.places = Places::default();
+        self.asked_for_offer = false;
+    }
+
+    fn plays(&self) -> bool {
+        self.playback.state == PlayState::Play
+    }
+
+    /// Whether the position changed: a report of the place a jump left does not.
+    fn take_progress(&mut self, progress: Progress) -> bool {
+        let is_current = self
+            .places
+            .take(progress.position, self.plays(), Instant::now());
+        if is_current {
+            self.playback.progress = Some(progress);
+        }
+        is_current
+    }
+
+    /// The title to ask the receiver's offer for, once per title. Until HEOS told its length the
+    /// receiver may still answer for the title before, and without one there is nothing to jump
+    /// in.
+    fn take_offer_question(&mut self) -> Option<u64> {
+        let has_length = self.length().is_some();
+        if self.asked_for_offer || !has_length {
+            return None;
+        }
+        self.asked_for_offer = true;
+        Some(self.playback.title_revision)
+    }
+
+    fn length(&self) -> Option<Duration> {
+        self.playback.progress?.duration
+    }
+
+    /// Where a jump to `position` ends, if the title it is meant for still plays and takes it.
+    fn jump_target(&self, position: Duration, title_revision: u64) -> Result<Duration, Error> {
+        if self.playback.title_revision != title_revision {
+            return Err(Error::Superseded);
+        }
+        let length = self.length().filter(|_| self.playback.can_seek);
+        let Some(length) = length else {
+            return Err(Error::Unsupported(
+                "the receiver offers no jump in this title".to_owned(),
+            ));
+        };
+        // The receiver takes whole seconds, so that is where the title is afterwards.
+        Ok(Duration::from_secs(position.min(length).as_secs()))
+    }
+
+    fn jump(&mut self, target: Duration) {
+        self.places.jump(target, self.plays(), Instant::now());
+        self.playback.progress = Some(Progress {
+            position: target,
+            duration: self.length(),
+        });
+        self.playback.jump_count += 1;
+    }
+
     /// Takes a newly read queue under the next revision.
     fn take_queue(&mut self, loaded: LoadedQueue, appended: bool) {
         if !appended {
@@ -233,6 +317,24 @@ fn require_queue_unchanged(
     Ok(())
 }
 
+/// Without an answer there is no jump in this title. An answer about a title that has ended
+/// meanwhile says nothing.
+fn take_offer(
+    followed: &mut Followed,
+    title_revision: u64,
+    offered: Result<bool, Error>,
+) -> Vec<HeosUpdate> {
+    let offers = offered.unwrap_or_else(|error| {
+        tracing::debug!(%error, "what the title offers is unknown");
+        false
+    });
+    if !offers || followed.playback.title_revision != title_revision {
+        return Vec::new();
+    }
+    followed.playback.can_seek = true;
+    vec![HeosUpdate::Playback(followed.playback.clone())]
+}
+
 /// Hands `caused` to the actor; a closed channel ends the session at its next request.
 async fn publish(updates: &mpsc::Sender<HeosUpdate>, caused: Vec<HeosUpdate>) {
     for update in caused {
@@ -256,7 +358,7 @@ async fn ask_session<T>(
 }
 
 /// The session ended under a waiting request: the main zone left the HEOS source.
-pub(super) fn is_session_end(error: &Error) -> bool {
+pub(crate) fn is_session_end(error: &Error) -> bool {
     *error == ended()
 }
 
@@ -345,6 +447,17 @@ impl Auxiliary {
         .await
     }
 
+    /// Only a running session follows the title, so without one there is none to jump in.
+    pub(crate) async fn seek(&self, position: Duration, title_revision: u64) -> Result<(), Error> {
+        let session = self.session_requests().ok_or_else(ended)?;
+        let request = |reply| SessionRequest::Seek {
+            position,
+            title_revision,
+            reply,
+        };
+        ask_session(&session, request).await
+    }
+
     /// Runs a request over the actor's session when one runs, else over a connection of its
     /// own: a one-shot command startup never opens a session, and right after a switch to the
     /// HEOS source the session is not up yet.
@@ -388,10 +501,13 @@ impl Auxiliary {
                 playback: HeosPlayback {
                     state: unless_refused(link.play_state().await)?.unwrap_or_default(),
                     mode: unless_refused(link.play_mode().await)?,
+                    title_revision: next_title_revision(),
                     ..HeosPlayback::default()
                 },
                 queue_next: 0,
                 player_id: link.player_id()?,
+                places: Places::default(),
+                asked_for_offer: false,
             };
             let first_page = read_queue_pages(&mut link, 0, QUEUE_PAGE_SIZE).await;
             followed.take_queue_read(unless_refused(first_page)?);
@@ -404,8 +520,20 @@ impl Auxiliary {
         {
             return Ok(());
         }
+        // Beside everything else: the service may take its time or never answer.
+        let mut offer = None;
         loop {
+            if let Some(title) = followed.take_offer_question() {
+                offer = Some(
+                    Box::pin(async move { (title, self.read_seek_offered().await) })
+                        as Pin<Box<dyn Future<Output = _> + Send + '_>>,
+                );
+            }
             let caused = tokio::select! {
+                (title, offered) = completion(&mut offer) => {
+                    offer = None;
+                    take_offer(&mut followed, title, offered)
+                }
                 request = requests.recv() => {
                     let Some(request) = request else {
                         return Ok(());
@@ -476,12 +604,40 @@ impl Auxiliary {
                     .await;
                 answer(reply, result)
             }
+            SessionRequest::Seek {
+                position,
+                title_revision,
+                reply,
+            } => {
+                // Given back at once: the jump itself holds up no request of the other services.
+                drop(self.take_turn_after_events(link, followed, updates).await?);
+                let result = self.seek_in_title(followed, position, title_revision).await;
+                if result.is_ok() {
+                    let playback = HeosUpdate::Playback(followed.playback.clone());
+                    publish(updates, vec![playback]).await;
+                }
+                // The caller may have stopped waiting.
+                let _ = reply.send(result);
+                None
+            }
             SessionRequest::ExtendQueue { reply } => {
                 let result = self.extend_followed_queue(link, followed, updates).await;
                 answer(reply, result)
             }
         };
         broken.map_or(Ok(()), Err)
+    }
+
+    async fn seek_in_title(
+        &self,
+        followed: &mut Followed,
+        position: Duration,
+        title_revision: u64,
+    ) -> Result<(), Error> {
+        let target = followed.jump_target(position, title_revision)?;
+        self.send_seek(target).await?;
+        followed.jump(target);
+        Ok(())
     }
 
     /// Playing music fills or replaces the queue, and HEOS announces it as changed even for a
@@ -654,23 +810,25 @@ impl Auxiliary {
                 Some(mode) => mode.shuffle = shuffle,
                 None => playback.mode = self.read_mode(link).await?,
             },
-            PlaybackEvent::Progress(progress) => playback.progress = Some(progress),
+            PlaybackEvent::Progress(progress) => {
+                if !followed.take_progress(progress) {
+                    return Ok(Vec::new());
+                }
+            }
             PlaybackEvent::QueueChanged => return self.reread_queue(link, followed).await,
-            // The position belongs to the title before; the next progress event names the new
-            // one's.
             PlaybackEvent::NowPlayingChanged => {
                 let media = {
                     let _turn = self.take_heos_turn().await?;
                     unless_refused(link.now_playing().await)?.flatten()
                 };
-                playback.progress = None;
+                followed.start_title();
                 return Ok(vec![
                     HeosUpdate::Media(media),
-                    HeosUpdate::Playback(playback.clone()),
+                    HeosUpdate::Playback(followed.playback.clone()),
                 ]);
             }
         }
-        Ok(vec![HeosUpdate::Playback(playback.clone())])
+        Ok(vec![HeosUpdate::Playback(followed.playback.clone())])
     }
 }
 

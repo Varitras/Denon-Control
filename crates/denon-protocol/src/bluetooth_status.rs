@@ -3,6 +3,7 @@
 //! here the receiver says that it still looks for them (X3800H, 2026-12-26).
 
 use crate::error::ProtocolError;
+use crate::soap::soap_envelope;
 use crate::xml_tree::parse_xml_tree;
 
 pub const BLUETOOTH_STATUS_PATH: &str = "/ACT/control";
@@ -14,14 +15,7 @@ const SENDING: &str = "TX";
 const CONNECTING: &str = "CONNECTING";
 
 pub fn bluetooth_status_request() -> String {
-    concat!(
-        "<?xml version=\"1.0\"?>",
-        "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" ",
-        "s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body>",
-        "<u:GetBluetoothStatus xmlns:u=\"urn:schemas-denon-com:service:ACT:1\"/>",
-        "</s:Body></s:Envelope>"
-    )
-    .to_owned()
+    soap_envelope("<u:GetBluetoothStatus xmlns:u=\"urn:schemas-denon-com:service:ACT:1\"/>")
 }
 
 /// Whether the receiver looks for headphones it is not connected to yet.

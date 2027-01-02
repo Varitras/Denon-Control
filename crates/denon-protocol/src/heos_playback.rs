@@ -152,6 +152,15 @@ pub struct HeosPlayback {
     pub state: PlayState,
     pub mode: Option<PlayMode>,
     pub progress: Option<Progress>,
+    /// Another number for every title that starts, across HEOS connections too, so a jump meant
+    /// for one title cannot land in the next.
+    pub title_revision: u64,
+    /// The receiver offers to jump within this title. Asked once per title, after HEOS told its
+    /// length; `false` until then and without an answer.
+    pub can_seek: bool,
+    /// Counts the jumps of this program: `progress` counts from the new place again, also when
+    /// it equals the one told before.
+    pub jump_count: u64,
     /// The entries read so far, page by page from the start.
     pub queue: Vec<QueueEntry>,
     pub queue_count: usize,
