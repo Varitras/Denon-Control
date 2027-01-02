@@ -43,7 +43,7 @@ use super::pending::{
     HELD_SOURCE_PENDING_TIMEOUT_SECONDS, PENDING_TIMEOUT_SECONDS, PendingRequests, RequestId,
     SWITCH_PENDING_TIMEOUT_SECONDS,
 };
-use super::progress::ProgressAnchor;
+use super::progress::{ProgressAnchor, ToldPosition};
 use super::queue::queue_content_revision;
 use super::remote::{RemoteAvailability, availability, sends_to_the_menu};
 use super::setup_overview::{OverviewSection, SetupOverview};
@@ -318,6 +318,14 @@ impl<T> AwaitedReport<T> {
     }
 }
 
+/// A jump on its way; over once the playback counts another jump or plays another title.
+#[derive(Debug, Clone, Copy)]
+struct SentSeek {
+    position: Duration,
+    title: u64,
+    jumps_before: u64,
+}
+
 /// An undo under way: its actions go out one after another, each once the previous one is
 /// confirmed, as a change of steps waits for each confirmation.
 #[derive(Debug, Clone)]
@@ -444,7 +452,9 @@ pub struct DeviceModel {
     notice: Option<Notice>,
     progress_anchor: Option<ProgressAnchor>,
     /// The position told since the last tick, and how old it was when it was taken.
-    progress_told: Option<(Progress, Duration)>,
+    progress_told: Option<(ToldPosition, Duration)>,
+    /// The jump sent until the playback tells it, which the bar shows meanwhile.
+    sent_seek: Option<AwaitedReport<SentSeek>>,
     last_tick: Option<f64>,
     history: History,
     recordings: BTreeMap<RequestId, Recording>,
@@ -519,6 +529,7 @@ impl DeviceModel {
             notice: None,
             progress_anchor: None,
             progress_told: None,
+            sent_seek: None,
             last_tick: None,
             history: History::default(),
             recordings: BTreeMap::new(),
@@ -573,6 +584,7 @@ impl DeviceModel {
         self.end_reported_volumes();
         self.end_reported_curves();
         self.end_reported_switches();
+        self.end_reported_seek();
     }
 
     /// `snapshot` is only called for events that change the state: the core has already applied
@@ -583,10 +595,10 @@ impl DeviceModel {
         let Event::Changed(Changed::Playback(playback)) = event else {
             return;
         };
-        let told = playback.as_ref().and_then(|playback| playback.progress);
-        let is_known = told.is_some() && told == self.progress_told.map(|(progress, _)| progress);
+        let told = playback.as_ref().and_then(ToldPosition::of);
+        let is_known = told.is_some() && told == self.progress_told.map(|(told, _)| told);
         if !is_known {
-            self.progress_told = told.map(|progress| (progress, age));
+            self.progress_told = told.map(|told| (told, age));
         }
     }
 
@@ -645,6 +657,7 @@ impl DeviceModel {
         }
         // The requests of a lost connection get no report on the new one.
         self.sent_volumes.clear();
+        self.sent_seek = None;
         self.forget_curves();
         self.own_switches.clear();
         self.source_follow_up = None;
@@ -1321,6 +1334,7 @@ impl DeviceModel {
                 .retain(|_, sent| sent.request != request_id);
             self.own_switches
                 .retain(|_, switch| switch.request != request_id);
+            self.sent_seek.take_if(|sent| sent.request == request_id);
             self.give_up_curves(|sent| sent.request == request_id);
             return;
         }
@@ -1431,6 +1445,7 @@ impl DeviceModel {
         }
         self.expire_stale(now);
         self.sent_volumes.retain(|_, sent| !sent.given_up(now));
+        self.sent_seek.take_if(|sent| sent.given_up(now));
         self.give_up_curves(|sent| sent.given_up(now));
         self.own_switches.retain(|_, switch| !switch.given_up(now));
         self.expire_awaited_moves(now);
@@ -1475,6 +1490,7 @@ impl DeviceModel {
                     .unwrap_or_else(|| self.last_tick.unwrap_or_default())
             }))
             .chain(self.sent_volumes.values().map(|sent| sent.ends_at))
+            .chain(self.sent_seek.iter().map(|sent| sent.ends_at))
             .chain(self.sent_curves.values().map(|sent| sent.ends_at))
             .chain(
                 self.sendable_curves()
@@ -1532,16 +1548,66 @@ impl DeviceModel {
     /// The position to show at `now`: the reported one, advanced locally while playing.
     pub fn shown_progress(&self, now: f64) -> Option<Progress> {
         let playback = self.state.playback.as_ref()?;
-        let progress = playback.progress?;
+        let told = ToldPosition::of(playback)?;
+        let progress = told.progress;
+        if let Some(sent) = &self.sent_seek {
+            return Some(Progress {
+                position: sent.value.position,
+                duration: progress.duration,
+            });
+        }
         let position = self
             .progress_anchor
             .as_ref()
-            .filter(|anchor| anchor.describes(&progress, &playback.state))
+            .filter(|anchor| anchor.describes(&told, &playback.state))
             .map_or(progress.position, |anchor| anchor.shown(now));
         Some(Progress {
             position,
             duration: progress.duration,
         })
+    }
+
+    /// The title a jump can be made in, as `HeosPlayback::title_revision`, and how long it is.
+    pub fn title_to_seek_in(&self) -> Option<(u64, Duration)> {
+        let playback = self.state.playback.as_ref()?;
+        let length = playback.progress?.duration?;
+        let takes_jumps = playback.can_seek && self.can_control();
+        takes_jumps.then_some((playback.title_revision, length))
+    }
+
+    fn submit_seek(&mut self, title: u64, position: Duration, now: f64) -> Outcome {
+        let is_offered = self
+            .title_to_seek_in()
+            .is_some_and(|(offered, _)| offered == title);
+        let Some(playback) = self.state.playback.as_ref().filter(|_| is_offered) else {
+            return Outcome::Dropped;
+        };
+        let sent = SentSeek {
+            position,
+            title,
+            jumps_before: playback.jump_count,
+        };
+        let request =
+            self.pending
+                .register_with_timeout(ControlId::Seek, now, HEOS_TIMEOUT_SECONDS);
+        let ends_at = now + HEOS_TIMEOUT_SECONDS;
+        self.sent_seek = Some(AwaitedReport::new(request, sent, ends_at));
+        Outcome::Seek {
+            title,
+            position,
+            request,
+        }
+    }
+
+    /// The playback tells the jump, or that its title is gone.
+    fn end_reported_seek(&mut self) {
+        let playback = self.state.playback.as_ref();
+        self.sent_seek.take_if(|sent| {
+            playback.is_none_or(|playback| {
+                playback.title_revision != sent.value.title
+                    || playback.jump_count != sent.value.jumps_before
+            })
+        });
     }
 
     fn progress_moves(&self) -> bool {
@@ -1555,20 +1621,18 @@ impl DeviceModel {
         self.last_tick = Some(now);
         let told = self.progress_told.take();
         let reported = self.state.playback.as_ref().and_then(|playback| {
-            playback
-                .progress
-                .map(|progress| (progress, playback.state.clone()))
+            ToldPosition::of(playback).map(|position| (position, playback.state.clone()))
         });
-        let Some((progress, state)) = reported else {
+        let Some((position, state)) = reported else {
             self.progress_anchor = None;
             return;
         };
         let age = told
-            .filter(|(told, _)| *told == progress)
+            .filter(|(told, _)| *told == position)
             .map_or(Duration::ZERO, |(_, age)| age);
         self.progress_anchor = Some(ProgressAnchor::follow(
             self.progress_anchor.as_ref(),
-            progress,
+            position,
             age,
             state,
             now,
@@ -2117,6 +2181,9 @@ impl DeviceModel {
             self.queue_request_sessions
                 .insert(request, self.queue_session);
             return Outcome::ExtendQueue { request };
+        }
+        if let Action::Seek { title, position } = *action {
+            return self.submit_seek(title, position, now);
         }
         if let Action::Playback(command) = action {
             let request =
@@ -3765,6 +3832,147 @@ mod tests {
         tell_progress(&mut model, 203, 1.0);
         model.tick(19.0, false);
         assert_eq!(shown_seconds(&model, 19.0), 207.0);
+    }
+
+    const TITLE: u64 = 7;
+
+    fn seek(seconds: u64) -> Action {
+        Action::Seek {
+            title: TITLE,
+            position: std::time::Duration::from_secs(seconds),
+        }
+    }
+
+    fn told(title: u64, seconds: u64, jump_count: u64) -> HeosPlayback {
+        HeosPlayback {
+            state: PlayState::Play,
+            progress: Some(denon_core::Progress {
+                position: std::time::Duration::from_secs(seconds),
+                duration: Some(std::time::Duration::from_secs(200)),
+            }),
+            can_seek: true,
+            title_revision: title,
+            jump_count,
+            ..HeosPlayback::default()
+        }
+    }
+
+    fn tell_playback(model: &mut DeviceModel, playback: HeosPlayback) {
+        let mut snapshot = snapshot(ConnectionState::Online, 2);
+        snapshot.state.playback = Some(playback.clone());
+        let event = Event::Changed(Changed::Playback(Some(playback)));
+        model.note_progress_age(&event, std::time::Duration::ZERO);
+        model.apply(&event, || snapshot);
+    }
+
+    fn seekable_model() -> DeviceModel {
+        let mut model = online_model();
+        tell_playback(&mut model, told(TITLE, 50, 0));
+        model.tick(1.0, false);
+        model
+    }
+
+    fn shown_second(model: &DeviceModel, now: f64) -> u64 {
+        model
+            .shown_progress(now)
+            .expect("progress")
+            .position
+            .as_secs()
+    }
+
+    /// The result can arrive a frame before the playback that tells the jump, or after it.
+    #[test]
+    fn a_jump_shows_its_target_whichever_of_result_and_playback_comes_first() {
+        for result_first in [true, false] {
+            let mut model = seekable_model();
+            let request = send_seek(&mut model, 120);
+            assert_eq!(shown_second(&model, 2.0), 120);
+            if result_first {
+                model.on_result(request, Ok(()));
+                model.tick(2.0, false);
+                assert_eq!(shown_second(&model, 2.0), 120);
+            }
+            tell_playback(&mut model, told(TITLE, 120, 1));
+            model.tick(2.0, false);
+            assert_eq!(shown_second(&model, 2.0), 120);
+            if !result_first {
+                model.on_result(request, Ok(()));
+            }
+            assert_eq!(shown_second(&model, 5.0), 123, "{result_first}");
+            assert!(!is_pending(&model, ControlId::Seek));
+        }
+    }
+
+    fn send_seek(model: &mut DeviceModel, seconds: u64) -> RequestId {
+        let outcome = model.submit(&seek(seconds), Origin::Click, 2.0, CLOCK, false);
+        let Outcome::Seek { title, request, .. } = outcome else {
+            panic!("a jump, got {outcome:?}");
+        };
+        assert_eq!(title, TITLE);
+        request
+    }
+
+    /// Without the count of jumps the place told before would go on being counted from.
+    #[test]
+    fn a_jump_to_the_place_told_last_starts_there_again() {
+        let mut model = seekable_model();
+        assert_eq!(shown_second(&model, 9.0), 58);
+        let request = send_seek(&mut model, 50);
+        model.on_result(request, Ok(()));
+        tell_playback(&mut model, told(TITLE, 50, 1));
+        model.tick(9.0, false);
+        assert_eq!(shown_second(&model, 10.0), 51);
+    }
+
+    #[test]
+    fn a_refused_jump_shows_the_position_again_and_says_so() {
+        let mut model = seekable_model();
+        let request = send_seek(&mut model, 120);
+        model.on_result(request, Err(Error::DeviceReported("710".to_owned())));
+        assert_eq!(shown_second(&model, 3.0), 52);
+        assert_eq!(
+            model.notice(),
+            Some(&Notice::Refused(Refusal::DeviceReported))
+        );
+    }
+
+    /// The title or the source changed first: nothing went wrong.
+    #[test]
+    fn a_jump_overtaken_by_the_next_title_says_nothing() {
+        let mut model = seekable_model();
+        let request = send_seek(&mut model, 120);
+        tell_playback(&mut model, told(TITLE + 1, 3, 0));
+        model.tick(3.0, false);
+        assert_eq!(shown_second(&model, 3.0), 3);
+        model.on_result(request, Err(Error::Superseded));
+        assert_eq!(model.notice(), None);
+    }
+
+    #[test]
+    fn a_jump_for_another_title_or_without_the_offer_is_dropped() {
+        let mut next = seekable_model();
+        tell_playback(&mut next, told(TITLE + 1, 3, 0));
+        let mut without_offer = seekable_model();
+        let mut playback = told(TITLE, 50, 0);
+        playback.can_seek = false;
+        tell_playback(&mut without_offer, playback);
+        let mut offline = seekable_model();
+        offline.connection = ConnectionState::Disconnected;
+        for mut model in [next, without_offer, offline] {
+            let outcome = model.submit(&seek(120), Origin::Click, 2.0, CLOCK, false);
+            assert_eq!(outcome, Outcome::Dropped);
+            assert!(!is_pending(&model, ControlId::Seek));
+        }
+    }
+
+    /// Ctrl+Z takes back settings; the music has played on since.
+    #[test]
+    fn a_jump_is_not_in_the_history() {
+        let mut model = seekable_model();
+        let request = send_seek(&mut model, 120);
+        model.on_result(request, Ok(()));
+        assert!(entries(&model).is_empty());
+        assert_eq!(model.newest_to_undo(), None);
     }
 
     #[test]

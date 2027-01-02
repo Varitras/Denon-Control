@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use denon_core::{PlayState, Progress};
+use denon_core::{HeosPlayback, PlayState, Progress};
 
 /// The reported position plus the time since it was reported while playing, never past the
 /// duration.
@@ -14,12 +14,29 @@ pub fn shown_position(progress: &Progress, since_event: Duration, playing: bool)
         .map_or(position, |duration| position.min(duration))
 }
 
+/// A position HEOS told or a jump reached. The same one after a jump is another, or the time played
+/// before the jump would still count.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ToldPosition {
+    pub progress: Progress,
+    jump_count: u64,
+}
+
+impl ToldPosition {
+    pub fn of(playback: &HeosPlayback) -> Option<Self> {
+        Some(Self {
+            progress: playback.progress?,
+            jump_count: playback.jump_count,
+        })
+    }
+}
+
 /// Where the shown position counts from. Progress events carry no time and HEOS reports no
 /// position on pause or resume, so a state change continues from the position shown at that
 /// moment instead of the last report.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProgressAnchor {
-    reported: Progress,
+    reported: ToldPosition,
     state: PlayState,
     seen_at: f64,
     base: Duration,
@@ -31,7 +48,7 @@ impl ProgressAnchor {
     /// state change.
     pub fn follow(
         previous: Option<&Self>,
-        reported: Progress,
+        reported: ToldPosition,
         age: Duration,
         state: PlayState,
         now: f64,
@@ -40,7 +57,7 @@ impl ProgressAnchor {
             reported,
             state: state.clone(),
             seen_at: now - age.as_secs_f64(),
-            base: reported.position,
+            base: reported.progress.position,
         };
         let Some(previous) = previous.filter(|previous| previous.reported == reported) else {
             return restarted;
@@ -56,7 +73,7 @@ impl ProgressAnchor {
     }
 
     /// The anchor still describes this report and state.
-    pub fn describes(&self, reported: &Progress, state: &PlayState) -> bool {
+    pub fn describes(&self, reported: &ToldPosition, state: &PlayState) -> bool {
         self.reported == *reported && self.state == *state
     }
 
@@ -64,7 +81,7 @@ impl ProgressAnchor {
         let since_anchor = Duration::from_secs_f64((now - self.seen_at).max(0.0));
         let from_base = Progress {
             position: self.base,
-            duration: self.reported.duration,
+            duration: self.reported.progress.duration,
         };
         shown_position(&from_base, since_anchor, self.state == PlayState::Play)
     }

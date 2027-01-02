@@ -4085,6 +4085,233 @@ fn position_shows_minutes_and_seconds() {
     assert!(on_station.query_by_label("3:18").is_some());
 }
 
+const TITLE: u64 = 7;
+
+/// A title of 200 s at 50 s that takes a jump.
+fn seekable_state(state: PlayState) -> ReceiverState {
+    let mut receiver = playback_state(state, MediaKind::Track);
+    let playback = receiver.playback.as_mut().expect("playback");
+    playback.progress = Some(Progress {
+        position: Duration::from_secs(50),
+        duration: Some(Duration::from_secs(200)),
+    });
+    playback.can_seek = true;
+    playback.title_revision = TITLE;
+    receiver
+}
+
+fn position_bar<'a>(harness: &'a Harness<'_, Fixture>) -> Option<egui_kittest::Node<'a>> {
+    harness
+        .query_all_by_role_and_label(Role::Slider, english(Text::Position))
+        .next()
+}
+
+/// The place of the bar at `share` of its width.
+fn bar_at(harness: &Harness<'_, Fixture>, share: f32) -> eframe::egui::Pos2 {
+    let rect = position_bar(harness).expect("position bar").rect();
+    eframe::egui::pos2(rect.left() + rect.width() * share, rect.center().y)
+}
+
+fn jumps(harness: &Harness<'_, Fixture>) -> Vec<(u64, u64)> {
+    let actions = harness.state().actions.iter();
+    let jumps = actions.filter_map(|(_, action)| match action {
+        Action::Seek { title, position } => Some((*title, position.as_secs())),
+        _ => None,
+    });
+    jumps.collect()
+}
+
+fn playing_title(state: PlayState) -> Harness<'static, Fixture> {
+    let model = device(LIVING_ROOM, 2, true, seekable_state(state));
+    harness(vec![model], WIDE)
+}
+
+fn press(harness: &mut Harness<'_, Fixture>, at: eframe::egui::Pos2) {
+    harness.hover_at(at);
+    harness.run_steps(2);
+    harness.drag_at(at);
+    harness.run_steps(2);
+}
+
+fn move_to(harness: &mut Harness<'_, Fixture>, at: eframe::egui::Pos2) {
+    harness.hover_at(at);
+    harness.run_steps(2);
+}
+
+fn release(harness: &mut Harness<'_, Fixture>, at: eframe::egui::Pos2) {
+    harness.drop_at(at);
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+#[test]
+fn a_click_on_the_position_bar_jumps_there() {
+    for state in [PlayState::Play, PlayState::Pause] {
+        let mut harness = playing_title(state);
+        let target = bar_at(&harness, 0.75);
+        press(&mut harness, target);
+        release(&mut harness, target);
+        assert_eq!(jumps(&harness), [(TITLE, 150)]);
+    }
+}
+
+/// The receiver would play bits of every place passed.
+#[test]
+fn dragging_the_position_shows_the_target_and_jumps_once_released() {
+    let mut harness = playing_title(PlayState::Pause);
+    let (from, to) = (bar_at(&harness, 0.25), bar_at(&harness, 0.5));
+    press(&mut harness, from);
+    move_to(&mut harness, to);
+    assert!(jumps(&harness).is_empty());
+    assert!(harness.query_by_label("1:40").is_some());
+    assert!(harness.query_by_label("-1:40").is_some());
+    release(&mut harness, to);
+    assert_eq!(jumps(&harness), [(TITLE, 100)]);
+}
+
+#[test]
+fn a_drag_past_either_end_stops_there() {
+    for (beyond, expected) in [(1.5, 200), (-0.5, 0)] {
+        let mut harness = playing_title(PlayState::Pause);
+        let (from, to) = (bar_at(&harness, 0.5), bar_at(&harness, beyond));
+        press(&mut harness, from);
+        move_to(&mut harness, to);
+        release(&mut harness, to);
+        assert_eq!(jumps(&harness), [(TITLE, expected)]);
+    }
+}
+
+/// The target was chosen in a title that is over; the next one may even offer a jump already.
+#[test]
+fn a_title_change_during_the_drag_makes_no_jump_in_the_next_title() {
+    let mut harness = playing_title(PlayState::Play);
+    let (from, to) = (bar_at(&harness, 0.25), bar_at(&harness, 0.5));
+    press(&mut harness, from);
+    move_to(&mut harness, to);
+    let playback = harness.state_mut().devices[0].state.playback.as_mut();
+    playback.expect("playback").title_revision = TITLE + 1;
+    harness.run_steps(2);
+    assert!(harness.query_by_label("0:50").is_some(), "its own position");
+    move_to(&mut harness, from);
+    release(&mut harness, to);
+    assert!(jumps(&harness).is_empty());
+    // A new press counts again.
+    press(&mut harness, to);
+    release(&mut harness, to);
+    assert_eq!(jumps(&harness), [(TITLE + 1, 100)]);
+}
+
+/// The tab changed under the held pointer; coming back, its place at that moment is no choice.
+#[test]
+fn a_drag_left_behind_on_another_tab_makes_no_jump() {
+    let mut harness = playing_title(PlayState::Pause);
+    let (from, to) = (bar_at(&harness, 0.25), bar_at(&harness, 0.5));
+    press(&mut harness, from);
+    let playback = harness.state_mut().devices[0].state.playback.take();
+    release(&mut harness, to);
+    harness.state_mut().devices[0].state.playback = playback;
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(jumps(&harness).is_empty());
+}
+
+#[test]
+fn a_right_click_on_the_position_bar_does_not_jump() {
+    let mut harness = playing_title(PlayState::Pause);
+    let target = bar_at(&harness, 0.75);
+    for pressed in [true, false] {
+        harness.hover_at(target);
+        harness.event(eframe::egui::Event::PointerButton {
+            pos: target,
+            button: eframe::egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run_steps(2);
+    }
+    assert!(jumps(&harness).is_empty());
+}
+
+#[test]
+fn arrow_keys_move_the_position_by_ten_seconds() {
+    for (key, expected) in [(Key::ArrowRight, 60), (Key::ArrowLeft, 40)] {
+        let mut harness = playing_title(PlayState::Pause);
+        position_bar(&harness).expect("position bar").focus();
+        harness.run_steps(2);
+        harness.key_press(key);
+        harness.run_steps(SETTLE_FRAMES);
+        assert_eq!(jumps(&harness), [(TITLE, expected)]);
+        let focused = position_bar(&harness).expect("position bar");
+        assert!(focused.accesskit_node().is_focused(), "{key:?}");
+    }
+}
+
+/// While one jump is on its way, the presses after it add up to one more.
+#[test]
+fn arrow_keys_pressed_during_a_jump_are_sent_as_one_afterwards() {
+    let mut harness = playing_title(PlayState::Pause);
+    let request = seek_to(&mut harness, 60);
+    position_bar(&harness).expect("position bar").focus();
+    harness.run_steps(2);
+    for _ in 0..3 {
+        harness.key_press(Key::ArrowRight);
+        harness.run_steps(2);
+    }
+    assert!(jumps(&harness).is_empty());
+    assert!(harness.query_by_label("1:30").is_some());
+    harness.state_mut().devices[0].on_result(request, Ok(()));
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(jumps(&harness), [(TITLE, 90)]);
+}
+
+fn seek_to(harness: &mut Harness<'_, Fixture>, seconds: u64) -> RequestId {
+    let seek = Action::Seek {
+        title: TITLE,
+        position: Duration::from_secs(seconds),
+    };
+    let model = &mut harness.state_mut().devices[0];
+    let outcome = model.submit(&seek, Origin::Click, 0.0, CLOCK, false);
+    outcome.request().expect("a jump")
+}
+
+#[test]
+fn a_screen_reader_hears_the_position_and_can_move_it() {
+    let harness = playing_title(PlayState::Pause);
+    let bar = position_bar(&harness).expect("position bar");
+    let node = bar.accesskit_node();
+    assert_eq!(node.numeric_value(), Some(50.0));
+    assert_eq!(node.max_numeric_value(), Some(200.0));
+    assert_eq!(node.value().as_deref(), Some("0:50 / 3:20"));
+    for action in [
+        eframe::egui::accesskit::Action::Increment,
+        eframe::egui::accesskit::Action::Decrement,
+        eframe::egui::accesskit::Action::SetValue,
+    ] {
+        let offers = node.data().supports_action(action);
+        assert!(offers, "{action:?}");
+    }
+}
+
+/// As before there was a jump: a bar to look at, which takes neither pointer nor focus.
+#[test]
+fn a_title_without_the_offer_has_a_bar_to_look_at_only() {
+    let mut state = seekable_state(PlayState::Pause);
+    state.playback.as_mut().expect("playback").can_seek = false;
+    let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    assert!(position_bar(&harness).is_none());
+    let under = harness.get_by_label("0:50").rect();
+    let on_bar = eframe::egui::pos2(under.right() + 40.0, under.top() - 4.0);
+    press(&mut harness, on_bar);
+    release(&mut harness, on_bar);
+    assert!(jumps(&harness).is_empty());
+}
+
+#[test]
+fn without_a_connection_the_position_cannot_be_moved() {
+    let mut model = device(LIVING_ROOM, 2, true, seekable_state(PlayState::Pause));
+    model.connection = ConnectionState::Disconnected;
+    let harness = harness(vec![model], WIDE);
+    assert!(position_bar(&harness).is_none());
+}
+
 /// HEOS may report no title (after stop) while playback is known.
 #[test]
 fn playback_row_shows_without_now_playing_fields() {
@@ -18065,6 +18292,22 @@ fn the_layout_is_chosen_in_the_settings() {
             .order
             .is_empty()
     );
+}
+
+/// The strip's buttons and the bar beside them keep their places while a notice comes above.
+#[test]
+fn the_position_in_the_player_header_can_be_dragged() {
+    let mut model = player();
+    model.state.playback = seekable_state(PlayState::Pause).playback;
+    let mut harness = header_harness(vec![model], FIRST_WINDOW);
+    let (from, to) = (bar_at(&harness, 0.25), bar_at(&harness, 0.5));
+    press(&mut harness, from);
+    harness.state_mut().devices[0].note_undo(Notice::Unconfirmed);
+    harness.run_steps(2);
+    let to = eframe::egui::pos2(to.x, bar_at(&harness, 0.5).y);
+    move_to(&mut harness, to);
+    release(&mut harness, to);
+    assert_eq!(jumps(&harness), [(TITLE, 100)]);
 }
 
 #[test]

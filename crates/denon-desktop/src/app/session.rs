@@ -986,6 +986,14 @@ fn hand_outcome(bridge: &Bridge, model: &mut DeviceModel, outcome: Outcome, loud
         Outcome::Playback { command, request } => {
             control_playback(bridge, model, request, command);
         }
+        Outcome::Seek {
+            title,
+            position,
+            request,
+        } => {
+            let handed = bridge.seek(&model.name, request, title, position);
+            hand_over(model, request, handed);
+        }
         Outcome::Library { change, request } => {
             change_library(bridge, model, request, change);
         }

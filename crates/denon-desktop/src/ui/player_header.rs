@@ -12,6 +12,7 @@ use eframe::egui::{
 
 use super::cover::cover;
 use super::playback::{self, HeaderButtons, ROUND_PLAY_SIDE};
+use super::position_bar::{self, BarPlace};
 use super::theme::{FAMILY_SEMI_BOLD, RADIUS_SMALL, RADIUS_WINDOW, Tokens, labels};
 use super::widgets::{
     MINUS, PLUS, UNKNOWN_VALUE, focus_ring, pending_slot, pending_slot_width, text_width,
@@ -334,7 +335,7 @@ fn playing(
             let all = HeaderButtons::All;
             playback::header_buttons(ui, model, view.language, all, actions);
             ui.add_space(TIME_GAP);
-            time(ui, model, view, form);
+            time(ui, model, view, form, actions);
         } else {
             signal(ui, model, view);
         }
@@ -386,7 +387,13 @@ fn line(ui: &mut Ui, text: &str, size: f32) {
 }
 
 /// How far the title is; on a station also why two of the buttons are off.
-fn time(ui: &mut Ui, model: &DeviceModel, view: &ViewState, form: HeaderForm) {
+fn time(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    view: &ViewState,
+    form: HeaderForm,
+    actions: &mut Vec<Action>,
+) {
     let now = ui.input(|input| input.time);
     let progress = model.shown_progress(now);
     let has_buttons = model.state.playback.is_some();
@@ -398,9 +405,12 @@ fn time(ui: &mut Ui, model: &DeviceModel, view: &ViewState, form: HeaderForm) {
         && note.is_none()
         && ui.available_width() >= BAR_MINIMUM_WIDTH
     {
-        let bar_height = playback::progress_bar_height(ui);
+        let bar_height = position_bar::height(ui);
         let size = vec2(ui.available_width(), bar_height);
-        ui.allocate_ui_with_layout(size, top_down(), |ui| playback::progress_bar(ui, &progress));
+        ui.allocate_ui_with_layout(size, top_down(), |ui| {
+            let place = BarPlace::Header;
+            position_bar::show(ui, model, view.language, place, &progress, actions);
+        });
         return;
     }
     let time = progress.map(|progress| {

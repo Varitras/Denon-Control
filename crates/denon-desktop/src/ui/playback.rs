@@ -2,15 +2,15 @@
 //! position bar, each a part of its own. Draws the model and reports actions, never sends.
 
 use denon_core::{
-    HeosPlayback, MediaKind, NowPlaying, PlayState, PlaybackCommand, Progress, Repeat,
-    is_heos_source,
+    HeosPlayback, MediaKind, NowPlaying, PlayState, PlaybackCommand, Repeat, is_heos_source,
 };
 use eframe::egui::{
-    Align, Align2, Color32, CornerRadius, FontId, Layout, Rect, Response, RichText, Role, Sense,
-    StrokeKind, TextStyle, Ui, Vec2, WidgetInfo, vec2,
+    Align2, Color32, FontId, Rect, Response, RichText, Role, Sense, StrokeKind, Ui, Vec2,
+    WidgetInfo, vec2,
 };
 
 use super::player_icons::{PlayerIcon, paint_icon};
+use super::position_bar::{self, BarPlace};
 use super::theme::Tokens;
 use super::widgets::focus_ring;
 use crate::model::action::{Action, ControlId};
@@ -54,7 +54,7 @@ pub fn show_part(
         PlaybackPart::Position => {
             let now = ui.input(|input| input.time);
             if let Some(progress) = model.shown_progress(now) {
-                progress_bar(ui, &progress);
+                position_bar::show(ui, model, language, BarPlace::Card, &progress, actions);
             }
         }
     }
@@ -103,7 +103,6 @@ const ICON_SIDE: f32 = 14.0;
 /// Marks repeat one, small below and right of the repeat symbol.
 const REPEAT_ONE_MARK: &str = "1";
 const REPEAT_ONE_SIZE: f32 = 9.0;
-const BAR_HEIGHT: f32 = 4.0;
 /// The player header's round buttons.
 pub(super) const ROUND_PLAY_SIDE: f32 = 34.0;
 const ROUND_BUTTON_SIDE: f32 = 30.0;
@@ -390,44 +389,6 @@ fn paint_symbol(ui: &Ui, rect: Rect, button: &PlayerButton, resting: Color32) {
             colour,
         );
     }
-}
-
-/// How tall [`progress_bar`] is with its times below.
-pub(super) fn progress_bar_height(ui: &Ui) -> f32 {
-    BAR_HEIGHT + ui.spacing().item_spacing.y + ui.text_style_height(&TextStyle::Small)
-}
-
-/// A bar the width of the card with the elapsed time below on the left and the remaining time on
-/// the right; without a duration (a station) only the elapsed time.
-pub(super) fn progress_bar(ui: &mut Ui, progress: &Progress) {
-    let tokens = Tokens::get(ui.ctx());
-    let time = |text: String| RichText::new(text).small().color(tokens.text_dim);
-    let Some(remaining) = progress.remaining_text() else {
-        ui.label(time(progress.elapsed_text()));
-        return;
-    };
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), BAR_HEIGHT), Sense::hover());
-    let rounding = CornerRadius::same((BAR_HEIGHT / 2.0) as u8);
-    ui.painter().rect_filled(rect, rounding, tokens.rail());
-    let played = Rect::from_min_size(
-        rect.min,
-        vec2(rect.width() * played_share(progress), rect.height()),
-    );
-    ui.painter().rect_filled(played, rounding, tokens.accent);
-    ui.horizontal(|ui| {
-        ui.label(time(progress.elapsed_text()));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(time(remaining));
-        });
-    });
-}
-
-/// How much of the title has played, from 0 to 1.
-fn played_share(progress: &Progress) -> f32 {
-    let Some(duration) = progress.duration.filter(|duration| !duration.is_zero()) else {
-        return 0.0;
-    };
-    (progress.position.as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0)
 }
 
 fn repeat_name(repeat: Repeat) -> Text {

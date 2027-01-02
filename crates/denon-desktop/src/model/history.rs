@@ -1068,7 +1068,7 @@ impl Words<'_> {
                 self.named(Text::TriggerAssignments, &name)
             }
             ControlId::SourceSetup(source, field) => self.of_source(input_label(field), source),
-            ControlId::Playback => self.tr(Text::Playback),
+            ControlId::Playback | ControlId::Seek => self.tr(Text::Playback),
             ControlId::Library => self.tr(Text::Library),
             ControlId::Queue | ControlId::QueueLoad => self.tr(Text::Queue),
             ControlId::HdmiSetting(kind) => self.tr(kind.label()),

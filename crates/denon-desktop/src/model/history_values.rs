@@ -88,7 +88,9 @@ fn recorded_key(action: &Action) -> Option<GroupKey> {
         Action::SetSignalFormat { source, .. } => {
             Some(GroupKey::Hdmi(HdmiSettingKind::SignalFormat, *source))
         }
-        Action::RefreshHdmi
+        // A jump is no change to take back.
+        Action::Seek { .. }
+        | Action::RefreshHdmi
         | Action::OpenHdmiDiagnostics
         | Action::RunHdmiTest(_)
         | Action::TestHdmiCable
@@ -316,6 +318,7 @@ pub fn restore_for(model: &DeviceModel, action: &Action) -> Restore {
         }
         Action::Queue(_) => Restore::NotReversible(Text::HistoryReasonQueue),
         Action::OpenLibrary
+        | Action::Seek { .. }
         | Action::OpenGraphicEq
         | Action::ExtendQueue
         | Action::RefreshHdmi
@@ -511,6 +514,7 @@ pub fn sent_value(action: &Action) -> Option<Reported> {
         | Action::QuickSelect(_)
         | Action::Zone2QuickSelect(_)
         | Action::Playback(_)
+        | Action::Seek { .. }
         | Action::PlayLibraryItem { .. }
         | Action::PlayBrowseEntry { .. }
         | Action::AddFavourite
@@ -620,6 +624,7 @@ fn control_reported(state: &ReceiverState, control: ControlId) -> Option<Reporte
         ControlId::QuickSelect
         | ControlId::Zone2QuickSelect
         | ControlId::Playback
+        | ControlId::Seek
         | ControlId::Library
         | ControlId::Queue
         | ControlId::QueueLoad
@@ -1488,6 +1493,7 @@ mod tests {
             Action::QuickSelect(_)
             | Action::Zone2QuickSelect(_)
             | Action::Playback(_)
+            | Action::Seek { .. }
             | Action::PlayLibraryItem { .. }
             | Action::PlayBrowseEntry { .. }
             | Action::AddFavourite

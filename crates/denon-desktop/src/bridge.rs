@@ -222,6 +222,11 @@ enum Work {
         request: RequestId,
         command: PlaybackCommand,
     },
+    Seek {
+        request: RequestId,
+        title: u64,
+        position: Duration,
+    },
     /// Ends early when the sender of the receiver beside it is dropped.
     ReadOverview(OverviewRead, oneshot::Receiver<()>),
     ReadLibrary(LibrarySection),
@@ -414,6 +419,23 @@ impl Bridge {
         command: PlaybackCommand,
     ) -> Result<(), SubmitError> {
         self.queue(device, Work::Playback { request, command })
+    }
+
+    /// Jumps within the HEOS title `title`; the outcome arrives as `BridgeMessage::Result` carrying
+    /// `request`.
+    pub fn seek(
+        &self,
+        device: &str,
+        request: RequestId,
+        title: u64,
+        position: Duration,
+    ) -> Result<(), SubmitError> {
+        let work = Work::Seek {
+            request,
+            title,
+            position,
+        };
+        self.queue(device, work)
     }
 
     /// Asks the core for a read of the TVs and the HDMI signal; the values arrive as events.
@@ -711,6 +733,15 @@ async fn run_job(job: Job, outbox: Outbox) {
             device: job.device,
             request,
             result: sent(job.handle.control_playback(command).await),
+        },
+        Work::Seek {
+            request,
+            title,
+            position,
+        } => BridgeMessage::Result {
+            device: job.device,
+            request,
+            result: sent(job.handle.seek(position, title).await),
         },
         Work::Queue {
             request,
