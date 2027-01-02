@@ -39,10 +39,6 @@ import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -53,6 +49,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.core.PlaybackTask
@@ -63,41 +60,48 @@ import io.github.varitras.denoncontrol.receiver.heading
 import io.github.varitras.denoncontrol.tiles.HomeSheet
 import io.github.varitras.denoncontrol.ui.home.CoverPicture
 import io.github.varitras.denoncontrol.ui.home.HomeContent
-import io.github.varitras.denoncontrol.ui.home.PlaybackProgress
 import io.github.varitras.denoncontrol.ui.home.byLine
 import io.github.varitras.denoncontrol.ui.home.playOrPause
-import io.github.varitras.denoncontrol.ui.home.playbackPosition
 import io.github.varitras.denoncontrol.ui.home.soundLine
 import io.github.varitras.denoncontrol.ui.parts.FittingText
 import io.github.varitras.denoncontrol.ui.parts.sourceName
 import io.github.varitras.denoncontrol.ui.theme.Shapes
 import io.github.varitras.denoncontrol.ui.theme.Sizes
 import io.github.varitras.denoncontrol.ui.theme.Spacing
-import io.github.varitras.denoncontrol.ui.theme.withTabularDigits
 
 private const val OUTDATED_ALPHA = 0.5f
 private val MAIN_BUTTON = 88.dp
 private val SKIP_BUTTON = 64.dp
 
+/** Whether the queue is open above the player, and how that changes. */
+class QueueOpening(val isOpen: Boolean, val open: () -> Unit, val close: () -> Unit)
+
 /** Beside each other on a turned phone. */
 private const val COVER_SHARE = 0.42f
 
+/** Else the buttons would not fit beside the cover. */
+private val LEAST_BESIDE = 480.dp
+
+/** Smaller it would be no more than a dot above the title. */
+private val SMALLEST_COVER = 64.dp
+
 /**
- * What plays, over the whole screen. [saveStation] makes a station a favourite, `null` while that is
+ * What plays, over the whole screen; beside the library there is nothing to [close], and the way
+ * there is not needed. [saveStation] makes a station a favourite, `null` while that is
  * under way; [state] says where the connection stands, if there is anything to say.
  */
 @Composable
 fun PlayerPage(
     content: HomeContent,
-    close: () -> Unit,
+    close: (() -> Unit)?,
     saveStation: (() -> Unit)?,
+    queue: QueueOpening,
     modifier: Modifier = Modifier,
     state: @Composable () -> Unit
 ) {
     val playing = content.view.playing ?: return
-    var isQueueOpen by rememberSaveable { mutableStateOf(false) }
     Column(modifier.fillMaxSize()) {
-        Header(content, playing, close) { isQueueOpen = true }
+        Header(content, playing, close, queue.open)
         Box(Modifier.padding(horizontal = Spacing.page)) { state() }
         BoxWithConstraints(
             Modifier
@@ -105,21 +109,31 @@ fun PlayerPage(
                 .padding(horizontal = Spacing.section)
                 .alpha(if (content.isPlayingCurrent) 1f else OUTDATED_ALPHA)
         ) {
-            val isWide = maxWidth > maxHeight
+            val isWide = maxWidth > maxHeight && maxWidth >= LEAST_BESIDE
             val controls = @Composable { Controls(content, playing, saveStation) }
-            if (isWide) BesideCover(content, controls) else BelowCover(content, controls)
+            if (isWide) BesideCover(content, controls) else BelowCover(content, maxHeight, controls)
         }
     }
-    if (isQueueOpen) QueueSheet(content, playing) { isQueueOpen = false }
+    if (queue.isOpen) QueueSheet(content, playing, queue.close)
 }
 
 @Composable
-private fun Header(content: HomeContent, playing: PlayingView, close: () -> Unit, openQueue: () -> Unit) = Row(
+private fun Header(content: HomeContent, playing: PlayingView, close: (() -> Unit)?, openQueue: () -> Unit) = Row(
     // The pictures of the buttons, not their edges, stand in line with what is below.
     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = Spacing.gap),
     verticalAlignment = Alignment.CenterVertically
 ) {
-    IconButton(close) { Icon(Icons.Rounded.KeyboardArrowDown, stringResource(R.string.player_close), LARGE_ICON) }
+    // One that HEOS has not sent yet can be asked for there.
+    val hasQueue = playing.queueTotal > 0u || playing.queueStale
+    when {
+        close != null ->
+            IconButton(close) {
+                Icon(Icons.Rounded.KeyboardArrowDown, stringResource(R.string.player_close), LARGE_ICON)
+            }
+
+        // Keeps the source in the middle.
+        hasQueue -> Spacer(Modifier.size(Sizes.touch))
+    }
     val source = content.view.main.source?.let { sourceName(it) }
     val names = listOfNotNull(source, playing.service).distinct()
     val style = MaterialTheme.typography.titleMedium
@@ -143,20 +157,25 @@ private fun Header(content: HomeContent, playing: PlayingView, close: () -> Unit
         )
         Icon(Icons.Rounded.ArrowDropDown, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    IconButton(content.navigation.openLibrary) { Icon(Icons.Rounded.LibraryMusic, stringResource(R.string.library)) }
-    if (playing.queueTotal == 0u) return@Row
+    if (close != null) {
+        IconButton(content.navigation.openLibrary) {
+            Icon(Icons.Rounded.LibraryMusic, stringResource(R.string.library))
+        }
+    }
+    if (!hasQueue) return@Row
     IconButton(openQueue) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, stringResource(R.string.queue)) }
 }
 
 private val LARGE_ICON = Modifier.size(32.dp)
 
+/** The cover has what the controls leave of the [height]; where that is nothing, the page scrolls. */
 @Composable
-private fun BelowCover(content: HomeContent, controls: @Composable () -> Unit) = Column(
-    Modifier.fillMaxSize(),
+private fun BelowCover(content: HomeContent, height: Dp, controls: @Composable () -> Unit) = Column(
+    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = height),
     horizontalAlignment = Alignment.CenterHorizontally
 ) {
-    Box(Modifier.weight(1f).padding(vertical = Spacing.page), Alignment.Center) {
-        Cover(content, Modifier.aspectRatio(1f))
+    BoxWithConstraints(Modifier.weight(1f).padding(vertical = Spacing.page), Alignment.Center) {
+        if (maxHeight >= SMALLEST_COVER) Cover(content, Modifier.aspectRatio(1f))
     }
     controls()
     Spacer(Modifier.height(Spacing.section * 2))
@@ -202,35 +221,8 @@ private fun Controls(content: HomeContent, playing: PlayingView, saveStation: ((
             }
         }
     }
-    Progress(content, playing)
+    PlaybackTimeline(content, playing)
     Buttons(content, playing)
-}
-
-/** Nothing for a station, which has neither beginning nor end. */
-@Composable
-private fun Progress(content: HomeContent, playing: PlayingView) {
-    val duration = playing.durationMs?.toLong()?.takeIf { it > 0 } ?: return
-    val position by playbackPosition(content, playing)
-    val shown = position.coerceIn(0, duration)
-    val spoken = stringResource(R.string.position_of, timeText(shown), timeText(duration))
-    Column(Modifier.semantics(mergeDescendants = true) { stateDescription = spoken }) {
-        PlaybackProgress { shown.toFloat() / duration }
-        Row(Modifier.fillMaxWidth().padding(top = 6.dp), Arrangement.SpaceBetween) {
-            val style = MaterialTheme.typography.labelMedium.withTabularDigits
-            val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-            Text(timeText(shown), color = quiet, style = style)
-            Text(timeText(duration), color = quiet, style = style)
-        }
-    }
-}
-
-private const val SECOND = 1_000L
-private const val MINUTE = 60L
-
-/** Minutes and seconds, also beyond an hour. */
-internal fun timeText(milliseconds: Long): String {
-    val seconds = milliseconds / SECOND
-    return "${seconds / MINUTE}:${(seconds % MINUTE).toString().padStart(2, '0')}"
 }
 
 /** A station has nothing to skip, shuffle or repeat. */

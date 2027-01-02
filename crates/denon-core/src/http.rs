@@ -37,6 +37,8 @@ const HTTPS_SCHEME: &str = "https";
 /// Answers on both generations and is cheap: the zone power flags.
 const WEB_CONTROL_PROBE_PATH: &str = "/ajax/globals/get_config?type=4";
 const XML_CONTENT_TYPE: &str = "text/xml";
+/// The probes of both UPnP services (2026-11-15, 2027-01-02) named the character set.
+const SOAP_CONTENT_TYPE: &str = "text/xml; charset=\"utf-8\"";
 const SOAP_ACTION_HEADER: &str = "SOAPACTION";
 
 pub(crate) struct DeviceHttp {
@@ -105,7 +107,7 @@ impl DeviceHttp {
         let response = self
             .client
             .post(url)
-            .header(reqwest::header::CONTENT_TYPE, XML_CONTENT_TYPE)
+            .header(reqwest::header::CONTENT_TYPE, SOAP_CONTENT_TYPE)
             .header(SOAP_ACTION_HEADER, action)
             .body(body)
             .send()

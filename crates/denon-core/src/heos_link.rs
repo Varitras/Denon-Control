@@ -9,15 +9,17 @@ use std::time::Duration;
 use denon_protocol::{
     BrowsePage, BrowseRequest, ENABLE_CHANGE_EVENTS, GET_MUSIC_SOURCES_COMMAND,
     GET_NOW_PLAYING_COMMAND, GET_PLAY_MODE_COMMAND, GET_PLAY_STATE_COMMAND, GET_PLAYERS_COMMAND,
-    HEOS_SCHEME, HeosMessage, HeosPlayer, HeosResult, LibraryItem, LibraryPage, LibraryRequest,
-    LibrarySection, MediaKind, MusicSource, MusicSources, NowPlaying, PLAYER_ID_KEY, PlayMode,
-    PlayState, PlaybackCommand, QueueCommand, QueuePage, REGISTER_FOR_CHANGE_EVENTS_COMMAND,
-    SearchCriterion, heos_browse_page, heos_library_page, heos_music_source_list,
-    heos_music_sources, heos_now_playing, heos_play_mode, heos_play_state, heos_players,
-    heos_queue, heos_search_criteria, heos_search_page, parse_heos_line, queue_page_request,
+    GET_QUEUE_COMMAND, HEOS_SCHEME, HeosMessage, HeosPlayer, HeosResult, LibraryItem, LibraryPage,
+    LibraryRequest, LibrarySection, MediaKind, MusicSource, MusicSources, NowPlaying,
+    PLAYER_ID_KEY, PlayMode, PlayState, PlaybackCommand, QUEUE_PAGE_SIZE, QueueCommand, QueuePage,
+    REGISTER_FOR_CHANGE_EVENTS_COMMAND, SearchCriterion, heos_browse_page, heos_library_page,
+    heos_music_source_list, heos_music_sources, heos_now_playing, heos_play_mode, heos_play_state,
+    heos_players, heos_queue, heos_search_criteria, heos_search_page, parse_heos_line,
+    queue_page_request, queue_range,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::time::{Instant, timeout_at};
 
 use crate::connection::CONNECT_DEADLINE;
 use crate::error::Error;
@@ -27,6 +29,8 @@ pub(crate) const HEOS_PORT: u16 = 1255;
 /// Measured answers take about 1 ms; a silent peer or resolver must not hold the auxiliary
 /// turn forever.
 pub const HEOS_REPLY_DEADLINE: Duration = Duration::from_secs(3);
+/// For a question HEOS said "command under process" to; observed 2027-01-02: answer after 20 s.
+const UNDER_PROCESS_DEADLINE: Duration = Duration::from_secs(30);
 /// `player/get_players` lists every HEOS device of the network; a line beyond this size is a
 /// broken peer, not a large household.
 const MAXIMUM_LINE_LENGTH: u64 = 256 * 1024;
@@ -51,12 +55,39 @@ pub(crate) enum BrowseAnswer {
     Done,
 }
 
+/// What comes over the connection besides the replies `request` waits for.
+#[derive(Debug, PartialEq)]
+pub(crate) enum LinkEvent {
+    Told(HeosMessage),
+    Queue(QueueAnswer),
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum QueueAnswer {
+    /// HEOS took the question and needs longer; the page is still to come.
+    UnderProcess,
+    /// The page, or why there is none; the connection goes on either way.
+    Page(Result<QueuePage, Error>),
+}
+
+type QueueRange = (usize, usize);
+
+/// The one question for a page of the queue that is on its way.
+struct QueueQuestion {
+    range: QueueRange,
+    is_under_process: bool,
+    deadline: Instant,
+}
+
 pub(crate) struct HeosLink {
     reader: BufReader<OwnedReadHalf>,
     writer: OwnedWriteHalf,
-    /// Events that arrived while a reply was awaited, oldest first; `next_event` hands them
-    /// out before reading on.
-    pending_events: VecDeque<HeosMessage>,
+    /// What arrived while a reply was awaited, oldest first; `next_event` hands it out before
+    /// reading on.
+    pending_events: VecDeque<LinkEvent>,
+    queue_question: Option<QueueQuestion>,
+    /// What the questions given up asked for: their answers may still come.
+    unanswered_ranges: Vec<QueueRange>,
     /// The bytes of a line not complete yet, kept here so a read cancelled by `select!` loses
     /// nothing.
     partial_line: Vec<u8>,
@@ -70,13 +101,17 @@ impl HeosLink {
     pub(crate) async fn connect(host: &str, port: u16) -> Result<Self, Error> {
         let stream = tokio::time::timeout(CONNECT_DEADLINE, connect_first(host, port))
             .await
-            .map_err(|_| Error::Connection(format!("HEOS connect took over {CONNECT_DEADLINE:?}")))?
-            .map_err(|error| Error::Connection(format!("HEOS connect: {error}")))?;
+            .map_err(|_| {
+                Error::HeosConnection(format!("HEOS connect took over {CONNECT_DEADLINE:?}"))
+            })?
+            .map_err(|error| Error::HeosConnection(format!("HEOS connect: {error}")))?;
         let (reader, writer) = stream.into_split();
         Ok(Self {
             reader: BufReader::new(reader),
             writer,
             pending_events: VecDeque::new(),
+            queue_question: None,
+            unanswered_ranges: Vec::new(),
             partial_line: Vec::new(),
             player_id: None,
             music_sources: None,
@@ -97,11 +132,11 @@ impl HeosLink {
         )
         .await
         .map_err(|_| {
-            Error::Connection(format!(
+            Error::HeosConnection(format!(
                 "resolving the receiver took over {HEOS_REPLY_DEADLINE:?}"
             ))
         })?
-        .map_err(|error| Error::Connection(format!("resolving the receiver: {error}")))?;
+        .map_err(|error| Error::HeosConnection(format!("resolving the receiver: {error}")))?;
         let addresses: HashSet<IpAddr> = resolved.map(|address| address.ip()).collect();
         let player = self.players().await?.into_iter().find(|player| {
             player
@@ -131,7 +166,7 @@ impl HeosLink {
             // The name is a label only: a refused source list leaves it unknown.
             playing.source_name = match self.music_sources().await {
                 Ok(names) => names.get(&source_id).cloned(),
-                Err(error @ (Error::Connection(_) | Error::Shutdown)) => return Err(error),
+                Err(error @ (Error::HeosConnection(_) | Error::Shutdown)) => return Err(error),
                 Err(error) => {
                     tracing::debug!(%error, "HEOS music sources unavailable");
                     None
@@ -183,19 +218,61 @@ impl HeosLink {
         Ok(heos_play_mode(&reply)?)
     }
 
-    /// The page of the queue that starts at place `start`.
+    /// Asks for the page of the queue that starts at place `start`; `next_event` brings the answer.
+    /// The caller asks one question at a time. While an answer given up may still come, the next
+    /// question asks for another number of places, by which HEOS tells the answers apart.
+    pub(crate) async fn ask_queue_page(&mut self, start: usize) -> Result<(), Error> {
+        let places = start..start + QUEUE_PAGE_SIZE;
+        let last = places
+            .rev()
+            .find(|last| !self.unanswered_ranges.contains(&(start, *last)))
+            .ok_or_else(|| Error::HeosConnection("no queue read was answered".to_owned()))?;
+        let request = queue_page_request(self.own_player_id()?, start, last);
+        self.send(&request).await?;
+        self.queue_question = Some(QueueQuestion {
+            range: (start, last),
+            is_under_process: false,
+            deadline: Instant::now() + HEOS_REPLY_DEADLINE,
+        });
+        Ok(())
+    }
+
+    /// `ask_queue_page` for a connection that does nothing else meanwhile.
     pub(crate) async fn queue_page(&mut self, start: usize) -> Result<QueuePage, Error> {
-        let reply = self
-            .request(&queue_page_request(self.own_player_id()?, start))
-            .await?;
-        let page = heos_queue(&reply)?;
-        if page.start != start {
-            return Err(Error::Malformed(format!(
-                "queue page from place {} instead of {start}",
-                page.start
-            )));
+        self.ask_queue_page(start).await?;
+        loop {
+            if let LinkEvent::Queue(QueueAnswer::Page(page)) = self.next_event().await? {
+                return page;
+            }
         }
-        Ok(page)
+    }
+
+    /// The answer a reply to `get_queue` gives to the question on its way; `None` for one to a
+    /// question given up. Between the two it never guesses.
+    fn queue_answer(&mut self, reply: HeosMessage) -> Option<QueueAnswer> {
+        if is_under_process(&reply) {
+            let question = self.queue_question.as_mut()?;
+            if question.is_under_process {
+                return None;
+            }
+            question.is_under_process = true;
+            question.deadline = Instant::now() + UNDER_PROCESS_DEADLINE;
+            return Some(QueueAnswer::UnderProcess);
+        }
+        let told = queue_range(&reply);
+        let asked = self.queue_question.as_ref().map(|question| question.range);
+        let is_late = !self.unanswered_ranges.is_empty() && told != asked;
+        if is_late || asked.is_none() {
+            let of_question = |range: &QueueRange| Some(*range) == told;
+            let late = self.unanswered_ranges.iter().position(of_question);
+            if !self.unanswered_ranges.is_empty() {
+                self.unanswered_ranges.remove(late.unwrap_or_default());
+            }
+            tracing::debug!("a queue answer came too late");
+            return None;
+        }
+        let (start, _) = self.queue_question.take()?.range;
+        Some(QueueAnswer::Page(queue_page_from(reply, start)))
     }
 
     /// HEOS confirms a queue edit with its reply; the queue itself changes shortly after.
@@ -284,17 +361,40 @@ impl HeosLink {
     }
 
     /// The next event: one that arrived during a reply first, then the connection's next line.
+    /// Ends the question for a page of the queue, too, once it was waited for long enough.
     /// Cancel-safe, so it can wait in `select!` beside the command channel.
-    pub(crate) async fn next_event(&mut self) -> Result<HeosMessage, Error> {
+    pub(crate) async fn next_event(&mut self) -> Result<LinkEvent, Error> {
         if let Some(event) = self.pending_events.pop_front() {
             return Ok(event);
         }
         loop {
-            let message = self.next_message().await?;
+            let deadline = self.queue_question.as_ref().map(|asked| asked.deadline);
+            let message = match deadline {
+                None => self.next_message().await?,
+                Some(deadline) => {
+                    let Ok(message) = timeout_at(deadline, self.next_message()).await else {
+                        return Ok(LinkEvent::Queue(self.give_up_queue_question()));
+                    };
+                    message?
+                }
+            };
             if matches!(message, HeosMessage::Event { .. }) {
-                return Ok(message);
+                return Ok(LinkEvent::Told(message));
+            }
+            if is_queue_reply(&message)
+                && let Some(answer) = self.queue_answer(message)
+            {
+                return Ok(LinkEvent::Queue(answer));
             }
         }
+    }
+
+    fn give_up_queue_question(&mut self) -> QueueAnswer {
+        let asked = self.queue_question.take().map(|question| question.range);
+        self.unanswered_ranges.extend(asked);
+        QueueAnswer::Page(Err(Error::Unconfirmed {
+            command: GET_QUEUE_COMMAND.to_owned(),
+        }))
     }
 
     pub(crate) fn player_id(&self) -> Result<i64, Error> {
@@ -306,20 +406,24 @@ impl HeosLink {
             .ok_or_else(|| Error::Unsupported("the receiver's HEOS player is unknown".to_owned()))
     }
 
-    async fn request(&mut self, command: &str) -> Result<HeosMessage, Error> {
+    async fn send(&mut self, command: &str) -> Result<(), Error> {
         let line = format!("{HEOS_SCHEME}{command}\r\n");
         // A peer that stops reading fills the socket buffer; the write must not hold the turn.
         tokio::time::timeout(HEOS_REPLY_DEADLINE, self.writer.write_all(line.as_bytes()))
             .await
             .map_err(|_| {
-                Error::Connection(format!("HEOS write took over {HEOS_REPLY_DEADLINE:?}"))
+                Error::HeosConnection(format!("HEOS write took over {HEOS_REPLY_DEADLINE:?}"))
             })?
-            .map_err(|error| Error::Connection(format!("HEOS write: {error}")))?;
+            .map_err(|error| Error::HeosConnection(format!("HEOS write: {error}")))
+    }
+
+    async fn request(&mut self, command: &str) -> Result<HeosMessage, Error> {
+        self.send(command).await?;
         let name = command.split_once('?').map_or(command, |(name, _)| name);
         let reply = tokio::time::timeout(HEOS_REPLY_DEADLINE, self.reply_to(name))
             .await
             .map_err(|_| {
-                Error::Connection(format!(
+                Error::HeosConnection(format!(
                     "HEOS {name} unanswered for {HEOS_REPLY_DEADLINE:?}"
                 ))
             })??;
@@ -334,36 +438,15 @@ impl HeosLink {
                 self.keep_event(message)?;
                 continue;
             }
-            let HeosMessage::Reply {
-                command,
-                result,
-                message: fields,
-                ..
-            } = &message
-            else {
-                continue;
-            };
-            if command != name || fields.contains_key(UNDER_PROCESS) {
+            if is_queue_reply(&message) {
+                let answer = self.queue_answer(message).map(LinkEvent::Queue);
+                self.pending_events.extend(answer);
                 continue;
             }
-            // A matching name alone proves nothing: a reply without a result, or with one this
-            // program does not know, confirms no command.
-            return match result {
-                HeosResult::Success => Ok(message),
-                HeosResult::Failure => {
-                    let reason = fields.get(ERROR_TEXT_KEY).cloned().unwrap_or_default();
-                    let reason = format!("HEOS {name}: {reason}");
-                    let signed_out =
-                        fields.get(ERROR_ID_KEY).map(String::as_str) == Some(SIGNED_OUT_ERROR_ID);
-                    if signed_out {
-                        return Err(Error::HeosSignedOut(reason));
-                    }
-                    Err(Error::DeviceReported(reason))
-                }
-                HeosResult::Unknown(_) => Err(Error::Malformed(format!(
-                    "HEOS {name}: reply without a success result"
-                ))),
-            };
+            let answers = matches!(&message, HeosMessage::Reply { command, .. } if command == name);
+            if answers && !is_under_process(&message) {
+                return confirmed(message);
+            }
         }
     }
 
@@ -371,11 +454,12 @@ impl HeosLink {
     /// in a row (probe 2026-10-28), and each would cause the same read. An equal event after a
     /// different one is kept, or play, pause, play would end on pause.
     fn keep_event(&mut self, event: HeosMessage) -> Result<(), Error> {
+        let event = LinkEvent::Told(event);
         if self.pending_events.back() == Some(&event) {
             return Ok(());
         }
         if self.pending_events.len() >= MAXIMUM_PENDING_EVENTS {
-            return Err(Error::Connection(format!(
+            return Err(Error::HeosConnection(format!(
                 "HEOS sent over {MAXIMUM_PENDING_EVENTS} events during one reply"
             )));
         }
@@ -389,21 +473,71 @@ impl HeosLink {
             .take(room)
             .read_until(LINE_END, &mut self.partial_line)
             .await
-            .map_err(|error| Error::Connection(format!("HEOS read: {error}")))?;
+            .map_err(|error| Error::HeosConnection(format!("HEOS read: {error}")))?;
         let bytes = std::mem::take(&mut self.partial_line);
         if count == 0 && bytes.is_empty() {
-            return Err(Error::Connection("HEOS connection closed".to_owned()));
+            return Err(Error::HeosConnection("HEOS connection closed".to_owned()));
         }
         if bytes.last() != Some(&LINE_END) {
-            return Err(Error::Connection(
+            return Err(Error::HeosConnection(
                 "HEOS line too long or cut off".to_owned(),
             ));
         }
         // An unreadable line means the stream is out of step, not that one request was refused:
         // the session ends and reconnects.
-        parse_heos_line(&String::from_utf8_lossy(&bytes))
-            .map_err(|error| Error::Connection(format!("HEOS sent an unreadable line: {error}")))
+        parse_heos_line(&String::from_utf8_lossy(&bytes)).map_err(|error| {
+            Error::HeosConnection(format!("HEOS sent an unreadable line: {error}"))
+        })
     }
+}
+
+fn is_queue_reply(message: &HeosMessage) -> bool {
+    matches!(message, HeosMessage::Reply { command, .. } if command == GET_QUEUE_COMMAND)
+}
+
+fn is_under_process(message: &HeosMessage) -> bool {
+    matches!(message, HeosMessage::Reply { message, .. } if message.contains_key(UNDER_PROCESS))
+}
+
+/// A matching name alone proves nothing: a reply without a result, or with one this program does
+/// not know, confirms no command.
+fn confirmed(reply: HeosMessage) -> Result<HeosMessage, Error> {
+    let HeosMessage::Reply {
+        command: name,
+        result,
+        message: fields,
+        ..
+    } = &reply
+    else {
+        return Err(Error::Malformed("an event is no reply".to_owned()));
+    };
+    match result {
+        HeosResult::Success => Ok(reply),
+        HeosResult::Failure => {
+            let reason = fields.get(ERROR_TEXT_KEY).cloned().unwrap_or_default();
+            let reason = format!("HEOS {name}: {reason}");
+            let signed_out =
+                fields.get(ERROR_ID_KEY).map(String::as_str) == Some(SIGNED_OUT_ERROR_ID);
+            if signed_out {
+                return Err(Error::HeosSignedOut(reason));
+            }
+            Err(Error::DeviceReported(reason))
+        }
+        HeosResult::Unknown(_) => Err(Error::Malformed(format!(
+            "HEOS {name}: reply without a success result"
+        ))),
+    }
+}
+
+fn queue_page_from(reply: HeosMessage, start: usize) -> Result<QueuePage, Error> {
+    let page = heos_queue(&confirmed(reply)?)?;
+    if page.start != start {
+        return Err(Error::Malformed(format!(
+            "queue page from place {} instead of {start}",
+            page.start
+        )));
+    }
+    Ok(page)
 }
 
 /// `play_preset` names a place, so the place is checked against a fresh read right before.
@@ -502,7 +636,7 @@ mod tests {
         let mut link = HeosLink::connect("127.0.0.1", port).await.expect("connect");
         link.find_own_player("127.0.0.1").await.expect("own player");
         let read = link.now_playing().await;
-        assert!(matches!(read, Err(Error::Connection(_))), "{read:?}");
+        assert!(matches!(read, Err(Error::HeosConnection(_))), "{read:?}");
         assert_eq!(link.music_sources, None);
     }
 

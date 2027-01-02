@@ -404,10 +404,15 @@ fn failed(detail: String) -> MusicError {
 /// connection of its own, so its failure says nothing about the receiver's: that is `is_online`.
 fn music_error(error: Error, is_online: bool) -> MusicError {
     match error {
-        Error::Connection(_) | Error::Unconfirmed { .. } if is_online => MusicError::NoAnswer,
-        Error::Connection(_) | Error::Unconfirmed { .. } | Error::Shutdown => {
-            MusicError::NotConnected
+        Error::Connection(_) | Error::HeosConnection(_) | Error::Unconfirmed { .. }
+            if is_online =>
+        {
+            MusicError::NoAnswer
         }
+        Error::Connection(_)
+        | Error::HeosConnection(_)
+        | Error::Unconfirmed { .. }
+        | Error::Shutdown => MusicError::NotConnected,
         Error::HeosSignedOut(_) => MusicError::SignedOut,
         Error::HeosServiceUnavailable(_) => MusicError::ServiceSignedOut,
         Error::FavouriteMoved(_) | Error::QueueChanged(_) => MusicError::Changed,

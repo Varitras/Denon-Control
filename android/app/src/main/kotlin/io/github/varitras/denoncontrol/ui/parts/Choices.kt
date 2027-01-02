@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -37,7 +38,7 @@ import androidx.compose.ui.unit.max
 import io.github.varitras.denoncontrol.ui.theme.Shapes
 import io.github.varitras.denoncontrol.ui.theme.Sizes
 
-private const val NAME_LINES = 2
+internal const val NAME_LINES = 2
 
 /** More would be hard to hit. */
 private const val MOST_BESIDE = 6
@@ -108,12 +109,12 @@ private fun ChoiceButton(choice: Choice, modifier: Modifier) {
 @Composable
 fun ChoiceStrip(choices: List<Choice>, modifier: Modifier = Modifier) = ChoiceBlock(listOf(choices), modifier)
 
-private val NAME_MARGIN = 2.dp
+internal val NAME_MARGIN = 2.dp
 
 /** A [ChoiceStrip], or the choices below one another when their names have no room beside each other. */
 @Composable
 fun ChoiceList(choices: List<Choice>) = BoxWithConstraints {
-    val fits = mostBeside(choices, maxWidth, listOf(choices.size)) == choices.size
+    val fits = mostBeside(choices.map { it.names.first() }, roomFor(maxWidth), listOf(choices.size)) == choices.size
     ChoiceBlock(if (fits) listOf(choices) else choices.map(::listOf))
 }
 
@@ -121,26 +122,33 @@ fun ChoiceList(choices: List<Choice>) = BoxWithConstraints {
 @Composable
 fun ChoiceGrid(choices: List<Choice>, modifier: Modifier = Modifier) = BoxWithConstraints(modifier) {
     if (choices.isEmpty()) return@BoxWithConstraints
-    val columns = mostBeside(choices, maxWidth, evenColumns(choices.size))
+    val columns = mostBeside(choices.map { it.names.first() }, roomFor(maxWidth), evenColumns(choices.size))
     ChoiceBlock(choices.chunked(columns), columns = columns)
 }
 
 /** The most first; of those with as many rows only the one whose last row is the fullest. */
-private fun evenColumns(count: Int): List<Int> =
-    (minOf(count, MOST_BESIDE) downTo 1).map { columns -> ceilDivided(count, ceilDivided(count, columns)) }.distinct()
+internal fun evenColumns(count: Int, most: Int = MOST_BESIDE): List<Int> =
+    (minOf(count, most) downTo 1).map { columns -> ceilDivided(count, ceilDivided(count, columns)) }.distinct()
 
 private fun ceilDivided(count: Int, by: Int) = (count + by - 1) / by
 
-/** The first number of [columns] with which every name has room in [width], else 1. */
+/** What a block [width] wide leaves for its choices. */
+private fun roomFor(width: Dp) = width - CHOICE_PADDING * 2
+
+/** The first number of [columns] with which every one of [names] has room in [width], else 1. */
 @Composable
-private fun mostBeside(choices: List<Choice>, width: Dp, columns: List<Int>): Int {
+internal fun mostBeside(
+    names: List<String>,
+    width: Dp,
+    columns: List<Int>,
+    style: TextStyle = MaterialTheme.typography.labelLarge,
+    gap: Dp = CHOICE_GAP
+): Int {
     val measurer = rememberMeasurer()
     val density = LocalDensity.current
-    val style = MaterialTheme.typography.labelLarge
-    val names = choices.map { it.names.first() }
-    return remember(measurer, density, style, width, names, columns) {
+    return remember(measurer, density, style, width, names, columns, gap) {
         columns.firstOrNull { count ->
-            val each = (width - CHOICE_PADDING * 2 - CHOICE_GAP * (count - 1)) / count - NAME_MARGIN * 2
+            val each = (width - gap * (count - 1)) / count - NAME_MARGIN * 2
             val space = Constraints(maxWidth = with(density) { each.roundToPx() })
             names.all { measurer.fitsWell(it, style, TextRoom(space, NAME_LINES, density)) }
         } ?: 1

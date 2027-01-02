@@ -30,9 +30,13 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 import io.github.varitras.denoncontrol.ui.parts.Centred
 import io.github.varitras.denoncontrol.ui.parts.FittingText
 import io.github.varitras.denoncontrol.ui.theme.Spacing
@@ -57,6 +61,11 @@ internal fun frameShape(width: Dp, height: Dp): FrameShape = when {
     height < LEAST_HIGH -> FrameShape.Low
     else -> FrameShape.Wide
 }
+
+/** Of the app, which may have only a part of the screen. */
+@Composable
+internal fun windowSize(): DpSize =
+    with(LocalDensity.current) { LocalWindowInfo.current.containerSize.toSize().toDpSize() }
 
 /** What stands around a page; each is told how it is laid out. */
 class Surroundings(
@@ -117,7 +126,7 @@ fun PageBar(current: Page, choose: (Page) -> Unit) = NavigationBar(
 @Composable
 private fun PageName(page: Page) = FittingText(stringResource(page.label), LocalTextStyle.current)
 
-private val RAIL_WIDTH = 80.dp
+internal val RAIL_WIDTH = 80.dp
 
 /** The same at the side; in large type it scrolls. */
 @Composable

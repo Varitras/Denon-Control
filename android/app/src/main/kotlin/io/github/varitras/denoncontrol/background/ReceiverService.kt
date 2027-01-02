@@ -143,6 +143,12 @@ class ReceiverService : Service() {
         }
     }
 
+    private fun seek(titleNumber: ULong?, positionMs: Long) {
+        if (titleNumber != null) connection.seek(titleNumber, positionMs)
+        // Also when nothing came of it: the card waits for the place to show.
+        pace.due()
+    }
+
     private fun screenWentOn() {
         isScreenOn = true
         end.screenWentOn(SystemClock.elapsedRealtime(), SystemClock.uptimeMillis())
@@ -218,7 +224,8 @@ class ReceiverService : Service() {
             this,
             ::press,
             connection::stepVolumeFromOutside,
-            connection::slideVolumeFromOutside
+            connection::slideVolumeFromOutside,
+            ::seek
         )
         session = new
         connection.enter(LocalNetworkPermission.accessNow(this), ConnectionUser.LockScreen)

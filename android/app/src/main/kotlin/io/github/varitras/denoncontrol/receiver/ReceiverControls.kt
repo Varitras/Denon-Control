@@ -3,6 +3,7 @@ package io.github.varitras.denoncontrol.receiver
 import io.github.varitras.denoncontrol.core.EqualizerSpeakerChoice
 import io.github.varitras.denoncontrol.core.LevelControl
 import io.github.varitras.denoncontrol.core.PlaybackTask
+import io.github.varitras.denoncontrol.core.QueueEdit
 import io.github.varitras.denoncontrol.core.RemoteKey
 import io.github.varitras.denoncontrol.core.SettingChange
 import io.github.varitras.denoncontrol.core.SettingId
@@ -64,6 +65,9 @@ interface ReceiverControls {
 
     fun playback(task: PlaybackTask)
 
+    /** Jumps to this place of the title called [titleNumber], if it still plays; asked for once the finger has let go. */
+    fun seek(titleNumber: ULong, positionMs: Long)
+
     /** A key of the remote control. One that is held ([isHeld]) waits for the one before to be sent. */
     fun pressRemoteKey(key: RemoteKey, isHeld: Boolean = false)
 
@@ -72,4 +76,10 @@ interface ReceiverControls {
 
     /** Reads on where the known part of the queue ends. */
     fun loadMoreQueue()
+
+    /** [revision] is that of the queue shown; on any other one the receiver is asked nothing. */
+    fun editQueue(revision: ULong, edit: QueueEdit)
+
+    /** Whether the queue is on the screen, where it says itself what became of an edit. */
+    fun showQueue(isVisible: Boolean)
 }

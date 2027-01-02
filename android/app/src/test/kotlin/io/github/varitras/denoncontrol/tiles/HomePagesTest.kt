@@ -134,4 +134,14 @@ class HomePagesTest {
         val arranged = pages.remove(PageId.Cinema, TileKind.Sources)
         assertSame(arranged, arranged.fittedTo(offered, PageId.Cinema))
     }
+
+    @Test
+    fun `a tile that stands elsewhere is left out, unless the page were empty`() {
+        val page = HomePage(PageId.Cinema, listOf(Tile(TileKind.Remote), Tile(TileKind.Sleep)))
+        assertEquals(listOf(TileKind.Sleep), page.without(TileKind.Remote).tiles.map { it.kind })
+        val alone = HomePage(PageId.Cinema, listOf(Tile(TileKind.Remote)))
+        assertSame(alone, alone.without(TileKind.Remote))
+        val empty = HomePage(PageId.Cinema, emptyList())
+        assertSame(empty, empty.without(TileKind.Remote))
+    }
 }

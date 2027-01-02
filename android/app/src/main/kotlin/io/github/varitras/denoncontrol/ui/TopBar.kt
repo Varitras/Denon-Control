@@ -52,12 +52,12 @@ internal fun Receivers(state: AppState, model: ReceiverConnection, close: () -> 
     ReceiversSheet(state.devices, state.receiver, actions, close)
 }
 
-/** [switcher] stands between the name and the buttons where there is no height for a line of its own. */
+/** There is no [openRemote] where the remote control is on the page. [switcher] stands between the name and the buttons where there is no height for a line of its own. */
 @Composable
 internal fun TopBar(
     state: AppState,
     model: ReceiverConnection,
-    openRemote: () -> Unit,
+    openRemote: (() -> Unit)?,
     switcher: (@Composable (Modifier) -> Unit)? = null
 ) {
     var isChoosing by rememberSaveable { mutableStateOf(false) }
@@ -73,7 +73,7 @@ internal fun TopBar(
             }
         }
         switcher?.invoke(Modifier.weight(SWITCHER_SHARE))
-        IconButton(openRemote) { Icon(Icons.Rounded.SettingsRemote, stringResource(R.string.remote)) }
+        openRemote?.let { IconButton(it) { Icon(Icons.Rounded.SettingsRemote, stringResource(R.string.remote)) } }
         PowerButton(state, model::setPower)
     }
     if (isChoosing) Receivers(state, model) { isChoosing = false }

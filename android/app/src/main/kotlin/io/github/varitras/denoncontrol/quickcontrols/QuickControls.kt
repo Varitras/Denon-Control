@@ -94,7 +94,7 @@ private fun Heading(state: AppState) {
         val type = MaterialTheme.typography
         Text(card.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = type.titleLarge)
         val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-        Text(card.detail, color = quiet, maxLines = 1, overflow = TextOverflow.Ellipsis, style = type.bodyMedium)
+        Text(card.about, color = quiet, maxLines = 1, overflow = TextOverflow.Ellipsis, style = type.bodyMedium)
     }
 }
 

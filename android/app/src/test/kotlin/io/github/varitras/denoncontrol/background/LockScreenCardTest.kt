@@ -42,7 +42,8 @@ class LockScreenCardTest {
             listOf(CardButton.Previous, CardButton.Pause, CardButton.Next, CardButton.Mute, CardButton.End)
         val shown = LockScreenCard(
             "Paper Boats",
-            "Nora Vale · Living room",
+            "Nora Vale",
+            "Living room",
             "http://192.0.2.1/lake.png",
             isPlaying = true,
             buttons = buttons
@@ -61,39 +62,72 @@ class LockScreenCardTest {
     @Test
     fun `a station has nothing to skip and no end`() {
         val station = card(Scenes.station)
-        assertEquals("The Evening Programme", station.title)
-        assertEquals("Radio North · Living room", station.detail)
+        assertEquals("The Evening Programme", station.headline)
+        assertEquals("Radio North · Living room", station.line)
         assertEquals(listOf(CardButton.Pause, CardButton.Mute, CardButton.End), station.buttons)
     }
 
     @Test
-    fun `a film shows what arrives and has the keys of the volume`() {
-        val film = card(Scenes.film)
-        assertEquals("Dolby Atmos · 7.1 → 7.1.4", film.title)
-        assertEquals("Media Player · 4K24 HDR10 · Living room", film.detail)
+    fun `a film shows source and volume above what arrives, and has the keys of the volume`() {
+        val film = cardAt(volume)
+        assertEquals("Media Player · 45.5", film.headline)
+        assertEquals("Dolby Atmos · 7.1 → 7.1.4 · 4K24 HDR10", film.line)
         assertNull(film.coverUrl)
         assertTrue(film.isPlaying)
-        assertEquals(listOf(CardButton.Softer, CardButton.Louder, CardButton.Mute, CardButton.End), film.buttons)
+        assertEquals(listOf(CardButton.End, CardButton.Softer, CardButton.Louder, CardButton.Mute), film.buttons)
+    }
+
+    @Test
+    fun `in a closed notification the keys of the volume come before the end`() {
+        val film = listOf(CardButton.Softer, CardButton.Louder, CardButton.Mute, CardButton.End)
+        assertEquals(film, inNotificationOrder(card(Scenes.film).buttons))
+        val music = card(Scenes.music).buttons
+        assertEquals(music, inNotificationOrder(music))
+    }
+
+    @Test
+    fun `a film whose volume is unknown shows the source alone`() {
+        assertEquals("Media Player", card(Scenes.film).headline)
+        assertEquals("Media Player · Muted", cardAt(volume.copy(isMuted = true)).headline)
+        assertEquals("Media Player · \u221234.5 dB", cardAt(volume.copy(scale = VolumeScale.DECIBELS)).headline)
+    }
+
+    @Test
+    fun `without a source the receiver is named, and only once`() {
+        val unnamed = cardAt(volume, Scenes.nothing)
+        assertEquals("Living room · 45.5", unnamed.headline)
+        assertEquals("", unnamed.line)
+        assertEquals("", unnamed.about)
+    }
+
+    @Test
+    fun `the controls name the source, what arrives and the receiver but no volume`() {
+        val film = cardAt(volume)
+        assertEquals("Media Player", film.title)
+        assertEquals("Dolby Atmos · 7.1 → 7.1.4 · 4K24 HDR10 · Living room", film.about)
+        assertEquals("Nora Vale · Living room", cardAt(volume, Scenes.music).about)
     }
 
     @Test
     fun `with the screen off nothing is named that may have changed unnoticed`() {
-        assertEquals("Media Player · 4K24 · Living room", card(Scenes.film, isScreenOn = false).detail)
+        assertEquals("Dolby Atmos · 7.1 → 7.1.4 · 4K24", card(Scenes.film, isScreenOn = false).line)
     }
 
     @Test
     fun `a source without a picture names none, one without a signal says so`() {
-        assertEquals("TV Audio · Living room", card(Scenes.television).detail)
+        val television = card(Scenes.television)
+        assertEquals("TV Audio", television.headline)
+        assertFalse("4K" in television.line)
         val off = card(Scenes.playerOff)
-        assertEquals("No signal", off.title)
-        assertEquals("Media Player · Living room", off.detail)
+        assertEquals("Media Player", off.headline)
+        assertEquals("No signal", off.line)
     }
 
     @Test
-    fun `before the signal is read the source stands in its place`() {
+    fun `before the signal is read the receiver stands in its place`() {
         val unread = Scenes.nothing.copy(main = Scenes.film.main)
-        assertEquals("Media Player", card(unread).title)
-        assertEquals("Living room", card(unread).detail)
+        assertEquals("Media Player", card(unread).headline)
+        assertEquals("Living room", card(unread).line)
     }
 
     @Test
@@ -106,7 +140,7 @@ class LockScreenCardTest {
     @Test
     fun `in standby there is nothing to press but the end`() {
         val standby = card(Scenes.film.run { copy(main = main.copy(power = false)) })
-        assertEquals(LockScreenCard("Standby", "Living room"), standby)
+        assertEquals(LockScreenCard("Standby", receiver = "Living room"), standby)
         assertEquals(listOf(CardButton.End), standby.buttons)
     }
 
@@ -117,7 +151,7 @@ class LockScreenCardTest {
             ConnectionState.NoWifi to "No Wi-Fi"
         )
         for ((connection, title) in titles) {
-            assertEquals(LockScreenCard(title, "Living room"), card(Scenes.music, connection))
+            assertEquals(LockScreenCard(title, receiver = "Living room"), card(Scenes.music, connection))
         }
     }
 
@@ -130,20 +164,20 @@ class LockScreenCardTest {
     @Test
     fun `while the receiver is read nothing old stands beside what it has told`() {
         val unread = Scenes.nothing.run { copy(main = main.copy(power = null, volume = null)) }
-        assertEquals(LockScreenCard("Updating…", "Living room"), cardWhileRead(unread))
+        assertEquals(LockScreenCard("Updating…", receiver = "Living room"), cardWhileRead(unread))
         val on = unread.copy(main = unread.main.copy(power = true, volume = -34.5f))
         assertEquals("Updating…", cardWhileRead(on).title)
         val withSource = on.copy(main = on.main.copy(source = Scenes.film.main.source))
-        assertEquals("Media Player", cardWhileRead(withSource).title)
-        assertEquals("Volume 45.5 · Living room", cardWhileRead(withSource).line)
+        assertEquals("Media Player · 45.5", cardWhileRead(withSource).headline)
+        assertEquals("Living room", cardWhileRead(withSource).line)
         val withSound = withSource.copy(signal = Scenes.film.signal)
-        assertEquals("Dolby Atmos · 7.1 → 7.1.4", cardWhileRead(withSound).title)
+        assertEquals("Dolby Atmos · 7.1 → 7.1.4 · 4K24 HDR10", cardWhileRead(withSound).line)
     }
 
     @Test
     fun `a receiver that is off is told at once`() {
         val off = Scenes.nothing.run { copy(main = main.copy(power = false)) }
-        assertEquals(LockScreenCard("Standby", "Living room"), cardWhileRead(off))
+        assertEquals(LockScreenCard("Standby", receiver = "Living room"), cardWhileRead(off))
     }
 
     @Test
@@ -151,7 +185,7 @@ class LockScreenCardTest {
         val withoutVolume = Scenes.film.run { copy(main = main.copy(volume = null)) }
         assertNull(cardWhileRead(withoutVolume).volume)
         assertNull(cardWhileRead(Scenes.film, volume.copy(scale = null)).volume)
-        assertEquals("Volume 45.5", cardWhileRead(Scenes.film).volume)
+        assertEquals("45.5", cardWhileRead(Scenes.film).volume)
     }
 
     @Test
@@ -159,7 +193,7 @@ class LockScreenCardTest {
         val untitled = Scenes.music.copy(playing = null)
         assertEquals(listOf(CardButton.Mute, CardButton.End), cardWhileRead(untitled).buttons)
         assertTrue(CardButton.Pause in cardWhileRead(Scenes.music).buttons)
-        val withoutPlayer = listOf(CardButton.Softer, CardButton.Louder, CardButton.Mute, CardButton.End)
+        val withoutPlayer = listOf(CardButton.End, CardButton.Softer, CardButton.Louder, CardButton.Mute)
         assertEquals(withoutPlayer, card(untitled).buttons)
         assertEquals(withoutPlayer, cardWhileRead(Scenes.film).buttons)
     }
@@ -178,12 +212,13 @@ class LockScreenCardTest {
         LockScreenCard.of(state(view).copy(volume = volume), isScreenOn = true, resources)
 
     @Test
-    fun `the volume stands before the rest, in the scale of the receiver`() {
-        val film = cardAt(volume)
-        assertEquals("Volume 45.5", film.volume)
-        assertEquals("Volume 45.5 · Media Player · 4K24 HDR10 · Living room", film.line)
-        assertEquals("Volume \u221234.5 dB", cardAt(volume.copy(scale = VolumeScale.DECIBELS)).volume)
-        assertEquals("Muted", cardAt(volume.copy(isMuted = true)).volume)
+    fun `the volume of music stands before the rest, in the scale of the receiver`() {
+        val music = cardAt(volume, Scenes.music)
+        assertEquals("Paper Boats", music.headline)
+        assertEquals("Volume 45.5 · Nora Vale · Living room", music.line)
+        val decibels = cardAt(volume.copy(scale = VolumeScale.DECIBELS), Scenes.music)
+        assertEquals("Volume \u221234.5 dB", decibels.volume)
+        assertEquals("Muted", cardAt(volume.copy(isMuted = true), Scenes.music).volume)
     }
 
     @Test

@@ -4,6 +4,7 @@ import io.github.varitras.denoncontrol.core.PlayingState
 import io.github.varitras.denoncontrol.core.PlayingView
 import io.github.varitras.denoncontrol.receiver.AppState
 import io.github.varitras.denoncontrol.receiver.ConnectionState
+import io.github.varitras.denoncontrol.receiver.Jump
 import io.github.varitras.denoncontrol.receiver.Scenes
 import io.github.varitras.denoncontrol.receiver.VolumeState
 import org.junit.Assert.assertEquals
@@ -25,7 +26,7 @@ class TitleProgressTest {
 
     @Test
     fun `a title goes on from where it was told, and stands still while paused`() {
-        val running = TitleProgress(position = 60_000, duration = 180_000, at = 7, isRunning = true)
+        val running = TitleProgress(60_000, duration = 180_000, at = 7, isRunning = true, titleNumber = 1u)
         assertEquals(running, TitleProgress.of(music))
         assertEquals(running.copy(isRunning = false), playing { copy(state = PlayingState.PAUSED) })
     }
@@ -38,6 +39,22 @@ class TitleProgressTest {
         assertNull("nothing plays", playing { copy(title = null, station = null) })
         assertNull(TitleProgress.of(music.copy(told = Scenes.station)))
         assertNull(TitleProgress.of(music.copy(told = Scenes.film)))
+    }
+
+    @Test
+    fun `only where the receiver takes jumps there is a title to jump in`() {
+        assertEquals(1uL, TitleProgress.of(music)?.titleNumber)
+        val fixed = checkNotNull(playing { copy(canSeek = false) })
+        assertNull(fixed.titleNumber)
+    }
+
+    @Test
+    fun `a jump shows its target at once, and stays there until the receiver tells it`() {
+        val jump = Jump(titleNumber = 1u, positionMs = 120_000)
+        val target = TitleProgress(120_000, duration = 180_000, at = 7, isRunning = false, titleNumber = 1u)
+        assertEquals(target, TitleProgress.of(music.copy(jump = jump)))
+        val other = TitleProgress.of(music.copy(jump = jump.copy(titleNumber = 2u)))
+        assertEquals("of another title", TitleProgress.of(music), other)
     }
 
     @Test

@@ -13,9 +13,15 @@
 //! - `song <cover> <title>`, `station <cover> <title>`: what it plays; `lake.png`, `dunes.png`,
 //!   `night.png`, `-` for none, and with `slow-` before the name the picture takes 3 seconds
 //! - `queue <title>|<title>`, `progress <position> <duration>` in milliseconds
+//! - `seek on|off|refuse`: whether the next titles offer a jump, `refuse` to offer it and take none;
+//!   `jumps`: the places the app asked for so far
+//! - `reads quick|lost|<milliseconds>`: how long HEOS takes to read the queue, `lost` for ever
+//! - `stopped <reason>`: HEOS stops the music for this reason, in words of its own, or without one
 //! - `standby on|off`, `drop` (connections end and nothing answers), `back`
-//! - `sent`, `heos`: what the app sent so far, without its questions; `library`: what it asked of
-//!   the music lists and what it started there
+//! - `refuse <HEOS command>`: HEOS answers the next of these, as `player/move_queue_item`, with an
+//!   error
+//! - `sent`, `heos`: what the app sent so far, without its questions, over HEOS first for the player
+//!   and then for the queue; `library`: what it asked of the music lists and what it started there
 //! - `asked`: every line the app sent, each with how many milliseconds ago
 //! - `info <milliseconds>`: how long the receiver takes to tell its model
 //! - `nothing`: HEOS plays nothing any more
@@ -33,7 +39,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use denon_core::{
-    DevicePorts, HistoryKind, LibrarySection, SimulatedMusic, SimulatedReceiver, SimulatorProfile,
+    DevicePorts, HistoryKind, LibrarySection, QueueReads, SimulatedMusic, SimulatedReceiver,
+    SimulatorProfile,
 };
 use image::{ImageFormat, Rgb, RgbImage};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -630,6 +637,22 @@ impl Remote {
             "song" | "station" => self.play(word, rest)?,
             "queue" => receiver.set_heos_queue(&rest.split('|').collect::<Vec<_>>()),
             "progress" => self.progress(rest).ok_or("needs two times")?,
+            "seek" => {
+                receiver.set_seek_offered(rest != "off");
+                receiver.set_seek_refused(rest == "refuse");
+            }
+            "jumps" => return Ok(receiver.seeks().join(";")),
+            "reads" => receiver.set_heos_queue_reads(match rest {
+                "quick" => QueueReads::AtOnce,
+                "lost" => QueueReads::Lost,
+                rest => {
+                    let milliseconds = rest.parse().map_err(|_| "needs milliseconds")?;
+                    QueueReads::Slow(Duration::from_millis(milliseconds))
+                }
+            }),
+            "stopped" => {
+                receiver.inject_heos_playback_error((!rest.is_empty()).then_some(rest));
+            }
             "standby" => receiver.set_standby(rest == "on"),
             "drop" => {
                 receiver.set_answering(false);
@@ -656,7 +679,12 @@ impl Remote {
             }
             "favourites" => self.favourites(rest),
             "library" => return Ok(receiver.heos_library_requests().join(";")),
-            "heos" => return Ok(receiver.heos_playback_requests().join(";")),
+            "heos" => {
+                let mut requests = receiver.heos_playback_requests();
+                requests.extend(receiver.heos_queue_requests());
+                return Ok(requests.join(";"));
+            }
+            "refuse" => receiver.fail_heos_command(rest, "Processing previous command"),
             _ => return Err("unknown command"),
         }
         Ok(String::new())
@@ -753,6 +781,7 @@ mod tests {
             "account out",
             "service on",
             "delay 4000",
+            "refuse player/move_queue_item",
             "info 800",
             "asked",
             "calibrated off",

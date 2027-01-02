@@ -13,12 +13,17 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -40,6 +45,8 @@ import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.varitras.denoncontrol.R
@@ -77,12 +84,16 @@ import io.github.varitras.denoncontrol.ui.more.MorePage
 import io.github.varitras.denoncontrol.ui.music.MusicPage
 import io.github.varitras.denoncontrol.ui.music.MusicQuestionDialog
 import io.github.varitras.denoncontrol.ui.parts.Centred
+import io.github.varitras.denoncontrol.ui.parts.ColumnTitle
+import io.github.varitras.denoncontrol.ui.parts.LocalPageWidth
 import io.github.varitras.denoncontrol.ui.parts.PageTitle
 import io.github.varitras.denoncontrol.ui.parts.ScrollingPage
 import io.github.varitras.denoncontrol.ui.parts.Tabs
 import io.github.varitras.denoncontrol.ui.player.PlayerPage
+import io.github.varitras.denoncontrol.ui.player.QueueOpening
 import io.github.varitras.denoncontrol.ui.remote.Remote
 import io.github.varitras.denoncontrol.ui.remote.RemoteBlock
+import io.github.varitras.denoncontrol.ui.remote.RemotePane
 import io.github.varitras.denoncontrol.ui.remote.RemoteSheet
 import io.github.varitras.denoncontrol.ui.signal.SignalValues
 import io.github.varitras.denoncontrol.ui.sound.EqualizerControls
@@ -108,6 +119,7 @@ private class PagesScope(
     val status: Status?,
     val system: SystemActions,
     val messages: SnackbarHostState,
+    val window: DpSize,
     /** `null` until a receiver has told anything. */
     val content: HomeContent?
 ) {
@@ -118,6 +130,14 @@ private class PagesScope(
 
     /** Where the connection stands, with what can be done about it; not while everything goes its way. */
     val problem get() = status?.takeIf { it.steps.isNotEmpty() }
+
+    /** There is something for the player to show. */
+    val hasTitle get() = showsValues && content?.view?.playing?.heading != null
+
+    fun columns(page: Page): Columns = columnsFor(
+        window,
+        ColumnConditions(page, showsValues, home.isArranging, navigation.isEqualizerOpen, hasTitle)
+    )
 }
 
 /** The pages with what is around them; the player above. */
@@ -130,20 +150,25 @@ fun Pages(
     musicModel: MusicModel,
     navigation: Navigation,
     status: Status?,
-    system: SystemActions
+    system: SystemActions,
+    window: DpSize
 ) {
     val messages = remember { SnackbarHostState() }
     Notices(state.notice, messages, model::noticeShown) { model.setPower(true) }
     val content = state.view?.let { homeContent(state, it, model, home, homeModel, navigation) }
     val music by musicModel.state.collectAsStateWithLifecycle()
     val scope =
-        PagesScope(state, model, home, homeModel, music, musicModel, navigation, status, system, messages, content)
-    val hasTitle = content?.view?.playing?.heading != null && !scope.isStandby
+        PagesScope(
+            state, model, home, homeModel, music, musicModel, navigation, status, system, messages, window, content
+        )
+    val hasTitle = scope.hasTitle
     val shown = when {
         navigation.isPlayerOpen && hasTitle -> OnScreen.Player
         else -> OnScreen.Page
     }
     LaunchedEffect(hasTitle) { if (!hasTitle) navigation.closePlayer() }
+    val hasPlayer = shown == OnScreen.Player || scope.columns(navigation.page).side == SideColumn.Player
+    LaunchedEffect(hasPlayer) { if (!hasPlayer) navigation.closeQueue() }
     val showsLibrary = shown == OnScreen.Page && navigation.page == Page.Library
     LaunchedEffect(showsLibrary) { if (showsLibrary) musicModel.open() else musicModel.close() }
     if (scope.showsHdmiValues && shown == OnScreen.Page) HdmiValuesOnScreen(model::showHdmiValues)
@@ -151,12 +176,16 @@ fun Pages(
     LaunchedEffect(scope.hasEqualizer) { if (!scope.hasEqualizer) navigation.closeEqualizer() }
     if (scope.showsEqualizer && shown == OnScreen.Page) EqualizerOnScreen(model::showEqualizer)
 
+    val hasRemote = scope.columns(navigation.page).remote != null
+    val sheet = home.sheet.takeUnless { it == HomeSheet.Remote && hasRemote }
+    LaunchedEffect(home.sheet, sheet) { if (home.sheet != sheet) homeModel.closeSheet() }
+
     val motion = Modifier.followingBack(scope.canGoBack, scope::goBack)
     Box(motion) {
         PageOrAbove(scope, shown)
     }
     music.question?.let { MusicQuestionDialog(it, musicModel::answer) }
-    when (val sheet = home.sheet) {
+    when (sheet) {
         null -> Unit
 
         is ValueSheet -> content?.let { HomeSheets(sheet, it, homeModel::closeSheet) }
@@ -233,10 +262,11 @@ private fun coverMotion(
 }
 
 private val PagesScope.showsHdmiValues: Boolean
-    get() = showsValues && when (navigation.page) {
-        Page.Start -> home.page.id == PageId.Signal || home.page.tiles.any { it.kind.showsHdmiValues }
-        Page.Library, Page.Sound, Page.More -> false
-    }
+    get() = showsValues && (columns(navigation.page).side == SideColumn.Signal || showsHdmiTiles)
+
+private val PagesScope.showsHdmiTiles: Boolean
+    get() = navigation.page == Page.Start &&
+        (home.page.id == PageId.Signal || home.page.tiles.any { it.kind.showsHdmiValues })
 
 private val PagesScope.hasEqualizer: Boolean get() = showsValues && content?.view?.equalizer != null
 
@@ -259,10 +289,15 @@ private fun HdmiValuesOnScreen(show: (Boolean) -> Unit) = DisposableEffect(show)
 
 @Composable
 private fun PagesScope.Player(content: HomeContent) = Box(Modifier.safeDrawingPadding(), Alignment.TopCenter) {
-    val saveStation = musicModel::saveStation.takeIf { music.task == null }
-    PlayerPage(content, navigation::closePlayer, saveStation) { problem?.let { StatusCard(it) } }
+    PlayerPage(content, navigation::closePlayer, saveStation, queueOpening) { problem?.let { StatusCard(it) } }
     Messages()
 }
+
+/** `null` while that or something else is under way. */
+private val PagesScope.saveStation: (() -> Unit)? get() = musicModel::saveStation.takeIf { music.task == null }
+
+private val PagesScope.queueOpening: QueueOpening
+    get() = QueueOpening(navigation.isQueueOpen, navigation::openQueue, navigation::closeQueue)
 
 /** At the top of a page a message hides neither the volume nor, mostly, what it is about. */
 @Composable
@@ -284,9 +319,17 @@ private fun PagesScope.PageInFrame() {
                 }
             },
             controls = { shape ->
-                VolumeFor(shape, { VolumeBar(state.volume, actions, it) }, { VolumeColumn(state.volume, actions, it) })
+                FittedTo(columns(navigation.page)) {
+                    VolumeFor(
+                        shape,
+                        { VolumeBar(state.volume, actions, it) },
+                        { VolumeColumn(state.volume, actions, it) }
+                    )
+                }
             },
-            offer = { Centred { LoudOffer(state.volume, model::allowLoud) } }
+            offer = {
+                FittedTo(columns(navigation.page)) { Centred { LoudOffer(state.volume, model::allowLoud) } }
+            }
         )
     }
     Frame(around) { shape ->
@@ -297,15 +340,85 @@ private fun PagesScope.PageInFrame() {
             transitionSpec = { fade(COMES_MILLISECONDS, GOES_MILLISECONDS) }
         ) { page ->
             pages.SaveableStateProvider(page.name) {
-                when (page) {
-                    Page.Start -> StartPage(shape)
-                    Page.Library -> LibraryPage(shape)
-                    Page.Sound -> SoundPage(shape)
-                    Page.More -> More()
+                InColumns(page) {
+                    when (page) {
+                        Page.Start -> StartPage(shape)
+                        Page.Library -> LibraryPage(shape)
+                        Page.Sound -> SoundPage(shape)
+                        Page.More -> More()
+                    }
                 }
             }
         }
         Messages()
+    }
+}
+
+/** As wide as the [columns]; a single one stays in the middle. */
+@Composable
+private fun FittedTo(columns: Columns, content: @Composable () -> Unit) {
+    val width = if (columns == Columns.Single) Spacing.pageWidth else Dp.Infinity
+    CompositionLocalProvider(LocalPageWidth provides width, content = content)
+}
+
+private val REMOTE_BELOW_TILES_HEIGHT = 340.dp
+
+/** Of the signal beside it. */
+private const val REMOTE_WIDTH = 0.8f
+private val LOWEST_REMOTE = 240.dp
+private val HIGHEST_REMOTE = 480.dp
+
+/** The page that [show] draws keeps its place in the composition, with room beside it or without. */
+@Composable
+private fun PagesScope.InColumns(page: Page, show: @Composable () -> Unit) {
+    val columns = columns(page)
+    FittedTo(columns) {
+        Row(Modifier.fillMaxSize()) {
+            Column(Modifier.weight(columns.page)) {
+                Box(Modifier.weight(1f)) { show() }
+                if (columns.remote == RemotePlace.BelowTiles && content != null) {
+                    val place = Modifier
+                        .padding(horizontal = Spacing.page)
+                        .padding(top = Spacing.gap)
+                        .height(REMOTE_BELOW_TILES_HEIGHT)
+                    RemotePane(content.remote, place)
+                }
+            }
+            if (columns.side != null && content != null) {
+                Box(Modifier.weight(1f)) { Side(columns.side, page, content) }
+            }
+            if (columns.remote == RemotePlace.Beside && content != null) {
+                RemoteColumn(content.remote, Modifier.weight(REMOTE_WIDTH))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PagesScope.Side(column: SideColumn, page: Page, content: HomeContent) = when (column) {
+    SideColumn.Signal -> Values(content, header = { SignalTitle(page) }, saysProblem = false) {
+        SignalValues(content, state.volume)
+    }
+
+    // The cover goes its way from a tile to the player over the whole screen only.
+    SideColumn.Player -> CompositionLocalProvider(LocalCoverMotion provides { Modifier }) {
+        PlayerPage(content, close = null, saveStation, queueOpening) {}
+    }
+}
+
+/** Like the title of the page it stands beside. */
+@Composable
+private fun SignalTitle(page: Page) {
+    val title = stringResource(R.string.signal)
+    if (page == Page.Start) ColumnTitle(title) else PageTitle(title)
+}
+
+@Composable
+private fun RemoteColumn(remote: Remote, modifier: Modifier) = Column(modifier.padding(end = Spacing.page)) {
+    ColumnTitle(stringResource(R.string.remote))
+    BoxWithConstraints(Modifier.weight(1f)) {
+        val height = maxHeight.coerceIn(LOWEST_REMOTE, HIGHEST_REMOTE)
+        Box(Modifier.verticalScroll(rememberScrollState())) { RemotePane(remote, Modifier.height(height)) }
     }
 }
 
@@ -314,7 +427,8 @@ private fun PagesScope.StartPage(shape: FrameShape) = Column {
     // The tiles can be arranged although the receiver is off.
     val showsTiles = content != null && (!isStandby || home.isArranging)
     val isLow = shape == FrameShape.Low
-    val openRemote = { homeModel.openSheet(HomeSheet.Remote) }
+    val hasRemoteBeside = columns(Page.Start).remote != null
+    val openRemote = { homeModel.openSheet(HomeSheet.Remote) }.takeUnless { hasRemoteBeside }
     Centred {
         when {
             home.isArranging -> ArrangeBar(home, homeModel)
@@ -326,7 +440,7 @@ private fun PagesScope.StartPage(shape: FrameShape) = Column {
     if (!isLow) Centred { PageSwitcher(home, homeModel, Modifier.padding(horizontal = Spacing.page)) }
     Centred {
         val signal = @Composable { Values(content, header = {}) { SignalValues(content, state.volume) } }
-        HomeScreen(home, homeModel, content, signal) {
+        HomeScreen(home, homeModel, content, hasRemoteBeside, signal) {
             problem?.let { StatusCard(it, Modifier.padding(bottom = Spacing.gap)) }
         }
     }
@@ -414,15 +528,20 @@ private fun PagesScope.SoundHeader(tab: SoundTab, isLow: Boolean) {
     tabs(Modifier.padding(horizontal = Spacing.page).padding(bottom = Spacing.gap))
 }
 
+/** Where the connection stands is said once, so not where [saysProblem] leaves it to the page beside. */
 @Composable
-private fun PagesScope.Values(content: HomeContent, header: @Composable () -> Unit, show: @Composable () -> Unit) =
-    ScrollingPage(header) {
-        problem?.let { StatusCard(it) }
-        Column(
-            Modifier.alpha(if (content.isCurrent) 1f else OUTDATED_ALPHA),
-            Arrangement.spacedBy(Spacing.gap)
-        ) { show() }
-    }
+private fun PagesScope.Values(
+    content: HomeContent,
+    header: @Composable () -> Unit,
+    saysProblem: Boolean = true,
+    show: @Composable () -> Unit
+) = ScrollingPage(header) {
+    if (saysProblem) problem?.let { StatusCard(it) }
+    Column(
+        Modifier.alpha(if (content.isCurrent) 1f else OUTDATED_ALPHA),
+        Arrangement.spacedBy(Spacing.gap)
+    ) { show() }
+}
 
 private fun PagesScope.deviceSettings(content: HomeContent): DeviceSettings {
     val problem = progressText(state.connection) ?: R.string.not_connected
@@ -498,9 +617,9 @@ private fun homeContent(
     homeModel: HomeModel,
     navigation: Navigation
 ): HomeContent {
-    val leadsTo = remember(navigation, homeModel) {
+    val leadsTo = remember(navigation, homeModel, home.isSignalBeside) {
         HomeNavigation(
-            openSignal = { homeModel.turnTo(PageId.Signal) },
+            openSignal = { homeModel.turnTo(PageId.Signal) }.takeUnless { home.isSignalBeside },
             openPlayer = navigation::openPlayer,
             openLibrary = navigation::openLibrary
         )
@@ -513,7 +632,7 @@ private fun homeContent(
     val takesSource = state.connection.isUp && view.main.takesCommands
     val knowsSource = state.source != null
     val told = listOf(state.viewAt.takeIf { view.playing != null }, isCurrent, isPlayingOld, takesSource, knowsSource)
-    return remember(shown, told, home, model) {
+    return remember(shown, told, state.queue, state.jump, home, model) {
         HomeContent(
             view = shown,
             viewAt = state.viewAt,
@@ -529,6 +648,8 @@ private fun homeContent(
             controls = model,
             remote = remoteOf(state, model),
             navigation = leadsTo,
+            queue = state.queue,
+            jump = state.jump,
             open = homeModel::openSheet
         )
     }

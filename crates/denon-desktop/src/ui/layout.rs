@@ -96,8 +96,8 @@ pub fn show<'a>(
             actions.push(Action::OpenHdmiDiagnostics);
         }
     }
-    if let Some(notice) = model.notice_text() {
-        notice_line(ui, tr(view.language, notice));
+    if let Some(notice) = model.notice_text(view.language) {
+        notice_line(ui, &notice);
     }
     let now = dashboard_layout(model);
     // Customising works on what applies now; the greyed-out extras are only for reading.

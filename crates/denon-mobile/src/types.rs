@@ -371,6 +371,14 @@ pub struct PlayingView {
     pub position_ms: Option<u64>,
     /// `None` for a station.
     pub duration_ms: Option<u64>,
+    /// Whether `Session::seek` can jump within this title now. The receiver says so for each title, a
+    /// moment after `duration_ms` is known; never for a station, and not without a connection.
+    #[uniffi(default = false)]
+    pub can_seek: bool,
+    /// Another number for every title that starts, also when it is the same song again. A jump
+    /// chosen under one number is for no other: drop a drag when it changes.
+    #[uniffi(default = 0)]
+    pub title_number: u64,
     /// `false` for a station, which has no next title.
     pub can_skip: bool,
     /// `None` until read.
@@ -385,6 +393,9 @@ pub struct PlayingView {
     pub queue_complete: bool,
     /// The queue changed and could not be read again: `queue` is an earlier one.
     pub queue_stale: bool,
+    /// Another number once the queue has changed or could not be read again, not when only more
+    /// of it was read; `Session::edit_queue` takes it.
+    pub queue_revision: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -404,13 +415,18 @@ pub enum RepeatMode {
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct QueueItem {
-    /// Unique within one queue; a new queue numbers again.
+    /// Its place in the queue, so another title has it once the queue changes: see
+    /// `PlayingView::queue_revision`.
     pub id: i64,
     pub title: Option<String>,
     pub artist: Option<String>,
     pub album: Option<String>,
-    /// This is the title in `PlayingView`.
+    /// This is the title in `PlayingView`. Never while a station plays.
     pub is_current: bool,
+    /// Another title plays and this one is not the next already.
+    pub can_play_next: bool,
+    /// This is not the last of the whole queue.
+    pub can_move_to_end: bool,
 }
 
 /// Headphones that take the main zone's sound.

@@ -8,8 +8,8 @@ use denon_protocol::{
     GET_PLAY_STATE_COMMAND, GET_PLAYERS_COMMAND, GET_QUEUE_COMMAND, GET_SEARCH_CRITERIA_COMMAND,
     HEOS_SCHEME, LibrarySection, MOVE_QUEUE_ITEM_COMMAND, NOW_PLAYING_CHANGED_EVENT,
     PLAY_NEXT_COMMAND, PLAY_PRESET_COMMAND, PLAY_PREVIOUS_COMMAND, PLAY_QUEUE_COMMAND,
-    PLAY_STATE_CHANGED_EVENT, PLAY_STREAM_COMMAND, PLAYER_ID_KEY, PROGRESS_EVENT,
-    QUEUE_CHANGED_EVENT, QUEUE_PAGE_SIZE, REGISTER_FOR_CHANGE_EVENTS_COMMAND,
+    PLAY_STATE_CHANGED_EVENT, PLAY_STREAM_COMMAND, PLAYBACK_ERROR_EVENT, PLAYER_ID_KEY,
+    PROGRESS_EVENT, QUEUE_CHANGED_EVENT, QUEUE_PAGE_SIZE, REGISTER_FOR_CHANGE_EVENTS_COMMAND,
     REMOVE_FROM_QUEUE_COMMAND, REPEAT_MODE_CHANGED_EVENT, SAVE_QUEUE_COMMAND, SEARCH_COMMAND,
     SET_PLAY_MODE_COMMAND, SET_PLAY_STATE_COMMAND, SET_SERVICE_OPTION_COMMAND,
     SHUFFLE_MODE_CHANGED_EVENT,
@@ -30,6 +30,7 @@ const PLAYERS_RESPONSE: &str = fixture!("http/heos_get_players.json");
 const NOW_PLAYING_RESPONSE: &str = fixture!("http/heos_now_playing.json");
 const MUSIC_SOURCES_RESPONSE: &str = fixture!("http/heos_get_music_sources.json");
 const LINE_END: &str = "\r\n";
+const MILLISECONDS_PER_SECOND: u64 = 1000;
 const SUCCESS: &str = "success";
 const FAILURE: &str = "fail";
 /// Error id 1 of the HEOS CLI specification.
@@ -62,6 +63,9 @@ const QUEUE_EDIT_DELAY: Duration = Duration::from_millis(50);
 /// Measured 2026-12-15: `player_queue_changed` followed the replies to `add_to_queue`,
 /// `play_preset` and `play_stream` after 22 ms.
 const PLAY_QUEUE_EVENT_DELAY: Duration = Duration::from_millis(22);
+/// The X3800H told the new place 1.3 s after a jump, as where the title stood by then
+/// (2027-01-02).
+const JUMP_TOLD_AFTER: Duration = Duration::from_millis(1300);
 const QUEUE_EDIT_COMMANDS: [&str; 5] = [
     PLAY_QUEUE_COMMAND,
     REMOVE_FROM_QUEUE_COMMAND,
@@ -88,6 +92,8 @@ struct PlayerModel {
     shuffle: String,
     queue: Vec<String>,
     position: usize,
+    /// The length of the title told last.
+    duration_milliseconds: u64,
     /// The next request of each named command answers `fail` with this text.
     failures: BTreeMap<String, String>,
     reply_delay: Duration,
@@ -106,6 +112,19 @@ struct PlayerModel {
     /// While unset, queue edits and playing music raise no `player_queue_changed`.
     queue_events: bool,
     queue_ids: bool,
+    queue_reads: QueueReads,
+}
+
+/// How HEOS answers `get_queue`; observed 2027-01-02: answer after 20 s.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueueReads {
+    AtOnce,
+    /// "command under process" at once, the queue after this long.
+    Slow(Duration),
+    /// "command under process" and then nothing.
+    Lost,
+    /// Not a word.
+    Silent,
 }
 
 impl PlayerModel {
@@ -117,6 +136,7 @@ impl PlayerModel {
             shuffle: SHUFFLE_OFF.to_owned(),
             queue: Vec::new(),
             position: 0,
+            duration_milliseconds: 0,
             failures: BTreeMap::new(),
             reply_delay: Duration::ZERO,
             playback_requests: Vec::new(),
@@ -130,6 +150,7 @@ impl PlayerModel {
             deferred_edit: None,
             queue_events: true,
             queue_ids: true,
+            queue_reads: QueueReads::AtOnce,
         }
     }
 
@@ -270,22 +291,61 @@ impl HeosSide {
         self.inject_event(&self.event(NOW_PLAYING_CHANGED_EVENT, ""));
     }
 
+    pub(super) fn replace_queue(&self, songs: &[&str]) {
+        let mut player = lock(&self.player);
+        player.queue = songs.iter().map(|song| (*song).to_owned()).collect();
+        if !player.queue.is_empty() {
+            player.play_queue_entry(0);
+        }
+    }
+
     /// Plays the first song of the new queue and announces the change.
     pub(super) fn set_queue(&self, songs: &[&str]) {
-        {
-            let mut player = lock(&self.player);
-            player.queue = songs.iter().map(|song| (*song).to_owned()).collect();
-            if !player.queue.is_empty() {
-                player.play_queue_entry(0);
-            }
-        }
+        self.replace_queue(songs);
         self.inject_event(&self.event(QUEUE_CHANGED_EVENT, ""));
         self.inject_event(&self.event(NOW_PLAYING_CHANGED_EVENT, ""));
     }
 
+    pub(super) fn plays_station(&self) -> bool {
+        lock(&self.player).is_station()
+    }
+
+    /// Plays on from `position`, unless another title starts before the new place is told.
+    pub(super) fn jump(self: &Arc<Self>, position: Duration) {
+        let (state, title) = {
+            let player = lock(&self.player);
+            (player.state, player.now_playing.clone())
+        };
+        self.inject_event(&self.event(PLAY_STATE_CHANGED_EVENT, &format!("&{STATE_KEY}={state}")));
+        let side = Arc::clone(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(JUMP_TOLD_AFTER).await;
+            let duration = {
+                let player = lock(&side.player);
+                (player.now_playing == title).then_some(player.duration_milliseconds)
+            };
+            let Some(duration) = duration else {
+                return;
+            };
+            let played = if state == PLAY {
+                JUMP_TOLD_AFTER
+            } else {
+                Duration::ZERO
+            };
+            let position = (position + played).as_secs() * MILLISECONDS_PER_SECOND;
+            side.inject_progress(position, duration);
+        });
+    }
+
     pub(super) fn inject_progress(&self, position_milliseconds: u64, duration_milliseconds: u64) {
+        lock(&self.player).duration_milliseconds = duration_milliseconds;
         let fields = format!("&cur_pos={position_milliseconds}&duration={duration_milliseconds}");
         self.inject_event(&self.event(PROGRESS_EVENT, &fields));
+    }
+
+    pub(super) fn inject_playback_error(&self, reason: Option<&str>) {
+        let fields = reason.map_or_else(String::new, |reason| format!("&error={reason}"));
+        self.inject_event(&self.event(PLAYBACK_ERROR_EVENT, &fields));
     }
 
     pub(super) fn fail_command(&self, command: &str, text: &str) {
@@ -380,6 +440,10 @@ impl HeosSide {
         lock(&self.player).queue_ids = listed;
     }
 
+    pub(super) fn set_queue_reads(&self, reads: QueueReads) {
+        lock(&self.player).queue_reads = reads;
+    }
+
     pub(super) fn set_queue_events(&self, on: bool) {
         lock(&self.player).queue_events = on;
     }
@@ -403,10 +467,19 @@ impl HeosSide {
                 self.subscribers.remove(id);
             }
         }
-        let (answer, delay, deferred_edit) = {
+        let (answer, delay, deferred_edit, queue_reads) = {
             let mut player = lock(&self.player);
             let answer = self.answer(&mut player, request, command, query);
-            (answer, player.reply_delay, player.deferred_edit.take())
+            let deferred_edit = player.deferred_edit.take();
+            (
+                answer,
+                player.reply_delay,
+                deferred_edit,
+                player.queue_reads,
+            )
+        };
+        let Some(delay) = queue_read_delay(command, queue_reads, sender, delay) else {
+            return;
         };
         let sender = sender.clone();
         let side = Arc::clone(self);
@@ -731,12 +804,17 @@ impl HeosSide {
         fields: &BTreeMap<&str, &str>,
     ) -> String {
         let start = range_start(fields);
+        let asked_last = field(fields, "range")
+            .split(',')
+            .nth(1)
+            .and_then(|last| last.parse().ok());
+        let last = asked_last.unwrap_or(start + QUEUE_PAGE_SIZE - 1);
         let entries: Vec<Value> = player
             .queue
             .iter()
             .enumerate()
             .skip(start)
-            .take(QUEUE_PAGE_SIZE)
+            .take((last + 1).saturating_sub(start).min(QUEUE_PAGE_SIZE))
             .map(|(index, song)| {
                 let mut entry =
                     serde_json::json!({ "song": song, "album": "", "artist": QUEUE_ARTIST });
@@ -746,7 +824,6 @@ impl HeosSide {
                 entry
             })
             .collect();
-        let last = start + QUEUE_PAGE_SIZE - 1;
         let message = format!(
             "{player_field}&range={start},{last}&returned={}&count={}",
             entries.len(),
@@ -878,6 +955,28 @@ impl HeosSide {
     pub(super) fn close_all(&self) {
         self.subscribers.close_all();
         self.connections.close_all();
+    }
+}
+
+/// How long the answer to `command` takes, after telling `sender` that it takes longer; `None`
+/// when it never comes.
+fn queue_read_delay(
+    command: &str,
+    queue_reads: QueueReads,
+    sender: &UnboundedSender<Outgoing>,
+    reply_delay: Duration,
+) -> Option<Duration> {
+    if command != GET_QUEUE_COMMAND || queue_reads == QueueReads::AtOnce {
+        return Some(reply_delay);
+    }
+    if queue_reads == QueueReads::Silent {
+        return None;
+    }
+    let interim = status_line(command, SUCCESS, UNDER_PROCESS);
+    let _ = sender.send(Outgoing::Bytes(format!("{interim}{LINE_END}").into_bytes()));
+    match queue_reads {
+        QueueReads::Slow(delay) => Some(delay),
+        _ => None,
     }
 }
 

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use denon_core::{
     CableTestRecord, CableTestRestore, CableTestRun, Command, Configuration, Confirmation, Devices,
@@ -51,11 +51,10 @@ pub enum BridgeMessage {
     Event {
         device: String,
         event: Event,
+        told_at: Instant,
     },
     /// The UI fell too far behind the receiver's events: rebuild the device from `snapshot`.
-    Resync {
-        device: String,
-    },
+    Resync { device: String },
     /// The outcome of a submitted command or menu selection, keyed by the id it was given.
     Result {
         device: String,
@@ -222,6 +221,11 @@ enum Work {
     Playback {
         request: RequestId,
         command: PlaybackCommand,
+    },
+    Seek {
+        request: RequestId,
+        title: u64,
+        position: Duration,
     },
     /// Ends early when the sender of the receiver beside it is dropped.
     ReadOverview(OverviewRead, oneshot::Receiver<()>),
@@ -415,6 +419,23 @@ impl Bridge {
         command: PlaybackCommand,
     ) -> Result<(), SubmitError> {
         self.queue(device, Work::Playback { request, command })
+    }
+
+    /// Jumps within the HEOS title `title`; the outcome arrives as `BridgeMessage::Result` carrying
+    /// `request`.
+    pub fn seek(
+        &self,
+        device: &str,
+        request: RequestId,
+        title: u64,
+        position: Duration,
+    ) -> Result<(), SubmitError> {
+        let work = Work::Seek {
+            request,
+            title,
+            position,
+        };
+        self.queue(device, work)
     }
 
     /// Asks the core for a read of the TVs and the HDMI signal; the values arrive as events.
@@ -656,6 +677,7 @@ async fn forward_events(device: String, mut events: broadcast::Receiver<Event>, 
             Ok(event) => BridgeMessage::Event {
                 device: device.clone(),
                 event,
+                told_at: Instant::now(),
             },
             Err(RecvError::Lagged(missed)) => {
                 tracing::warn!(device, missed, "events lost; asking for a resync");
@@ -711,6 +733,15 @@ async fn run_job(job: Job, outbox: Outbox) {
             device: job.device,
             request,
             result: sent(job.handle.control_playback(command).await),
+        },
+        Work::Seek {
+            request,
+            title,
+            position,
+        } => BridgeMessage::Result {
+            device: job.device,
+            request,
+            result: sent(job.handle.seek(position, title).await),
         },
         Work::Queue {
             request,

@@ -66,6 +66,8 @@ import io.github.varitras.denoncontrol.ui.more.MoreActions
 import io.github.varitras.denoncontrol.ui.more.MorePage
 import io.github.varitras.denoncontrol.ui.music.MusicPage
 import io.github.varitras.denoncontrol.ui.player.PlayerPage
+import io.github.varitras.denoncontrol.ui.player.QueueContent
+import io.github.varitras.denoncontrol.ui.player.QueueOpening
 import io.github.varitras.denoncontrol.ui.signal.SignalValues
 import io.github.varitras.denoncontrol.ui.sound.EqualizerControls
 import io.github.varitras.denoncontrol.ui.sound.SoundControls
@@ -89,6 +91,7 @@ private enum class Shown {
     SoundRoom,
     Equalizer,
     Player,
+    Queue,
     More,
     Appearance,
     About,
@@ -165,7 +168,9 @@ class PageLooksTest {
 
         Shown.SoundRoom -> SoundControls(SoundTab.Room, content) {}
 
-        Shown.Player -> PlayerPage(content, close = {}, saveStation = {}) {}
+        Shown.Player -> PlayerPage(content, close = {}, saveStation = {}, QueueOpening(isOpen = false, {}, {})) {}
+
+        Shown.Queue -> QueueContent(content, checkNotNull(look.scene.playing))
 
         Shown.More -> MorePage(
             home.state.value.pages.pages,
@@ -259,6 +264,13 @@ class PageLooksTest {
 
     @Test
     fun `the player cuts nothing off`() = assertLegible(looks(Shown.Player, Scenes.music, Scenes.station))
+
+    @Test
+    fun `the queue cuts nothing off`() {
+        val whole = Scenes.music.run { copy(playing = playing?.copy(queueComplete = true)) }
+        val old = whole.copy(playing = whole.playing?.copy(queueStale = true))
+        assertLegible(looks(Shown.Queue, whole, old))
+    }
 
     private fun musicLooks(vararg states: MusicState) =
         states.flatMap { state -> looks(Shown.Music, Scenes.music).map { it.copy(music = state) } }

@@ -30,6 +30,9 @@ private fun openControlsIntent(context: Context): PendingIntent = PendingIntent.
     PendingIntent.FLAG_IMMUTABLE
 )
 
+/** Closed, it has room for the first three only. */
+fun inNotificationOrder(buttons: List<CardButton>): List<CardButton> = buttons.sortedBy { it == CardButton.End }
+
 /** What Android wants to see while the service runs. */
 class ServiceNotification(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
@@ -49,14 +52,14 @@ class ServiceNotification(private val context: Context) {
     fun controls(card: LockScreenCard, session: MediaSession.Token): Notification {
         val style = Notification.MediaStyle().setMediaSession(session)
         val builder = builder()
-            .setContentTitle(card.title)
+            .setContentTitle(card.headline)
             .setContentText(card.line)
             .setContentIntent(openControlsIntent(context))
             .setCategory(Notification.CATEGORY_TRANSPORT)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         // From Android 13 on the buttons come from the session as well.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            card.buttons.forEach { builder.addAction(action(it)) }
+            inNotificationOrder(card.buttons).forEach { builder.addAction(action(it)) }
             style.setShowActionsInCompactView(*IntArray(minOf(card.buttons.size, COMPACT_BUTTONS)) { it })
         }
         return builder.setStyle(style).build()

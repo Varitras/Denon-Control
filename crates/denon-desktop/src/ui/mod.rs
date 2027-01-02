@@ -28,6 +28,7 @@ mod overview_cards;
 pub mod playback;
 mod player_header;
 pub mod player_icons;
+mod position_bar;
 pub mod problem;
 pub mod queue;
 pub mod remote;

@@ -2,6 +2,8 @@ package io.github.varitras.denoncontrol.ui.home
 
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.SourceKind
+import io.github.varitras.denoncontrol.receiver.Jump
+import io.github.varitras.denoncontrol.receiver.QueueState
 import io.github.varitras.denoncontrol.receiver.ReceiverControls
 import io.github.varitras.denoncontrol.receiver.heading
 import io.github.varitras.denoncontrol.tiles.Cover
@@ -9,8 +11,8 @@ import io.github.varitras.denoncontrol.tiles.HomeSheet
 import io.github.varitras.denoncontrol.tiles.TileKind
 import io.github.varitras.denoncontrol.ui.remote.Remote
 
-/** The pages a tile leads to. */
-class HomeNavigation(val openSignal: () -> Unit, val openPlayer: () -> Unit, val openLibrary: () -> Unit)
+/** The pages a tile leads to; [openSignal] is `null` where the signal stands beside the tiles. */
+class HomeNavigation(val openSignal: (() -> Unit)?, val openPlayer: () -> Unit, val openLibrary: () -> Unit)
 
 /** All that tiles and pages show, and whom they tell what was tapped. */
 class HomeContent(
@@ -35,9 +37,16 @@ class HomeContent(
     val controls: ReceiverControls,
     val remote: Remote,
     val navigation: HomeNavigation,
+    val queue: QueueState,
+    /** Where the title was asked to go on, until the receiver tells that it does. */
+    val jump: Jump?,
     val open: (HomeSheet) -> Unit
 ) {
     val isPlayingCurrent get() = isCurrent && !isPlayingOld
+
+    /** The queue shown is that of now, and nothing is about to change it. */
+    val canEditQueue: Boolean
+        get() = isPlayingCurrent && queue.work == null && view.playing?.queueStale == false
 
     /** HEOS is the source and has said that it plays nothing. */
     val isWaitingForMusic: Boolean

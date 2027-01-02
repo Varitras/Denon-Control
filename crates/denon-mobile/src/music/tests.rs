@@ -87,6 +87,11 @@ fn every_core_error_has_a_reason() {
             MusicError::NotConnected,
         ),
         (
+            Error::HeosConnection(text()),
+            MusicError::NoAnswer,
+            MusicError::NotConnected,
+        ),
+        (
             Error::Unconfirmed { command: text() },
             MusicError::NoAnswer,
             MusicError::NotConnected,

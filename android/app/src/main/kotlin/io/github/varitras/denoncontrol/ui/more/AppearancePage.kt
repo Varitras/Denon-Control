@@ -18,7 +18,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import io.github.varitras.denoncontrol.R
-import io.github.varitras.denoncontrol.settings.AccentSource
 import io.github.varitras.denoncontrol.settings.Brightness
 import io.github.varitras.denoncontrol.settings.HomeSettings
 import io.github.varitras.denoncontrol.settings.OpeningPage
@@ -57,17 +56,9 @@ fun AppearancePage(settings: HomeSettings, model: HomeModel, openLanguage: (() -
             }
         )
         SectionHeading(stringResource(R.string.accent))
-        ChoiceStrip(
-            AccentSource.entries.map { accent ->
-                val name = when (accent) {
-                    AccentSource.Blue -> R.string.accent_blue
-                    AccentSource.Wallpaper -> R.string.accent_wallpaper
-                }
-                Choice(listOf(stringResource(name)), accent == settings.accent, isEnabled = true) {
-                    model.setAccent(accent)
-                }
-            }
-        )
+        AccentChoice(settings.accent, settings.background, model::setAccent)
+        SectionHeading(stringResource(R.string.background))
+        BackgroundChoice(settings.accent, settings.background, model::setBackground)
         SectionHeading(stringResource(R.string.opening))
         ChoiceList(
             OpeningPage.entries.map { opening ->

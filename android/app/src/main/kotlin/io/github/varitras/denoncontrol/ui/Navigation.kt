@@ -46,7 +46,8 @@ class Navigation(
     morePart: MorePart = MorePart.Overview,
     isPlayerOpen: Boolean = false,
     soundTab: SoundTab = SoundTab.Mode,
-    isEqualizerOpen: Boolean = false
+    isEqualizerOpen: Boolean = false,
+    isQueueOpen: Boolean = false
 ) {
     var page by mutableStateOf(page)
         private set
@@ -55,6 +56,10 @@ class Navigation(
 
     /** Over the page, which stays as it is below. */
     var isPlayerOpen by mutableStateOf(isPlayerOpen)
+        private set
+
+    /** Over the player, wherever that is. */
+    var isQueueOpen by mutableStateOf(isQueueOpen)
         private set
 
     /** Stays while other pages are shown. */
@@ -90,6 +95,14 @@ class Navigation(
         isEqualizerOpen = false
     }
 
+    fun openQueue() {
+        isQueueOpen = true
+    }
+
+    fun closeQueue() {
+        isQueueOpen = false
+    }
+
     fun openPlayer() {
         isPlayerOpen = true
     }
@@ -117,14 +130,20 @@ class Navigation(
 
     companion object {
         val Saver = Saver<Navigation, List<Any>>(
-            save = { listOf(it.page.name, it.morePart.name, it.isPlayerOpen, it.soundTab.name, it.isEqualizerOpen) },
-            restore = { (page, part, isPlayerOpen, tab, isEqualizerOpen) ->
+            save = {
+                with(it) {
+                    listOf(page.name, morePart.name, isPlayerOpen, soundTab.name, isEqualizerOpen, isQueueOpen)
+                }
+            },
+            restore = { saved ->
+                val (page, part, isPlayerOpen, tab, isEqualizerOpen) = saved
                 Navigation(
                     Page.valueOf(page as String),
                     MorePart.valueOf(part as String),
                     isPlayerOpen as Boolean,
                     SoundTab.valueOf(tab as String),
-                    isEqualizerOpen as Boolean
+                    isEqualizerOpen as Boolean,
+                    isQueueOpen = saved.last() as Boolean
                 )
             }
         )

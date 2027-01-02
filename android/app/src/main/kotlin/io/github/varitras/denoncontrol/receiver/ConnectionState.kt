@@ -56,7 +56,12 @@ sealed interface Notice {
 
     data object StationSaved : Notice
 
+    data class PlaylistSaved(val name: String) : Notice
+
     data class Music(val problem: MusicException) : Notice
+
+    /** HEOS gave up on the music; [reason] is in its own words, `null` when it gave none. */
+    data class PlaybackStopped(val reason: String?) : Notice
 }
 
 /** All the app shows, apart from what only one screen knows. */
@@ -64,6 +69,9 @@ data class AppState(
     val volume: VolumeState,
     val connection: ConnectionState = ConnectionState.Starting,
     val devices: List<Device> = emptyList(),
+    val queue: QueueState = QueueState(),
+    /** Where the title was asked to go on, until the receiver tells that it does. */
+    val jump: Jump? = null,
     /** The name of the receiver on the screen. */
     val receiver: String? = null,
     /** Its last known values; those of now only while [ConnectionState.isUp]. */

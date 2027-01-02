@@ -23,7 +23,13 @@ data class HomePage(
     val name: String? = null,
     val isHidden: Boolean = false,
     val foreign: List<ForeignTile> = emptyList()
-)
+) {
+    /** As it is shown where what the tile does stands beside it; the last tile stays. */
+    fun without(kind: TileKind): HomePage {
+        val others = tiles.filterNot { it.kind == kind }
+        return if (others.isEmpty()) this else copy(tiles = others)
+    }
+}
 
 /**
  * All start pages and the way back to what they were. Every change gives a new object; one that

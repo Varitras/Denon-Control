@@ -18,6 +18,7 @@ use crate::devices::DeviceError;
 use crate::equalizer::Reading;
 use crate::history::SignalHistory;
 use crate::network::Network;
+use crate::playback_failures::PlaybackFailures;
 use crate::reports::{Follower, Held, ReceiverListener, Views, deliver, shown_snapshot};
 use crate::view::{Extras, view};
 
@@ -188,6 +189,7 @@ pub(crate) struct Engine {
     pub is_loud_allowed: AtomicBool,
     shows_hdmi: watch::Sender<bool>,
     shows_equalizer: watch::Sender<bool>,
+    pub playback_failures: PlaybackFailures,
     /// Held while it is passed on, or an older wish could arrive after a newer one.
     shows_details: Mutex<bool>,
 }
@@ -233,6 +235,7 @@ impl Engine {
             is_loud_allowed: AtomicBool::new(false),
             shows_hdmi: watch::Sender::new(false),
             shows_equalizer: watch::Sender::new(false),
+            playback_failures: PlaybackFailures::default(),
             shows_details: Mutex::new(true),
         }
     }
@@ -339,6 +342,7 @@ impl Engine {
             shows_hdmi: self.shows_hdmi.subscribe(),
             shows_equalizer: self.shows_equalizer.subscribe(),
             equalizer: Arc::clone(&tasks.equalizer),
+            playback_failures: self.playback_failures.clone(),
             views: views.clone(),
         };
         *locked(&self.active) = Some(Active {

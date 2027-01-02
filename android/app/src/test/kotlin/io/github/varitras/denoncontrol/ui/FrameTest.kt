@@ -40,8 +40,10 @@ private const val TURNED = "w640dp-h360dp-land-xhdpi"
 
 /** What is left where the camera lies in the screen. */
 private const val TURNED_WITH_CAMERA = "w604dp-h360dp-land-xhdpi"
-private const val TABLET = "w800dp-h1280dp-xhdpi"
-private const val TURNED_TABLET = "w1280dp-h800dp-land-xhdpi"
+
+/** Wider than a phone, and still without room for a second column. */
+private const val SMALL_TABLET = "w690dp-h1000dp-xhdpi"
+private const val TURNED_SMALL_TABLET = "w770dp-h600dp-land-xhdpi"
 
 /** Where volume, pages and tiles stand on screens of other shapes than an upright phone. */
 @RunWith(RobolectricTestRunner::class)
@@ -140,16 +142,16 @@ class FrameTest : AppScreen() {
     }
 
     @Test
-    @Config(qualifiers = TABLET)
-    fun `on a tablet tiles and volume stay in the middle`() {
+    @Config(qualifiers = SMALL_TABLET)
+    fun `on a small tablet tiles and volume stay in the middle`() {
         start()
         assertCentred(tiles)
         assertCentred(volume.copy(right = volume.right + 64.dp))
     }
 
     @Test
-    @Config(qualifiers = TURNED_TABLET)
-    fun `on a turned tablet the pages stand at the side`() {
+    @Config(qualifiers = TURNED_SMALL_TABLET)
+    fun `on a turned small tablet the pages stand at the side`() {
         start()
         assertCentred(tiles)
         assertTrue(navigation("Library").getUnclippedBoundsInRoot().right <= 81.dp)

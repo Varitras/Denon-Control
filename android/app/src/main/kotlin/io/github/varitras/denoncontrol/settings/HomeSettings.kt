@@ -21,7 +21,26 @@ enum class Brightness(val key: String) {
 /** Where the accent colour comes from; [key] is the name in the settings. */
 enum class AccentSource(val key: String) {
     Blue("blue"),
+    Turquoise("turquoise"),
+    Green("green"),
+    Olive("olive"),
+    Amber("amber"),
+    Red("red"),
+    Pink("pink"),
+    Violet("violet"),
     Wallpaper("wallpaper")
+}
+
+/** What the pages are tinted in; [key] is the name in the settings. */
+enum class Background(val key: String) {
+    BlueGrey("blueGrey"),
+    Neutral("neutral"),
+
+    /** In the hue of the accent. */
+    Tinted("tinted"),
+
+    /** Black, or white in light colours. */
+    Plain("plain")
 }
 
 /** Which start page the app opens with; [key] is the name in the settings. */
@@ -46,6 +65,7 @@ data class HomeSettings(
     val takesCoverColour: Boolean = true,
     val brightness: Brightness = Brightness.System,
     val accent: AccentSource = AccentSource.Blue,
+    val background: Background = Background.BlueGrey,
     val opening: OpeningPage = OpeningPage.Source
 )
 
@@ -55,6 +75,7 @@ private const val FOLLOWS_SOURCE = "followsSource"
 private const val TAKES_COVER_COLOUR = "takesCoverColour"
 private const val BRIGHTNESS = "brightness"
 private const val ACCENT = "accent"
+private const val BACKGROUND = "background"
 private const val OPENING = "opening"
 private const val ID = "id"
 private const val NAME = "name"
@@ -83,6 +104,7 @@ internal fun homeSettingsOf(saved: JSONObject): HomeSettings {
         takesCoverColour = saved.optBoolean(TAKES_COVER_COLOUR, usual.takesCoverColour),
         brightness = Brightness.entries.find { it.key == saved.optString(BRIGHTNESS) } ?: usual.brightness,
         accent = AccentSource.entries.find { it.key == saved.optString(ACCENT) } ?: usual.accent,
+        background = Background.entries.find { it.key == saved.optString(BACKGROUND) } ?: usual.background,
         opening = OpeningPage.entries.find { it.key == saved.optString(OPENING) } ?: usual.opening
     )
 }
@@ -116,6 +138,7 @@ internal fun HomeSettings.writeTo(saved: JSONObject) {
     saved.put(TAKES_COVER_COLOUR, takesCoverColour)
     saved.put(BRIGHTNESS, brightness.key)
     saved.put(ACCENT, accent.key)
+    saved.put(BACKGROUND, background.key)
     saved.put(OPENING, opening.key)
 }
 

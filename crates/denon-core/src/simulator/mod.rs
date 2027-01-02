@@ -10,6 +10,7 @@ mod http;
 mod sound_mode_menu;
 mod ssdp;
 mod telnet;
+mod transport;
 
 pub use ssdp::SsdpAnswer;
 
@@ -29,6 +30,7 @@ use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Instant;
 
+pub use self::heos::QueueReads;
 pub use self::heos_browse::SimulatedMusic;
 use crate::actor::DevicePorts;
 use crate::telnet_io::{LineBuffer, LineTooLong, READ_CHUNK_LENGTH};
@@ -266,7 +268,11 @@ impl SimulatedReceiver {
             fixtures.heos_player_address,
             SIMULATOR_HOST,
         ));
-        let http = Arc::new(http::HttpSide::new(fixtures, Arc::clone(&telnet)));
+        let http = Arc::new(http::HttpSide::new(
+            fixtures,
+            Arc::clone(&telnet),
+            transport::Transport::new(Arc::clone(&heos)),
+        ));
         let tls = http::tls_acceptor();
         let (telnet_listener, telnet_address) = bind().await;
         let (http_listener, http_address) = bind().await;
@@ -767,10 +773,50 @@ impl SimulatedReceiver {
         self.heos.set_queue(songs);
     }
 
+    /// `set_heos_queue` without a word to anyone, as when HEOS has told it already.
+    pub fn replace_heos_queue(&self, songs: &[&str]) {
+        self.heos.replace_queue(songs);
+    }
+
     /// Sends a progress event for the receiver's player to registered clients.
     pub fn inject_heos_progress(&self, position_milliseconds: u64, duration_milliseconds: u64) {
         self.heos
             .inject_progress(position_milliseconds, duration_milliseconds);
+    }
+
+    /// HEOS tells that it stopped playing; synthetic after the HEOS CLI specification.
+    pub fn inject_heos_playback_error(&self, reason: Option<&str>) {
+        self.heos.inject_playback_error(reason);
+    }
+
+    /// Whether a title offers a jump from now on, as the UPnP service tells; a station never does.
+    pub fn set_seek_offered(&self, offered: bool) {
+        self.http.transport.set_offers_seek(offered);
+    }
+
+    /// While `true`, the UPnP service offers the jump and refuses each one.
+    pub fn set_seek_refused(&self, refused: bool) {
+        self.http.transport.set_refuses_seek(refused);
+    }
+
+    /// While `false`, the UPnP service knows nothing of what plays.
+    pub fn set_transport_answering(&self, answering: bool) {
+        self.http.transport.set_answering(answering);
+    }
+
+    /// Every later answer about what plays waits `delay`; a jump is carried out before.
+    pub fn delay_transport(&self, delay: Duration) {
+        self.http.transport.set_delay(delay);
+    }
+
+    /// How often the UPnP service was asked what it offers for the title that plays.
+    pub fn seek_offer_reads(&self) -> usize {
+        self.http.transport.offer_reads()
+    }
+
+    /// The target of every jump asked for, refused ones included, in order.
+    pub fn seeks(&self) -> Vec<String> {
+        self.http.transport.seeks()
     }
 
     /// Every queue editing line received (play_queue, remove_from_queue, move_queue_item,
@@ -782,6 +828,11 @@ impl SimulatedReceiver {
     /// The simulated queue's songs, in order.
     pub fn heos_queue(&self) -> Vec<String> {
         self.heos.queue()
+    }
+
+    /// How HEOS answers the reads of the queue from now on.
+    pub fn set_heos_queue_reads(&self, reads: QueueReads) {
+        self.heos.set_queue_reads(reads);
     }
 
     /// While `false`, queue edits raise no `player_queue_changed`.

@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::error::ProtocolError;
-use crate::heos::{HeosMessage, PLAYER_ID_KEY, field, malformed, reply_fields};
+use crate::heos::{HeosMessage, PLAYER_ID_KEY, field, malformed, reply_fields, without_control};
 use crate::heos_browse::range_start;
 
 pub const GET_PLAY_STATE_COMMAND: &str = "player/get_play_state";
@@ -22,6 +22,8 @@ pub const PLAY_STATE_CHANGED_EVENT: &str = "event/player_state_changed";
 pub const REPEAT_MODE_CHANGED_EVENT: &str = "event/repeat_mode_changed";
 pub const SHUFFLE_MODE_CHANGED_EVENT: &str = "event/shuffle_mode_changed";
 pub const PROGRESS_EVENT: &str = "event/player_now_playing_progress";
+/// HEOS CLI specification; not seen on a device yet.
+pub const PLAYBACK_ERROR_EVENT: &str = "event/player_playback_error";
 pub const QUEUE_CHANGED_EVENT: &str = "event/player_queue_changed";
 /// Entries read per queue request; longer queues are read page by page.
 pub const QUEUE_PAGE_SIZE: usize = 50;
@@ -31,6 +33,7 @@ const REPEAT_KEY: &str = "repeat";
 const SHUFFLE_KEY: &str = "shuffle";
 const POSITION_KEY: &str = "cur_pos";
 const DURATION_KEY: &str = "duration";
+const ERROR_KEY: &str = "error";
 const COUNT_KEY: &str = "count";
 const RANGE_KEY: &str = "range";
 const PLAY_TOKEN: &str = "play";
@@ -152,6 +155,15 @@ pub struct HeosPlayback {
     pub state: PlayState,
     pub mode: Option<PlayMode>,
     pub progress: Option<Progress>,
+    /// Another number for every title that starts, across HEOS connections too, so a jump meant
+    /// for one title cannot land in the next.
+    pub title_revision: u64,
+    /// The receiver offers to jump within this title. Asked once per title, after HEOS told its
+    /// length; `false` until then and without an answer.
+    pub can_seek: bool,
+    /// Counts the jumps of this program: `progress` counts from the new place again, also when
+    /// it equals the one told before.
+    pub jump_count: u64,
     /// The entries read so far, page by page from the start.
     pub queue: Vec<QueueEntry>,
     pub queue_count: usize,
@@ -234,6 +246,8 @@ pub enum PlaybackEvent {
     Progress(Progress),
     QueueChanged,
     NowPlayingChanged,
+    /// HEOS stopped playing, with its own words for the reason if it gave one.
+    Failed(Option<String>),
 }
 
 fn on_off(on: bool) -> &'static str {
@@ -312,14 +326,30 @@ pub fn heos_queue(message: &HeosMessage) -> Result<QueuePage, ProtocolError> {
     })
 }
 
-/// The read request for the page of `player_id`'s queue that starts at place `start`.
-pub fn queue_page_request(player_id: i64, start: usize) -> String {
-    let last = start + QUEUE_PAGE_SIZE - 1;
+/// The read request for the places `start` to `last` of `player_id`'s queue, at most
+/// `QUEUE_PAGE_SIZE` of them; the answer names both again (`queue_range`).
+pub fn queue_page_request(player_id: i64, start: usize, last: usize) -> String {
     format!("{GET_QUEUE_COMMAND}?{PLAYER_ID_KEY}={player_id}&{RANGE_KEY}={start},{last}")
+}
+
+/// The places an answer to `queue_page_request` is about; `None` when it names none, as a refusal.
+pub fn queue_range(message: &HeosMessage) -> Option<(usize, usize)> {
+    let HeosMessage::Reply { message, .. } = message else {
+        return None;
+    };
+    let (start, last) = message.get(RANGE_KEY)?.split_once(',')?;
+    Some((start.trim().parse().ok()?, last.trim().parse().ok()?))
 }
 
 fn milliseconds(fields: &BTreeMap<String, String>, key: &str) -> Option<Duration> {
     fields.get(key)?.parse().ok().map(Duration::from_millis)
+}
+
+/// On one line, since it is shown and logged as one; `None` when HEOS left it empty.
+fn reason(words: &str) -> Option<String> {
+    let words: String = words.chars().map(without_control).collect();
+    let words = words.trim();
+    (!words.is_empty()).then(|| words.to_owned())
 }
 
 /// The playback event for `player_id`; `None` for other players (every HEOS device of the
@@ -346,6 +376,9 @@ pub fn playback_event(message: &HeosMessage, player_id: i64) -> Option<PlaybackE
             duration: milliseconds(message, DURATION_KEY).filter(|duration| !duration.is_zero()),
         })),
         QUEUE_CHANGED_EVENT => Some(PlaybackEvent::QueueChanged),
+        PLAYBACK_ERROR_EVENT => Some(PlaybackEvent::Failed(
+            message.get(ERROR_KEY).and_then(|words| reason(words)),
+        )),
         crate::heos::NOW_PLAYING_CHANGED_EVENT => Some(PlaybackEvent::NowPlayingChanged),
         _ => None,
     }

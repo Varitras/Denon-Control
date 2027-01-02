@@ -55,7 +55,9 @@ use self::sync::{
     ASKED_AHEAD_QUERIES, AskedAhead, Progress, QUICK_START_QUERIES, SYNCHRONISATION_QUERIES,
     Synchronisation, VOLUME_FIRST_QUERIES,
 };
-use crate::auxiliary::{Auxiliary, HeosSession, HeosUpdate, NOT_ONLINE, is_heos_source};
+use crate::auxiliary::{
+    Auxiliary, HeosSession, HeosUpdate, NOT_ONLINE, is_heos_source, is_session_end,
+};
 use crate::configuration::DeviceConfiguration;
 use crate::connection::{
     BACKOFF_STEPS, CONNECT_DEADLINE, ConnectionMachine, ConnectionState, LIVENESS_DEADLINE,
@@ -103,6 +105,14 @@ const PRESET_SPEAKER_DIGITS_SETTLE: Duration = Duration::from_secs(10);
 /// After a switch to TV the receiver still answered the old resolution 0.5 s after `SITV` and the
 /// new one after 1.5 s (2026-11-14); it never sends the resolution itself.
 const RESOLUTION_SETTLE: Duration = Duration::from_secs(3);
+/// Between two titles of a music server the receiver answered an empty channel layout and the right
+/// one 1.3 s later (X3800H, 2027-01-02).
+const CHANNEL_LAYOUT_SETTLE: Duration = Duration::from_secs(2);
+/// A HEOS connection that lasted this long worked; one that ends sooner each time is opened after
+/// longer and longer pauses.
+const HEOS_SETTLED: Duration = Duration::from_secs(60);
+/// HEOS repeats its events; the same failure this soon after is told as one.
+const SAME_FAILURE: Duration = Duration::from_secs(10);
 /// A source or preset change reports its source and Dirac lines over up to 2 s; one read after a
 /// pause in them is enough, and the list answered right even 0.1 s after a change (2026-12-17).
 const DIRAC_LIST_DEBOUNCE: Duration = Duration::from_millis(500);
@@ -153,6 +163,11 @@ pub enum Event {
     /// The receiver itself reported the Dirac slot after the main zone's source changed, also
     /// one equal to the slot before, which publishes no `Changed`: the new source's slot is known.
     DiracSlotReported,
+    /// HEOS stopped playing on the HEOS source, with its own words for the reason if it gave one.
+    /// The same reason counts once within `SAME_FAILURE`.
+    PlaybackFailed {
+        reason: Option<String>,
+    },
 }
 
 /// A command the receiver carried out.
@@ -410,7 +425,10 @@ impl Receiver {
             heos_session: None,
             heos_retry_at: None,
             heos_failures: 0,
+            heos_started_at: None,
+            told_playback_failures: Vec::new(),
             resolution_read_at: None,
+            channel_layout_read_at: None,
             dirac_list_due: None,
             speaker_digits_due: None,
             dirac_slot_from_list: false,
@@ -918,7 +936,30 @@ impl ReceiverHandle {
     /// source, so it is read first.
     pub async fn control_playback(&self, command: PlaybackCommand) -> Result<(), Error> {
         self.require_heos_source().await?;
-        self.auxiliary.control_playback(command).await
+        self.unless_source_left(self.auxiliary.control_playback(command).await)
+    }
+
+    /// Jumps to `position` in the title `HeosPlayback::title_revision` names, at most to its end
+    /// and in whole seconds; the playback then shows the target until HEOS tells the new place.
+    /// Refused off the HEOS source like `control_playback`, and with `Error::Unsupported` where
+    /// `HeosPlayback::can_seek` is not set. `Error::Superseded` when that title or the HEOS source
+    /// is gone.
+    pub async fn seek(&self, position: Duration, title_revision: u64) -> Result<(), Error> {
+        self.require_heos_source().await?;
+        self.unless_source_left(self.auxiliary.seek(position, title_revision).await)
+    }
+
+    /// Another source chosen under a request for the HEOS source is no failure of HEOS.
+    fn unless_source_left<T>(&self, result: Result<T, Error>) -> Result<T, Error> {
+        // Unknown again after a lost connection, which is an error to tell.
+        let left_heos = || {
+            let source = self.snapshot().state.main.source;
+            source.is_some_and(|source| !is_heos_source(Some(&source)))
+        };
+        match result {
+            Err(error) if is_session_end(&error) && left_heos() => Err(Error::Superseded),
+            result => result,
+        }
     }
 
     /// Plays, removes or moves a queue entry, clears the queue or saves it as a playlist;
@@ -933,7 +974,7 @@ impl ReceiverHandle {
         seen_revision: Option<u64>,
     ) -> Result<u64, Error> {
         self.require_heos_source().await?;
-        self.auxiliary.control_queue(command, seen_revision).await
+        self.unless_source_left(self.auxiliary.control_queue(command, seen_revision).await)
     }
 
     /// Reads the next page of the queue into the snapshot, or a stale queue again from its
@@ -1212,8 +1253,13 @@ struct Actor {
     /// Set after a HEOS session failed while the main zone still plays a HEOS source.
     heos_retry_at: Option<Instant>,
     heos_failures: usize,
+    heos_started_at: Option<Instant>,
+    /// What `Event::PlaybackFailed` told lately, and when.
+    told_playback_failures: Vec<(Option<String>, Instant)>,
     /// Set by a main zone source switch, once the picture has had time to settle.
     resolution_read_at: Option<Instant>,
+    /// Set by a change of the sound that arrives, once it has had time to settle.
+    channel_layout_read_at: Option<Instant>,
     /// When the Dirac slots per source are asked for again.
     dirac_list_due: Option<Instant>,
     speaker_digits_due: Option<Instant>,
@@ -1398,6 +1444,7 @@ impl Actor {
             self.device_info_retry_at,
             self.heos_retry_at,
             self.resolution_read_at,
+            self.channel_layout_read_at,
             self.web_control_patience.paused_until(),
             self.app_command_patience.paused_until(),
             self.dirac_list_due,
@@ -1838,6 +1885,8 @@ impl Actor {
             self.forget_television_fields(*output);
         }
         let input_channels_changed = matches!(changed, Changed::InputChannels(_));
+        let arriving_sound_changed = input_channels_changed
+            || matches!(changed, Changed::InputFormat(_) | Changed::SampleRate(_));
         let main_zone_switched_on = matches!(
             changed,
             Changed::ZonePower {
@@ -1925,6 +1974,9 @@ impl Actor {
         if input_channels_changed && online {
             self.read_unpushed(QueryTarget::ChannelLayout);
             self.read_unpushed(QueryTarget::Resolution);
+        }
+        if arriving_sound_changed && online {
+            self.channel_layout_read_at = Some(Instant::now() + CHANNEL_LAYOUT_SETTLE);
         }
         if main_source_changed && online {
             self.resolution_read_at = Some(Instant::now() + RESOLUTION_SETTLE);
@@ -2705,6 +2757,7 @@ impl Actor {
 
     fn start_heos_session(&mut self) {
         self.heos_session = Some(HeosSession::start(Arc::clone(&self.auxiliary)));
+        self.heos_started_at = Some(Instant::now());
     }
 
     /// Without publishing: callers either publish `Media(None)` or reset the whole state.
@@ -2715,25 +2768,54 @@ impl Actor {
         self.auxiliary.set_following_media(false);
     }
 
-    /// `None` from the session means it ended (HEOS failed); its media is then unknown, and
-    /// the session is re-armed with backoff while the HEOS source stays active.
+    /// `None` from the session means it ended (HEOS failed); it is re-armed with backoff while the
+    /// HEOS source stays active.
     fn on_heos_update(&mut self, update: Option<HeosUpdate>) {
         let Some(update) = update else {
             return self.on_heos_session_ended(Instant::now());
         };
-        self.heos_failures = 0;
         self.auxiliary.set_following_media(true);
         match update {
             HeosUpdate::Media(media) => self.set_media(media),
             HeosUpdate::Playback(playback) => self.set_playback(Some(playback)),
+            HeosUpdate::PlaybackFailed(reason) => self.tell_playback_failure(reason),
         }
     }
 
+    fn tell_playback_failure(&mut self, reason: Option<String>) {
+        let now = Instant::now();
+        let told = &mut self.told_playback_failures;
+        told.retain(|(_, at)| now.saturating_duration_since(*at) < SAME_FAILURE);
+        if told.iter().any(|(before, _)| *before == reason) {
+            return;
+        }
+        told.push((reason.clone(), now));
+        tracing::warn!(
+            reason = reason.as_deref().unwrap_or("not told"),
+            "HEOS stopped the playback"
+        );
+        self.publish(Event::PlaybackFailed { reason });
+    }
+
+    /// The title stays until the next session tells its own; only when that one fails without a
+    /// word is it unknown. A title gone and back with every attempt blinked.
     fn on_heos_session_ended(&mut self, now: Instant) {
         self.heos_session = None;
+        let has_told = self.auxiliary.following_media();
         self.auxiliary.set_following_media(false);
-        self.set_playback(None);
-        self.set_media(None);
+        let lasted = self
+            .heos_started_at
+            .map(|started| now.saturating_duration_since(started));
+        if lasted.is_some_and(|lasted| lasted >= HEOS_SETTLED) {
+            self.heos_failures = 0;
+        }
+        if has_told && self.heos_source_active() {
+            let kept = self.snapshot.borrow().state.playback.clone();
+            self.set_playback(kept.map(unfollowed));
+        } else {
+            self.set_playback(None);
+            self.set_media(None);
+        }
         if self.heos_source_active() {
             self.heos_retry_at = Some(now + next_backoff(&mut self.heos_failures));
         }
@@ -2936,6 +3018,13 @@ impl Actor {
         if self.heos_retry_at.is_some_and(|retry_at| now >= retry_at) {
             self.heos_retry_at = None;
             self.follow_heos_source();
+        }
+        if self
+            .channel_layout_read_at
+            .take_if(|read_at| now >= *read_at)
+            .is_some()
+        {
+            self.read_unpushed(QueryTarget::ChannelLayout);
         }
         if self
             .resolution_read_at
@@ -3274,6 +3363,7 @@ impl Actor {
         self.headphones_again_due = None;
         self.held_volume_limit = None;
         self.resolution_read_at = None;
+        self.channel_layout_read_at = None;
         self.dirac_list_due = None;
         self.speaker_digits_due = None;
         self.dirac_slot_from_list = false;
@@ -3328,6 +3418,15 @@ impl Actor {
     }
 }
 
+/// What is still shown of `playback` while no session follows it: nothing can be done with it.
+fn unfollowed(playback: HeosPlayback) -> HeosPlayback {
+    HeosPlayback {
+        can_seek: false,
+        queue_stale: true,
+        ..playback
+    }
+}
+
 /// The next delay of `BACKOFF_STEPS` after `failures` failures in a row, counting this one.
 fn next_backoff(failures: &mut usize) -> Duration {
     let step = (*failures).min(BACKOFF_STEPS.len() - 1);
@@ -3339,8 +3438,8 @@ fn resolved(ticket: u64, confirmed: bool) -> Resolved {
     Resolved { ticket, confirmed }
 }
 
-async fn completion<Output>(
-    slot: &mut Option<Pin<Box<dyn Future<Output = Output> + Send>>>,
+pub(crate) async fn completion<Output>(
+    slot: &mut Option<Pin<Box<dyn Future<Output = Output> + Send + '_>>>,
 ) -> Output {
     match slot {
         Some(future) => future.await,
@@ -3362,7 +3461,7 @@ async fn next_line(reader: &mut Option<TelnetReader>) -> Result<Vec<u8>, Error> 
     }
 }
 
-async fn sleep_until(wake_at: Option<Instant>) {
+pub(crate) async fn sleep_until(wake_at: Option<Instant>) {
     match wake_at {
         Some(wake_at) => tokio::time::sleep_until(wake_at).await,
         None => std::future::pending().await,

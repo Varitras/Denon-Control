@@ -25,6 +25,7 @@ import io.github.varitras.denoncontrol.tiles.HomeModel
 import io.github.varitras.denoncontrol.tiles.HomePage
 import io.github.varitras.denoncontrol.tiles.HomeState
 import io.github.varitras.denoncontrol.tiles.PageId
+import io.github.varitras.denoncontrol.tiles.TileKind
 import io.github.varitras.denoncontrol.ui.parts.Tabs
 import io.github.varitras.denoncontrol.ui.parts.shown
 import io.github.varitras.denoncontrol.ui.theme.Spacing
@@ -44,16 +45,20 @@ fun usualPageName(id: PageId): String = stringResource(
     }
 )
 
-/** The start pages beside one another: [header] above the tiles of each, and [signal] as the page of that name. */
+/**
+ * The start pages beside one another: [header] above the tiles of each, and [signal] as the page of
+ * that name. With [hasRemoteBeside] the remote control needs no tile.
+ */
 @Composable
 fun HomeScreen(
     state: HomeState,
     model: HomeModel,
     content: HomeContent,
+    hasRemoteBeside: Boolean,
     signal: @Composable () -> Unit,
     header: @Composable () -> Unit
 ) = Column(Modifier.fillMaxSize()) {
-    val pages = state.pages.shown
+    val pages = state.shown
     val current = pages.indexOfFirst { it.id == state.page.id }
     val pager = rememberPagerState(current) { pages.size }
     val shown by rememberUpdatedState(state)
@@ -66,7 +71,7 @@ fun HomeScreen(
         snapshotFlow { pager.settledPage }.drop(1).collect { settled ->
             // While a page is arranged nobody swipes; the pager moves when one is hidden or shown.
             if (shown.isArranging) return@collect
-            val page = shown.pages.shown.getOrNull(settled)
+            val page = shown.shown.getOrNull(settled)
             if (page != null && page.id != shown.page.id) model.turnTo(page.id)
         }
     }
@@ -87,8 +92,11 @@ fun HomeScreen(
 
                 page.tiles.isEmpty() -> EmptyPage(state.isArranging, model::startArranging, header)
 
-                else -> TileGridView(page, state.isArranging, actions, header = header) { tile, modifier ->
-                    HomeTile(tile, content, state.isArranging, modifier)
+                else -> {
+                    val tiles = if (hasRemoteBeside) page.without(TileKind.Remote) else page
+                    TileGridView(tiles, state.isArranging, actions, header = header) { tile, modifier ->
+                        HomeTile(tile, content, state.isArranging, modifier)
+                    }
                 }
             }
         }
@@ -114,7 +122,7 @@ private fun EmptyPage(isArranging: Boolean, arrange: () -> Unit, header: @Compos
 /** The names of the start pages; nothing while one is arranged. */
 @Composable
 fun PageSwitcher(state: HomeState, model: HomeModel, modifier: Modifier = Modifier) {
-    val pages = state.pages.shown
+    val pages = state.shown
     if (state.isArranging) return
     val current = pages.indexOfFirst { it.id == state.page.id }
     Tabs(pages.map { pageName(it) }, current, modifier) { model.turnTo(pages[it].id) }

@@ -265,13 +265,18 @@ impl Session {
                     model.library_pictures.receive(&url, result);
                 }
             }
-            BridgeMessage::Event { device, event } => {
+            BridgeMessage::Event {
+                device,
+                event,
+                told_at,
+            } => {
                 let Some(snapshot) = self.bridge.snapshot(&device) else {
                     return;
                 };
                 let Some(model) = model_named(&mut self.models, &device) else {
                     return;
                 };
+                model.note_progress_age(&event, told_at.elapsed());
                 model.apply(&event, || snapshot);
                 let speaker_setup = model.take_speaker_setup_reread();
                 let input_setup = model.take_input_setup_reread();
@@ -980,6 +985,14 @@ fn hand_outcome(bridge: &Bridge, model: &mut DeviceModel, outcome: Outcome, loud
         }
         Outcome::Playback { command, request } => {
             control_playback(bridge, model, request, command);
+        }
+        Outcome::Seek {
+            title,
+            position,
+            request,
+        } => {
+            let handed = bridge.seek(&model.name, request, title, position);
+            hand_over(model, request, handed);
         }
         Outcome::Library { change, request } => {
             change_library(bridge, model, request, change);

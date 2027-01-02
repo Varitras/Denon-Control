@@ -11,9 +11,11 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithText
@@ -34,6 +36,7 @@ import io.github.varitras.denoncontrol.receiver.FakeReceiverLink
 import io.github.varitras.denoncontrol.receiver.Scenes
 import io.github.varitras.denoncontrol.receiver.queueItem
 import io.github.varitras.denoncontrol.settings.AccentSource
+import io.github.varitras.denoncontrol.settings.Background
 import io.github.varitras.denoncontrol.settings.Brightness
 import io.github.varitras.denoncontrol.settings.OpeningPage
 import io.github.varitras.denoncontrol.settings.SettingsStore
@@ -384,18 +387,36 @@ class PagesTest : AppScreen() {
         assertEquals("asked once for this length", listOf("more queue"), link.calls)
         val longer = Scenes.music.run { copy(playing = playing?.copy(queue = (1..12).map(::queueItem))) }
         tell(longer)
-        screen.onNode(hasScrollAction()).performScrollToNode(hasText("Read more titles"))
+        screen.onNode(hasScrollAction() and hasAnyAncestor(isDialog())).performScrollToNode(hasText("Read more titles"))
         screen.waitForIdle()
         assertEquals(listOf("more queue", "more queue"), link.calls)
         link.calls.clear()
         tell(longer.copy(playing = longer.playing?.copy(queueStale = true)))
         screen.onNodeWithText("The queue may be out of date.").assertIsDisplayed()
-        screen.onNode(hasScrollAction()).performScrollToNode(hasText("Read again"))
+        screen.onNode(hasScrollAction() and hasAnyAncestor(isDialog())).performScrollToNode(hasText("Read again"))
         tap("Read again")
         assertEquals(listOf("more queue"), link.calls)
         tell(Scenes.music.run { copy(playing = playing?.copy(queueComplete = true)) })
         screen.onNodeWithText("Titles: 8").assertExists()
         screen.onNodeWithText("Read more titles").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a queue HEOS never sent can be asked for, and closes when it is empty`() {
+        val unread = Scenes.music.run {
+            copy(playing = playing?.copy(queue = emptyList(), queueTotal = 0u, queueStale = true))
+        }
+        openPlayer(unread)
+        describedAs("Queue").performClick()
+        screen.waitForIdle()
+        screen.onNodeWithText("HEOS has not sent the queue yet.").assertIsDisplayed()
+        screen.onNodeWithText("0 of 0 titles read").assertDoesNotExist()
+        link.calls.clear()
+        tap("Read again")
+        assertEquals(listOf("more queue"), link.calls)
+        tell(unread.copy(playing = unread.playing?.copy(queueComplete = true, queueStale = false)))
+        screen.onNode(isDialog()).assertDoesNotExist()
+        describedAs("Queue").assertDoesNotExist()
     }
 
     @Test
@@ -427,7 +448,10 @@ class PagesTest : AppScreen() {
         start(Scenes.film)
         turnTo("More")
         tap("Appearance")
-        for (choice in listOf("Dark", "From the wallpaper")) tap(choice)
+        for (choice in listOf("Dark", "Violet", "Phone", "White")) {
+            tapScrolled(choice)
+            screen.onNodeWithText(choice).assertIsSelected()
+        }
         for (choice in listOf("Cinema", "Music", "To suit the source", "Last used")) {
             tapScrolled(choice)
             screen.onNodeWithText(choice).assertIsSelected()
@@ -438,6 +462,7 @@ class PagesTest : AppScreen() {
         val saved = SettingsStore(folder.root).home
         assertEquals(Brightness.Dark, saved.brightness)
         assertEquals(AccentSource.Wallpaper, saved.accent)
+        assertEquals(Background.Plain, saved.background)
         assertEquals(OpeningPage.Last, saved.opening)
         assertFalse(saved.takesCoverColour || saved.followsSource)
     }
@@ -462,4 +487,22 @@ class PagesTest : AppScreen() {
             asked
         )
     }
+
+    @Test
+    fun `that HEOS stopped the music is said with its reason, if there is one`() {
+        start(Scenes.music)
+        for ((reason, text) in listOf(
+            "Could Not Download" to "HEOS stopped the playback: Could Not Download",
+            null to "HEOS stopped the playback"
+        )) {
+            screen.runOnIdle { link.playbackFailures?.playbackFailed(session = 1u, reason) }
+            screen.waitForIdle()
+            screen.onNodeWithText(text).assertIsDisplayed()
+            screen.mainClock.advanceTimeBy(SNACKBAR_TIME)
+            screen.onNodeWithText(text).assertDoesNotExist()
+        }
+    }
 }
+
+/** Milliseconds after which a message is gone. */
+private const val SNACKBAR_TIME = 6_000L

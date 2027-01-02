@@ -11,7 +11,7 @@ use denon_core::{
     Error, Event, KnownSoundModeCategory, KnownSource, PlaybackCommand, SimulatedReceiver,
     SimulatorProfile, Source, Volume, Zone,
 };
-use denon_desktop::bridge::{Bridge, BridgeMessage, SHUTDOWN_DEADLINE, SubmitError};
+use denon_desktop::bridge::{Bridge, BridgeMessage, Delivery, SHUTDOWN_DEADLINE, SubmitError};
 use denon_desktop::model::action::ControlId;
 use denon_desktop::model::pending::{PendingRequests, RequestId};
 use tokio::sync::mpsc;
@@ -143,6 +143,7 @@ async fn events_arrive_and_wake_the_ui() {
                 BridgeMessage::Event {
                     device,
                     event: Event::Changed(Changed::ZoneVolume { zone: Zone::Main, volume }),
+                    ..
                 } if device == DEVICE && *volume == Volume::from_telnet("45").unwrap()
             )
         })
@@ -300,6 +301,47 @@ async fn bridge_returns_the_playback_result() {
         harness.simulator.heos_playback_requests(),
         ["player/set_play_state?pid=1&state=pause"]
     );
+}
+
+#[tokio::test]
+async fn a_jump_reaches_the_receiver_for_its_own_title_only() {
+    let mut harness = Harness::started_online().await;
+    harness.simulator.set_heos_queue(&["A", "B"]);
+    harness.simulator.inject_line("SINET");
+    let playback = |message: &BridgeMessage| match message {
+        BridgeMessage::Event {
+            event: Event::Changed(Changed::Playback(Some(playback))),
+            ..
+        } => Some(playback.clone()),
+        _ => None,
+    };
+    harness
+        .wait_for(|message| playback(message).is_some_and(|it| it.queue_complete))
+        .await;
+    harness.simulator.inject_heos_progress(60_000, 200_000);
+    harness
+        .wait_for(|message| playback(message).is_some_and(|it| it.can_seek))
+        .await;
+    let snapshot = harness.bridge.snapshot(DEVICE).expect("known device");
+    let title = snapshot.state.playback.expect("playback").title_revision;
+    for (title, expected) in [
+        (title + 1, Err(Error::Superseded)),
+        (title, Ok(Delivery::Sent)),
+    ] {
+        harness.log.clear();
+        let request = harness.request();
+        let position = Duration::from_secs(120);
+        harness
+            .bridge
+            .seek(DEVICE, request, title, position)
+            .expect("accepted");
+        harness
+            .wait_for(|message| {
+                matches!(message, BridgeMessage::Result { result, .. } if *result == expected)
+            })
+            .await;
+    }
+    assert_eq!(harness.simulator.seeks(), ["0:02:00"]);
 }
 
 #[tokio::test]

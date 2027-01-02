@@ -28,6 +28,7 @@ const SEPARATOR: &str = "  ";
 const SYNCHRONISING_EVENT: &str = "synchronising";
 const CONNECTION_EVENT: &str = "connection";
 const UNRECOGNISED_EVENT: &str = "unrecognised";
+const PLAYBACK_FAILED_EVENT: &str = "playback_failed";
 const STATE_EVENT: &str = "state";
 const LAGGED_EVENT: &str = "lagged";
 const NOTHING_PLAYING: &str = "nothing playing";
@@ -134,6 +135,11 @@ pub fn describe_event(event: &Event, show_unrecognised: bool) -> Option<WatchLin
         Event::HdmiRead => None,
         // A slot that changed is reported by its own change.
         Event::DiracSlotReported => None,
+        Event::PlaybackFailed { reason } => Some(WatchLine::new(
+            PLAYBACK_FAILED_EVENT,
+            None,
+            reason.as_deref().unwrap_or(UNKNOWN),
+        )),
         Event::UnrecognisedLine(line) => {
             show_unrecognised.then(|| WatchLine::new(UNRECOGNISED_EVENT, None, line.as_str()))
         }
@@ -802,6 +808,18 @@ mod tests {
         );
         let line = describe_event(&Event::StateReset, false).unwrap();
         assert_eq!(line.event, "synchronising");
+    }
+
+    #[test]
+    fn a_failed_playback_names_its_reason() {
+        let value = |reason: Option<&str>| {
+            let reason = reason.map(str::to_owned);
+            let line = describe_event(&Event::PlaybackFailed { reason }, false).unwrap();
+            assert_eq!(line.event, "playback_failed");
+            line.value
+        };
+        assert_eq!(value(Some("Could Not Download")), "Could Not Download");
+        assert_eq!(value(None), "-");
     }
 
     #[test]

@@ -24,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,11 +38,14 @@ import io.github.varitras.denoncontrol.ui.theme.Shapes
 import io.github.varitras.denoncontrol.ui.theme.Sizes
 import io.github.varitras.denoncontrol.ui.theme.Spacing
 
+/** How wide a page may grow; one with others beside it fills its own column. */
+val LocalPageWidth = compositionLocalOf { Spacing.pageWidth }
+
 /** On a wide screen everything stays in one column in the middle. */
 @Composable
 fun Centred(modifier: Modifier = Modifier, content: @Composable () -> Unit) =
     Box(modifier.fillMaxWidth(), Alignment.TopCenter) {
-        Box(Modifier.widthIn(max = Spacing.pageWidth)) { content() }
+        Box(Modifier.widthIn(max = LocalPageWidth.current)) { content() }
     }
 
 /** The name of a page, with [aside] at the other end; [back] leads to the page above it. */
@@ -58,6 +62,17 @@ fun PageTitle(title: String, back: (() -> Unit)? = null, aside: @Composable () -
     FittingText(title, MaterialTheme.typography.headlineLarge, Modifier.weight(1f).asHeading())
     aside()
 }
+
+/** The name of a column, in line with that of the receiver above the tiles beside it. */
+@Composable
+fun ColumnTitle(title: String) = Box(
+    Modifier
+        .fillMaxWidth()
+        .padding(Spacing.gap)
+        .heightIn(min = Sizes.touch)
+        .padding(horizontal = Spacing.gap),
+    Alignment.CenterStart
+) { FittingText(title, MaterialTheme.typography.titleLarge, Modifier.asHeading()) }
 
 /** A page that scrolls below its [header]. */
 @Composable

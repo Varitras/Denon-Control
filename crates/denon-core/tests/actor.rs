@@ -1671,6 +1671,40 @@ async fn a_channel_change_reads_the_channel_layout_again() {
     .await;
 }
 
+/// Between two titles of a music server the receiver told the new channels with an empty layout and
+/// only a second later the right one (2027-01-02), so the empty one stayed on the screen.
+#[tokio::test(start_paused = true)]
+async fn the_channel_layout_is_read_again_once_a_new_title_has_settled() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (_handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    receiver.set_channel_layout(" / /.0");
+    receiver.inject_line("OPINFINS 22222222111111000000");
+    wait_for(&mut events, |event| {
+        matches!(event, Event::Changed(Changed::ChannelLayout(layout)) if layout == " / /.0")
+    })
+    .await;
+    receiver.set_channel_layout("2/0/.0");
+    wait_for(&mut events, |event| {
+        matches!(event, Event::Changed(Changed::ChannelLayout(layout)) if layout == "2/0/.0")
+    })
+    .await;
+}
+
+/// The marks of the arriving channels stay the same between two titles of network music.
+#[tokio::test(start_paused = true)]
+async fn a_new_sound_format_reads_the_channel_layout_again() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (_handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    receiver.set_channel_layout("3/4/.1");
+    receiver.inject_line("SYSDA FLAC");
+    wait_for(&mut events, |event| {
+        matches!(event, Event::Changed(Changed::ChannelLayout(layout)) if layout == "3/4/.1")
+    })
+    .await;
+}
+
 /// The receiver sends no `SSINFSIGRES` when the picture changes; after a switch to TV it still
 /// answered the old resolution 0.5 s after `SITV` and the new one after 1.5 s (2026-11-14), so the
 /// resolution kept its value from connecting.

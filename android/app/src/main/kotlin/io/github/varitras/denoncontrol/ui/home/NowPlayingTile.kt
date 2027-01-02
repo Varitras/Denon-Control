@@ -33,10 +33,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -279,16 +280,25 @@ fun PlaybackProgress(part: () -> Float) {
     )
 }
 
-/** Where the title stands, in milliseconds, counted on while it plays. */
+/**
+ * Where the title stands, in milliseconds, counted on while it plays; after a jump its target,
+ * until the receiver tells it. A new report counts at once, not one picture later.
+ */
 @Composable
-fun playbackPosition(content: HomeContent, playing: PlayingView): State<Long> =
-    produceState(positionNow(content, playing), content.viewAt, playing.state, content.isPlayingCurrent) {
-        value = positionNow(content, playing)
-        while (playing.state == PlayingState.PLAYING && content.isPlayingCurrent) {
+fun playbackPosition(content: HomeContent, playing: PlayingView): State<Long> {
+    val target = content.jump?.takeIf { it.titleNumber == playing.titleNumber }?.positionMs
+    val isRunning = target == null && playing.state == PlayingState.PLAYING && content.isPlayingCurrent
+    val position = remember(target, content.viewAt, playing.positionMs, isRunning) {
+        mutableLongStateOf(target ?: positionNow(content, playing))
+    }
+    LaunchedEffect(position) {
+        while (isRunning) {
             delay(PROGRESS_MILLISECONDS)
-            value = positionNow(content, playing)
+            position.longValue = positionNow(content, playing)
         }
     }
+    return position
+}
 
 /** Milliseconds. The receiver tells a position now and then, and in between it goes on by itself. */
 private fun positionNow(content: HomeContent, playing: PlayingView): Long {

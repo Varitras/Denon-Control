@@ -18,6 +18,7 @@ use tokio::sync::broadcast::error::RecvError;
 const DEADLINE: Duration = Duration::from_secs(30);
 const NOW_PLAYING_CHANGED: &str =
     r#"{"heos":{"command":"event/player_now_playing_changed","message":"pid=1"}}"#;
+const FOREIGN_PLAYBACK_ERROR: &str = r#"{"heos":{"command":"event/player_playback_error","message":"pid=2&error=Could Not Download"}}"#;
 const QUEUE_CHANGED: &str =
     r#"{"heos":{"command":"event/player_queue_changed","message":"pid=1"}}"#;
 const FOREIGN_STOP: &str =
@@ -29,6 +30,8 @@ const IN_FLIGHT: Duration = Duration::from_millis(300);
 /// Long enough for an event to have been applied if it wrongly were.
 const SETTLE: Duration = Duration::from_millis(500);
 const DELAYED_REPLY: Duration = Duration::from_millis(800);
+/// The same reason counts once within this time.
+const SAME_FAILURE: Duration = Duration::from_secs(10);
 const BURST: usize = 5;
 /// More events than the link buffers while it waits for one reply.
 const FLOOD: u64 = 2_000;
@@ -64,7 +67,7 @@ fn playback_where(event: &Event, wanted: impl Fn(&HeosPlayback) -> bool) -> bool
     matches!(event, Event::Changed(Changed::Playback(Some(playback))) if wanted(playback))
 }
 
-/// Online with the HEOS source active and the session's first playback state published.
+/// Online with the HEOS source active, the playback state and the queue read.
 async fn start_playing() -> (
     SimulatedReceiver,
     ReceiverHandle,
@@ -79,7 +82,9 @@ async fn start_playing() -> (
     .await;
     receiver.inject_line("SINET");
     wait_for(&mut events, |event| {
-        playback_where(event, |playback| playback.mode.is_some())
+        playback_where(event, |playback| {
+            playback.mode.is_some() && playback.queue_revision > 0
+        })
     })
     .await;
     (receiver, handle, events)
@@ -217,7 +222,7 @@ async fn command_without_answer_times_out() {
     receiver.set_heos_reply_delay(UNANSWERED);
     assert!(matches!(
         handle.control_playback(PlaybackCommand::Play).await,
-        Err(Error::Connection(_))
+        Err(Error::HeosConnection(_))
     ));
     receiver.set_heos_reply_delay(Duration::ZERO);
     let reconnected = async {
@@ -471,7 +476,8 @@ async fn equal_events_apart_keep_their_order() {
     );
 }
 
-/// HEOS refusing now playing leaves the title unknown, not the session.
+/// HEOS refusing now playing leaves the title unknown until it is read with the queue, and the
+/// session running.
 #[tokio::test]
 async fn refused_now_playing_keeps_the_session() {
     let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
@@ -489,7 +495,7 @@ async fn refused_now_playing_keeps_the_session() {
     .await;
     tokio::time::sleep(SETTLE).await;
     assert_eq!(receiver.heos_connections_opened(), 1);
-    assert_eq!(handle.snapshot().state.media, None);
+    assert!(handle.snapshot().state.media.is_some());
 }
 
 /// A refused re-read keeps the queue already known.
@@ -795,7 +801,7 @@ async fn a_refused_first_queue_read_is_stale_not_empty() {
     .await;
     receiver.inject_line("SINET");
     let event = wait_for(&mut events, |event| {
-        playback_where(event, |playback| playback.mode.is_some())
+        playback_where(event, |playback| playback.queue_stale)
     })
     .await;
     let Event::Changed(Changed::Playback(Some(playback))) = event else {
@@ -1039,7 +1045,7 @@ async fn queue_seen_before_the_session_ended() -> (
     };
     receiver.drop_heos_connections();
     wait_for(&mut events, |event| {
-        matches!(event, Event::Changed(Changed::Playback(None)))
+        playback_where(event, |playback| playback.queue_stale)
     })
     .await;
     receiver.set_heos_queue(&["X", "Y"]);
@@ -1099,4 +1105,55 @@ async fn an_unguarded_position_edit_still_works_without_a_session() {
         .await;
     assert_eq!(result, Ok(0));
     assert_eq!(receiver.heos_queue(), ["B"]);
+}
+
+/// What `Event::PlaybackFailed` tells until HEOS has been silent for `SETTLE`.
+async fn told_failures(events: &mut broadcast::Receiver<Event>) -> Vec<Option<String>> {
+    let mut told = Vec::new();
+    while let Ok(event) = tokio::time::timeout(SETTLE, events.recv()).await {
+        if let Ok(Event::PlaybackFailed { reason }) = event {
+            told.push(reason);
+        }
+    }
+    told
+}
+
+const NOT_DOWNLOADED: &str = "Could Not Download";
+
+fn not_downloaded() -> Option<String> {
+    Some(NOT_DOWNLOADED.to_owned())
+}
+
+#[tokio::test]
+async fn a_playback_error_is_told_with_the_words_of_heos() {
+    let (receiver, handle, mut events) = start_playing().await;
+    let before = handle.snapshot().state;
+    receiver.inject_heos_playback_error(Some(NOT_DOWNLOADED));
+    assert_eq!(told_failures(&mut events).await, [not_downloaded()]);
+    let after = handle.snapshot().state;
+    assert_eq!(after.playback, before.playback);
+    assert_eq!(after.media, before.media);
+    receiver.inject_heos_playback_error(None);
+    assert_eq!(told_failures(&mut events).await, [None]);
+}
+
+#[tokio::test]
+async fn a_playback_error_of_another_player_is_not_told() {
+    let (receiver, _handle, mut events) = start_playing().await;
+    receiver.inject_heos_event(FOREIGN_PLAYBACK_ERROR);
+    assert!(told_failures(&mut events).await.is_empty());
+}
+
+/// Another reason in between does not make the first one new.
+#[tokio::test]
+async fn the_same_playback_error_counts_once_within_ten_seconds() {
+    let (receiver, _handle, mut events) = start_playing().await;
+    let started = std::time::Instant::now();
+    for reason in [Some(NOT_DOWNLOADED), None, Some(NOT_DOWNLOADED)] {
+        receiver.inject_heos_playback_error(reason);
+    }
+    assert_eq!(told_failures(&mut events).await, [not_downloaded(), None]);
+    tokio::time::sleep(SAME_FAILURE.saturating_sub(started.elapsed()) + SETTLE).await;
+    receiver.inject_heos_playback_error(Some(NOT_DOWNLOADED));
+    assert_eq!(told_failures(&mut events).await, [not_downloaded()]);
 }

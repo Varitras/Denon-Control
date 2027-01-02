@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use denon_core::{QueueCommand, QueueEntry};
+use denon_core::{QueueCommand, QueueEntry, move_for_drop, move_to_end, play_next};
 use eframe::egui::{
     Align, DragAndDrop, Id, Label, LayerId, Layout, Order, Popup, PopupCloseBehavior, RichText,
     Role, ScrollArea, Sense, Stroke, TextEdit, TextStyle, Ui, Vec2, WidgetInfo, vec2,
@@ -14,8 +14,8 @@ use super::theme::{RADIUS_SMALL, Tokens};
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
 use crate::model::queue::{
-    QueueRow, QueueView, keeps_order, move_for_drop, move_to_end, play_next,
-    queue_content_revision, queue_row, queue_titles, queue_view, shown_queue,
+    QueueRow, QueueView, keeps_order, queue_content_revision, queue_row, queue_titles, queue_view,
+    shown_queue,
 };
 use crate::text::{Language, Text, tr};
 
@@ -77,7 +77,13 @@ fn without_rows(
     actions: &mut Vec<Action>,
 ) {
     if view.count == 0 {
-        ui.label(tr(language, Text::QueueEmpty));
+        // The first read after the HEOS connection opened comes by itself.
+        let text = if view.can_load_more {
+            Text::LibraryReading
+        } else {
+            Text::QueueEmpty
+        };
+        ui.label(tr(language, text));
         return;
     }
     let more_follows = view.can_load_more || loading;

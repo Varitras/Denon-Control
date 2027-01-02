@@ -3,7 +3,8 @@
 //! word of the receiver's protocol has to be understood over there.
 //!
 //! `Session` is the way in: `open` connects to a saved receiver and reports every change to a
-//! `ReceiverListener` as a whole `ReceiverView`; the other calls give tasks.
+//! `ReceiverListener` as a whole `ReceiverView`; the other calls give tasks. What only happens and
+//! leaves no value, music that HEOS stopped, goes to a `PlaybackFailureListener`.
 
 #[cfg(target_os = "android")]
 mod android;
@@ -17,8 +18,11 @@ mod history;
 mod music;
 mod network;
 mod outcome;
+mod playback_failures;
 mod progress;
+mod queue;
 mod reports;
+mod seek;
 mod session;
 mod settings;
 mod source;
@@ -42,6 +46,8 @@ pub use music::{
 #[cfg(feature = "test-support")]
 pub use network::SimulatedNetwork;
 pub use outcome::{CommandOutcome, RefusalReason};
+pub use playback_failures::PlaybackFailureListener;
+pub use queue::QueueEdit;
 pub use reports::ReceiverListener;
 pub use session::Session;
 pub use settings::{

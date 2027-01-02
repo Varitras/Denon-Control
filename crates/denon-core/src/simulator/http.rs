@@ -10,7 +10,7 @@ use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 
 use denon_protocol::{
-    HDMI_TESTS_AREA, INPUTS_AREA, KnownSoundModeCategory, WEB_SOUND_MODE_AREA,
+    AV_TRANSPORT_PATH, HDMI_TESTS_AREA, INPUTS_AREA, KnownSoundModeCategory, WEB_SOUND_MODE_AREA,
     WEB_SOUND_MODE_LIST_TYPE, web_category_number,
 };
 
@@ -18,6 +18,7 @@ use super::cable_test::{CABLE_TYPE, CableTest, LIMITS_TYPE};
 use super::hdmi_tests::{HdmiTests, IDLE, Taken, telnet_line};
 use super::sound_mode_menu::WebSoundModeSet;
 use super::telnet::TelnetSide;
+use super::transport::{Transport, TransportAnswer};
 use super::{Fixtures, fixture, lock};
 use crate::auxiliary::{
     AJAX_PREFIX, AJAX_SET_SUFFIX, AJAX_SUFFIX, AJAX_TYPE_PARAMETER, APP_COMMAND_PATH,
@@ -153,6 +154,7 @@ pub(super) struct HttpSide {
     app_command_reads: Mutex<HashMap<String, usize>>,
     bluetooth_status: Mutex<Option<&'static str>>,
     bluetooth_status_reads: AtomicUsize,
+    pub(super) transport: Transport,
     /// `Deviceinfo.xml` a test replaced, served instead of the fixture.
     replaced_device_info: Mutex<Option<String>>,
     device_info_delay: Mutex<Duration>,
@@ -169,7 +171,7 @@ pub(super) struct HttpSide {
 }
 
 impl HttpSide {
-    pub(super) fn new(fixtures: Fixtures, telnet: Arc<TelnetSide>) -> Self {
+    pub(super) fn new(fixtures: Fixtures, telnet: Arc<TelnetSide>, transport: Transport) -> Self {
         let hdmi_tests = fixtures.has_hdmi_tests.then(HdmiTests::default);
         Self {
             hdmi_tests,
@@ -188,6 +190,7 @@ impl HttpSide {
             app_command_reads: Mutex::new(HashMap::new()),
             bluetooth_status: Mutex::new(Some("CONNECTED")),
             bluetooth_status_reads: AtomicUsize::new(0),
+            transport,
             replaced_device_info: Mutex::new(None),
             device_info_delay: Mutex::new(Duration::ZERO),
             replaced_dirac_slots: Mutex::new(None),
@@ -295,6 +298,7 @@ enum Status {
     Ok,
     BadRequest,
     NotFound,
+    InternalServerError,
     ServiceUnavailable,
 }
 
@@ -304,6 +308,7 @@ impl Status {
             Self::Ok => "200 OK",
             Self::BadRequest => "400 Bad Request",
             Self::NotFound => "404 Not Found",
+            Self::InternalServerError => "500 Internal Server Error",
             Self::ServiceUnavailable => "503 Service Unavailable",
         }
     }
@@ -526,6 +531,7 @@ fn route(side: &HttpSide, request: &Request) -> Response {
                 Response::ok(XML_CONTENT_TYPE, &answer)
             })
         }
+        (POST, AV_TRANSPORT_PATH) => transport_response(side, &request.body),
         (GET, DIRAC_SLOTS_PATH) => {
             let replaced = lock(&side.replaced_dirac_slots).clone();
             replaced
@@ -543,6 +549,20 @@ fn route(side: &HttpSide, request: &Request) -> Response {
         }
         (GET, path) => ajax_response(side, path, query).unwrap_or_else(not_found),
         _ => not_found(),
+    }
+}
+
+fn transport_response(side: &HttpSide, body: &str) -> Response {
+    let (status, body) = match side.transport.answer(body) {
+        TransportAnswer::Done(answer) => (Status::Ok, answer),
+        TransportAnswer::Refused(fault) => (Status::InternalServerError, fault),
+        TransportAnswer::Unknown => return Response::empty(Status::NotFound),
+    };
+    Response {
+        status,
+        content_type: XML_CONTENT_TYPE,
+        body,
+        after: side.transport.delay(),
     }
 }
 
@@ -812,6 +832,7 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
 
+    use super::super::heos::HeosSide;
     use super::*;
     use crate::simulator::{SimulatedReceiver, SimulatorProfile};
 
@@ -834,7 +855,8 @@ mod tests {
             fixtures.speaker_setup,
             fixtures.setup_values,
         ));
-        HttpSide::new(fixtures, telnet)
+        let heos = HeosSide::new(fixtures.heos_player_address, "127.0.0.1");
+        HttpSide::new(fixtures, telnet, Transport::new(Arc::new(heos)))
     }
 
     fn route_get(profile: SimulatorProfile, target: &str) -> Response {

@@ -165,25 +165,33 @@ async fn heos_events_only_while_heos_source_active() {
     assert_eq!(handle.snapshot().state.media, None);
 }
 
+/// The queue cannot be relied on from the end of a session until the next one has read it.
+async fn wait_for_next_session(events: &mut broadcast::Receiver<Event>) {
+    wait_for_queue(events, true).await;
+    wait_for_queue(events, false).await;
+}
+
+async fn wait_for_queue(events: &mut broadcast::Receiver<Event>, stale: bool) {
+    wait_for(events, |event| {
+        matches!(event, Event::Changed(Changed::Playback(Some(playback)))
+            if playback.queue_stale == stale && playback.queue_complete)
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn heos_session_reopens_while_the_source_stays_heos() {
     let (receiver, handle, mut events) = start_online(SimulatorProfile::X3800h, None).await;
     receiver.inject_line("SINET");
     wait_for(&mut events, |event| is_media_song(event, FIXTURE_SONG)).await;
 
-    receiver.inject_heos_event(MALFORMED_HEOS_LINE);
-    wait_for(&mut events, |event| {
-        *event == Event::Changed(Changed::Media(None))
-    })
-    .await;
-    wait_for(&mut events, |event| is_media_song(event, FIXTURE_SONG)).await;
+    wait_for_queue(&mut events, false).await;
 
+    receiver.inject_heos_event(MALFORMED_HEOS_LINE);
+    wait_for_next_session(&mut events).await;
     receiver.drop_heos_connections();
-    wait_for(&mut events, |event| {
-        *event == Event::Changed(Changed::Media(None))
-    })
-    .await;
-    wait_for(&mut events, |event| is_media_song(event, FIXTURE_SONG)).await;
+    wait_for_next_session(&mut events).await;
+    assert!(receiver.heos_connections_opened() >= 3);
 
     receiver.set_now_playing_song(CHANGED_SONG);
     receiver.inject_heos_event(NOW_PLAYING_CHANGED);

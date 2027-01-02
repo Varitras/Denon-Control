@@ -99,7 +99,7 @@ pub fn show(
                 ui.horizontal_wrapped(|ui| ui.label(scale));
             }
         }
-        dialog_notice(ui, language, model.notice_text());
+        dialog_notice(ui, model.notice_text(language).as_deref());
         ui.add_space(SECTION_GAP);
         ui.horizontal(|ui| {
             let reset = ui.add_enabled_ui(view.can_reset, |ui| {

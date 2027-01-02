@@ -63,10 +63,12 @@ class NavigationTest {
     @Test
     fun `the place survives a restart of the screen`() {
         val navigation = Navigation(Page.More, MorePart.About, isPlayerOpen = true, SoundTab.Room)
+        navigation.openQueue()
         val saved = with(Navigation.Saver) { SaverScope { true }.save(navigation) }
         val restored = checkNotNull(Navigation.Saver.restore(checkNotNull(saved)))
         assertEquals(navigation.place, restored.place)
         assertEquals(SoundTab.Room, restored.soundTab)
+        assertTrue(restored.isQueueOpen)
         assertTrue(navigation.canGoBack)
     }
 }

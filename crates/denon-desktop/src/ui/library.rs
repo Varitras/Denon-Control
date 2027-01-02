@@ -160,7 +160,7 @@ fn contents(ui: &mut Ui, model: &DeviceModel, language: Language, response: &mut
 /// The dashboard shows them too, but whoever clicks here looks here.
 fn notices(ui: &mut Ui, model: &DeviceModel, language: Language) {
     let reason = model.unavailable_reason();
-    let notice = model.notice_text();
+    let notice = model.notice_text(language);
     if reason.is_none() && notice.is_none() {
         return;
     }
@@ -168,7 +168,7 @@ fn notices(ui: &mut Ui, model: &DeviceModel, language: Language) {
         if let Some(reason) = reason {
             notice_line(ui, tr(language, reason));
         }
-        dialog_notice(ui, language, notice);
+        dialog_notice(ui, notice.as_deref());
     });
 }
 

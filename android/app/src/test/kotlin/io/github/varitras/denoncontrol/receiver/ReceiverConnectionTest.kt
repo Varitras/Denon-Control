@@ -1010,4 +1010,24 @@ class ReceiverConnectionTest {
         bench.settle()
         assertEquals(Notice.SettingsNotSaved, bench.state.notice)
     }
+
+    @Test
+    fun `that HEOS stopped the music is told while the app is on the screen`() {
+        val bench = bench(LIVING_ROOM)
+        assertNull("nobody is there yet", bench.link.playbackFailures)
+        bench.enterOnline()
+        for (reason in listOf("Could Not Download", null)) {
+            bench.link.playbackFailures?.playbackFailed(session = 1u, reason)
+            bench.settle()
+            assertEquals(Notice.PlaybackStopped(reason), bench.state.notice)
+            bench.model.noticeShown(Notice.PlaybackStopped(reason))
+        }
+        bench.link.playbackFailures?.playbackFailed(session = 7u, "Could Not Download")
+        bench.settle()
+        assertNull("of another receiver", bench.state.notice)
+        bench.enter(user = ConnectionUser.LockScreen)
+        bench.model.leave()
+        bench.settle()
+        assertNull("only the lock screen is left", bench.link.playbackFailures)
+    }
 }

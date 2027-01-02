@@ -91,9 +91,9 @@ impl From<denon_core::Error> for CliError {
     fn from(error: denon_core::Error) -> Self {
         let message = error.to_string();
         match error {
-            denon_core::Error::Connection(_) | denon_core::Error::Shutdown => {
-                Self::Unreachable(message)
-            }
+            denon_core::Error::Connection(_)
+            | denon_core::Error::HeosConnection(_)
+            | denon_core::Error::Shutdown => Self::Unreachable(message),
             denon_core::Error::Configuration(_) => Self::Configuration(message),
             denon_core::Error::QuietLimit(refusal) => translate::quiet_refusal(refusal),
             _ => Self::Refused(message),

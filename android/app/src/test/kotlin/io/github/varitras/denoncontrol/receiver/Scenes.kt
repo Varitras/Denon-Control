@@ -85,8 +85,15 @@ private val inputs = listOf(
 
 private fun ReceiverView.playedBy(source: SourceView) = copy(main = main.copy(source = source))
 
-fun queueItem(number: Int, isCurrent: Boolean = false) =
-    QueueItem(number.toLong(), "Title $number", "Nora Vale", "North Window", isCurrent)
+fun queueItem(number: Int, isCurrent: Boolean = false, canPlayNext: Boolean = !isCurrent) = QueueItem(
+    number.toLong(),
+    "Title $number",
+    "Nora Vale",
+    "North Window",
+    isCurrent,
+    canPlayNext,
+    canMoveToEnd = true
+)
 
 private val intensities = arrayOf(SettingOption.Off, SettingOption.Low, SettingOption.Medium, SettingOption.High)
 
@@ -343,10 +350,12 @@ object Scenes {
                 album = "North Window",
                 positionMs = 60_000u,
                 durationMs = 180_000u,
+                canSeek = true,
+                titleNumber = 1u,
                 service = "Example Music",
                 repeat = RepeatMode.OFF,
                 shuffle = false,
-                queue = (1..8).map { queueItem(it, isCurrent = it == 2) },
+                queue = (1..8).map { queueItem(it, isCurrent = it == 2, canPlayNext = it !in 2..3) },
                 queueTotal = 20u,
                 queueComplete = false
             )

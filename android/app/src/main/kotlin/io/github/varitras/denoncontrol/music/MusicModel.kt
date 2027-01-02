@@ -49,6 +49,7 @@ class MusicModel(
     private var lastId = 0
     private var receiver: String? = null
     private var work: Job? = null
+    private var savedPlaylists = connection.value.queue.savedPlaylists
 
     /** By the number of their list. */
     private val reads = mutableMapOf<Int, Job>()
@@ -162,6 +163,7 @@ class MusicModel(
 
     private fun follow(app: AppState) {
         followReceiver(app.receiver)
+        followPlaylists(app.queue.savedPlaylists)
         val isReachable = app.connection == ConnectionState.Connected && app.view?.main?.power != false
         if (isReachable == current.value.isReachable) return
         current.update { it.copy(isReachable = isReachable) }
@@ -179,6 +181,13 @@ class MusicModel(
         work?.cancel()
         current.update { it.copy(levels = emptyList(), question = null, task = null) }
         if (current.value.isOpen) showTab()
+    }
+
+    private fun followPlaylists(saved: Int) {
+        if (saved == savedPlaylists) return
+        savedPlaylists = saved
+        markOld(MusicSection.PLAYLISTS)
+        readWhatIsDue()
     }
 
     private fun readWhatIsDue() {

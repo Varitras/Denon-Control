@@ -10,6 +10,7 @@ use tokio::time::Instant;
 
 use crate::equalizer::EqualizerDesk;
 use crate::history::SignalHistory;
+use crate::playback_failures::PlaybackFailures;
 use crate::progress::ProgressClock;
 use crate::session::locked;
 use crate::types::ReceiverView;
@@ -119,6 +120,7 @@ pub(crate) struct Follower {
     pub shows_hdmi: watch::Receiver<bool>,
     pub shows_equalizer: watch::Receiver<bool>,
     pub equalizer: Arc<EqualizerDesk>,
+    pub playback_failures: PlaybackFailures,
     pub views: Views,
 }
 
@@ -145,7 +147,8 @@ impl Follower {
             }
             let history_due = self.observe(&snapshot, now);
             // Without what moves by itself, or every look would be a report.
-            let still = self.view(&snapshot, started, clock.anchor());
+            let (anchor, jump_count) = clock.anchor();
+            let still = (self.view(&snapshot, started, anchor), jump_count);
             if reported.as_ref() != Some(&still) {
                 let view = self.view(&snapshot, now, clock.position(now));
                 self.views.send_replace(Some(view));
@@ -161,6 +164,9 @@ impl Follower {
             tokio::select! {
                 event = events.recv() => match event {
                     Ok(Event::HdmiRead) => hdmi.last = Some(Instant::now()),
+                    Ok(Event::PlaybackFailed { reason }) => {
+                        self.playback_failures.tell(self.session, reason);
+                    }
                     // The snapshot has it all, also what was missed.
                     Ok(_) | Err(RecvError::Lagged(_)) => {}
                     Err(RecvError::Closed) => return,

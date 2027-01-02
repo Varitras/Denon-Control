@@ -169,7 +169,8 @@ fun TileGridView(
     // Until the page has the new order, a tile let go stays where it was put.
     var held by remember { mutableStateOf<Held?>(null) }
     var putDown by remember(page.tiles) { mutableStateOf<List<Tile>?>(null) }
-    val tiles = held?.order ?: putDown ?: page.tiles
+    // One picked up where not all tiles were shown counts from when they are.
+    val tiles = held?.order?.takeIf { it.size == page.tiles.size } ?: putDown ?: page.tiles
     val placed = remember(tiles) { TileGrid.place(tiles) }
 
     val haptics = LocalHapticFeedback.current
@@ -199,7 +200,8 @@ fun TileGridView(
             letGo = { isDone ->
                 val last = held
                 held = null
-                if (last != null && isDone) {
+                val isMoved = last != null && last.order.size == page.tiles.size && last.order != page.tiles
+                if (isDone && isMoved) {
                     putDown = last.order
                     actions.move(last.kind, last.order.indexOfFirst { it.kind == last.kind })
                 }
@@ -246,7 +248,8 @@ fun TileGridView(
 /** A tile just added is at the end, which may be below the screen. */
 @Composable
 private fun ShowNewTile(page: HomePage, isArranging: Boolean, scroll: ScrollState) {
-    val count = remember(page.id) { intArrayOf(page.tiles.size) }
+    // Arranging may begin with a tile more than were shown.
+    val count = remember(page.id, isArranging) { intArrayOf(page.tiles.size) }
     LaunchedEffect(page.tiles.size) {
         val isAdded = page.tiles.size == count[0] + 1
         count[0] = page.tiles.size

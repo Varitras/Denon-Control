@@ -1,5 +1,6 @@
 mod appcommand;
 mod audyssey;
+mod av_transport;
 mod bluetooth_status;
 mod cable_test_page;
 mod capabilities;
@@ -25,6 +26,7 @@ mod menu_mask;
 mod receiver_names;
 mod setup_overview;
 mod setup_value;
+mod soap;
 mod sound_detail;
 mod sound_detail_availability;
 mod sound_mode_menu;
@@ -48,6 +50,10 @@ pub use appcommand::{
 pub use audyssey::{
     AudysseySetting, AudysseySettingKind, REFERENCE_LEVEL_DECIBELS, SETTABLE_MULT_EQ_MODES,
     parse_audyssey_setup,
+};
+pub use av_transport::{
+    AV_TRANSPORT_PATH, SEEK_ACTION, TRANSPORT_ACTIONS_ACTION, parse_seek_offered, seek_request,
+    transport_actions_request,
 };
 pub use bluetooth_status::{
     BLUETOOTH_STATUS_ACTION, BLUETOOTH_STATUS_PATH, bluetooth_status_request,
@@ -101,11 +107,11 @@ pub use heos_library::{
 };
 pub use heos_playback::{
     GET_PLAY_MODE_COMMAND, GET_PLAY_STATE_COMMAND, GET_QUEUE_COMMAND, HeosPlayback, MediaKind,
-    PLAY_NEXT_COMMAND, PLAY_PREVIOUS_COMMAND, PLAY_STATE_CHANGED_EVENT, PROGRESS_EVENT, PlayMode,
-    PlayState, PlaybackCommand, PlaybackEvent, Progress, QUEUE_CHANGED_EVENT, QUEUE_PAGE_SIZE,
-    QueueEntry, QueuePage, REPEAT_MODE_CHANGED_EVENT, Repeat, SET_PLAY_MODE_COMMAND,
-    SET_PLAY_STATE_COMMAND, SHUFFLE_MODE_CHANGED_EVENT, heos_play_mode, heos_play_state,
-    heos_queue, playback_event, queue_page_request,
+    PLAY_NEXT_COMMAND, PLAY_PREVIOUS_COMMAND, PLAY_STATE_CHANGED_EVENT, PLAYBACK_ERROR_EVENT,
+    PROGRESS_EVENT, PlayMode, PlayState, PlaybackCommand, PlaybackEvent, Progress,
+    QUEUE_CHANGED_EVENT, QUEUE_PAGE_SIZE, QueueEntry, QueuePage, REPEAT_MODE_CHANGED_EVENT, Repeat,
+    SET_PLAY_MODE_COMMAND, SET_PLAY_STATE_COMMAND, SHUFFLE_MODE_CHANGED_EVENT, heos_play_mode,
+    heos_play_state, heos_queue, playback_event, queue_page_request, queue_range,
 };
 pub use heos_queue::{
     CLEAR_QUEUE_COMMAND, MOVE_QUEUE_ITEM_COMMAND, PLAY_QUEUE_COMMAND, QueueCommand,
@@ -182,7 +188,7 @@ pub use state::{
 pub use telnet::{
     BASS_TREBLE_DECIBELS, DIRAC_SLOTS, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, NO_RESOLUTION,
     NO_SAMPLE_RATE, QUICK_SELECT_SLOTS, SLEEP_MINUTES, SUBWOOFER_INDICES, encode,
-    encode_with_maximum_volume, parse_line,
+    encode_with_maximum_volume, is_empty_channel_layout, parse_line,
 };
 pub use trigger::{TriggerEntry, takes_trigger_sets};
 pub use unread::unread_value_query;

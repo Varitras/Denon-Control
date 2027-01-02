@@ -8,7 +8,9 @@ import io.github.varitras.denoncontrol.core.DeviceException
 import io.github.varitras.denoncontrol.core.EqualizerSpeakerChoice
 import io.github.varitras.denoncontrol.core.FoundDevice
 import io.github.varitras.denoncontrol.core.LevelControl
+import io.github.varitras.denoncontrol.core.PlaybackFailureListener
 import io.github.varitras.denoncontrol.core.PlaybackTask
+import io.github.varitras.denoncontrol.core.QueueEdit
 import io.github.varitras.denoncontrol.core.ReceiverListener
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.RemoteKey
@@ -98,6 +100,8 @@ class ReceiverConnection(
     private var remoteKey: Job? = null
 
     private val volume = VolumeControl(link, scope, clock, ::report, ::publish)
+    private val queue = QueueControl(link, scope, ::publish, ::tell)
+    private val jumps = SeekControl(link, scope, clock, ::report, ::publish)
     private val setup = DeviceSetup(link, scope, ::publish, ::deviceAdded)
 
     private val shown = MutableStateFlow(AppState(volume.state))
@@ -120,6 +124,7 @@ class ReceiverConnection(
         val isNew = !users.isHere(user)
         users.enter(user)
         askForDetails()
+        askForPlaybackFailures()
         askForEqualizer()
         askForHdmiValues()
         if (user == ConnectionUser.Screen) tellLostSettings()
@@ -135,6 +140,7 @@ class ReceiverConnection(
     fun leave(user: ConnectionUser = ConnectionUser.Screen, isForGood: Boolean = false) {
         users.leave(user, isForGood)
         askForDetails()
+        askForPlaybackFailures()
         askForEqualizer()
         askForHdmiValues()
         if (user == ConnectionUser.Screen) leaveScreen(isForGood)
@@ -371,6 +377,8 @@ class ReceiverConnection(
 
     override fun playback(task: PlaybackTask) = command { link.playback(task) }
 
+    override fun seek(titleNumber: ULong, positionMs: Long) = jumps.seek(titleNumber, positionMs)
+
     override fun pressRemoteKey(key: RemoteKey, isHeld: Boolean) {
         // Else a slow line would go on after the finger is gone.
         if (isHeld && remoteKey?.isActive == true) return
@@ -380,6 +388,10 @@ class ReceiverConnection(
     override fun setMenuOpen(isOpen: Boolean) = command { link.setMenuOpen(isOpen) }
 
     override fun loadMoreQueue() = command { link.loadMoreQueue() }
+
+    override fun editQueue(revision: ULong, edit: QueueEdit) = queue.edit(revision, edit)
+
+    override fun showQueue(isVisible: Boolean) = queue.show(isVisible)
 
     fun startVolumeDrag() = volume.startDrag()
 
@@ -427,6 +439,10 @@ class ReceiverConnection(
 
     /** Nobody else shows them, and they are most of what there is to read. */
     private fun askForDetails() = link.showDetails(users.isHere(ConnectionUser.Screen))
+
+    /** One that nobody can read is not told later either. */
+    private fun askForPlaybackFailures() =
+        link.watchPlaybackFailures(playbackFailures.takeIf { users.isHere(ConnectionUser.Screen) })
 
     private fun askForEqualizer() = link.showEqualizer(isEqualizerOpen && users.isHere(ConnectionUser.Screen))
 
@@ -546,6 +562,12 @@ class ReceiverConnection(
         }
     }
 
+    private val playbackFailures = object : PlaybackFailureListener {
+        override fun playbackFailed(session: ULong, reason: String?) {
+            scope.launch { if (told?.session == session) tell(Notice.PlaybackStopped(reason)) }
+        }
+    }
+
     private fun received(new: ReceiverView) {
         val isOnline = new.connection == Connection.Online
         val before = last
@@ -559,6 +581,7 @@ class ReceiverConnection(
         told = now
         view = if (isComplete) now else before.let(now::completedFrom)
         last = if (isComplete) now else before.let(now::filledFrom)
+        jumps.follow(now.playing)
         change(facts.copy(connection = new.connection, reportedAt = clock()))
         // An app that Android ends does not hear of it.
         if (now.everythingRead && !wasComplete) keepValues()
@@ -604,12 +627,16 @@ class ReceiverConnection(
         facts = new
         if (new.connection != Connection.Online) view = last
         volume.follow(view, new.state().isUp)
+        queue.follow(told?.playing.takeIf { new.state().isUp })
+        if (!new.state().isUp) jumps.drop()
         publish()
     }
 
     private fun publish() {
         shown.value = AppState(
             volume = volume.state,
+            queue = queue.state,
+            jump = jumps.jump,
             connection = facts.state(),
             devices = facts.devices.orEmpty(),
             receiver = receiver,

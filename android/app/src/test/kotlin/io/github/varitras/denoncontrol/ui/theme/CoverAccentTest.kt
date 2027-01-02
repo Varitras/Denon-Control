@@ -33,7 +33,7 @@ class CoverAccentTest {
     }
 
     @Test
-    fun `everything can be read in light and dark, in blue and in every colour of a cover`() {
+    fun `everything can be read in light and dark in the usual colours`() {
         for (isDark in listOf(true, false)) {
             val problems = colourScheme(isDark).hardToRead().map { "${it.name}: ${it.contrast}" }
             assertEquals("dark: $isDark\n${problems.joinToString("\n")}", 0, problems.size)

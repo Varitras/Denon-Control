@@ -1,8 +1,6 @@
-//! The queue card's view of the HEOS queue and the edits its gestures mean. qids are the
-//! places in the queue (measured 2026-12-06), so move targets come from qids, never from the
-//! row a list happens to show.
+//! The queue card's view of the HEOS queue.
 
-use denon_core::{MediaKind, QueueCommand, QueueEntry};
+use denon_core::QueueEntry;
 
 use super::device::DeviceModel;
 use crate::text::{Language, Text, tr};
@@ -97,40 +95,8 @@ pub fn keeps_order(before: &[QueueEntry], after: &[QueueEntry]) -> bool {
     after.starts_with(before)
 }
 
-/// A station reports a qid too (fixture `heos_now_playing.json`) while no queue entry plays.
 fn playing_queue_id(model: &DeviceModel) -> Option<i64> {
-    let media = model.state.media.as_ref()?;
-    if media.kind == Some(MediaKind::Station) {
-        return None;
-    }
-    media.queue_id
-}
-
-/// Dropping entry `queue_id` in front of the entry `before` (the last qid + 1 for the end).
-pub fn move_for_drop(queue_id: i64, before: i64) -> Option<QueueCommand> {
-    let gap = before - 1;
-    let to = if queue_id <= gap { gap } else { gap + 1 };
-    moved(queue_id, to)
-}
-
-/// Behind the entry playing now.
-pub fn play_next(queue_id: i64, playing: Option<i64>) -> Option<QueueCommand> {
-    let playing = playing?;
-    let to = if queue_id > playing {
-        playing + 1
-    } else {
-        playing
-    };
-    moved(queue_id, to)
-}
-
-pub fn move_to_end(queue_id: i64, count: usize) -> Option<QueueCommand> {
-    moved(queue_id, i64::try_from(count).ok()?)
-}
-
-/// The moved entry ends at position `to`; staying in place is no command.
-fn moved(queue_id: i64, to: i64) -> Option<QueueCommand> {
-    (to != queue_id).then_some(QueueCommand::Move { queue_id, to })
+    denon_core::playing_queue_id(model.state.media.as_ref()?)
 }
 
 /// "1 title", "12 titles".
@@ -146,45 +112,11 @@ pub fn queue_titles(language: Language, count: usize) -> String {
 #[cfg(test)]
 mod tests {
     use denon_core::{
-        ConnectionState, HeosPlayback, MediaKind, NowPlaying, QueueCommand, QueueEntry,
-        ReceiverState, Snapshot,
+        ConnectionState, HeosPlayback, MediaKind, NowPlaying, QueueEntry, ReceiverState, Snapshot,
     };
 
     use super::*;
     use crate::text::Language;
-
-    fn moved(queue_id: i64, to: i64) -> Option<QueueCommand> {
-        Some(QueueCommand::Move { queue_id, to })
-    }
-
-    #[test]
-    fn dropping_an_entry_where_it_is_moves_nothing() {
-        assert_eq!(move_for_drop(3, 3), None);
-        assert_eq!(move_for_drop(3, 4), None);
-    }
-
-    /// Measured 2026-12-06: the moved entry ends at position `dqid`, up and down.
-    #[test]
-    fn dropping_moves_to_the_measured_position() {
-        assert_eq!(move_for_drop(1, 4), moved(1, 3));
-        assert_eq!(move_for_drop(4, 1), moved(4, 1));
-        assert_eq!(move_for_drop(2, 5), moved(2, 4));
-    }
-
-    #[test]
-    fn play_next_lands_behind_the_playing_entry() {
-        assert_eq!(play_next(5, Some(2)), moved(5, 3));
-        assert_eq!(play_next(1, Some(3)), moved(1, 3));
-        assert_eq!(play_next(3, Some(2)), None);
-        assert_eq!(play_next(2, Some(2)), None);
-        assert_eq!(play_next(4, None), None);
-    }
-
-    #[test]
-    fn move_to_end_targets_the_count() {
-        assert_eq!(move_to_end(2, 5), moved(2, 5));
-        assert_eq!(move_to_end(5, 5), None);
-    }
 
     fn entry(
         queue_id: i64,

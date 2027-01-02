@@ -1755,19 +1755,21 @@ async fn ctrl_z_during_an_unanswered_change_says_that_it_waits() {
     let mut running = Running::online().await;
     running.step_until_quiet().await;
     running.simulator.set_answering(false);
-    running
-        .harness
+    let harness = &mut running.harness;
+    harness
         .get_all_by_label(MUTE_LABEL)
         .next()
         .expect("the mute button")
         .click();
-    running.harness.run_steps(SETTLE_FRAMES);
-    running
-        .harness
-        .key_press_modifiers(Modifiers::COMMAND, Key::Z);
-    running.harness.run_steps(SETTLE_FRAMES);
+    // The app gives an unanswered mute up after a second, and the note goes with it: no frame is
+    // drawn in between that the two presses do not need, and every one is looked at.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     let waiting = english(Text::HistoryUndoWaiting);
-    assert!(running.harness.query_by_label(waiting).is_some());
+    let is_told = (0..SETTLE_FRAMES).any(|_| {
+        harness.step();
+        harness.query_by_label(waiting).is_some()
+    });
+    assert!(is_told);
     running
         .step_until(|harness| harness.query_by_label(waiting).is_none())
         .await;

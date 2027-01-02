@@ -32,7 +32,8 @@ class NameEntry(
     start: String,
     private val longest: Int = Int.MAX_VALUE,
     private val save: (String, (String?) -> Unit) -> Unit,
-    val close: () -> Unit
+    val close: () -> Unit,
+    private val isNeeded: Boolean = false
 ) {
     var name by mutableStateOf(start)
         private set
@@ -46,13 +47,24 @@ class NameEntry(
         problem = null
     }
 
-    fun confirm() = save(name) { answer -> if (answer == null) close() else problem = answer }
+    val canConfirm get() = !isNeeded || name.isNotBlank()
+
+    fun confirm() {
+        if (!canConfirm) return
+        save(name) { answer -> if (answer == null) close() else problem = answer }
+    }
 }
 
 @Composable
-fun NameDialog(entry: NameEntry, title: String, label: String, usual: String? = null) = AlertDialog(
+fun NameDialog(
+    entry: NameEntry,
+    title: String,
+    label: String,
+    usual: String? = null,
+    confirm: String = stringResource(R.string.receiver_rename)
+) = AlertDialog(
     entry.close,
-    confirmButton = { TextButton(entry::confirm) { Text(stringResource(R.string.receiver_rename)) } },
+    confirmButton = { TextButton(entry::confirm, enabled = entry.canConfirm) { Text(confirm) } },
     dismissButton = { TextButton(entry.close) { Text(stringResource(R.string.cancel)) } },
     title = { Text(title) },
     text = {

@@ -1,6 +1,7 @@
 //! What the user can ask of a receiver, and how each request becomes a typed command.
 
 use std::ops::RangeInclusive;
+use std::time::Duration;
 
 use denon_core::{
     BrowseEntry, CableTestRecord, Channel, ChannelLevel, Command, CrossoverGroup, DeviceDetail,
@@ -127,6 +128,11 @@ pub enum Action {
     OpenGraphicEq,
     /// Controls the HEOS source; the core sends it over HEOS, never as a Telnet command.
     Playback(PlaybackCommand),
+    /// Jumps within the title `title` names (`HeosPlayback::title_revision`), and in no other.
+    Seek {
+        title: u64,
+        position: Duration,
+    },
     /// Plays a library entry; with `switch_to_net` the main zone switches to NET first, which
     /// the window asks the user about.
     PlayLibraryItem {
@@ -231,6 +237,8 @@ pub enum ControlId {
     TriggerEntry(TriggerEntry),
     /// The whole playback row: one HEOS command at a time.
     Playback,
+    /// The jump within a title: one at a time.
+    Seek,
     /// The library window and the save-as-favourite button: one library request at a time.
     Library,
     /// The queue card: every qid may change with an edit, so one edit at a time.
@@ -322,6 +330,7 @@ impl Action {
             Self::SetTriggerEntry { entry, .. } => ControlId::TriggerEntry(*entry),
             Self::OpenGraphicEq => ControlId::SetupValue(SetupValueKind::EqualizerSpeakers),
             Self::Playback(_) => ControlId::Playback,
+            Self::Seek { .. } => ControlId::Seek,
             Self::PlayLibraryItem { .. }
             | Self::PlayBrowseEntry { .. }
             | Self::AddFavourite
@@ -460,6 +469,12 @@ pub enum Outcome {
         command: PlaybackCommand,
         request: RequestId,
     },
+    /// A jump within the HEOS title; the id comes back with its result.
+    Seek {
+        title: u64,
+        position: Duration,
+        request: RequestId,
+    },
     /// A HEOS library request; the id comes back with the HEOS reply.
     Library {
         change: LibraryChange,
@@ -507,6 +522,7 @@ impl Outcome {
             Self::SelectSoundModeEntry { request, .. }
             | Self::SetEqualizerCurves { request, .. }
             | Self::Playback { request, .. }
+            | Self::Seek { request, .. }
             | Self::Library { request, .. }
             | Self::Queue { request, .. }
             | Self::ExtendQueue { request } => Some(*request),
@@ -654,6 +670,7 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
         Action::SoundModeEntry { .. }
         | Action::SetEqualizerCurves(_)
         | Action::Playback(_)
+        | Action::Seek { .. }
         | Action::PlayLibraryItem { .. }
         | Action::PlayBrowseEntry { .. }
         | Action::AddFavourite
