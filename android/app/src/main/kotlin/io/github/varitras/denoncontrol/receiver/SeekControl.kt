@@ -4,6 +4,7 @@ import io.github.varitras.denoncontrol.core.CommandOutcome
 import io.github.varitras.denoncontrol.core.PlayingView
 import io.github.varitras.denoncontrol.core.SessionInterface
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -25,29 +26,58 @@ class SeekControl(
     var jump: Jump? = null
         private set
 
+    /** Sends one jump after the other: each is heard, so only the newest of several follows. */
+    private var sending: Job? = null
+
+    /** The one that waits for its answer. */
+    private var underWay: Jump? = null
     private var sentAt = 0L
+    private var ending: Job? = null
 
     fun seek(titleNumber: ULong, positionMs: Long) {
         // The receiver takes no smaller parts, and would be told to stand a little before the target.
-        val mine = Jump(titleNumber, positionMs / SECOND * SECOND)
-        jump = mine
-        sentAt = clock()
+        val asked = Jump(titleNumber, positionMs / SECOND * SECOND)
+        if (asked == jump) return
+        ending?.cancel()
+        jump = asked
         changed()
-        scope.launch {
-            val outcome = link.seek(titleNumber, mine.positionMs.toULong())
-            report(outcome)
-            if (outcome == CommandOutcome.Confirmed) delay(REPORT_TIME)
-            if (jump !== mine) return@launch
-            jump = null
-            changed()
+        if (sending?.isActive != true) sending = scope.launch { sendNewest() }
+    }
+
+    private suspend fun sendNewest() {
+        var next = jump
+        while (next != null) {
+            val asked = next
+            underWay = asked
+            sentAt = clock()
+            val outcome = link.seek(asked.titleNumber, asked.positionMs.toULong())
+            underWay = null
+            next = jump?.takeIf { it != asked }
+            if (next == null) answered(outcome)
         }
+    }
+
+    private fun answered(outcome: CommandOutcome) {
+        report(outcome)
+        if (outcome != CommandOutcome.Confirmed) return end()
+        ending = scope.launch {
+            delay(REPORT_TIME)
+            end()
+        }
+    }
+
+    private fun end() {
+        if (jump == null) return
+        jump = null
+        changed()
     }
 
     /** [playing] has just been told. The report of a jump may come before the answer to it, and older ones after it. */
     fun follow(playing: PlayingView?) {
         val asked = jump ?: return
         val isOver = playing?.titleNumber != asked.titleNumber
-        if (isOver || playing.isAt(asked)) jump = null
+        val isSent = underWay == null || underWay == asked
+        if (isOver || (isSent && playing.isAt(asked))) jump = null
     }
 
     private fun PlayingView.isAt(asked: Jump): Boolean {

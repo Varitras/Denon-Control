@@ -234,7 +234,9 @@ class PlaybackTimelineTest : AppScreen() {
         bar.slideTo(range.current + step)
         screen.waitForIdle()
         assertShows("1:10")
+        answer(CommandOutcome.Confirmed)
         bar.slideTo(70_000 + step)
+        answer(CommandOutcome.Confirmed)
         bar.slideTo(80_000 - step)
         assertEquals(listOf(70, 80, 70).map { "seek in 1 to ${it}000" }, link.calls)
     }

@@ -59,8 +59,8 @@ class SeekControlTest {
         bench.settle()
     }
 
-    private fun answer(outcome: CommandOutcome, index: Int = answers.lastIndex) {
-        answers[index].complete(outcome)
+    private fun answer(outcome: CommandOutcome) {
+        answers.last().complete(outcome)
         bench.settle()
     }
 
@@ -131,15 +131,28 @@ class SeekControlTest {
         assertNull(bench.state.notice)
     }
 
+    /** Android tells a finger that lets go of the knob on the lock screen up to three times. */
     @Test
-    fun `only the newest of two jumps counts`() {
-        seek()
-        seek(30_000)
-        answer(CommandOutcome.Confirmed, index = 0)
-        tell { copy(positionMs = TARGET.toULong()) }
-        bench.pass(LONG)
+    fun `places that follow each other at once make one jump`() {
+        for (position in listOf(TARGET, TARGET - 1_000, TARGET, TARGET)) seek(position)
+        answer(CommandOutcome.Confirmed)
+        assertEquals(listOf("seek in 1 to $TARGET"), link.calls)
+        assertEquals(asked, jump)
+    }
+
+    @Test
+    fun `of the places asked for meanwhile only the newest is sent, after the answer`() {
+        for (position in listOf(TARGET, 90_000, 30_000)) seek(position)
+        assertEquals(listOf("seek in 1 to $TARGET"), link.calls)
         assertEquals(30_000L, jump?.positionMs)
+        tell { copy(positionMs = TARGET.toULong()) }
+        assertEquals("the first is not the one shown", 30_000L, jump?.positionMs)
         answer(CommandOutcome.NotConfirmed)
+        assertNull("there is a newer one", bench.state.notice)
+        assertEquals("seek in 1 to 30000", link.calls.last())
+        assertEquals(2, link.calls.size)
+        answer(CommandOutcome.Confirmed)
+        tell { copy(positionMs = 30_000u) }
         assertNull(jump)
     }
 
