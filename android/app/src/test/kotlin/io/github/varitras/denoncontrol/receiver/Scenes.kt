@@ -350,6 +350,8 @@ object Scenes {
                 album = "North Window",
                 positionMs = 60_000u,
                 durationMs = 180_000u,
+                canSeek = true,
+                titleNumber = 1u,
                 service = "Example Music",
                 repeat = RepeatMode.OFF,
                 shuffle = false,

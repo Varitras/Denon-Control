@@ -39,7 +39,6 @@ import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -61,17 +60,14 @@ import io.github.varitras.denoncontrol.receiver.heading
 import io.github.varitras.denoncontrol.tiles.HomeSheet
 import io.github.varitras.denoncontrol.ui.home.CoverPicture
 import io.github.varitras.denoncontrol.ui.home.HomeContent
-import io.github.varitras.denoncontrol.ui.home.PlaybackProgress
 import io.github.varitras.denoncontrol.ui.home.byLine
 import io.github.varitras.denoncontrol.ui.home.playOrPause
-import io.github.varitras.denoncontrol.ui.home.playbackPosition
 import io.github.varitras.denoncontrol.ui.home.soundLine
 import io.github.varitras.denoncontrol.ui.parts.FittingText
 import io.github.varitras.denoncontrol.ui.parts.sourceName
 import io.github.varitras.denoncontrol.ui.theme.Shapes
 import io.github.varitras.denoncontrol.ui.theme.Sizes
 import io.github.varitras.denoncontrol.ui.theme.Spacing
-import io.github.varitras.denoncontrol.ui.theme.withTabularDigits
 
 private const val OUTDATED_ALPHA = 0.5f
 private val MAIN_BUTTON = 88.dp
@@ -224,35 +220,8 @@ private fun Controls(content: HomeContent, playing: PlayingView, saveStation: ((
             }
         }
     }
-    Progress(content, playing)
+    PlaybackTimeline(content, playing)
     Buttons(content, playing)
-}
-
-/** Nothing for a station, which has neither beginning nor end. */
-@Composable
-private fun Progress(content: HomeContent, playing: PlayingView) {
-    val duration = playing.durationMs?.toLong()?.takeIf { it > 0 } ?: return
-    val position by playbackPosition(content, playing)
-    val shown = position.coerceIn(0, duration)
-    val spoken = stringResource(R.string.position_of, timeText(shown), timeText(duration))
-    Column(Modifier.semantics(mergeDescendants = true) { stateDescription = spoken }) {
-        PlaybackProgress { shown.toFloat() / duration }
-        Row(Modifier.fillMaxWidth().padding(top = 6.dp), Arrangement.SpaceBetween) {
-            val style = MaterialTheme.typography.labelMedium.withTabularDigits
-            val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-            Text(timeText(shown), color = quiet, style = style)
-            Text(timeText(duration), color = quiet, style = style)
-        }
-    }
-}
-
-private const val SECOND = 1_000L
-private const val MINUTE = 60L
-
-/** Minutes and seconds, also beyond an hour. */
-internal fun timeText(milliseconds: Long): String {
-    val seconds = milliseconds / SECOND
-    return "${seconds / MINUTE}:${(seconds % MINUTE).toString().padStart(2, '0')}"
 }
 
 /** A station has nothing to skip, shuffle or repeat. */

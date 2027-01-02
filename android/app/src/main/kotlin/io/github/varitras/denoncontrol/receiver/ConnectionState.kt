@@ -70,6 +70,8 @@ data class AppState(
     val connection: ConnectionState = ConnectionState.Starting,
     val devices: List<Device> = emptyList(),
     val queue: QueueState = QueueState(),
+    /** Where the title was asked to go on, until the receiver tells that it does. */
+    val jump: Jump? = null,
     /** The name of the receiver on the screen. */
     val receiver: String? = null,
     /** Its last known values; those of now only while [ConnectionState.isUp]. */

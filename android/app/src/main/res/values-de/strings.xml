@@ -293,6 +293,7 @@
     <string name="equalizer_flatten_yes">Auf 0 setzen</string>
 
     <string name="player_close">Player schließen</string>
+    <string name="position">Position</string>
     <string name="position_of">%1$s von %2$s</string>
     <string name="shuffle">Zufall</string>
     <string name="repeat">Wiederholen</string>

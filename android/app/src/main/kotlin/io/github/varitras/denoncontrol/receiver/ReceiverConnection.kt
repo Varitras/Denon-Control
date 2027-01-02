@@ -101,6 +101,7 @@ class ReceiverConnection(
 
     private val volume = VolumeControl(link, scope, clock, ::report, ::publish)
     private val queue = QueueControl(link, scope, ::publish, ::tell)
+    private val jumps = SeekControl(link, scope, clock, ::report, ::publish)
     private val setup = DeviceSetup(link, scope, ::publish, ::deviceAdded)
 
     private val shown = MutableStateFlow(AppState(volume.state))
@@ -376,6 +377,8 @@ class ReceiverConnection(
 
     override fun playback(task: PlaybackTask) = command { link.playback(task) }
 
+    override fun seek(titleNumber: ULong, positionMs: Long) = jumps.seek(titleNumber, positionMs)
+
     override fun pressRemoteKey(key: RemoteKey, isHeld: Boolean) {
         // Else a slow line would go on after the finger is gone.
         if (isHeld && remoteKey?.isActive == true) return
@@ -578,6 +581,7 @@ class ReceiverConnection(
         told = now
         view = if (isComplete) now else before.let(now::completedFrom)
         last = if (isComplete) now else before.let(now::filledFrom)
+        jumps.follow(now.playing)
         change(facts.copy(connection = new.connection, reportedAt = clock()))
         // An app that Android ends does not hear of it.
         if (now.everythingRead && !wasComplete) keepValues()
@@ -624,6 +628,7 @@ class ReceiverConnection(
         if (new.connection != Connection.Online) view = last
         volume.follow(view, new.state().isUp)
         queue.follow(told?.playing.takeIf { new.state().isUp })
+        if (!new.state().isUp) jumps.drop()
         publish()
     }
 
@@ -631,6 +636,7 @@ class ReceiverConnection(
         shown.value = AppState(
             volume = volume.state,
             queue = queue.state,
+            jump = jumps.jump,
             connection = facts.state(),
             devices = facts.devices.orEmpty(),
             receiver = receiver,

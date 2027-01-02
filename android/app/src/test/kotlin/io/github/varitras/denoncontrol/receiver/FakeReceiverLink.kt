@@ -232,6 +232,17 @@ class FakeReceiverLink(vararg names: String) :
 
     override suspend fun setMenuOpen(open: Boolean) = note("menu $open")
 
+    /** While not `null`, every jump waits for its own answer here. */
+    var seekAnswers: MutableList<CompletableDeferred<CommandOutcome>>? = null
+
+    override suspend fun seek(titleNumber: ULong, positionMs: ULong): CommandOutcome {
+        note("seek in $titleNumber to $positionMs")
+        seekAnswers?.let { answers ->
+            return CompletableDeferred<CommandOutcome>().also(answers::add).await()
+        }
+        return outcome
+    }
+
     override suspend fun loadMoreQueue() = note("more queue")
 
     /** While not `null`, every edit of the queue waits for its own answer here. */

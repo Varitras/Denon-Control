@@ -2,6 +2,7 @@ package io.github.varitras.denoncontrol.ui.home
 
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.SourceKind
+import io.github.varitras.denoncontrol.receiver.Jump
 import io.github.varitras.denoncontrol.receiver.QueueState
 import io.github.varitras.denoncontrol.receiver.ReceiverControls
 import io.github.varitras.denoncontrol.receiver.heading
@@ -37,6 +38,8 @@ class HomeContent(
     val remote: Remote,
     val navigation: HomeNavigation,
     val queue: QueueState,
+    /** Where the title was asked to go on, until the receiver tells that it does. */
+    val jump: Jump?,
     val open: (HomeSheet) -> Unit
 ) {
     val isPlayingCurrent get() = isCurrent && !isPlayingOld

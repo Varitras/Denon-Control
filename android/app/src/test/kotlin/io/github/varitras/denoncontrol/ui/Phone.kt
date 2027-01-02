@@ -89,5 +89,6 @@ fun contentOf(
         openLibrary = { tapped("library") }
     ),
     queue = queue,
+    jump = null,
     open = { sheet: HomeSheet -> tapped("sheet $sheet") }
 )

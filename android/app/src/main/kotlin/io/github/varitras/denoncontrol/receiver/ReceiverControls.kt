@@ -65,6 +65,9 @@ interface ReceiverControls {
 
     fun playback(task: PlaybackTask)
 
+    /** Jumps to this place of the title called [titleNumber], if it still plays; asked for once the finger has let go. */
+    fun seek(titleNumber: ULong, positionMs: Long)
+
     /** A key of the remote control. One that is held ([isHeld]) waits for the one before to be sent. */
     fun pressRemoteKey(key: RemoteKey, isHeld: Boolean = false)
 
