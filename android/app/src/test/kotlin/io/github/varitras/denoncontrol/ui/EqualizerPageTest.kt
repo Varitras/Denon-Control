@@ -1,7 +1,6 @@
 package io.github.varitras.denoncontrol.ui
 
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -18,7 +17,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import io.github.varitras.denoncontrol.core.BlockReason
 import io.github.varitras.denoncontrol.core.Connection
@@ -107,7 +105,7 @@ class EqualizerPageTest : AppScreen() {
     fun `a screen reader sets a band in steps of half a decibel`() {
         start(with(equalizer(List(9) { 40 })))
         band(63).performScrollTo().assert(says("+4 dB"))
-        band(63).performSemanticsAction(SemanticsActions.SetProgress) { it(-23f) }
+        band(63).slideTo(-23f)
         screen.waitForIdle()
         assertEquals(listOf("band 0 of all to -25, reading 7"), link.calls)
         band(63).assert(says("−2.5 dB"))
@@ -149,7 +147,7 @@ class EqualizerPageTest : AppScreen() {
         moveAndLose()
         band(500).assert(says("+4 dB"))
         assertEquals(emptyList<String>(), link.calls)
-        band(500).performSemanticsAction(SemanticsActions.SetProgress) { it(10f) }
+        band(500).slideTo(10f)
         screen.waitForIdle()
         moveAndLose()
         assertEquals("the change before stays", listOf("band 3 of all to 10, reading 7"), link.calls)
@@ -180,7 +178,7 @@ class EqualizerPageTest : AppScreen() {
         band(500).assert(says("0 dB"))
         tapScrolled("Single")
         tapScrolled("Top front right")
-        band(125).performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(10f) }
+        band(125).performScrollTo().slideTo(10f)
         screen.waitForIdle()
         assertEquals(listOf("band 1 of TFR to 10, reading 7"), link.calls)
     }

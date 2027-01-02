@@ -55,5 +55,5 @@ jobs:
         run: |
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$sdkmanager" --licenses > /dev/null || true
-          "$sdkmanager" "platforms;android-${{ steps.versions.outputs.compileSdk }}.0" "ndk;${{ steps.versions.outputs.ndk }}"
+          "$sdkmanager" "platforms;android-${{ steps.versions.outputs.compileSdk }}" "ndk;${{ steps.versions.outputs.ndk }}"
       - run: pwsh ./check.ps1 -Part android

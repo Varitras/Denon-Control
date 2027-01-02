@@ -9,6 +9,8 @@ plugins {
 val repository = rootProject.layout.projectDirectory.dir("..")
 val appVersion = AppVersion(providers.fileContents(rootProject.layout.projectDirectory.file("VERSION")).asText.get())
 
+val (platformMajor, platformMinor) = libs.versions.compileSdk.get().split(".").map(String::toInt)
+
 val phoneAbi = "arm64-v8a"
 val emulatorAbi = "x86_64"
 
@@ -17,7 +19,9 @@ val releaseKeyFile = providers.gradleProperty("denonControlKeystoreFile")
 
 android {
     namespace = "io.github.varitras.denoncontrol"
-    compileSdk = libs.versions.compileSdk.get().toInt()
+    compileSdk {
+        version = release(platformMajor) { minorApiLevel = platformMinor }
+    }
     ndkVersion = libs.versions.ndk.get()
 
     defaultConfig {

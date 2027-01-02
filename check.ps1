@@ -74,7 +74,7 @@ function Get-AndroidVersion([string] $name) {
 
 function Assert-AndroidSdk {
     if (-not $env:ANDROID_HOME -and $IsWindows) { $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk" }
-    $needed = "platforms/android-$(Get-AndroidVersion compileSdk).0", "ndk/$(Get-AndroidVersion ndk)"
+    $needed = "platforms/android-$(Get-AndroidVersion compileSdk)", "ndk/$(Get-AndroidVersion ndk)"
     $missing = $needed | Where-Object { -not $env:ANDROID_HOME -or -not (Test-Path (Join-Path $env:ANDROID_HOME $_)) }
     foreach ($item in $missing) { Write-Host "missing in the Android SDK at '$env:ANDROID_HOME': $item" }
     $global:LASTEXITCODE = if ($missing) { 1 } else { 0 }

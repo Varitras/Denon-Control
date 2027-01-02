@@ -1,19 +1,18 @@
 # The one place for every version of the Android app. check.ps1 and the ci workflow read the SDK and
 # NDK versions from here as well, so keep each on a line of its own.
 [versions]
-compileSdk = "37"
+compileSdk = "37.2"
 targetSdk = "37"
 minSdk = "31"
 ndk = "30.0.16248370"
 cargoNdk = "4.1.2"
 
-androidGradlePlugin = "9.3.1"
-kotlin = "2.4.20"
+androidGradlePlugin = "9.5.3"
+kotlin = "2.5.0"
 licensee = "1.14.1"
 ktlint = "1.8.0"
 
-# The newest set that builds against platform 37.0; later ones ask for 37.1.
-composeBom = "2026.09.00"
+composeBom = "2026.12.00"
 material3 = "1.5.0"
 activityCompose = "1.13.0"
 lifecycle = "2.11.0"

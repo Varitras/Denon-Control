@@ -1,6 +1,5 @@
 package io.github.varitras.denoncontrol.ui.remote
 
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -16,7 +15,6 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
@@ -28,6 +26,7 @@ import io.github.varitras.denoncontrol.tiles.PageId
 import io.github.varitras.denoncontrol.ui.AppScreen
 import io.github.varitras.denoncontrol.ui.LIVING_ROOM
 import io.github.varitras.denoncontrol.ui.home.textProblems
+import io.github.varitras.denoncontrol.ui.slideTo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -119,7 +118,7 @@ class RemoteSheetTest : AppScreen() {
         start()
         open()
         screen.onNode(hasContentDescription("Volume") and inSheet)
-            .performSemanticsAction(SemanticsActions.SetProgress) { it(-30f) }
+            .slideTo(-30f)
         screen.waitForIdle()
         assertEquals("volume -30.0", link.calls.last())
     }
