@@ -402,6 +402,24 @@ class PagesTest : AppScreen() {
     }
 
     @Test
+    fun `a queue HEOS never sent can be asked for, and closes when it is empty`() {
+        val unread = Scenes.music.run {
+            copy(playing = playing?.copy(queue = emptyList(), queueTotal = 0u, queueStale = true))
+        }
+        openPlayer(unread)
+        describedAs("Queue").performClick()
+        screen.waitForIdle()
+        screen.onNodeWithText("HEOS has not sent the queue yet.").assertIsDisplayed()
+        screen.onNodeWithText("0 of 0 titles read").assertDoesNotExist()
+        link.calls.clear()
+        tap("Read again")
+        assertEquals(listOf("more queue"), link.calls)
+        tell(unread.copy(playing = unread.playing?.copy(queueComplete = true, queueStale = false)))
+        screen.onNode(isDialog()).assertDoesNotExist()
+        describedAs("Queue").assertDoesNotExist()
+    }
+
+    @Test
     fun `the player closes with the music`() {
         openPlayer(Scenes.music)
         tell(Scenes.film)

@@ -303,6 +303,7 @@
     <string name="queue_count">Titel: %1$d</string>
     <string name="queue_part">%1$s von %2$s Titeln gelesen</string>
     <string name="queue_stale">Die Warteschlange ist eventuell veraltet.</string>
+    <string name="queue_unread">HEOS hat die Warteschlange noch nicht geschickt.</string>
     <string name="queue_read_again">Neu lesen</string>
     <string name="queue_more">Weitere Titel lesen</string>
     <string name="queue_save">Als Playlist speichern</string>

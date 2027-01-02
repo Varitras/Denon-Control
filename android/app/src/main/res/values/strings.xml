@@ -346,6 +346,7 @@
     <string name="queue_count">Titles: %1$d</string>
     <string name="queue_part">%1$s of %2$s titles read</string>
     <string name="queue_stale">The queue may be out of date.</string>
+    <string name="queue_unread">HEOS has not sent the queue yet.</string>
     <string name="queue_read_again">Read again</string>
     <string name="queue_more">Read more titles</string>
     <string name="queue_save">Save as a playlist</string>

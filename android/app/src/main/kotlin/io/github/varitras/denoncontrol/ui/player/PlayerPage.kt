@@ -123,7 +123,8 @@ private fun Header(content: HomeContent, playing: PlayingView, close: (() -> Uni
     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = Spacing.gap),
     verticalAlignment = Alignment.CenterVertically
 ) {
-    val hasQueue = playing.queueTotal > 0u
+    // One that HEOS has not sent yet can be asked for there.
+    val hasQueue = playing.queueTotal > 0u || playing.queueStale
     when {
         close != null ->
             IconButton(close) {

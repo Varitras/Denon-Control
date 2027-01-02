@@ -107,7 +107,7 @@ fun QueueSheet(content: HomeContent, playing: PlayingView, close: () -> Unit) {
         controls.showQueue(true)
         onDispose { controls.showQueue(false) }
     }
-    val isEmpty = content.isPlayingCurrent && playing.queueComplete && playing.queueTotal == 0u
+    val isEmpty = content.isPlayingCurrent && playing.queueComplete && !playing.queueStale && playing.queueTotal == 0u
     LaunchedEffect(isEmpty) { if (isEmpty) close() }
     Sheet(close) { QueueContent(content, playing) }
 }
@@ -125,6 +125,7 @@ private enum class QueueQuestion { Clear, Save }
 private fun QueueHeading(content: HomeContent, playing: PlayingView) {
     val revision = playing.queueRevision
     val canEdit = content.canEditQueue && playing.queueTotal > 0u
+    val isUnread = playing.queueStale && playing.queueTotal == 0u
     var question by rememberSaveable { mutableStateOf<QueueQuestion?>(null) }
     // The queue asked about may be another by now.
     var askedOn by rememberSaveable { mutableLongStateOf(0) }
@@ -137,7 +138,7 @@ private fun QueueHeading(content: HomeContent, playing: PlayingView) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 FittingText(stringResource(R.string.queue), MaterialTheme.typography.titleLarge, Modifier.asHeading())
-                Text(queueLength(playing), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!isUnread) Text(queueLength(playing), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton({ ask(QueueQuestion.Save) }, enabled = canEdit, colors = quietButton()) {
                 Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, stringResource(R.string.queue_save))
@@ -146,7 +147,10 @@ private fun QueueHeading(content: HomeContent, playing: PlayingView) {
                 Icon(Icons.Rounded.DeleteSweep, stringResource(R.string.queue_clear))
             }
         }
-        if (playing.queueStale) Text(stringResource(R.string.queue_stale), color = MaterialTheme.colorScheme.tertiary)
+        if (playing.queueStale) {
+            val text = if (isUnread) R.string.queue_unread else R.string.queue_stale
+            Text(stringResource(text), color = MaterialTheme.colorScheme.tertiary)
+        }
         content.queue.message?.let { noticeText(LocalResources.current, it) }?.let {
             Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
