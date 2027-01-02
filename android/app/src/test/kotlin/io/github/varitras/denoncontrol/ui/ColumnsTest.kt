@@ -10,7 +10,7 @@ private const val RAIL = 80
 
 class ColumnsTest {
     private val start = ColumnConditions(Page.Start)
-    private val library = ColumnConditions(Page.Library)
+    private val library = ColumnConditions(Page.Library, hasTitle = true)
     private val sound = ColumnConditions(Page.Sound)
 
     private fun columns(width: Int, height: Int, now: ColumnConditions = start) =
@@ -43,6 +43,7 @@ class ColumnsTest {
     fun `a window lower than 480 dp has one column, however wide`() {
         for (now in listOf(start, library, sound)) assertEquals(Columns.Single, columns(1600, 479, now))
         assertEquals(Columns.TilesSignalRemote, columns(1600, 480))
+        assertEquals(Columns.LibraryPlayer, columns(1600, 480, library))
         assertEquals(Columns.SoundSignal, columns(1600, 480, sound))
     }
 
@@ -51,6 +52,15 @@ class ColumnsTest {
         for ((width, height) in listOf(360 to 640, 411 to 891, 480 to 1040, 640 to 360, 1040 to 480 - 1)) {
             for (now in listOf(start, library, sound)) assertEquals(Columns.Single, columns(width, height, now))
         }
+    }
+
+    @Test
+    fun `the player stands beside the library while there is a title`() {
+        assertEquals(Columns.LibraryPlayer, columns(700, 900, library))
+        assertEquals(Columns.Single, columns(699, 900, library))
+        assertEquals(Columns.LibraryPlayer, columns(700 + RAIL, 600, library))
+        assertEquals(Columns.Single, columns(699 + RAIL, 600, library))
+        assertEquals(Columns.Single, columns(1280, 800, library.copy(hasTitle = false)))
     }
 
     @Test
@@ -66,6 +76,6 @@ class ColumnsTest {
             assertEquals(Columns.Single, columns(1280, 800, now.copy(showsValues = false)))
         }
         assertEquals(Columns.Single, columns(1280, 800, start.copy(isArranging = true)))
-        assertEquals(Columns.Single, columns(1280, 800, ColumnConditions(Page.More)))
+        assertEquals(Columns.Single, columns(1280, 800, ColumnConditions(Page.More, hasTitle = true)))
     }
 }

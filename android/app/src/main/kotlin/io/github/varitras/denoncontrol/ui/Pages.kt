@@ -90,6 +90,7 @@ import io.github.varitras.denoncontrol.ui.parts.PageTitle
 import io.github.varitras.denoncontrol.ui.parts.ScrollingPage
 import io.github.varitras.denoncontrol.ui.parts.Tabs
 import io.github.varitras.denoncontrol.ui.player.PlayerPage
+import io.github.varitras.denoncontrol.ui.player.QueueOpening
 import io.github.varitras.denoncontrol.ui.remote.Remote
 import io.github.varitras.denoncontrol.ui.remote.RemoteBlock
 import io.github.varitras.denoncontrol.ui.remote.RemotePane
@@ -130,8 +131,13 @@ private class PagesScope(
     /** Where the connection stands, with what can be done about it; not while everything goes its way. */
     val problem get() = status?.takeIf { it.steps.isNotEmpty() }
 
-    fun columns(page: Page): Columns =
-        columnsFor(window, ColumnConditions(page, showsValues, home.isArranging, navigation.isEqualizerOpen))
+    /** There is something for the player to show. */
+    val hasTitle get() = showsValues && content?.view?.playing?.heading != null
+
+    fun columns(page: Page): Columns = columnsFor(
+        window,
+        ColumnConditions(page, showsValues, home.isArranging, navigation.isEqualizerOpen, hasTitle)
+    )
 }
 
 /** The pages with what is around them; the player above. */
@@ -155,12 +161,14 @@ fun Pages(
         PagesScope(
             state, model, home, homeModel, music, musicModel, navigation, status, system, messages, window, content
         )
-    val hasTitle = content?.view?.playing?.heading != null && !scope.isStandby
+    val hasTitle = scope.hasTitle
     val shown = when {
         navigation.isPlayerOpen && hasTitle -> OnScreen.Player
         else -> OnScreen.Page
     }
     LaunchedEffect(hasTitle) { if (!hasTitle) navigation.closePlayer() }
+    val hasPlayer = shown == OnScreen.Player || scope.columns(navigation.page).side == SideColumn.Player
+    LaunchedEffect(hasPlayer) { if (!hasPlayer) navigation.closeQueue() }
     val showsLibrary = shown == OnScreen.Page && navigation.page == Page.Library
     LaunchedEffect(showsLibrary) { if (showsLibrary) musicModel.open() else musicModel.close() }
     if (scope.showsHdmiValues && shown == OnScreen.Page) HdmiValuesOnScreen(model::showHdmiValues)
@@ -254,7 +262,7 @@ private fun coverMotion(
 }
 
 private val PagesScope.showsHdmiValues: Boolean
-    get() = showsValues && (columns(navigation.page).hasSignal || showsHdmiTiles)
+    get() = showsValues && (columns(navigation.page).side == SideColumn.Signal || showsHdmiTiles)
 
 private val PagesScope.showsHdmiTiles: Boolean
     get() = navigation.page == Page.Start &&
@@ -281,10 +289,15 @@ private fun HdmiValuesOnScreen(show: (Boolean) -> Unit) = DisposableEffect(show)
 
 @Composable
 private fun PagesScope.Player(content: HomeContent) = Box(Modifier.safeDrawingPadding(), Alignment.TopCenter) {
-    val saveStation = musicModel::saveStation.takeIf { music.task == null }
-    PlayerPage(content, navigation::closePlayer, saveStation) { problem?.let { StatusCard(it) } }
+    PlayerPage(content, navigation::closePlayer, saveStation, queueOpening) { problem?.let { StatusCard(it) } }
     Messages()
 }
+
+/** `null` while that or something else is under way. */
+private val PagesScope.saveStation: (() -> Unit)? get() = musicModel::saveStation.takeIf { music.task == null }
+
+private val PagesScope.queueOpening: QueueOpening
+    get() = QueueOpening(navigation.isQueueOpen, navigation::openQueue, navigation::closeQueue)
 
 /** At the top of a page a message hides neither the volume nor, mostly, what it is about. */
 @Composable
@@ -355,7 +368,7 @@ private const val REMOTE_WIDTH = 0.8f
 private val LOWEST_REMOTE = 240.dp
 private val HIGHEST_REMOTE = 480.dp
 
-/** The [show]n page, which keeps its place in the composition, with what there is room for beside it. */
+/** The page that [show] draws keeps its place in the composition, with room beside it or without. */
 @Composable
 private fun PagesScope.InColumns(page: Page, show: @Composable () -> Unit) {
     val columns = columns(page)
@@ -368,17 +381,25 @@ private fun PagesScope.InColumns(page: Page, show: @Composable () -> Unit) {
                     RemotePane(content.remote, place)
                 }
             }
-            if (columns.hasSignal && content != null) {
-                Box(Modifier.weight(1f)) {
-                    Values(content, header = { SignalTitle(page) }, saysProblem = false) {
-                        SignalValues(content, state.volume)
-                    }
-                }
+            if (columns.side != null && content != null) {
+                Box(Modifier.weight(1f)) { Side(columns.side, page, content) }
             }
             if (columns.remote == RemotePlace.Beside && content != null) {
                 RemoteColumn(content.remote, Modifier.weight(REMOTE_WIDTH))
             }
         }
+    }
+}
+
+@Composable
+private fun PagesScope.Side(column: SideColumn, page: Page, content: HomeContent) = when (column) {
+    SideColumn.Signal -> Values(content, header = { SignalTitle(page) }, saysProblem = false) {
+        SignalValues(content, state.volume)
+    }
+
+    // The cover goes its way from a tile to the player over the whole screen only.
+    SideColumn.Player -> CompositionLocalProvider(LocalCoverMotion provides { Modifier }) {
+        PlayerPage(content, close = null, saveStation, queueOpening) {}
     }
 }
 

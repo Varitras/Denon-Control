@@ -11,9 +11,11 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithText
@@ -385,13 +387,13 @@ class PagesTest : AppScreen() {
         assertEquals("asked once for this length", listOf("more queue"), link.calls)
         val longer = Scenes.music.run { copy(playing = playing?.copy(queue = (1..12).map(::queueItem))) }
         tell(longer)
-        screen.onNode(hasScrollAction()).performScrollToNode(hasText("Read more titles"))
+        screen.onNode(hasScrollAction() and hasAnyAncestor(isDialog())).performScrollToNode(hasText("Read more titles"))
         screen.waitForIdle()
         assertEquals(listOf("more queue", "more queue"), link.calls)
         link.calls.clear()
         tell(longer.copy(playing = longer.playing?.copy(queueStale = true)))
         screen.onNodeWithText("The queue may be out of date.").assertIsDisplayed()
-        screen.onNode(hasScrollAction()).performScrollToNode(hasText("Read again"))
+        screen.onNode(hasScrollAction() and hasAnyAncestor(isDialog())).performScrollToNode(hasText("Read again"))
         tap("Read again")
         assertEquals(listOf("more queue"), link.calls)
         tell(Scenes.music.run { copy(playing = playing?.copy(queueComplete = true)) })

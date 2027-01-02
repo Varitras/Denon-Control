@@ -67,6 +67,7 @@ import io.github.varitras.denoncontrol.ui.more.MorePage
 import io.github.varitras.denoncontrol.ui.music.MusicPage
 import io.github.varitras.denoncontrol.ui.player.PlayerPage
 import io.github.varitras.denoncontrol.ui.player.QueueContent
+import io.github.varitras.denoncontrol.ui.player.QueueOpening
 import io.github.varitras.denoncontrol.ui.signal.SignalValues
 import io.github.varitras.denoncontrol.ui.sound.EqualizerControls
 import io.github.varitras.denoncontrol.ui.sound.SoundControls
@@ -167,7 +168,7 @@ class PageLooksTest {
 
         Shown.SoundRoom -> SoundControls(SoundTab.Room, content) {}
 
-        Shown.Player -> PlayerPage(content, close = {}, saveStation = {}) {}
+        Shown.Player -> PlayerPage(content, close = {}, saveStation = {}, QueueOpening(isOpen = false, {}, {})) {}
 
         Shown.Queue -> QueueContent(content, checkNotNull(look.scene.playing))
 

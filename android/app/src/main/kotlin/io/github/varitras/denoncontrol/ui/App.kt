@@ -70,12 +70,15 @@ private fun Setup(state: AppState, model: ReceiverConnection, system: SystemActi
     )
 )
 
+/** Not the library, also with the player beside it: most of the page is not about the cover. */
+internal fun showsMusic(home: HomeState, navigation: Navigation): Boolean =
+    navigation.isPlayerOpen || (navigation.page == Page.Start && home.page.id == PageId.Music)
+
 /** Where the music is on the screen, the accent comes from its cover, if it can be read on it. */
 @Composable
 private fun Look(home: HomeState, navigation: Navigation, content: @Composable () -> Unit) {
     val isDark = isSystemInDarkTheme()
-    val isMusicPage = navigation.page == Page.Start && home.page.id == PageId.Music
-    val isWanted = home.settings?.takesCoverColour == true && (isMusicPage || navigation.isPlayerOpen)
+    val isWanted = home.settings?.takesCoverColour == true && showsMusic(home, navigation)
     val hue = home.cover?.hue?.takeIf { isWanted }
     val settings = home.settings ?: HomeSettings()
     val chosen = chosenAccent(settings.accent, settings.background, isDark)

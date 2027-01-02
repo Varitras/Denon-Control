@@ -11,6 +11,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -77,7 +78,7 @@ class QueueSheetTest : AppScreen() {
         screen.waitForIdle()
     }
 
-    private val list get() = screen.onNode(hasScrollAction())
+    private val list get() = screen.onNode(hasScrollAction() and hasAnyAncestor(isDialog()))
 
     /** The titles in the order they stand in, top first. */
     private fun order(): List<Int> = (1..8).sortedBy { row(it).fetchSemanticsNode().positionInRoot.y }

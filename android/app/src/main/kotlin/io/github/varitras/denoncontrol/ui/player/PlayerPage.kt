@@ -40,9 +40,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -53,6 +50,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.varitras.denoncontrol.R
 import io.github.varitras.denoncontrol.core.PlaybackTask
@@ -79,25 +77,32 @@ private const val OUTDATED_ALPHA = 0.5f
 private val MAIN_BUTTON = 88.dp
 private val SKIP_BUTTON = 64.dp
 
+/** Whether the queue is open above the player, and how that changes. */
+class QueueOpening(val isOpen: Boolean, val open: () -> Unit, val close: () -> Unit)
+
 /** Beside each other on a turned phone. */
 private const val COVER_SHARE = 0.42f
 
+/** Else the buttons would not fit beside the cover. */
+private val LEAST_BESIDE = 480.dp
+
 /**
- * What plays, over the whole screen. [saveStation] makes a station a favourite, `null` while that is
+ * What plays, over the whole screen; beside the library there is nothing to [close], and the way
+ * there is not needed. [saveStation] makes a station a favourite, `null` while that is
  * under way; [state] says where the connection stands, if there is anything to say.
  */
 @Composable
 fun PlayerPage(
     content: HomeContent,
-    close: () -> Unit,
+    close: (() -> Unit)?,
     saveStation: (() -> Unit)?,
+    queue: QueueOpening,
     modifier: Modifier = Modifier,
     state: @Composable () -> Unit
 ) {
     val playing = content.view.playing ?: return
-    var isQueueOpen by rememberSaveable { mutableStateOf(false) }
     Column(modifier.fillMaxSize()) {
-        Header(content, playing, close) { isQueueOpen = true }
+        Header(content, playing, close, queue.open)
         Box(Modifier.padding(horizontal = Spacing.page)) { state() }
         BoxWithConstraints(
             Modifier
@@ -105,21 +110,30 @@ fun PlayerPage(
                 .padding(horizontal = Spacing.section)
                 .alpha(if (content.isPlayingCurrent) 1f else OUTDATED_ALPHA)
         ) {
-            val isWide = maxWidth > maxHeight
+            val isWide = maxWidth > maxHeight && maxWidth >= LEAST_BESIDE
             val controls = @Composable { Controls(content, playing, saveStation) }
-            if (isWide) BesideCover(content, controls) else BelowCover(content, controls)
+            if (isWide) BesideCover(content, controls) else BelowCover(content, maxHeight, controls)
         }
     }
-    if (isQueueOpen) QueueSheet(content, playing) { isQueueOpen = false }
+    if (queue.isOpen) QueueSheet(content, playing, queue.close)
 }
 
 @Composable
-private fun Header(content: HomeContent, playing: PlayingView, close: () -> Unit, openQueue: () -> Unit) = Row(
+private fun Header(content: HomeContent, playing: PlayingView, close: (() -> Unit)?, openQueue: () -> Unit) = Row(
     // The pictures of the buttons, not their edges, stand in line with what is below.
     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = Spacing.gap),
     verticalAlignment = Alignment.CenterVertically
 ) {
-    IconButton(close) { Icon(Icons.Rounded.KeyboardArrowDown, stringResource(R.string.player_close), LARGE_ICON) }
+    val hasQueue = playing.queueTotal > 0u
+    when {
+        close != null ->
+            IconButton(close) {
+                Icon(Icons.Rounded.KeyboardArrowDown, stringResource(R.string.player_close), LARGE_ICON)
+            }
+
+        // Keeps the source in the middle.
+        hasQueue -> Spacer(Modifier.size(Sizes.touch))
+    }
     val source = content.view.main.source?.let { sourceName(it) }
     val names = listOfNotNull(source, playing.service).distinct()
     val style = MaterialTheme.typography.titleMedium
@@ -143,16 +157,21 @@ private fun Header(content: HomeContent, playing: PlayingView, close: () -> Unit
         )
         Icon(Icons.Rounded.ArrowDropDown, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    IconButton(content.navigation.openLibrary) { Icon(Icons.Rounded.LibraryMusic, stringResource(R.string.library)) }
-    if (playing.queueTotal == 0u) return@Row
+    if (close != null) {
+        IconButton(content.navigation.openLibrary) {
+            Icon(Icons.Rounded.LibraryMusic, stringResource(R.string.library))
+        }
+    }
+    if (!hasQueue) return@Row
     IconButton(openQueue) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, stringResource(R.string.queue)) }
 }
 
 private val LARGE_ICON = Modifier.size(32.dp)
 
+/** The cover has what the controls leave of the [height]; where that is nothing, the page scrolls. */
 @Composable
-private fun BelowCover(content: HomeContent, controls: @Composable () -> Unit) = Column(
-    Modifier.fillMaxSize(),
+private fun BelowCover(content: HomeContent, height: Dp, controls: @Composable () -> Unit) = Column(
+    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = height),
     horizontalAlignment = Alignment.CenterHorizontally
 ) {
     Box(Modifier.weight(1f).padding(vertical = Spacing.page), Alignment.Center) {
