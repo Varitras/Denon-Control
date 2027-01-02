@@ -182,7 +182,7 @@ pub use state::{
 pub use telnet::{
     BASS_TREBLE_DECIBELS, DIRAC_SLOTS, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, NO_RESOLUTION,
     NO_SAMPLE_RATE, QUICK_SELECT_SLOTS, SLEEP_MINUTES, SUBWOOFER_INDICES, encode,
-    encode_with_maximum_volume, parse_line,
+    encode_with_maximum_volume, is_empty_channel_layout, parse_line,
 };
 pub use trigger::{TriggerEntry, takes_trigger_sets};
 pub use unread::unread_value_query;

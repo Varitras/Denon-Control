@@ -1,6 +1,6 @@
 //! Which channels arrive and which speakers play, from the receiver's two channel grids.
 
-use denon_core::{ChannelCell, ChannelPresence, SpeakerMap};
+use denon_core::{ChannelCell, ChannelPresence, SpeakerMap, is_empty_channel_layout};
 
 use crate::types::{GridCellView, Reading};
 use crate::view::is_placeholder;
@@ -14,7 +14,6 @@ const EAR_LEVEL: [&str; 11] = [
 /// As wide are both grids of the info screen.
 const GRID_COLUMNS: u8 = 5;
 const LAYOUT_SEPARATOR: char = '/';
-const NOTHING_IN_LAYOUT: &str = " /";
 const STEREO_LAYOUT: &str = "2/0/.0";
 const STEREO_CHANNELS: [&str; 2] = ["FL", "FR"];
 const LFE_MARK: char = '.';
@@ -48,8 +47,7 @@ fn count(cells: &[ChannelCell]) -> Reading {
 
 /// The arriving channels as the receiver writes them; without a signal it sends ` / /.0`.
 pub(crate) fn layout_reading(layout: Option<&str>) -> Reading {
-    let tells_nothing =
-        |layout: &str| is_placeholder(layout) || layout.starts_with(NOTHING_IN_LAYOUT);
+    let tells_nothing = |layout: &str| is_placeholder(layout) || is_empty_channel_layout(layout);
     match layout {
         None => Reading::Unknown,
         Some(layout) if tells_nothing(layout) => Reading::NoSignal,

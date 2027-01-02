@@ -2,6 +2,7 @@
 
 use denon_core::{
     AudioState, DeviceDetail, DeviceDetailKind, NO_RESOLUTION, NO_SAMPLE_RATE, SignalState, Zone,
+    is_empty_channel_layout,
 };
 use serde::{Deserialize, Serialize};
 
@@ -64,7 +65,7 @@ pub fn shown_tab(chosen: DashboardTab, layout: &[TabLayout]) -> DashboardTab {
 
 /// The receiver's words for "no signal" are not values to read.
 fn means_no_signal(value: &str) -> bool {
-    value == NO_SAMPLE_RATE || value == NO_RESOLUTION
+    value == NO_SAMPLE_RATE || value == NO_RESOLUTION || is_empty_channel_layout(value)
 }
 
 /// What arrives, for the line on the Listen tab: the known values only, each with what it is.
@@ -184,6 +185,21 @@ mod tests {
             signal_line(&signal),
             vec![(SignalValue::InputFormat, "PCM")]
         );
+    }
+
+    #[test]
+    fn an_empty_channel_layout_is_not_shown() {
+        let signal = SignalState {
+            input_format: Some("PCM".to_owned()),
+            channel_layout: Some(" / /.0".to_owned()),
+            ..SignalState::default()
+        };
+        assert_eq!(
+            signal_line(&signal),
+            vec![(SignalValue::InputFormat, "PCM")]
+        );
+        let shown = signal_chips(&signal);
+        assert!(!shown.contains(&(SignalValue::ChannelLayout, Some(" / /.0"))));
     }
 
     #[test]

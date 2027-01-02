@@ -103,6 +103,9 @@ const PRESET_SPEAKER_DIGITS_SETTLE: Duration = Duration::from_secs(10);
 /// After a switch to TV the receiver still answered the old resolution 0.5 s after `SITV` and the
 /// new one after 1.5 s (2026-11-14); it never sends the resolution itself.
 const RESOLUTION_SETTLE: Duration = Duration::from_secs(3);
+/// Between two titles of a music server the receiver answered an empty channel layout and the right
+/// one 1.3 s later (X3800H, 2027-01-02).
+const CHANNEL_LAYOUT_SETTLE: Duration = Duration::from_secs(2);
 /// A source or preset change reports its source and Dirac lines over up to 2 s; one read after a
 /// pause in them is enough, and the list answered right even 0.1 s after a change (2026-12-17).
 const DIRAC_LIST_DEBOUNCE: Duration = Duration::from_millis(500);
@@ -411,6 +414,7 @@ impl Receiver {
             heos_retry_at: None,
             heos_failures: 0,
             resolution_read_at: None,
+            channel_layout_read_at: None,
             dirac_list_due: None,
             speaker_digits_due: None,
             dirac_slot_from_list: false,
@@ -1214,6 +1218,8 @@ struct Actor {
     heos_failures: usize,
     /// Set by a main zone source switch, once the picture has had time to settle.
     resolution_read_at: Option<Instant>,
+    /// Set by a change of the sound that arrives, once it has had time to settle.
+    channel_layout_read_at: Option<Instant>,
     /// When the Dirac slots per source are asked for again.
     dirac_list_due: Option<Instant>,
     speaker_digits_due: Option<Instant>,
@@ -1398,6 +1404,7 @@ impl Actor {
             self.device_info_retry_at,
             self.heos_retry_at,
             self.resolution_read_at,
+            self.channel_layout_read_at,
             self.web_control_patience.paused_until(),
             self.app_command_patience.paused_until(),
             self.dirac_list_due,
@@ -1838,6 +1845,8 @@ impl Actor {
             self.forget_television_fields(*output);
         }
         let input_channels_changed = matches!(changed, Changed::InputChannels(_));
+        let arriving_sound_changed = input_channels_changed
+            || matches!(changed, Changed::InputFormat(_) | Changed::SampleRate(_));
         let main_zone_switched_on = matches!(
             changed,
             Changed::ZonePower {
@@ -1925,6 +1934,9 @@ impl Actor {
         if input_channels_changed && online {
             self.read_unpushed(QueryTarget::ChannelLayout);
             self.read_unpushed(QueryTarget::Resolution);
+        }
+        if arriving_sound_changed && online {
+            self.channel_layout_read_at = Some(Instant::now() + CHANNEL_LAYOUT_SETTLE);
         }
         if main_source_changed && online {
             self.resolution_read_at = Some(Instant::now() + RESOLUTION_SETTLE);
@@ -2938,6 +2950,13 @@ impl Actor {
             self.follow_heos_source();
         }
         if self
+            .channel_layout_read_at
+            .take_if(|read_at| now >= *read_at)
+            .is_some()
+        {
+            self.read_unpushed(QueryTarget::ChannelLayout);
+        }
+        if self
             .resolution_read_at
             .take_if(|read_at| now >= *read_at)
             .is_some()
@@ -3274,6 +3293,7 @@ impl Actor {
         self.headphones_again_due = None;
         self.held_volume_limit = None;
         self.resolution_read_at = None;
+        self.channel_layout_read_at = None;
         self.dirac_list_due = None;
         self.speaker_digits_due = None;
         self.dirac_slot_from_list = false;

@@ -423,6 +423,11 @@ pub const NO_SAMPLE_RATE: &str = "NON";
 /// The resolution the receiver reports without a video signal (`SSINFSIGRES I---`).
 pub const NO_RESOLUTION: &str = "---";
 
+/// Whether `layout` names no channels: without a signal the receiver writes ` / /.0`.
+pub fn is_empty_channel_layout(layout: &str) -> bool {
+    layout.starts_with(" /")
+}
+
 /// The receiver writes the rate in three characters: `48K`, `96K`, but `441` and `192` (read
 /// 2026-11-14). Codes not seen on a device stay as sent rather than be guessed.
 const SAMPLE_RATE_CODES: [(&str, &str); 4] = [
