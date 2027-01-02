@@ -906,12 +906,12 @@ const DIALOG_NOTICE_GAP: f32 = 12.0;
 
 /// A dialog's dimmed backdrop hides the dashboard's notice line, and in a floating window it is
 /// missed: what sends commands shows the device's notice itself.
-pub fn dialog_notice(ui: &mut Ui, language: Language, notice: Option<Text>) {
+pub fn dialog_notice(ui: &mut Ui, notice: Option<&str>) {
     let Some(notice) = notice else {
         return;
     };
     ui.add_space(DIALOG_NOTICE_GAP);
-    notice_line(ui, tr(language, notice));
+    notice_line(ui, notice);
 }
 
 pub fn notice_line(ui: &mut Ui, text: &str) {

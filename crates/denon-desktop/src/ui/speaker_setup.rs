@@ -64,7 +64,7 @@ pub fn show(ctx: &Context, language: Language, model: &DeviceModel) -> SpeakerSe
                 });
             }
         }
-        dialog_notice(ui, language, model.notice_text());
+        dialog_notice(ui, model.notice_text(language).as_deref());
         ui.add_space(SECTION_GAP);
         ui.button(tr(language, Text::Close)).clicked()
     });

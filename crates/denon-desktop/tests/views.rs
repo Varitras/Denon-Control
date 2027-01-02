@@ -3698,6 +3698,38 @@ fn a_queue_without_a_readable_title_does_not_say_empty() {
     assert!(asked_to_read_the_queue(&harness));
 }
 
+/// The music just stopped and nothing said why.
+#[test]
+fn a_playback_heos_stopped_is_told_with_its_reason() {
+    for (language, reason, expected) in [
+        (
+            Language::German,
+            Some("Could Not Download"),
+            "HEOS hat die Wiedergabe abgebrochen: Could Not Download",
+        ),
+        (
+            Language::English,
+            Some("Could Not Download"),
+            "HEOS stopped the playback: Could Not Download",
+        ),
+        (
+            Language::German,
+            None,
+            "HEOS hat die Wiedergabe abgebrochen",
+        ),
+    ] {
+        let state = playback_state(PlayState::Stop, MediaKind::Track);
+        let mut model = device(LIVING_ROOM, 2, true, state);
+        let reason = reason.map(str::to_owned);
+        model.apply(&Event::PlaybackFailed { reason }, || {
+            unreachable!("the state is the same")
+        });
+        let folder = tempfile::tempdir().expect("temporary folder");
+        let harness = harness_in(vec![model], language, WIDE, folder.path());
+        assert!(harness.query_by_label(expected).is_some(), "{expected}");
+    }
+}
+
 /// The list shown is current again after the refusal: there is nothing to read first.
 #[test]
 fn an_edit_refused_on_a_changed_queue_asks_to_choose_the_title_again() {

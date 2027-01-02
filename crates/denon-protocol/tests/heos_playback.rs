@@ -123,6 +123,36 @@ fn events_of_another_player_are_dropped() {
     assert_eq!(playback_event(&foreign, OWN_PLAYER), None);
 }
 
+fn playback_error(fields: &str) -> Option<PlaybackEvent> {
+    let line = format!(
+        r#"{{"heos": {{"command": "event/player_playback_error", "message": "{fields}"}}}}"#
+    );
+    playback_event(&message(&line), OWN_PLAYER)
+}
+
+#[test]
+fn a_playback_error_brings_the_words_of_heos() {
+    let reason = |text: &str| Some(PlaybackEvent::Failed(Some(text.to_owned())));
+    let own = format!("pid={OWN_PLAYER}");
+    assert_eq!(
+        playback_error(&format!("{own}&error=Could Not Download")),
+        reason("Could Not Download")
+    );
+    assert_eq!(
+        playback_error(&format!("{own}&error= Rock %26 Roll\\n")),
+        reason("Rock & Roll")
+    );
+    for fields in [
+        own.clone(),
+        format!("{own}&error="),
+        format!("{own}&error= "),
+    ] {
+        let failed = playback_error(&fields);
+        assert_eq!(failed, Some(PlaybackEvent::Failed(None)), "{fields:?}");
+    }
+    assert_eq!(playback_error("pid=99&error=Could Not Download"), None);
+}
+
 #[test]
 fn requests_name_the_player() {
     assert_eq!(

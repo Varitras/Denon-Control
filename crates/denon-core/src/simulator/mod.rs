@@ -778,6 +778,11 @@ impl SimulatedReceiver {
             .inject_progress(position_milliseconds, duration_milliseconds);
     }
 
+    /// HEOS tells that it stopped playing; synthetic after the HEOS CLI specification.
+    pub fn inject_heos_playback_error(&self, reason: Option<&str>) {
+        self.heos.inject_playback_error(reason);
+    }
+
     /// Whether a title offers a jump from now on, as the UPnP service tells; a station never does.
     pub fn set_seek_offered(&self, offered: bool) {
         self.http.transport.set_offers_seek(offered);

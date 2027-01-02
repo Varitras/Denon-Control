@@ -86,6 +86,8 @@ pub(crate) enum SessionRequest {
 pub(crate) enum HeosUpdate {
     Media(Option<NowPlaying>),
     Playback(HeosPlayback),
+    /// Nothing that lasts: what HEOS does afterwards comes as its state.
+    PlaybackFailed(Option<String>),
 }
 
 /// The HEOS connection of the actor, open while the main zone plays a HEOS source.
@@ -815,6 +817,7 @@ impl Auxiliary {
                     return Ok(Vec::new());
                 }
             }
+            PlaybackEvent::Failed(reason) => return Ok(vec![HeosUpdate::PlaybackFailed(reason)]),
             PlaybackEvent::QueueChanged => return self.reread_queue(link, followed).await,
             PlaybackEvent::NowPlayingChanged => {
                 let media = {

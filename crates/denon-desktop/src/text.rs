@@ -186,6 +186,7 @@ texts! {
     NoticeFailed => ("Anfrage fehlgeschlagen", "Request failed"),
     NoticeUnreachable => ("Receiver nicht erreichbar", "Receiver not reachable"),
     NoticeOtherReceiver => ("An dieser Adresse antwortet jetzt ein anderer Receiver. Der Verlauf wurde geleert.", "Another receiver now answers at this address. The history was cleared."),
+    NoticePlaybackStopped => ("HEOS hat die Wiedergabe abgebrochen", "HEOS stopped the playback"),
     NoticeFavouriteMoved => ("Die Favoriten haben sich geändert – bitte neu wählen.", "The favourites changed – choose again."),
     SettingsUnreadable => ("Die gespeicherten Einstellungen konnten nicht gelesen werden.", "The saved settings could not be read."),
     SetUpAgain => ("Neu einrichten", "Set up again"),

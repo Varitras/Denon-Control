@@ -8,8 +8,8 @@ use denon_protocol::{
     GET_PLAY_STATE_COMMAND, GET_PLAYERS_COMMAND, GET_QUEUE_COMMAND, GET_SEARCH_CRITERIA_COMMAND,
     HEOS_SCHEME, LibrarySection, MOVE_QUEUE_ITEM_COMMAND, NOW_PLAYING_CHANGED_EVENT,
     PLAY_NEXT_COMMAND, PLAY_PRESET_COMMAND, PLAY_PREVIOUS_COMMAND, PLAY_QUEUE_COMMAND,
-    PLAY_STATE_CHANGED_EVENT, PLAY_STREAM_COMMAND, PLAYER_ID_KEY, PROGRESS_EVENT,
-    QUEUE_CHANGED_EVENT, QUEUE_PAGE_SIZE, REGISTER_FOR_CHANGE_EVENTS_COMMAND,
+    PLAY_STATE_CHANGED_EVENT, PLAY_STREAM_COMMAND, PLAYBACK_ERROR_EVENT, PLAYER_ID_KEY,
+    PROGRESS_EVENT, QUEUE_CHANGED_EVENT, QUEUE_PAGE_SIZE, REGISTER_FOR_CHANGE_EVENTS_COMMAND,
     REMOVE_FROM_QUEUE_COMMAND, REPEAT_MODE_CHANGED_EVENT, SAVE_QUEUE_COMMAND, SEARCH_COMMAND,
     SET_PLAY_MODE_COMMAND, SET_PLAY_STATE_COMMAND, SET_SERVICE_OPTION_COMMAND,
     SHUFFLE_MODE_CHANGED_EVENT,
@@ -325,6 +325,11 @@ impl HeosSide {
         lock(&self.player).duration_milliseconds = duration_milliseconds;
         let fields = format!("&cur_pos={position_milliseconds}&duration={duration_milliseconds}");
         self.inject_event(&self.event(PROGRESS_EVENT, &fields));
+    }
+
+    pub(super) fn inject_playback_error(&self, reason: Option<&str>) {
+        let fields = reason.map_or_else(String::new, |reason| format!("&error={reason}"));
+        self.inject_event(&self.event(PLAYBACK_ERROR_EVENT, &fields));
     }
 
     pub(super) fn fail_command(&self, command: &str, text: &str) {

@@ -18,6 +18,7 @@ use tokio::sync::broadcast::error::RecvError;
 const DEADLINE: Duration = Duration::from_secs(30);
 const NOW_PLAYING_CHANGED: &str =
     r#"{"heos":{"command":"event/player_now_playing_changed","message":"pid=1"}}"#;
+const FOREIGN_PLAYBACK_ERROR: &str = r#"{"heos":{"command":"event/player_playback_error","message":"pid=2&error=Could Not Download"}}"#;
 const QUEUE_CHANGED: &str =
     r#"{"heos":{"command":"event/player_queue_changed","message":"pid=1"}}"#;
 const FOREIGN_STOP: &str =
@@ -29,6 +30,8 @@ const IN_FLIGHT: Duration = Duration::from_millis(300);
 /// Long enough for an event to have been applied if it wrongly were.
 const SETTLE: Duration = Duration::from_millis(500);
 const DELAYED_REPLY: Duration = Duration::from_millis(800);
+/// The same reason counts once within this time.
+const SAME_FAILURE: Duration = Duration::from_secs(10);
 const BURST: usize = 5;
 /// More events than the link buffers while it waits for one reply.
 const FLOOD: u64 = 2_000;
@@ -1099,4 +1102,55 @@ async fn an_unguarded_position_edit_still_works_without_a_session() {
         .await;
     assert_eq!(result, Ok(0));
     assert_eq!(receiver.heos_queue(), ["B"]);
+}
+
+/// What `Event::PlaybackFailed` tells until HEOS has been silent for `SETTLE`.
+async fn told_failures(events: &mut broadcast::Receiver<Event>) -> Vec<Option<String>> {
+    let mut told = Vec::new();
+    while let Ok(event) = tokio::time::timeout(SETTLE, events.recv()).await {
+        if let Ok(Event::PlaybackFailed { reason }) = event {
+            told.push(reason);
+        }
+    }
+    told
+}
+
+const NOT_DOWNLOADED: &str = "Could Not Download";
+
+fn not_downloaded() -> Option<String> {
+    Some(NOT_DOWNLOADED.to_owned())
+}
+
+#[tokio::test]
+async fn a_playback_error_is_told_with_the_words_of_heos() {
+    let (receiver, handle, mut events) = start_playing().await;
+    let before = handle.snapshot().state;
+    receiver.inject_heos_playback_error(Some(NOT_DOWNLOADED));
+    assert_eq!(told_failures(&mut events).await, [not_downloaded()]);
+    let after = handle.snapshot().state;
+    assert_eq!(after.playback, before.playback);
+    assert_eq!(after.media, before.media);
+    receiver.inject_heos_playback_error(None);
+    assert_eq!(told_failures(&mut events).await, [None]);
+}
+
+#[tokio::test]
+async fn a_playback_error_of_another_player_is_not_told() {
+    let (receiver, _handle, mut events) = start_playing().await;
+    receiver.inject_heos_event(FOREIGN_PLAYBACK_ERROR);
+    assert!(told_failures(&mut events).await.is_empty());
+}
+
+/// Another reason in between does not make the first one new.
+#[tokio::test]
+async fn the_same_playback_error_counts_once_within_ten_seconds() {
+    let (receiver, _handle, mut events) = start_playing().await;
+    let started = std::time::Instant::now();
+    for reason in [Some(NOT_DOWNLOADED), None, Some(NOT_DOWNLOADED)] {
+        receiver.inject_heos_playback_error(reason);
+    }
+    assert_eq!(told_failures(&mut events).await, [not_downloaded(), None]);
+    tokio::time::sleep(SAME_FAILURE.saturating_sub(started.elapsed()) + SETTLE).await;
+    receiver.inject_heos_playback_error(Some(NOT_DOWNLOADED));
+    assert_eq!(told_failures(&mut events).await, [not_downloaded()]);
 }

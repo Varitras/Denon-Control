@@ -108,6 +108,8 @@ const RESOLUTION_SETTLE: Duration = Duration::from_secs(3);
 /// Between two titles of a music server the receiver answered an empty channel layout and the right
 /// one 1.3 s later (X3800H, 2027-01-02).
 const CHANNEL_LAYOUT_SETTLE: Duration = Duration::from_secs(2);
+/// HEOS repeats its events; the same failure this soon after is told as one.
+const SAME_FAILURE: Duration = Duration::from_secs(10);
 /// A source or preset change reports its source and Dirac lines over up to 2 s; one read after a
 /// pause in them is enough, and the list answered right even 0.1 s after a change (2026-12-17).
 const DIRAC_LIST_DEBOUNCE: Duration = Duration::from_millis(500);
@@ -158,6 +160,11 @@ pub enum Event {
     /// The receiver itself reported the Dirac slot after the main zone's source changed, also
     /// one equal to the slot before, which publishes no `Changed`: the new source's slot is known.
     DiracSlotReported,
+    /// HEOS stopped playing on the HEOS source, with its own words for the reason if it gave one.
+    /// The same reason counts once within `SAME_FAILURE`.
+    PlaybackFailed {
+        reason: Option<String>,
+    },
 }
 
 /// A command the receiver carried out.
@@ -415,6 +422,7 @@ impl Receiver {
             heos_session: None,
             heos_retry_at: None,
             heos_failures: 0,
+            told_playback_failures: Vec::new(),
             resolution_read_at: None,
             channel_layout_read_at: None,
             dirac_list_due: None,
@@ -1237,6 +1245,8 @@ struct Actor {
     /// Set after a HEOS session failed while the main zone still plays a HEOS source.
     heos_retry_at: Option<Instant>,
     heos_failures: usize,
+    /// What `Event::PlaybackFailed` told lately, and when.
+    told_playback_failures: Vec<(Option<String>, Instant)>,
     /// Set by a main zone source switch, once the picture has had time to settle.
     resolution_read_at: Option<Instant>,
     /// Set by a change of the sound that arrives, once it has had time to settle.
@@ -2759,7 +2769,23 @@ impl Actor {
         match update {
             HeosUpdate::Media(media) => self.set_media(media),
             HeosUpdate::Playback(playback) => self.set_playback(Some(playback)),
+            HeosUpdate::PlaybackFailed(reason) => self.tell_playback_failure(reason),
         }
+    }
+
+    fn tell_playback_failure(&mut self, reason: Option<String>) {
+        let now = Instant::now();
+        let told = &mut self.told_playback_failures;
+        told.retain(|(_, at)| now.saturating_duration_since(*at) < SAME_FAILURE);
+        if told.iter().any(|(before, _)| *before == reason) {
+            return;
+        }
+        told.push((reason.clone(), now));
+        tracing::warn!(
+            reason = reason.as_deref().unwrap_or("not told"),
+            "HEOS stopped the playback"
+        );
+        self.publish(Event::PlaybackFailed { reason });
     }
 
     fn on_heos_session_ended(&mut self, now: Instant) {

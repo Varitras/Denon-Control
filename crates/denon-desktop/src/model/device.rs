@@ -131,6 +131,8 @@ pub enum Notice {
     /// After connecting, another receiver than before answered at the address, so the history of
     /// the one before was dropped.
     OtherReceiver,
+    /// HEOS stopped playing, with its own words for the reason if it gave one.
+    PlaybackStopped(Option<String>),
 }
 
 impl Notice {
@@ -157,6 +159,7 @@ impl Notice {
             Self::UndoWaiting => Text::HistoryUndoWaiting,
             Self::UndoBlocked(reason) => *reason,
             Self::OtherReceiver => Text::NoticeOtherReceiver,
+            Self::PlaybackStopped(_) => Text::NoticePlaybackStopped,
         }
     }
 }
@@ -624,6 +627,9 @@ impl DeviceModel {
             Event::DiracSlotReported => self.note_dirac_slot_reported(),
             Event::Connection(connection) => self.set_connection(*connection),
             Event::SpeakerMapExpected(expected) => self.speaker_map_expected = *expected,
+            Event::PlaybackFailed { reason } => {
+                self.notice = Some(Notice::PlaybackStopped(reason.clone()));
+            }
             Event::UnrecognisedLine(_) => {}
         }
     }
@@ -1576,13 +1582,17 @@ impl DeviceModel {
 
     /// The notice's message. After a refused queue edit the title is only chosen again once the
     /// list shown is current; until then it has to be read.
-    pub fn notice_text(&self) -> Option<Text> {
+    pub fn notice_text(&self, language: Language) -> Option<String> {
         let notice = self.notice()?;
         let queue_changed = *notice == Notice::Refused(Refusal::QueueChanged);
         if queue_changed && self.queue_stale() {
-            return Some(Text::QueueStale);
+            return Some(tr(language, Text::QueueStale).to_owned());
         }
-        Some(notice.text())
+        let message = tr(language, notice.text());
+        if let Notice::PlaybackStopped(Some(reason)) = notice {
+            return Some(format!("{message}: {reason}"));
+        }
+        Some(message.to_owned())
     }
 
     /// The changes of this session.
@@ -3139,7 +3149,8 @@ fn ends_connection(event: &Event) -> bool {
         | Event::UnrecognisedLine(_)
         | Event::SpeakerMapExpected(_)
         | Event::HdmiRead
-        | Event::DiracSlotReported => false,
+        | Event::DiracSlotReported
+        | Event::PlaybackFailed { .. } => false,
     }
 }
 
@@ -5178,6 +5189,7 @@ mod tests {
             (Notice::Unconfirmed, Text::ReceiverDidNotConfirm),
             (Notice::DiracNotTaken, Text::ReceiverDidNotTakeDirac),
             (Notice::Unreachable, Text::NoticeUnreachable),
+            (Notice::PlaybackStopped(None), Text::NoticePlaybackStopped),
             (Notice::UndoWaiting, Text::HistoryUndoWaiting),
             (
                 Notice::UndoBlocked(Text::HistoryReasonOtherSource),
@@ -5765,7 +5777,7 @@ mod tests {
         );
         model.apply(&Event::StateReset, || identified(Some(OTHER_MAC), None));
         assert!(entries(&model).is_empty());
-        assert_eq!(model.notice_text(), Some(Text::NoticeOtherReceiver));
+        assert_eq!(model.notice(), Some(&Notice::OtherReceiver));
         assert_eq!(model.newest_to_undo(), None);
     }
 
@@ -5826,7 +5838,7 @@ mod tests {
         model.apply(&Event::Connection(ConnectionState::Online), || {
             unreachable!("connection events carry no state")
         });
-        assert_eq!(model.notice_text(), Some(Text::NoticeOtherReceiver));
+        assert_eq!(model.notice(), Some(&Notice::OtherReceiver));
     }
 
     fn start(model: &mut DeviceModel, entry: u64, actions: Vec<Action>) -> RequestId {
