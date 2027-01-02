@@ -164,9 +164,29 @@ pub fn read_rows(state: &ReceiverState, read: &InputSetupRead) -> Vec<InputRow> 
     rows
 }
 
-/// The window's rows: the page's sources in its order, or without the page every source the
-/// receiver named. A source whose token the app does not know is left out (no set can name it).
+/// Sources without a connector to assign. The receiver has a level for them, but not every model's
+/// pages list them, and none lists the network player.
+const LEVEL_ONLY_SOURCES: [KnownSource; 3] =
+    [KnownSource::Network, KnownSource::Tuner, KnownSource::Phono];
+
+/// The window's rows: those of `listed_rows`, then the sources left out there that have a level.
 pub fn input_rows(state: &ReceiverState, page: Option<&InputSetupPage>) -> Vec<InputRow> {
+    let mut rows = listed_rows(state, page);
+    for source in LEVEL_ONLY_SOURCES {
+        let is_listed = rows.iter().any(|row| row.source == source);
+        let mut row = source_row(state, source);
+        if is_listed || row.level.is_none() {
+            continue;
+        }
+        row.editable = BTreeSet::from([InputField::Level]);
+        rows.push(row);
+    }
+    rows
+}
+
+/// The page's sources in its order, or without the page every source the
+/// receiver named. A source whose token the app does not know is left out (no set can name it).
+fn listed_rows(state: &ReceiverState, page: Option<&InputSetupPage>) -> Vec<InputRow> {
     let row = |source: KnownSource| source_row(state, source);
     let Some(page) = page else {
         return state
@@ -867,7 +887,11 @@ impl InputWindow {
             self.unverified_reset = Some(defaults);
             return;
         }
-        for row in current {
+        // The reset leaves a source alone whose name nobody can change.
+        let has_own_name = |row: &&InputRow| {
+            row.editable.contains(&InputField::Name) || row.read_only_reason.is_some()
+        };
+        for row in current.iter().filter(has_own_name) {
             let name = row.name.as_ref().filter(|_| row.is_read(InputField::Name));
             let (Some(name), Some(default)) = (name, &row.default_name) else {
                 self.notes
@@ -1017,6 +1041,46 @@ mod tests {
 
     fn draft() -> InputDraft {
         InputDraft::new(input_rows(&state(), Some(&page())))
+    }
+
+    /// The pages list only what has a connector or a name of its own, but the receiver has a level
+    /// for these as well (`SSSLVNET 50`).
+    #[test]
+    fn a_source_the_page_leaves_out_is_shown_with_its_level() {
+        let mut state = state();
+        let info = SourceInfo {
+            used: Some(true),
+            level: Some(-3),
+            ..SourceInfo::default()
+        };
+        state.sources.insert("NET".to_owned(), info.clone());
+        state.sources.insert("DVD".to_owned(), info);
+        let rows = input_rows(&state, Some(&page()));
+        let sources: Vec<KnownSource> = rows.iter().map(|row| row.source).collect();
+        assert_eq!(sources, [SAT, CD, AUX2, KnownSource::Network]);
+        let network = rows.last().expect("a row");
+        assert_eq!(network.level, Some(-3));
+        assert_eq!(network.editable, BTreeSet::from([InputField::Level]));
+        let without_page = input_rows(&state, None);
+        assert!(without_page.contains(network));
+    }
+
+    #[test]
+    fn a_source_the_page_lists_is_not_shown_twice() {
+        let mut page = page();
+        page.sources.push(InputPageSource {
+            source: Source::Known(KnownSource::Tuner),
+            default_name: None,
+            changeable: BTreeSet::from([InputField::Name]),
+            input_modes: Vec::new(),
+        });
+        let mut state = state();
+        let info = SourceInfo {
+            level: Some(0),
+            ..SourceInfo::default()
+        };
+        state.sources.insert("TUNER".to_owned(), info);
+        assert_eq!(input_rows(&state, Some(&page)).len(), 4);
     }
 
     /// The X3600H reports its game input as `GAME`, which the Web Control page's index maps to
