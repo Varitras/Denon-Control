@@ -469,4 +469,22 @@ class PagesTest : AppScreen() {
             asked
         )
     }
+
+    @Test
+    fun `that HEOS stopped the music is said with its reason, if there is one`() {
+        start(Scenes.music)
+        for ((reason, text) in listOf(
+            "Could Not Download" to "HEOS stopped the playback: Could Not Download",
+            null to "HEOS stopped the playback"
+        )) {
+            screen.runOnIdle { link.playbackFailures?.playbackFailed(session = 1u, reason) }
+            screen.waitForIdle()
+            screen.onNodeWithText(text).assertIsDisplayed()
+            screen.mainClock.advanceTimeBy(SNACKBAR_TIME)
+            screen.onNodeWithText(text).assertDoesNotExist()
+        }
+    }
 }
+
+/** Milliseconds after which a message is gone. */
+private const val SNACKBAR_TIME = 6_000L

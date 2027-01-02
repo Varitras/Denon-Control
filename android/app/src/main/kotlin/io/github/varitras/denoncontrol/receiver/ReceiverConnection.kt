@@ -8,6 +8,7 @@ import io.github.varitras.denoncontrol.core.DeviceException
 import io.github.varitras.denoncontrol.core.EqualizerSpeakerChoice
 import io.github.varitras.denoncontrol.core.FoundDevice
 import io.github.varitras.denoncontrol.core.LevelControl
+import io.github.varitras.denoncontrol.core.PlaybackFailureListener
 import io.github.varitras.denoncontrol.core.PlaybackTask
 import io.github.varitras.denoncontrol.core.QueueEdit
 import io.github.varitras.denoncontrol.core.ReceiverListener
@@ -122,6 +123,7 @@ class ReceiverConnection(
         val isNew = !users.isHere(user)
         users.enter(user)
         askForDetails()
+        askForPlaybackFailures()
         askForEqualizer()
         askForHdmiValues()
         if (user == ConnectionUser.Screen) tellLostSettings()
@@ -137,6 +139,7 @@ class ReceiverConnection(
     fun leave(user: ConnectionUser = ConnectionUser.Screen, isForGood: Boolean = false) {
         users.leave(user, isForGood)
         askForDetails()
+        askForPlaybackFailures()
         askForEqualizer()
         askForHdmiValues()
         if (user == ConnectionUser.Screen) leaveScreen(isForGood)
@@ -434,6 +437,10 @@ class ReceiverConnection(
     /** Nobody else shows them, and they are most of what there is to read. */
     private fun askForDetails() = link.showDetails(users.isHere(ConnectionUser.Screen))
 
+    /** One that nobody can read is not told later either. */
+    private fun askForPlaybackFailures() =
+        link.watchPlaybackFailures(playbackFailures.takeIf { users.isHere(ConnectionUser.Screen) })
+
     private fun askForEqualizer() = link.showEqualizer(isEqualizerOpen && users.isHere(ConnectionUser.Screen))
 
     private fun askForHdmiValues() = link.showHdmiValues(hasHdmiViewer)
@@ -549,6 +556,12 @@ class ReceiverConnection(
     private inner class Listener : ReceiverListener {
         override fun changed(view: ReceiverView) {
             scope.launch { if (listener === this@Listener) received(view) }
+        }
+    }
+
+    private val playbackFailures = object : PlaybackFailureListener {
+        override fun playbackFailed(session: ULong, reason: String?) {
+            scope.launch { if (told?.session == session) tell(Notice.PlaybackStopped(reason)) }
         }
     }
 

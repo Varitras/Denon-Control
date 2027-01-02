@@ -11,6 +11,7 @@ import io.github.varitras.denoncontrol.core.MusicItem
 import io.github.varitras.denoncontrol.core.MusicSection
 import io.github.varitras.denoncontrol.core.MusicStep
 import io.github.varitras.denoncontrol.core.PlayHow
+import io.github.varitras.denoncontrol.core.PlaybackFailureListener
 import io.github.varitras.denoncontrol.core.PlaybackTask
 import io.github.varitras.denoncontrol.core.QueueEdit
 import io.github.varitras.denoncontrol.core.ReceiverListener
@@ -267,6 +268,13 @@ class FakeReceiverLink(vararg names: String) :
     private fun note(call: String, zone: ZoneId = ZoneId.MAIN): CommandOutcome {
         calls += if (zone == ZoneId.MAIN) call else "$call in zone 2"
         return outcome
+    }
+
+    /** Who is told when HEOS gives up on the music, `null` while nobody is. */
+    var playbackFailures: PlaybackFailureListener? = null
+
+    override fun watchPlaybackFailures(listener: PlaybackFailureListener?) {
+        playbackFailures = listener
     }
 
     override fun setLoudAllowed(allowed: Boolean) {

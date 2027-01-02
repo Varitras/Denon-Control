@@ -94,7 +94,9 @@
     <string name="refused_no_dirac_filter">In diesem Speicher liegt kein Dirac-Filter.</string>
     <string name="refused_not_streaming">Geht nur, solange HEOS spielt</string>
     <string name="refused_signed_out">Braucht ein angemeldetes HEOS-Konto</string>
-    <string name="refused_service">Der Musikdienst antwortet nicht.</string>
+    <string name="refused_service">HEOS oder der Musikdienst antwortet nicht.</string>
+    <string name="stopped">HEOS hat die Wiedergabe abgebrochen</string>
+    <string name="stopped_because">HEOS hat die Wiedergabe abgebrochen: %1$s</string>
     <string name="refused_list_changed">Die Warteschlange hat sich geändert.</string>
     <string name="refused_curves_changed">Quelle, Preset oder Filter haben gewechselt; die Kurven werden neu gelesen.</string>
     <string name="refused_by_receiver">Der Receiver hat einen Fehler gemeldet (%1$s).</string>

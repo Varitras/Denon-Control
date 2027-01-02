@@ -97,7 +97,9 @@
     <string name="refused_no_dirac_filter">This slot holds no Dirac filter.</string>
     <string name="refused_not_streaming">Works only while HEOS plays</string>
     <string name="refused_signed_out">Needs a signed-in HEOS account</string>
-    <string name="refused_service">The music service does not answer.</string>
+    <string name="refused_service">HEOS or the music service does not answer.</string>
+    <string name="stopped">HEOS stopped the playback</string>
+    <string name="stopped_because">HEOS stopped the playback: %1$s</string>
     <string name="refused_list_changed">The queue has changed.</string>
     <string name="refused_curves_changed">The source, preset or filter has changed; the curves are read again.</string>
     <string name="refused_by_receiver">The receiver reported an error (%1$s).</string>

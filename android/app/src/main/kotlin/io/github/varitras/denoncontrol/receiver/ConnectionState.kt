@@ -59,6 +59,9 @@ sealed interface Notice {
     data class PlaylistSaved(val name: String) : Notice
 
     data class Music(val problem: MusicException) : Notice
+
+    /** HEOS gave up on the music; [reason] is in its own words, `null` when it gave none. */
+    data class PlaybackStopped(val reason: String?) : Notice
 }
 
 /** All the app shows, apart from what only one screen knows. */
