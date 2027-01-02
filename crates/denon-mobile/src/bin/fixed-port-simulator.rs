@@ -16,6 +16,7 @@
 //! - `seek on|off|refuse`: whether the next titles offer a jump, `refuse` to offer it and take none;
 //!   `jumps`: the places the app asked for so far
 //! - `reads quick|lost|<milliseconds>`: how long HEOS takes to read the queue, `lost` for ever
+//! - `stopped <reason>`: HEOS stops the music for this reason, in words of its own, or without one
 //! - `standby on|off`, `drop` (connections end and nothing answers), `back`
 //! - `refuse <HEOS command>`: HEOS answers the next of these, as `player/move_queue_item`, with an
 //!   error
@@ -649,6 +650,9 @@ impl Remote {
                     QueueReads::Slow(Duration::from_millis(milliseconds))
                 }
             }),
+            "stopped" => {
+                receiver.inject_heos_playback_error((!rest.is_empty()).then_some(rest));
+            }
             "standby" => receiver.set_standby(rest == "on"),
             "drop" => {
                 receiver.set_answering(false);
