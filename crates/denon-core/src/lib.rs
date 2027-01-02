@@ -17,6 +17,7 @@ mod http;
 mod mac;
 mod pacing;
 mod queue;
+mod queue_edit;
 mod receiver_mark;
 mod refusal;
 #[cfg(feature = "test-support")]
@@ -107,6 +108,7 @@ pub use hdmi_test::{
 pub use heos_link::HEOS_REPLY_DEADLINE;
 pub use mac::MacAddress;
 pub use pacing::{HDMI_PERIODIC, VOLUME_SEND_INTERVAL_SECONDS, VolumeThrottle};
+pub use queue_edit::{move_for_drop, move_to_end, move_to_place, play_next, playing_queue_id};
 pub use receiver_mark::{is_receiver_key, significant_identifier};
 pub use refusal::{
     AudysseyRefusal, SettingRefusal, all_zone_stereo_runs, audyssey_refusal, device_detail_refusal,
