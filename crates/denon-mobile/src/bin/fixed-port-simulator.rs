@@ -14,8 +14,10 @@
 //!   `night.png`, `-` for none, and with `slow-` before the name the picture takes 3 seconds
 //! - `queue <title>|<title>`, `progress <position> <duration>` in milliseconds
 //! - `standby on|off`, `drop` (connections end and nothing answers), `back`
-//! - `sent`, `heos`: what the app sent so far, without its questions; `library`: what it asked of
-//!   the music lists and what it started there
+//! - `refuse <HEOS command>`: HEOS answers the next of these, as `player/move_queue_item`, with an
+//!   error
+//! - `sent`, `heos`: what the app sent so far, without its questions, over HEOS first for the player
+//!   and then for the queue; `library`: what it asked of the music lists and what it started there
 //! - `asked`: every line the app sent, each with how many milliseconds ago
 //! - `info <milliseconds>`: how long the receiver takes to tell its model
 //! - `nothing`: HEOS plays nothing any more
@@ -656,7 +658,12 @@ impl Remote {
             }
             "favourites" => self.favourites(rest),
             "library" => return Ok(receiver.heos_library_requests().join(";")),
-            "heos" => return Ok(receiver.heos_playback_requests().join(";")),
+            "heos" => {
+                let mut requests = receiver.heos_playback_requests();
+                requests.extend(receiver.heos_queue_requests());
+                return Ok(requests.join(";"));
+            }
+            "refuse" => receiver.fail_heos_command(rest, "Processing previous command"),
             _ => return Err("unknown command"),
         }
         Ok(String::new())
@@ -753,6 +760,7 @@ mod tests {
             "account out",
             "service on",
             "delay 4000",
+            "refuse player/move_queue_item",
             "info 800",
             "asked",
             "calibrated off",
