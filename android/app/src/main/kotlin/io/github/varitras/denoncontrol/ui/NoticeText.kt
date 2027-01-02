@@ -19,6 +19,7 @@ fun noticeText(resources: Resources, notice: Notice): String? = when (notice) {
     Notice.SettingsNotSaved -> resources.getString(R.string.settings_not_saved)
     is Notice.MusicStarted -> resources.getString(startedText(notice.how), notice.title)
     Notice.StationSaved -> resources.getString(R.string.music_saved)
+    is Notice.PlaylistSaved -> resources.getString(R.string.queue_saved, notice.name)
     is Notice.Music -> resources.getString(musicProblemText(notice.problem))
 }
 

@@ -12,6 +12,7 @@ import io.github.varitras.denoncontrol.core.MusicSection
 import io.github.varitras.denoncontrol.core.MusicStep
 import io.github.varitras.denoncontrol.core.PlayHow
 import io.github.varitras.denoncontrol.core.PlaybackTask
+import io.github.varitras.denoncontrol.core.QueueEdit
 import io.github.varitras.denoncontrol.core.ReceiverListener
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.RemoteKey
@@ -231,6 +232,17 @@ class FakeReceiverLink(vararg names: String) :
     override suspend fun setMenuOpen(open: Boolean) = note("menu $open")
 
     override suspend fun loadMoreQueue() = note("more queue")
+
+    /** While not `null`, every edit of the queue waits for its own answer here. */
+    var queueAnswers: MutableList<CompletableDeferred<CommandOutcome>>? = null
+
+    override suspend fun editQueue(revision: ULong, edit: QueueEdit): CommandOutcome {
+        note("$edit on $revision")
+        queueAnswers?.let { answers ->
+            return CompletableDeferred<CommandOutcome>().also(answers::add).await()
+        }
+        return outcome
+    }
 
     val music = FakeMusic(calls::add)
 

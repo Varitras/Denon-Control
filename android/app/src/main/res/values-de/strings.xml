@@ -302,6 +302,15 @@
     <string name="queue_stale">Die Warteschlange ist eventuell veraltet.</string>
     <string name="queue_read_again">Neu lesen</string>
     <string name="queue_more">Weitere Titel lesen</string>
+    <string name="queue_save">Als Playlist speichern</string>
+    <string name="queue_save_name">Name der Playlist</string>
+    <string name="queue_save_confirm">Speichern</string>
+    <string name="queue_saved">Als Playlist gespeichert: %1$s</string>
+    <string name="queue_clear">Warteschlange leeren</string>
+    <string name="queue_clear_question">Warteschlange leeren?</string>
+    <string name="queue_clear_confirm">Leeren</string>
+    <string name="queue_move_up">Nach oben</string>
+    <string name="queue_move_down">Nach unten</string>
 
     <string name="library">Bibliothek</string>
     <string name="music_choose">Musik auswählen</string>

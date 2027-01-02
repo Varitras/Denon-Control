@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
 import io.github.varitras.denoncontrol.core.ReceiverView
+import io.github.varitras.denoncontrol.receiver.QueueState
 import io.github.varitras.denoncontrol.receiver.ReceiverControls
 import io.github.varitras.denoncontrol.tiles.Cover
 import io.github.varitras.denoncontrol.tiles.HomeSheet
@@ -66,6 +67,7 @@ fun contentOf(
     isPlayingOld: Boolean = false,
     takesSource: Boolean = isCurrent,
     knowsSource: Boolean = isCurrent,
+    queue: QueueState = QueueState(),
     tapped: (String) -> Unit = { error("not expected: $it") }
 ) = HomeContent(
     view = view,
@@ -86,5 +88,6 @@ fun contentOf(
         openPlayer = { tapped("player") },
         openLibrary = { tapped("library") }
     ),
+    queue = queue,
     open = { sheet: HomeSheet -> tapped("sheet $sheet") }
 )

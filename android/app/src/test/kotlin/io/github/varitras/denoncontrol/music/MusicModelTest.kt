@@ -11,6 +11,7 @@ import io.github.varitras.denoncontrol.receiver.AppState
 import io.github.varitras.denoncontrol.receiver.ConnectionState
 import io.github.varitras.denoncontrol.receiver.FakeReceiverLink
 import io.github.varitras.denoncontrol.receiver.Notice
+import io.github.varitras.denoncontrol.receiver.QueueState
 import io.github.varitras.denoncontrol.receiver.RADIO
 import io.github.varitras.denoncontrol.receiver.VolumeState
 import io.github.varitras.denoncontrol.receiver.album
@@ -442,6 +443,23 @@ class MusicModelTest {
         newCalls()
         act { saveStation() }
         assertEquals("another list stays as it is", listOf("save station"), newCalls())
+    }
+
+    @Test
+    fun `playlists are read again when they are shown after one was saved`() {
+        act { open() }
+        act { show(MusicTab.Playlists) }
+        act { close() }
+        newCalls()
+        act { open() }
+        assertEquals("nothing new", emptyList<String>(), newCalls())
+        act { close() }
+        tell(online.copy(queue = QueueState(savedPlaylists = 1)))
+        assertEquals(emptyList<String>(), newCalls())
+        act { open() }
+        assertEquals(listOf("list PLAYLISTS"), newCalls())
+        tell(online.copy(queue = QueueState(savedPlaylists = 2)))
+        assertEquals("while they are shown", listOf("list PLAYLISTS"), newCalls())
     }
 
     @Test

@@ -345,6 +345,15 @@
     <string name="queue_stale">The queue may be out of date.</string>
     <string name="queue_read_again">Read again</string>
     <string name="queue_more">Read more titles</string>
+    <string name="queue_save">Save as a playlist</string>
+    <string name="queue_save_name">Playlist name</string>
+    <string name="queue_save_confirm">Save</string>
+    <string name="queue_saved">Saved as a playlist: %1$s</string>
+    <string name="queue_clear">Clear the queue</string>
+    <string name="queue_clear_question">Clear the queue?</string>
+    <string name="queue_clear_confirm">Clear</string>
+    <string name="queue_move_up">Move up</string>
+    <string name="queue_move_down">Move down</string>
 
     <string name="library">Library</string>
     <string name="music_choose">Choose music</string>

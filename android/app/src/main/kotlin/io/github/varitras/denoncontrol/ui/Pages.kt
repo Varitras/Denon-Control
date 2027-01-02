@@ -513,7 +513,7 @@ private fun homeContent(
     val takesSource = state.connection.isUp && view.main.takesCommands
     val knowsSource = state.source != null
     val told = listOf(state.viewAt.takeIf { view.playing != null }, isCurrent, isPlayingOld, takesSource, knowsSource)
-    return remember(shown, told, home, model) {
+    return remember(shown, told, state.queue, home, model) {
         HomeContent(
             view = shown,
             viewAt = state.viewAt,
@@ -529,6 +529,7 @@ private fun homeContent(
             controls = model,
             remote = remoteOf(state, model),
             navigation = leadsTo,
+            queue = state.queue,
             open = homeModel::openSheet
         )
     }

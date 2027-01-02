@@ -9,6 +9,7 @@ import io.github.varitras.denoncontrol.core.EqualizerSpeakerChoice
 import io.github.varitras.denoncontrol.core.FoundDevice
 import io.github.varitras.denoncontrol.core.LevelControl
 import io.github.varitras.denoncontrol.core.PlaybackTask
+import io.github.varitras.denoncontrol.core.QueueEdit
 import io.github.varitras.denoncontrol.core.ReceiverListener
 import io.github.varitras.denoncontrol.core.ReceiverView
 import io.github.varitras.denoncontrol.core.RemoteKey
@@ -98,6 +99,7 @@ class ReceiverConnection(
     private var remoteKey: Job? = null
 
     private val volume = VolumeControl(link, scope, clock, ::report, ::publish)
+    private val queue = QueueControl(link, scope, ::publish, ::tell)
     private val setup = DeviceSetup(link, scope, ::publish, ::deviceAdded)
 
     private val shown = MutableStateFlow(AppState(volume.state))
@@ -381,6 +383,10 @@ class ReceiverConnection(
 
     override fun loadMoreQueue() = command { link.loadMoreQueue() }
 
+    override fun editQueue(revision: ULong, edit: QueueEdit) = queue.edit(revision, edit)
+
+    override fun showQueue(isVisible: Boolean) = queue.show(isVisible)
+
     fun startVolumeDrag() = volume.startDrag()
 
     fun dragVolume(byDecibels: Float) = volume.drag(byDecibels)
@@ -604,12 +610,14 @@ class ReceiverConnection(
         facts = new
         if (new.connection != Connection.Online) view = last
         volume.follow(view, new.state().isUp)
+        queue.follow(told?.playing.takeIf { new.state().isUp })
         publish()
     }
 
     private fun publish() {
         shown.value = AppState(
             volume = volume.state,
+            queue = queue.state,
             connection = facts.state(),
             devices = facts.devices.orEmpty(),
             receiver = receiver,

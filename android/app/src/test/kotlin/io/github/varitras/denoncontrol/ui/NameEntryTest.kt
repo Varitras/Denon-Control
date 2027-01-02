@@ -54,6 +54,31 @@ class NameEntryTest {
     }
 
     @Test
+    fun `a name that is needed cannot be left out`() {
+        val entry = NameEntry("", isNeeded = true, save = { name, answer ->
+            saved += name
+            answer(null)
+        }, close = { isClosed = true })
+        for (empty in listOf("", "  ")) {
+            entry.type(empty)
+            assertFalse(entry.canConfirm)
+            entry.confirm()
+        }
+        assertEquals(emptyList<String>(), saved)
+        entry.type(" Evening ")
+        assertTrue(entry.canConfirm)
+        entry.confirm()
+        assertTrue(isClosed)
+        assertTrue(
+            "a name that may be empty",
+            entry().run {
+                type("")
+                canConfirm
+            }
+        )
+    }
+
+    @Test
     fun `a name ends where it is long enough`() {
         val entry = entry(longest = 5)
         entry.type("Cinema")

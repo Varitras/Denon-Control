@@ -56,6 +56,8 @@ sealed interface Notice {
 
     data object StationSaved : Notice
 
+    data class PlaylistSaved(val name: String) : Notice
+
     data class Music(val problem: MusicException) : Notice
 }
 
@@ -64,6 +66,7 @@ data class AppState(
     val volume: VolumeState,
     val connection: ConnectionState = ConnectionState.Starting,
     val devices: List<Device> = emptyList(),
+    val queue: QueueState = QueueState(),
     /** The name of the receiver on the screen. */
     val receiver: String? = null,
     /** Its last known values; those of now only while [ConnectionState.isUp]. */
