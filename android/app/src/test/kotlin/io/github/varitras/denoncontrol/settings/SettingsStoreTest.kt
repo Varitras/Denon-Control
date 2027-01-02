@@ -45,6 +45,7 @@ class SettingsStoreTest {
         takesCoverColour = false,
         brightness = Brightness.Dark,
         accent = AccentSource.Wallpaper,
+        background = Background.Tinted,
         opening = OpeningPage.Last
     )
 
@@ -63,6 +64,28 @@ class SettingsStoreTest {
         assertEquals("Living room", store().receiver)
         store().saveReceiver(null)
         assertNull(store().receiver)
+    }
+
+    @Test
+    fun `colours saved before there were more of them stay, unknown ones become the usual`() {
+        file.writeText("""{"home": {"accent": "wallpaper"}}""")
+        assertEquals(HomeSettings(accent = AccentSource.Wallpaper), store().home)
+        file.writeText("""{"home": {"accent": "plaid", "background": "striped"}}""")
+        assertEquals(HomeSettings(), store().home)
+    }
+
+    @Test
+    fun `every colour comes back as it was chosen`() {
+        for (accent in AccentSource.entries) {
+            for (background in Background.entries) {
+                val chosen = HomeSettings(accent = accent, background = background)
+                store().saveHome(chosen)
+                assertEquals(chosen, store().home)
+            }
+        }
+        val keys = AccentSource.entries.map { it.key }
+        assertTrue("blue" in keys && "wallpaper" in keys)
+        assertEquals(listOf("blueGrey", "neutral", "tinted", "plain"), Background.entries.map { it.key })
     }
 
     @Test

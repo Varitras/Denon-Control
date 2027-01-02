@@ -34,6 +34,7 @@ import io.github.varitras.denoncontrol.receiver.FakeReceiverLink
 import io.github.varitras.denoncontrol.receiver.Scenes
 import io.github.varitras.denoncontrol.receiver.queueItem
 import io.github.varitras.denoncontrol.settings.AccentSource
+import io.github.varitras.denoncontrol.settings.Background
 import io.github.varitras.denoncontrol.settings.Brightness
 import io.github.varitras.denoncontrol.settings.OpeningPage
 import io.github.varitras.denoncontrol.settings.SettingsStore
@@ -427,7 +428,10 @@ class PagesTest : AppScreen() {
         start(Scenes.film)
         turnTo("More")
         tap("Appearance")
-        for (choice in listOf("Dark", "From the wallpaper")) tap(choice)
+        for (choice in listOf("Dark", "Violet", "Phone", "White")) {
+            tapScrolled(choice)
+            screen.onNodeWithText(choice).assertIsSelected()
+        }
         for (choice in listOf("Cinema", "Music", "To suit the source", "Last used")) {
             tapScrolled(choice)
             screen.onNodeWithText(choice).assertIsSelected()
@@ -438,6 +442,7 @@ class PagesTest : AppScreen() {
         val saved = SettingsStore(folder.root).home
         assertEquals(Brightness.Dark, saved.brightness)
         assertEquals(AccentSource.Wallpaper, saved.accent)
+        assertEquals(Background.Plain, saved.background)
         assertEquals(OpeningPage.Last, saved.opening)
         assertFalse(saved.takesCoverColour || saved.followsSource)
     }

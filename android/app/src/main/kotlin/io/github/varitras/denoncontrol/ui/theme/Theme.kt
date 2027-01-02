@@ -25,6 +25,8 @@ import java.io.File
 
 /** The colours that may come from somewhere else than this file, for example from a cover. */
 data class Accent(
+    /** From 0 to 360, as in Material's HCT. */
+    val hue: Float,
     val primary: Color,
     val onPrimary: Color,
     /** Behind what is chosen. */
@@ -32,7 +34,11 @@ data class Accent(
     val onSecondaryContainer: Color
 )
 
+/** The hue of the app's blue, for what is tinted to match it. */
+const val BLUE_HUE = 255f
+
 private val BlueOnDark = Accent(
+    hue = BLUE_HUE,
     primary = Color(0xFF9CC3F2),
     onPrimary = Color(0xFF0B2A4A),
     secondaryContainer = Color(0xFF34475B),
@@ -40,6 +46,7 @@ private val BlueOnDark = Accent(
 )
 
 private val BlueOnLight = Accent(
+    hue = BLUE_HUE,
     primary = Color(0xFF255C96),
     onPrimary = Color(0xFFFFFFFF),
     secondaryContainer = Color(0xFFC5D9F0),
@@ -253,18 +260,22 @@ private fun typography(): Typography {
 
 private val AppTypography by lazy(::typography)
 
-fun colourScheme(isDark: Boolean, accent: Accent? = null): ColorScheme =
-    if (isDark) darkColours(accent ?: BlueOnDark) else lightColours(accent ?: BlueOnLight)
+/** The app's own accent. */
+fun blue(isDark: Boolean): Accent = if (isDark) BlueOnDark else BlueOnLight
 
-/** [accent] in place of the app's own blue, [background] in place of the usual one. */
+fun colourScheme(isDark: Boolean, accent: Accent = blue(isDark), ground: Ground = Ground()): ColorScheme =
+    (if (isDark) darkColours(accent) else lightColours(accent))
+        .withConvertedApartFrom(accent.hue, isDark)
+        .on(ground, isDark)
+
+/** [background] in place of the one of [colours]. */
 @Composable
 fun DenonControlTheme(
     isDark: Boolean = isSystemInDarkTheme(),
-    accent: Accent? = null,
+    colours: ColorScheme = colourScheme(isDark),
     background: Color? = null,
     content: @Composable () -> Unit
 ) {
-    val colours = colourScheme(isDark, accent)
     MaterialTheme(colorScheme = colours, typography = AppTypography) {
         Surface(color = background ?: colours.surface, contentColor = colours.onSurface, content = content)
     }

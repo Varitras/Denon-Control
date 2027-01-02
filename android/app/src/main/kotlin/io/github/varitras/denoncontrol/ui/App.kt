@@ -11,13 +11,13 @@ import io.github.varitras.denoncontrol.music.MusicModel
 import io.github.varitras.denoncontrol.receiver.AppState
 import io.github.varitras.denoncontrol.receiver.ConnectionState
 import io.github.varitras.denoncontrol.receiver.ReceiverConnection
-import io.github.varitras.denoncontrol.settings.AccentSource
+import io.github.varitras.denoncontrol.settings.HomeSettings
 import io.github.varitras.denoncontrol.tiles.HomeModel
 import io.github.varitras.denoncontrol.tiles.HomeState
 import io.github.varitras.denoncontrol.tiles.PageId
 import io.github.varitras.denoncontrol.ui.theme.DenonControlTheme
-import io.github.varitras.denoncontrol.ui.theme.accentOf
-import io.github.varitras.denoncontrol.ui.theme.wallpaperAccent
+import io.github.varitras.denoncontrol.ui.theme.chosenAccent
+import io.github.varitras.denoncontrol.ui.theme.coloursOf
 
 @Composable
 fun App(
@@ -71,7 +71,10 @@ private fun Look(home: HomeState, navigation: Navigation, content: @Composable (
     val isMusicPage = navigation.page == Page.Start && home.page.id == PageId.Music
     val isWanted = home.settings?.takesCoverColour == true && (isMusicPage || navigation.isPlayerOpen)
     val hue = home.cover?.hue?.takeIf { isWanted }
-    val ofCover = remember(hue, isDark) { hue?.let { accentOf(it, isDark) } }
-    val usual = if (home.settings?.accent == AccentSource.Wallpaper) wallpaperAccent(isDark) else null
-    DenonControlTheme(isDark, ofCover ?: usual, content = content)
+    val settings = home.settings ?: HomeSettings()
+    val chosen = chosenAccent(settings.accent, settings.background, isDark)
+    val colours = remember(chosen, settings.background, hue, isDark) {
+        coloursOf(chosen, settings.background, hue, isDark)
+    }
+    DenonControlTheme(isDark, colours, content = content)
 }

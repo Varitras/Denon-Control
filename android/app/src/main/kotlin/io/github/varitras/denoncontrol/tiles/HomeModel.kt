@@ -8,6 +8,7 @@ import io.github.varitras.denoncontrol.core.ZoneId
 import io.github.varitras.denoncontrol.receiver.AppState
 import io.github.varitras.denoncontrol.receiver.Notice
 import io.github.varitras.denoncontrol.settings.AccentSource
+import io.github.varitras.denoncontrol.settings.Background
 import io.github.varitras.denoncontrol.settings.Brightness
 import io.github.varitras.denoncontrol.settings.HomeSettings
 import io.github.varitras.denoncontrol.settings.OpeningPage
@@ -177,6 +178,8 @@ class HomeModel(
     fun setBrightness(brightness: Brightness) = change { it.copy(brightness = brightness) }
 
     fun setAccent(accent: AccentSource) = change { it.copy(accent = accent) }
+
+    fun setBackground(background: Background) = change { it.copy(background = background) }
 
     fun setOpening(opening: OpeningPage) = change { it.copy(opening = opening) }
 
