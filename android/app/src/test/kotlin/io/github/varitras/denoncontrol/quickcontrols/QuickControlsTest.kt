@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -56,12 +57,13 @@ class QuickControlsTest {
         Phone(fontScale, Locale.ENGLISH, isDark = true) { QuickControls(state, emptyList(), actions) }
     }
 
-    private fun source(name: String) = screen.onNode(hasContentDescription(name) or hasText(name))
+    /** The one to choose, not the heading of the same name. */
+    private fun source(name: String) = screen.onNode((hasContentDescription(name) or hasText(name)) and isSelectable())
 
     @Test
     fun `it shows what plays and takes volume, mute and source`() {
         show()
-        screen.onNodeWithText("Dolby Atmos · 7.1 → 7.1.4").assertExists()
+        screen.onNodeWithText("Dolby Atmos · 7.1 → 7.1.4 · 4K24 HDR10 · Living room").assertExists()
         screen.onNodeWithContentDescription("Volume").slideTo(-40f)
         source("Media Player").assertIsSelected()
         source("TV Audio").performClick()
@@ -100,7 +102,7 @@ class QuickControlsTest {
     @Test
     fun `a tap beside it closes, one on it does not`() {
         show()
-        screen.onNodeWithText("Dolby Atmos · 7.1 → 7.1.4").performTouchInput { click() }
+        screen.onNodeWithText("Dolby Atmos", substring = true).performTouchInput { click() }
         assertEquals(emptyList<String>(), asked)
         screen.onRoot().performTouchInput { click(Offset(centerX, 20f)) }
         assertEquals(listOf("close"), asked)

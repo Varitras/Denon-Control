@@ -63,7 +63,7 @@ class ReceiverMediaSession(
 
     /** Without [progress] there is no bar for it. */
     fun show(card: LockScreenCard, cover: Bitmap, progress: TitleProgress?) {
-        val hasNewWords = card.title != shownCard?.title || card.line != shownCard?.line
+        val hasNewWords = card.headline != shownCard?.headline || card.line != shownCard?.line
         if (hasNewWords || cover !== shownCover || progress?.duration != shownProgress?.duration) {
             session.setMetadata(metadata(card, cover, progress))
         }
@@ -116,7 +116,7 @@ class ReceiverMediaSession(
     }
 
     private fun metadata(card: LockScreenCard, cover: Bitmap, progress: TitleProgress?) = MediaMetadata.Builder()
-        .putString(MediaMetadata.METADATA_KEY_TITLE, card.title)
+        .putString(MediaMetadata.METADATA_KEY_TITLE, card.headline)
         .putString(MediaMetadata.METADATA_KEY_ARTIST, card.line)
         .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, cover)
         .apply { progress?.let { putLong(MediaMetadata.METADATA_KEY_DURATION, it.duration) } }
