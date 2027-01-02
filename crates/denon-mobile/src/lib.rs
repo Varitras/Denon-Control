@@ -18,6 +18,7 @@ mod music;
 mod network;
 mod outcome;
 mod progress;
+mod queue;
 mod reports;
 mod session;
 mod settings;
@@ -42,6 +43,7 @@ pub use music::{
 #[cfg(feature = "test-support")]
 pub use network::SimulatedNetwork;
 pub use outcome::{CommandOutcome, RefusalReason};
+pub use queue::QueueEdit;
 pub use reports::ReceiverListener;
 pub use session::Session;
 pub use settings::{

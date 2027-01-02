@@ -291,7 +291,7 @@ impl Session {
 }
 
 impl Session {
-    async fn command<F: Future<Output = CommandOutcome> + Send + 'static>(
+    pub(crate) async fn command<F: Future<Output = CommandOutcome> + Send + 'static>(
         &self,
         task: impl FnOnce(Link) -> F + Send + 'static,
     ) -> CommandOutcome {
@@ -345,7 +345,7 @@ impl Tasks {
 pub(crate) struct Link {
     engine: Arc<Engine>,
     tasks: Arc<Tasks>,
-    handle: ReceiverHandle,
+    pub handle: ReceiverHandle,
 }
 
 impl Engine {

@@ -5,11 +5,11 @@ use std::time::Duration;
 
 use denon_core::{
     BASS_TREBLE_DECIBELS, Capabilities, Colorimetry, ColourSpace, ConnectionState, DeviceDetail,
-    DeviceDetailKind, HdmiTelevision, HeosPlayback, InOut, KnownSoundMode, KnownSoundModeCategory,
-    KnownSource, LEVEL_LIMIT_DECIBELS, MAXIMUM_SET_DECIBELS, MediaKind, NO_SAMPLE_RATE, NowPlaying,
-    PixelDepth, PlayState, QUICK_SELECT_SLOTS, RATELESS_FAMILIES, ReceiverState, Repeat,
-    Resolution, SetupValueKind, SleepTimer, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu,
-    Source, Volume, VolumeDisplay, Zone, ZoneState, is_directly_settable, is_heos_source,
+    DeviceDetailKind, HdmiTelevision, InOut, KnownSoundMode, KnownSoundModeCategory, KnownSource,
+    LEVEL_LIMIT_DECIBELS, MAXIMUM_SET_DECIBELS, MediaKind, NO_SAMPLE_RATE, NowPlaying, PixelDepth,
+    PlayState, QUICK_SELECT_SLOTS, RATELESS_FAMILIES, ReceiverState, Repeat, Resolution,
+    SetupValueKind, SleepTimer, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, Source,
+    Volume, VolumeDisplay, Zone, ZoneState, is_directly_settable, is_heos_source,
     menu_matches_sound_mode,
 };
 use tokio::time::Instant;
@@ -17,13 +17,14 @@ use tokio::time::Instant;
 use crate::channel_levels::channel_levels;
 use crate::channels::{arriving, channels_in, channels_out, grid, layout_reading};
 use crate::equalizer::{Reading as CurvesReading, equalizer};
+use crate::queue::queue_items;
 use crate::settings::settings;
 use crate::source::kind_of;
 use crate::types::{
     BlockReason, Connection, DiracActive, DiracChoice, Headphones, HistoryEntry, LevelView,
-    PlayingState, PlayingView, QueueItem, QuickSelectView, Reading, ReceiverView, RepeatMode,
-    RoomCorrection, SignalKind, SignalView, SleepView, SoundCategory, SoundModeChoice, SoundView,
-    SourceView, TelevisionView, VideoValue, VolumeScale, ZoneView,
+    PlayingState, PlayingView, QuickSelectView, Reading, ReceiverView, RepeatMode, RoomCorrection,
+    SignalKind, SignalView, SleepView, SoundCategory, SoundModeChoice, SoundView, SourceView,
+    TelevisionView, VideoValue, VolumeScale, ZoneView,
 };
 
 /// The step of the subwoofer levels and of the only change a channel level takes.
@@ -539,10 +540,11 @@ fn playing(state: &ReceiverState, position: Option<Duration>) -> Option<PlayingV
         can_skip: media.kind != Some(MediaKind::Station),
         repeat: mode.map(|mode| repeat_view(mode.repeat)),
         shuffle: mode.map(|mode| mode.shuffle),
-        queue: queue(&playback, media.queue_id),
+        queue: queue_items(state, &playback),
         queue_total: u32::try_from(playback.queue_count).unwrap_or(u32::MAX),
         queue_complete: playback.queue_complete,
         queue_stale: playback.queue_stale,
+        queue_revision: playback.queue_content_revision,
         title: media.song,
         artist: media.artist,
         album: media.album,
@@ -572,17 +574,6 @@ fn repeat_view(repeat: Repeat) -> RepeatMode {
         Repeat::All => RepeatMode::All,
         Repeat::One => RepeatMode::One,
     }
-}
-
-fn queue(playback: &HeosPlayback, current: Option<i64>) -> Vec<QueueItem> {
-    let items = playback.queue.iter().map(|entry| QueueItem {
-        id: entry.queue_id,
-        title: entry.song.clone(),
-        artist: entry.artist.clone(),
-        album: entry.album.clone(),
-        is_current: current == Some(entry.queue_id),
-    });
-    items.collect()
 }
 
 /// None while the main zone is off: they play its sound.

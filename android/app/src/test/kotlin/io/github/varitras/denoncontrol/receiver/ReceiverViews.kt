@@ -117,7 +117,8 @@ fun song(title: String) = PlayingView(
     queue = emptyList(),
     queueTotal = 0u,
     queueComplete = true,
-    queueStale = false
+    queueStale = false,
+    queueRevision = 1u
 )
 
 /** A receiver that is on and plays a film. */

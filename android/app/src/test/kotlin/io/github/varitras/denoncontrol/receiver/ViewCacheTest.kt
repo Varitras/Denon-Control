@@ -2,7 +2,6 @@ package io.github.varitras.denoncontrol.receiver
 
 import io.github.varitras.denoncontrol.core.Connection
 import io.github.varitras.denoncontrol.core.HistoryEntry
-import io.github.varitras.denoncontrol.core.QueueItem
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,7 +35,7 @@ class ViewCacheTest {
 
     @Test
     fun `queue and history are not kept`() {
-        val item = QueueItem(1, "Paper Boats", null, null, isCurrent = true)
+        val item = queueItem(1, isCurrent = true)
         val entry = HistoryEntry(1u, value("PCM"), value("2.0"), value("48 kHz"), value("4K60"))
         val long = view.copy(playing = view.playing?.copy(queue = listOf(item)), history = listOf(entry))
         cache().save(LIVING_ROOM, KeptView(long, at = 5))
