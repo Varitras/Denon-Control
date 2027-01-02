@@ -4,7 +4,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -17,7 +16,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import io.github.varitras.denoncontrol.receiver.AppState
 import io.github.varitras.denoncontrol.receiver.ConnectionState
@@ -25,6 +23,7 @@ import io.github.varitras.denoncontrol.receiver.Scenes
 import io.github.varitras.denoncontrol.receiver.VolumeState
 import io.github.varitras.denoncontrol.ui.Phone
 import io.github.varitras.denoncontrol.ui.VolumeActions
+import io.github.varitras.denoncontrol.ui.slideTo
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -63,7 +62,7 @@ class QuickControlsTest {
     fun `it shows what plays and takes volume, mute and source`() {
         show()
         screen.onNodeWithText("Dolby Atmos · 7.1 → 7.1.4").assertExists()
-        screen.onNodeWithContentDescription("Volume").performSemanticsAction(SemanticsActions.SetProgress) { it(-40f) }
+        screen.onNodeWithContentDescription("Volume").slideTo(-40f)
         source("Media Player").assertIsSelected()
         source("TV Audio").performClick()
         assertEquals(listOf("volume -40.0", "TV"), asked)

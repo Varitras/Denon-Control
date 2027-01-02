@@ -21,8 +21,8 @@ private val SemanticsNode.place get() = Rect(positionInRoot, Size(size.width.toF
 
 private fun SemanticsNode.shownTexts(): List<ShownText> = all().mapNotNull { node ->
     val results = mutableListOf<TextLayoutResult>()
-    node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
-    results.firstOrNull()?.let { ShownText(it, node.place) }
+    val isLaidOut = node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results) == true
+    if (isLaidOut) ShownText(results.first(), node.place) else null
 }
 
 /**

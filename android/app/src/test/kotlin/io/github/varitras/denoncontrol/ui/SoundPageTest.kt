@@ -19,7 +19,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performSemanticsAction
 import io.github.varitras.denoncontrol.core.BlockReason
 import io.github.varitras.denoncontrol.core.CommandOutcome
 import io.github.varitras.denoncontrol.core.Connection
@@ -89,7 +88,7 @@ class SoundPageTest : AppScreen() {
     )
 
     private fun slide(name: String, value: Float) {
-        slider(name).performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(value) }
+        slider(name).performScrollTo().slideTo(value)
         screen.waitForIdle()
     }
 

@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.res.Configuration
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -14,7 +13,6 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import io.github.varitras.denoncontrol.R
@@ -175,7 +173,7 @@ class AppTest : AppScreen() {
         link.tell(Connection.Online, volume = -37.5f)
         val said = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "42.5, \u221237.5 dB")
         bar.assert(said)
-        bar.performSemanticsAction(SemanticsActions.SetProgress) { it(-30f) }
+        bar.slideTo(-30f)
         screen.waitForIdle()
         assertEquals("volume -30.0", link.calls.last())
     }
