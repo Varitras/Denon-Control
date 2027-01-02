@@ -377,7 +377,10 @@ private fun PagesScope.InColumns(page: Page, show: @Composable () -> Unit) {
             Column(Modifier.weight(columns.page)) {
                 Box(Modifier.weight(1f)) { show() }
                 if (columns.remote == RemotePlace.BelowTiles && content != null) {
-                    val place = Modifier.padding(horizontal = Spacing.page).height(REMOTE_BELOW_TILES_HEIGHT)
+                    val place = Modifier
+                        .padding(horizontal = Spacing.page)
+                        .padding(top = Spacing.gap)
+                        .height(REMOTE_BELOW_TILES_HEIGHT)
                     RemotePane(content.remote, place)
                 }
             }

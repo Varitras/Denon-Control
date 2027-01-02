@@ -122,6 +122,7 @@ class TabletTest : AppScreen() {
         assertEquals(1200 * 1f / 3.05f, signal.width.value, 2f)
         assertLevel(heading(LIVING_ROOM).place, heading("Signal").place)
         assertLevel(heading(LIVING_ROOM).place, heading("Remote").place)
+        assertEquals("in line with its tables", signal.left.value + 16, heading("Signal").place.left.value, 1f)
     }
 
     @Test
@@ -139,6 +140,7 @@ class TabletTest : AppScreen() {
     fun `where the remote control has no place of its own, button and tile stay`() {
         start(FOLDABLE)
         assertTrue(column(ON_TILE).right <= column(IN_SIGNAL).left)
+        assertEquals(840 * 1.15f / 2.15f, column(ON_TILE).width.value, 2f)
         screen.onNodeWithText("Enter").assertIsDisplayed()
         remoteButton.performClick()
         screen.waitForIdle()
@@ -271,6 +273,17 @@ class TabletTest : AppScreen() {
     }
 
     @Test
+    fun `turning to one page less is no turn of the user's`() {
+        start(PHONE)
+        turnTo("Signal")
+        resize(TURNED_TABLET)
+        screen.mainClock.advanceTimeBy(1_000)
+        screen.onNodeWithText("Cinema").assertIsSelected()
+        screen.onNodeWithText(ON_TILE).assertIsDisplayed()
+        assertEquals(PageId.Signal, SettingsStore(folder.root).home.page)
+    }
+
+    @Test
     fun `every column is found again where it was left`() {
         start(TURNED_TABLET)
         turnTo("Sound")
@@ -378,6 +391,13 @@ class TabletTest : AppScreen() {
         assertLevel(heading(LIVING_ROOM).place, heading("Remote").place)
         turnTo("Sound")
         assertLevel(heading("Sound").place, heading("Signal").place)
+    }
+
+    @Test
+    fun `the remote control grows no higher than its column`() {
+        start(DpSize(1280.dp, 600.dp))
+        val last = place("Back")
+        assertTrue("$last above $volume", last.bottom <= volume.top)
     }
 
     @Test

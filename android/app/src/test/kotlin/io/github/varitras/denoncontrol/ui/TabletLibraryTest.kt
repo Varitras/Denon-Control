@@ -90,6 +90,8 @@ class TabletLibraryTest : AppScreen() {
         val shuffle = screen.onNodeWithContentDescription("Shuffle").getUnclippedBoundsInRoot()
         // Each has half of what the pages at the side leave.
         assertTrue("$title, $shuffle", title.right <= 680.dp && shuffle.left >= 680.dp)
+        val lastTab = screen.onNode(hasText("Services") and isSelectable()).getUnclippedBoundsInRoot()
+        assertEquals("$lastTab", 680f - 16 - 4, lastTab.right.value, 2f)
         val button = queue.getUnclippedBoundsInRoot()
         assertEquals((title.top + title.bottom).value / 2, (button.top + button.bottom).value / 2, 1.5f)
         close.assertDoesNotExist()
@@ -219,6 +221,7 @@ class TabletLibraryTest : AppScreen() {
             val place = screen.onNodeWithContentDescription(button).performScrollTo().assertIsDisplayed()
                 .getUnclippedBoundsInRoot()
             assertTrue("$button at $place", place.right <= right && place.bottom - place.top >= 39.dp)
+            assertTrue("$button at $place", place.right - place.left >= 39.dp)
         }
     }
 
@@ -230,6 +233,10 @@ class TabletLibraryTest : AppScreen() {
     @Test
     @Config(qualifiers = "+de")
     fun `and in the lowest window`() = assertLegible(DpSize(780.dp, 480.dp), 1f)
+
+    @Test
+    @Config(qualifiers = "+de")
+    fun `and where the column is wider than high`() = assertLegible(DpSize(1000.dp, 480.dp), 1f)
 
     @Test
     @Config(qualifiers = "+de")

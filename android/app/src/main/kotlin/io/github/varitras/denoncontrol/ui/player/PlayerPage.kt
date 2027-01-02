@@ -86,6 +86,9 @@ private const val COVER_SHARE = 0.42f
 /** Else the buttons would not fit beside the cover. */
 private val LEAST_BESIDE = 480.dp
 
+/** Smaller it would be no more than a dot above the title. */
+private val SMALLEST_COVER = 64.dp
+
 /**
  * What plays, over the whole screen; beside the library there is nothing to [close], and the way
  * there is not needed. [saveStation] makes a station a favourite, `null` while that is
@@ -174,8 +177,8 @@ private fun BelowCover(content: HomeContent, height: Dp, controls: @Composable (
     Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = height),
     horizontalAlignment = Alignment.CenterHorizontally
 ) {
-    Box(Modifier.weight(1f).padding(vertical = Spacing.page), Alignment.Center) {
-        Cover(content, Modifier.aspectRatio(1f))
+    BoxWithConstraints(Modifier.weight(1f).padding(vertical = Spacing.page), Alignment.Center) {
+        if (maxHeight >= SMALLEST_COVER) Cover(content, Modifier.aspectRatio(1f))
     }
     controls()
     Spacer(Modifier.height(Spacing.section * 2))

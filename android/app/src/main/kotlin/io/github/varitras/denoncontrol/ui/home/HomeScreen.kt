@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -60,9 +60,7 @@ fun HomeScreen(
 ) = Column(Modifier.fillMaxSize()) {
     val pages = state.shown
     val current = pages.indexOfFirst { it.id == state.page.id }
-    val count by rememberUpdatedState(pages.size)
-    // Saved by the model only: a pager that came back with a page less would turn to another one.
-    val pager = remember(state.isSignalBeside) { PagerState(current) { count } }
+    val pager = rememberPagerState(current) { pages.size }
     val shown by rememberUpdatedState(state)
     LaunchedEffect(current, pages.size) {
         if (pager.settledPage != current || pager.targetPage != current) {
@@ -95,8 +93,7 @@ fun HomeScreen(
                 page.tiles.isEmpty() -> EmptyPage(state.isArranging, model::startArranging, header)
 
                 else -> {
-                    val needsNoRemote = hasRemoteBeside && !state.isArranging
-                    val tiles = if (needsNoRemote) page.without(TileKind.Remote) else page
+                    val tiles = if (hasRemoteBeside) page.without(TileKind.Remote) else page
                     TileGridView(tiles, state.isArranging, actions, header = header) { tile, modifier ->
                         HomeTile(tile, content, state.isArranging, modifier)
                     }
