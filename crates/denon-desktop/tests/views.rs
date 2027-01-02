@@ -3682,6 +3682,20 @@ fn a_refused_next_page_keeps_the_rows_and_offers_to_read_it_again() {
     );
 }
 
+/// Right after the HEOS connection opens nothing is known of the queue, not even that it is empty.
+#[test]
+fn a_queue_not_read_yet_does_not_say_empty() {
+    let mut state = queue_state(0, 0);
+    if let Some(playback) = state.playback.as_mut() {
+        playback.queue_complete = false;
+    }
+    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    assert!(harness.query_by_label(english(Text::QueueEmpty)).is_none());
+    let reading = harness.query_by_label(english(Text::LibraryReading));
+    assert!(reading.is_some());
+    assert!(!asked_to_read_the_queue(&harness), "it comes by itself");
+}
+
 /// Every reported title came without its place, so none can be shown.
 #[test]
 fn a_queue_without_a_readable_title_does_not_say_empty() {

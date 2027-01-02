@@ -77,7 +77,13 @@ fn without_rows(
     actions: &mut Vec<Action>,
 ) {
     if view.count == 0 {
-        ui.label(tr(language, Text::QueueEmpty));
+        // The first read after the HEOS connection opened comes by itself.
+        let text = if view.can_load_more {
+            Text::LibraryReading
+        } else {
+            Text::QueueEmpty
+        };
+        ui.label(tr(language, text));
         return;
     }
     let more_follows = view.can_load_more || loading;

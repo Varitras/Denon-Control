@@ -131,6 +131,8 @@ pub enum Notice {
     /// After connecting, another receiver than before answered at the address, so the history of
     /// the one before was dropped.
     OtherReceiver,
+    /// HEOS did not answer while the receiver itself is connected.
+    HeosSilent,
     /// HEOS stopped playing, with its own words for the reason if it gave one.
     PlaybackStopped(Option<String>),
 }
@@ -159,6 +161,7 @@ impl Notice {
             Self::UndoWaiting => Text::HistoryUndoWaiting,
             Self::UndoBlocked(reason) => *reason,
             Self::OtherReceiver => Text::NoticeOtherReceiver,
+            Self::HeosSilent => Text::NoticeHeosSilent,
             Self::PlaybackStopped(_) => Text::NoticePlaybackStopped,
         }
     }
@@ -2941,6 +2944,15 @@ impl DeviceModel {
             Ok(_) | Err(Error::Superseded) => None,
             Err(Error::Unconfirmed { .. }) => Some(self.unconfirmed_notice(control)),
             Err(Error::Connection(_) | Error::Shutdown) => Some(Notice::Unreachable),
+            Err(Error::HeosConnection(reason)) => {
+                tracing::warn!(reason, ?request_id, "HEOS did not answer");
+                let is_connected = self.connection == ConnectionState::Online;
+                Some(if is_connected {
+                    Notice::HeosSilent
+                } else {
+                    Notice::Unreachable
+                })
+            }
             Err(other) => {
                 tracing::warn!(error = %other, ?request_id, "request refused");
                 Some(Notice::Refused(Refusal::from(&other)))
@@ -4660,12 +4672,30 @@ mod tests {
             (unconfirmed, Notice::Unconfirmed),
             (Error::Shutdown, Notice::Unreachable),
             (Error::Connection("down".to_owned()), Notice::Unreachable),
+            (
+                Error::HeosConnection("no reply".to_owned()),
+                Notice::HeosSilent,
+            ),
         ];
         for (error, expected) in cases {
             let request_id = send(&mut model, &mute(Zone::Main), 1.0);
             model.on_result(request_id, Err(error));
             assert_eq!(model.notice(), Some(&expected));
         }
+    }
+
+    /// Without the receiver HEOS cannot answer either, so that is the one to name.
+    #[test]
+    fn heos_silent_without_the_receiver_is_an_unreachable_receiver() {
+        let mut model = online_model();
+        let request = send(&mut model, &mute(Zone::Main), 1.0);
+        model.apply(
+            &Event::Connection(ConnectionState::Disconnected),
+            no_snapshot,
+        );
+        let silent = Error::HeosConnection("no reply".to_owned());
+        model.on_result(request, Err(silent));
+        assert_eq!(model.notice(), Some(&Notice::Unreachable));
     }
 
     #[test]
@@ -5189,6 +5219,7 @@ mod tests {
             (Notice::Unconfirmed, Text::ReceiverDidNotConfirm),
             (Notice::DiracNotTaken, Text::ReceiverDidNotTakeDirac),
             (Notice::Unreachable, Text::NoticeUnreachable),
+            (Notice::HeosSilent, Text::NoticeHeosSilent),
             (Notice::PlaybackStopped(None), Text::NoticePlaybackStopped),
             (Notice::UndoWaiting, Text::HistoryUndoWaiting),
             (
