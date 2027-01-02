@@ -326,6 +326,113 @@ class HomeModelTest {
         assertEquals(PageId.Cinema, model.page.id)
     }
 
+    private val saved get() = SettingsStore(folder.root).home.page
+
+    /** The app was last left on the signal and opens there again. */
+    private fun restartedAtSignal(source: SourceView?): HomeModel {
+        connection.value = app()
+        model().run {
+            setOpening(OpeningPage.Last)
+            turnTo(PageId.Signal)
+        }
+        settle()
+        connection.value = source?.let(::appLastAt) ?: app()
+        return model()
+    }
+
+    @Test
+    fun `beside the signal the page of tiles shown last is there, and the signal again without it`() {
+        val model = model()
+        model.turnTo(PageId.Music)
+        model.turnTo(PageId.Signal)
+        model.setSignalBeside(true)
+        assertEquals(PageId.Music, model.page.id)
+        assertEquals(listOf(PageId.Cinema, PageId.Music), model.state.value.shown.map { it.id })
+        assertFalse("back leaves the app from here", model.back())
+        settle()
+        assertEquals(PageId.Signal, saved)
+        model.setSignalBeside(false)
+        assertEquals(PageId.Signal, model.page.id)
+        assertEquals(PageId.entries, model.state.value.shown.map { it.id })
+    }
+
+    @Test
+    fun `a page chosen beside the signal stays without it`() {
+        val model = model()
+        model.turnTo(PageId.Signal)
+        model.setSignalBeside(true)
+        model.turnTo(PageId.Music)
+        model.setSignalBeside(false)
+        assertEquals(PageId.Music, model.page.id)
+    }
+
+    @Test
+    fun `after a restart the page beside the signal goes with the source`() {
+        val model = restartedAtSignal(turntable)
+        model.setSignalBeside(true)
+        assertEquals(PageId.Music, model.page.id)
+        report(app(film))
+        assertEquals("the source of now", PageId.Cinema, model.page.id)
+        model.setFollowsSource(false)
+        report(app(turntable))
+        assertEquals("one chosen later turns no page by itself", PageId.Cinema, model.page.id)
+    }
+
+    @Test
+    fun `after a restart without a known source the first page is beside the signal`() {
+        val model = restartedAtSignal(source = null)
+        model.setSignalBeside(true)
+        assertEquals(PageId.Cinema, model.page.id)
+        model.hidePage()
+        assertEquals(PageId.Music, model.page.id)
+    }
+
+    @Test
+    fun `a source chosen while only the signal was there counts once the tiles come`() {
+        val model = restartedAtSignal(film)
+        report(app(film))
+        report(app(turntable))
+        model.setSignalBeside(true)
+        assertEquals(PageId.Music, model.page.id)
+    }
+
+    @Test
+    fun `a list opened beside the signal since the start keeps the page`() {
+        val model = restartedAtSignal(film)
+        model.setSignalBeside(true)
+        model.openSheet(HomeSheet.Zone2)
+        report(app(turntable))
+        assertEquals(PageId.Cinema, model.page.id)
+    }
+
+    @Test
+    fun `beside the signal the page follows the source, and the signal stays the page saved`() {
+        val model = model()
+        report(app(film))
+        model.turnTo(PageId.Signal)
+        dispatcher.scheduler.advanceTimeBy(PageJump.AFTER_TURNING)
+        model.setSignalBeside(true)
+        report(app(turntable))
+        assertEquals(PageId.Music, model.page.id)
+        settle()
+        assertEquals(PageId.Signal, saved)
+    }
+
+    @Test
+    fun `tiles arranged beside the signal stay on the screen when it goes`() {
+        val model = model()
+        model.turnTo(PageId.Signal)
+        model.setSignalBeside(true)
+        model.startArranging()
+        assertTrue(model.state.value.isArranging)
+        model.setSignalBeside(false)
+        assertEquals(PageId.Cinema, model.page.id)
+        model.add(TileKind.Sleep)
+        assertTrue(model.page.tiles.any { it.kind == TileKind.Sleep })
+        model.endArranging()
+        assertEquals(PageId.Signal, model.page.id)
+    }
+
     @Test
     fun `a hidden page gives way and comes back on the screen`() {
         val model = model()

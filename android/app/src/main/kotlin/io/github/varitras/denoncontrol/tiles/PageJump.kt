@@ -26,20 +26,24 @@ class PageJump(private val isSoundOnly: (SourceKind) -> Boolean, private val clo
     /** The app has just opened, and the page waits for the first source the receiver tells. */
     private var isOpening = false
 
+    /** Since the app has opened, neither was a source told nor did the user do anything. */
+    private var isFresh = false
+
     /** The user turned to a page himself. */
     fun turned() {
         turnedAt = clock()
-        isOpening = false
+        used()
     }
 
     /** The user is busy with the page he sees. */
     fun used() {
         isOpening = false
+        isFresh = false
     }
 
     fun receiverChanged() {
         source = null
-        isOpening = false
+        used()
     }
 
     /**
@@ -48,6 +52,7 @@ class PageJump(private val isSoundOnly: (SourceKind) -> Boolean, private val clo
      */
     fun open(opening: OpeningPage, last: PageId, known: SourceView?, shown: List<PageId>): PageId {
         isOpening = opening == OpeningPage.Source
+        isFresh = true
         val wanted = when (opening) {
             OpeningPage.Source -> known?.let(::pageFor) ?: last
             OpeningPage.Last -> last
@@ -76,7 +81,14 @@ class PageJump(private val isSoundOnly: (SourceKind) -> Boolean, private val clo
         return target.takeIf { it != conditions.page && it in conditions.shown }
     }
 
-    private fun pageFor(source: SourceView) = if (isSoundOnly(source.kind)) PageId.Music else PageId.Cinema
+    /** `true` once after the start, for the first source told if the user did nothing before it. */
+    fun isFirst(now: SourceView?): Boolean {
+        val isFirst = isFresh && now != null
+        if (isFirst) isFresh = false
+        return isFirst
+    }
+
+    fun pageFor(source: SourceView) = if (isSoundOnly(source.kind)) PageId.Music else PageId.Cinema
 
     private fun isFree(conditions: JumpConditions): Boolean {
         val hasJustTurned = turnedAt?.let { clock() - it < AFTER_TURNING } ?: false

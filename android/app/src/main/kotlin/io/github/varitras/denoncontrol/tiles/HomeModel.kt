@@ -4,6 +4,7 @@ import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.varitras.denoncontrol.core.SourceKind
+import io.github.varitras.denoncontrol.core.SourceView
 import io.github.varitras.denoncontrol.core.ZoneId
 import io.github.varitras.denoncontrol.receiver.AppState
 import io.github.varitras.denoncontrol.receiver.Notice
@@ -56,7 +57,13 @@ data class HomeState(
     val sheet: HomeSheet? = null,
     /** The tokens of the sources used last, the newest first. */
     val recentSources: List<String> = emptyList(),
-    val cover: Cover? = null
+    val cover: Cover? = null,
+    /** There is room for the signal beside the tiles, so it is no page of its own. */
+    val isSignalBeside: Boolean = false,
+    /** The page of tiles shown last, `null` before there was one. */
+    val tilesPage: PageId? = null,
+    /** The page of tiles that goes with the source, in place of [tilesPage] until there is one. */
+    val sourcePage: PageId? = null
 ) {
     /** The pages as this receiver fills them. */
     val pages: HomePages by lazy {
@@ -64,9 +71,15 @@ data class HomeState(
         PageId.entries.fold(all) { pages, id -> pages.fittedTo(offered, id) }
     }
 
+    /** The pages to turn to. */
+    val shown: List<HomePage> by lazy { pages.shown.filter { it.id.hasTiles || !isSignalBeside } }
+
     /** The page to show; one hidden meanwhile gives way to the first. */
     val page: HomePage by lazy {
-        pages.shown.find { it.id == settings?.page } ?: pages.shown.first()
+        // Only tiles are arranged, also where the signal lost its place beside them meanwhile.
+        val saved = settings?.page?.takeIf { it.hasTiles || !(isSignalBeside || isArranging) }
+        val wanted = saved ?: tilesPage ?: sourcePage
+        shown.find { it.id == wanted } ?: shown.first()
     }
 }
 
@@ -97,8 +110,6 @@ class HomeModel(
     private var receiver: String? = null
     private var source: String? = null
 
-    /** The page of tiles shown last. */
-    private var tilesBefore: PageId? = null
     private var coverAt: String? = null
     private var isUp = false
     private var loadingCover: Job? = null
@@ -120,10 +131,13 @@ class HomeModel(
     /** From the signal to the page of tiles shown before it; `false` on such a page. */
     fun back(): Boolean {
         if (current.value.page.id.hasTiles) return false
-        val shown = current.value.pages.shown
-        turnTo((shown.find { it.id == tilesBefore } ?: shown.first()).id)
+        val shown = current.value.shown
+        turnTo((shown.find { it.id == current.value.tilesPage } ?: shown.first()).id)
         return true
     }
+
+    /** The page saved stays the signal meanwhile, for a window that has no room for it again. */
+    fun setSignalBeside(isBeside: Boolean) = current.update { it.copy(isSignalBeside = isBeside) }
 
     fun openSheet(sheet: HomeSheet) {
         jump.used()
@@ -187,7 +201,8 @@ class HomeModel(
 
     private fun show(id: PageId) {
         val before = current.value.page.id
-        if (before.hasTiles) tilesBefore = before
+        val tilesPage = id.takeIf { it.hasTiles } ?: before.takeIf { it.hasTiles }
+        if (tilesPage != null) current.update { it.copy(tilesPage = tilesPage) }
         change { it.copy(page = id) }
     }
 
@@ -223,6 +238,7 @@ class HomeModel(
             val shown = current.value.pages.shown.map { it.id }
             show(jump.open(settings.opening, settings.page, app.view?.main?.source, shown))
         }
+        app.view?.main?.source?.let(::suitTilesTo)
         current.update { it.copy(isOpened = true) }
     }
 
@@ -252,14 +268,28 @@ class HomeModel(
         val state = current.value
         val conditions = JumpConditions(
             page = state.page.id,
-            shown = state.pages.shown.map { it.id },
+            shown = state.shown.map { it.id },
             isWanted = state.settings?.followsSource == true,
             isArranging = state.isArranging,
             isChoosing = state.sheet != null
         )
-        jump.follow(app.source, conditions)?.let(::show)
-        val token = app.source?.token ?: return
-        if (token != source) used(token)
+        val isSignalSaved = state.settings?.page?.hasTiles == false
+        jump.follow(app.source, conditions)?.let { target ->
+            // Nobody left the signal, which only is no page in this window.
+            if (state.isSignalBeside && isSignalSaved) {
+                current.update { it.copy(tilesPage = target) }
+            } else {
+                show(target)
+            }
+        }
+        val now = app.source ?: return
+        if (jump.isFirst(now) || !state.isSignalBeside) suitTilesTo(now)
+        if (now.token != source) used(now.token)
+    }
+
+    private fun suitTilesTo(source: SourceView) {
+        val page = jump.pageFor(source)
+        if (page != current.value.sourcePage) current.update { it.copy(sourcePage = page) }
     }
 
     private fun used(token: String) {
