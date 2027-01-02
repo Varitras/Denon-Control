@@ -10,8 +10,8 @@ import io.github.varitras.denoncontrol.tiles.HomeSheet
 import io.github.varitras.denoncontrol.tiles.TileKind
 import io.github.varitras.denoncontrol.ui.remote.Remote
 
-/** The pages a tile leads to. */
-class HomeNavigation(val openSignal: () -> Unit, val openPlayer: () -> Unit, val openLibrary: () -> Unit)
+/** The pages a tile leads to; [openSignal] is `null` where the signal stands beside the tiles. */
+class HomeNavigation(val openSignal: (() -> Unit)?, val openPlayer: () -> Unit, val openLibrary: () -> Unit)
 
 /** All that tiles and pages show, and whom they tell what was tapped. */
 class HomeContent(

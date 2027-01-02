@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import io.github.varitras.denoncontrol.music.MusicModel
@@ -29,7 +30,12 @@ fun App(
     system: SystemActions
 ) {
     val navigation = rememberNavigation()
-    Look(home, navigation) {
+    val window = windowSize()
+    val isSignalBeside = hasSignalBesideTiles(window)
+    LaunchedEffect(isSignalBeside) { homeModel.setSignalBeside(isSignalBeside) }
+    // At once, not only after the model has heard of it.
+    val fitted = remember(home, isSignalBeside) { home.copy(isSignalBeside = isSignalBeside) }
+    Look(fitted, navigation) {
         val connectionActions = remember(model) {
             ConnectionActions(model::reconnect, search = model::openSetup, resetDevices = model::resetDevices)
         }
@@ -45,7 +51,7 @@ fun App(
             else -> when {
                 state.isAdding -> Setup(state, model, system, model::closeSetup)
                 !home.isOpened -> Box(Modifier.fillMaxSize())
-                else -> Pages(state, model, home, homeModel, musicModel, navigation, status, system)
+                else -> Pages(state, model, fitted, homeModel, musicModel, navigation, status, system, window)
             }
         }
     }
