@@ -7,6 +7,7 @@ mod heos_browse;
 mod heos_library;
 mod heos_playback;
 mod heos_seek;
+mod queue_patience;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -40,6 +41,7 @@ use crate::queue::QueueLoad;
 
 use heos_playback::SessionRequest;
 pub(crate) use heos_playback::{HeosSession, HeosUpdate, is_session_end};
+use queue_patience::QueuePatience;
 
 pub(crate) const DEVICE_INFO_PATH: &str = "/goform/Deviceinfo.xml";
 pub(crate) const STATUS_LITE_PATH: &str = "/goform/formMainZone_MainZoneXmlStatusLite.xml";
@@ -100,6 +102,7 @@ pub(crate) struct Auxiliary {
     following_media: AtomicBool,
     /// The request channel of the actor's HEOS session while one runs.
     session_requests: std::sync::Mutex<Option<mpsc::Sender<SessionRequest>>>,
+    queue_patience: std::sync::Mutex<QueuePatience>,
 }
 
 impl Auxiliary {
@@ -121,6 +124,7 @@ impl Auxiliary {
             capabilities,
             following_media: AtomicBool::new(false),
             session_requests: std::sync::Mutex::new(None),
+            queue_patience: std::sync::Mutex::default(),
         }
     }
 
@@ -145,6 +149,10 @@ impl Auxiliary {
         if is_own {
             *registered = None;
         }
+    }
+
+    fn queue_patience(&self) -> std::sync::MutexGuard<'_, QueuePatience> {
+        lock_commands(&self.queue_patience)
     }
 
     fn session_requests(&self) -> Option<mpsc::Sender<SessionRequest>> {

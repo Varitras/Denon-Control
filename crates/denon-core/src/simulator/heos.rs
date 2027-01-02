@@ -112,6 +112,19 @@ struct PlayerModel {
     /// While unset, queue edits and playing music raise no `player_queue_changed`.
     queue_events: bool,
     queue_ids: bool,
+    queue_reads: QueueReads,
+}
+
+/// How HEOS answers `get_queue`; observed 2027-01-02: answer after 20 s.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueueReads {
+    AtOnce,
+    /// "command under process" at once, the queue after this long.
+    Slow(Duration),
+    /// "command under process" and then nothing.
+    Lost,
+    /// Not a word.
+    Silent,
 }
 
 impl PlayerModel {
@@ -137,6 +150,7 @@ impl PlayerModel {
             deferred_edit: None,
             queue_events: true,
             queue_ids: true,
+            queue_reads: QueueReads::AtOnce,
         }
     }
 
@@ -277,15 +291,17 @@ impl HeosSide {
         self.inject_event(&self.event(NOW_PLAYING_CHANGED_EVENT, ""));
     }
 
+    pub(super) fn replace_queue(&self, songs: &[&str]) {
+        let mut player = lock(&self.player);
+        player.queue = songs.iter().map(|song| (*song).to_owned()).collect();
+        if !player.queue.is_empty() {
+            player.play_queue_entry(0);
+        }
+    }
+
     /// Plays the first song of the new queue and announces the change.
     pub(super) fn set_queue(&self, songs: &[&str]) {
-        {
-            let mut player = lock(&self.player);
-            player.queue = songs.iter().map(|song| (*song).to_owned()).collect();
-            if !player.queue.is_empty() {
-                player.play_queue_entry(0);
-            }
-        }
+        self.replace_queue(songs);
         self.inject_event(&self.event(QUEUE_CHANGED_EVENT, ""));
         self.inject_event(&self.event(NOW_PLAYING_CHANGED_EVENT, ""));
     }
@@ -424,6 +440,10 @@ impl HeosSide {
         lock(&self.player).queue_ids = listed;
     }
 
+    pub(super) fn set_queue_reads(&self, reads: QueueReads) {
+        lock(&self.player).queue_reads = reads;
+    }
+
     pub(super) fn set_queue_events(&self, on: bool) {
         lock(&self.player).queue_events = on;
     }
@@ -447,10 +467,19 @@ impl HeosSide {
                 self.subscribers.remove(id);
             }
         }
-        let (answer, delay, deferred_edit) = {
+        let (answer, delay, deferred_edit, queue_reads) = {
             let mut player = lock(&self.player);
             let answer = self.answer(&mut player, request, command, query);
-            (answer, player.reply_delay, player.deferred_edit.take())
+            let deferred_edit = player.deferred_edit.take();
+            (
+                answer,
+                player.reply_delay,
+                deferred_edit,
+                player.queue_reads,
+            )
+        };
+        let Some(delay) = queue_read_delay(command, queue_reads, sender, delay) else {
+            return;
         };
         let sender = sender.clone();
         let side = Arc::clone(self);
@@ -775,12 +804,17 @@ impl HeosSide {
         fields: &BTreeMap<&str, &str>,
     ) -> String {
         let start = range_start(fields);
+        let asked_last = field(fields, "range")
+            .split(',')
+            .nth(1)
+            .and_then(|last| last.parse().ok());
+        let last = asked_last.unwrap_or(start + QUEUE_PAGE_SIZE - 1);
         let entries: Vec<Value> = player
             .queue
             .iter()
             .enumerate()
             .skip(start)
-            .take(QUEUE_PAGE_SIZE)
+            .take((last + 1).saturating_sub(start).min(QUEUE_PAGE_SIZE))
             .map(|(index, song)| {
                 let mut entry =
                     serde_json::json!({ "song": song, "album": "", "artist": QUEUE_ARTIST });
@@ -790,7 +824,6 @@ impl HeosSide {
                 entry
             })
             .collect();
-        let last = start + QUEUE_PAGE_SIZE - 1;
         let message = format!(
             "{player_field}&range={start},{last}&returned={}&count={}",
             entries.len(),
@@ -922,6 +955,28 @@ impl HeosSide {
     pub(super) fn close_all(&self) {
         self.subscribers.close_all();
         self.connections.close_all();
+    }
+}
+
+/// How long the answer to `command` takes, after telling `sender` that it takes longer; `None`
+/// when it never comes.
+fn queue_read_delay(
+    command: &str,
+    queue_reads: QueueReads,
+    sender: &UnboundedSender<Outgoing>,
+    reply_delay: Duration,
+) -> Option<Duration> {
+    if command != GET_QUEUE_COMMAND || queue_reads == QueueReads::AtOnce {
+        return Some(reply_delay);
+    }
+    if queue_reads == QueueReads::Silent {
+        return None;
+    }
+    let interim = status_line(command, SUCCESS, UNDER_PROCESS);
+    let _ = sender.send(Outgoing::Bytes(format!("{interim}{LINE_END}").into_bytes()));
+    match queue_reads {
+        QueueReads::Slow(delay) => Some(delay),
+        _ => None,
     }
 }
 

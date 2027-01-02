@@ -7,7 +7,7 @@ use denon_core::{
     Event, KnownSource, QueueMode, Receiver, ReceiverHandle, SimulatedReceiver, SimulatorProfile,
     Source, Startup,
 };
-use denon_protocol::{Changed, HeosPlayback, PlaybackCommand, QueueCommand};
+use denon_protocol::{Changed, PlaybackCommand, QueueCommand};
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 
@@ -62,10 +62,10 @@ async fn playing(receiver: &SimulatedReceiver) -> ReceiverHandle {
     let mut events = handle.subscribe();
     receiver.inject_line("SINET");
     wait_for(&mut events, |event| {
-        matches!(
-            event,
-            Event::Changed(Changed::Playback(Some(HeosPlayback { mode: Some(_), .. })))
-        )
+        let Event::Changed(Changed::Playback(Some(playback))) = event else {
+            return false;
+        };
+        playback.mode.is_some() && playback.queue_revision > 0
     })
     .await;
     handle
@@ -242,7 +242,7 @@ async fn an_unanswered_browse_times_out() {
         handle
             .browse(&BrowseLocation::source(TUNEIN, "TuneIn"), 0)
             .await,
-        Err(Error::Connection(_))
+        Err(Error::HeosConnection(_))
     ));
 }
 

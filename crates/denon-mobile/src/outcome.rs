@@ -52,7 +52,7 @@ pub enum RefusalReason {
     NotStreaming,
     /// Needs a signed-in HEOS account.
     SignedOut,
-    /// The music service does not answer.
+    /// The music service does not answer, or HEOS itself, while the receiver is connected.
     ServiceUnavailable,
     /// The queue is not the one shown any more.
     ListChanged,
@@ -104,7 +104,9 @@ impl From<Error> for CommandOutcome {
             Error::OutOfRange(_) => RefusalReason::OutOfRange,
             Error::DeviceReported(code) => RefusalReason::ReportedByReceiver { code },
             Error::HeosSignedOut(_) => RefusalReason::SignedOut,
-            Error::HeosServiceUnavailable(_) => RefusalReason::ServiceUnavailable,
+            Error::HeosServiceUnavailable(_) | Error::HeosConnection(_) => {
+                RefusalReason::ServiceUnavailable
+            }
             Error::QueueChanged(_) | Error::FavouriteMoved(_) => RefusalReason::ListChanged,
             Error::DiracSlotsMissing => RefusalReason::NoDiracFilter,
             Error::SoundModeEntryNotReached(_) => RefusalReason::SoundModeNotReached,
@@ -188,6 +190,10 @@ mod tests {
             ),
             (
                 Error::HeosServiceUnavailable(text()),
+                refused(RefusalReason::ServiceUnavailable),
+            ),
+            (
+                Error::HeosConnection(text()),
                 refused(RefusalReason::ServiceUnavailable),
             ),
             (

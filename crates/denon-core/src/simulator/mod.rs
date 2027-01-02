@@ -30,6 +30,7 @@ use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Instant;
 
+pub use self::heos::QueueReads;
 pub use self::heos_browse::SimulatedMusic;
 use crate::actor::DevicePorts;
 use crate::telnet_io::{LineBuffer, LineTooLong, READ_CHUNK_LENGTH};
@@ -772,6 +773,11 @@ impl SimulatedReceiver {
         self.heos.set_queue(songs);
     }
 
+    /// `set_heos_queue` without a word to anyone, as when HEOS has told it already.
+    pub fn replace_heos_queue(&self, songs: &[&str]) {
+        self.heos.replace_queue(songs);
+    }
+
     /// Sends a progress event for the receiver's player to registered clients.
     pub fn inject_heos_progress(&self, position_milliseconds: u64, duration_milliseconds: u64) {
         self.heos
@@ -822,6 +828,11 @@ impl SimulatedReceiver {
     /// The simulated queue's songs, in order.
     pub fn heos_queue(&self) -> Vec<String> {
         self.heos.queue()
+    }
+
+    /// How HEOS answers the reads of the queue from now on.
+    pub fn set_heos_queue_reads(&self, reads: QueueReads) {
+        self.heos.set_queue_reads(reads);
     }
 
     /// While `false`, queue edits raise no `player_queue_changed`.

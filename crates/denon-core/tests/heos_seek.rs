@@ -396,7 +396,7 @@ async fn a_connection_lost_during_the_jump_ends_it_and_its_title() {
     assert!(
         matches!(
             result,
-            Err(Error::Connection(_) | Error::Unconfirmed { .. })
+            Err(Error::HeosConnection(_) | Error::Unconfirmed { .. })
         ),
         "{result:?}"
     );
@@ -415,6 +415,7 @@ async fn a_new_heos_connection_gives_its_title_another_number() {
     let mut playing = Playing::title_to_jump_in().await;
     let before = playing.playback().title_revision;
     playing.receiver.drop_heos_connections();
-    playing.wait_for_playback(|it| it.mode.is_some()).await;
-    assert!(playing.playback().title_revision > before);
+    playing
+        .wait_for_playback(|it| it.title_revision > before)
+        .await;
 }

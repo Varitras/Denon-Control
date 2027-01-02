@@ -326,10 +326,19 @@ pub fn heos_queue(message: &HeosMessage) -> Result<QueuePage, ProtocolError> {
     })
 }
 
-/// The read request for the page of `player_id`'s queue that starts at place `start`.
-pub fn queue_page_request(player_id: i64, start: usize) -> String {
-    let last = start + QUEUE_PAGE_SIZE - 1;
+/// The read request for the places `start` to `last` of `player_id`'s queue, at most
+/// `QUEUE_PAGE_SIZE` of them; the answer names both again (`queue_range`).
+pub fn queue_page_request(player_id: i64, start: usize, last: usize) -> String {
     format!("{GET_QUEUE_COMMAND}?{PLAYER_ID_KEY}={player_id}&{RANGE_KEY}={start},{last}")
+}
+
+/// The places an answer to `queue_page_request` is about; `None` when it names none, as a refusal.
+pub fn queue_range(message: &HeosMessage) -> Option<(usize, usize)> {
+    let HeosMessage::Reply { message, .. } = message else {
+        return None;
+    };
+    let (start, last) = message.get(RANGE_KEY)?.split_once(',')?;
+    Some((start.trim().parse().ok()?, last.trim().parse().ok()?))
 }
 
 fn milliseconds(fields: &BTreeMap<String, String>, key: &str) -> Option<Duration> {

@@ -285,11 +285,11 @@ fn a_reply_past_the_end_is_an_empty_page() {
 #[test]
 fn a_queue_page_starts_where_asked() {
     assert_eq!(
-        queue_page_request(1, 50),
+        queue_page_request(1, 50, 99),
         "player/get_queue?pid=1&range=50,99"
     );
     assert_eq!(
-        queue_page_request(-7, 0),
+        queue_page_request(-7, 0, 49),
         "player/get_queue?pid=-7&range=0,49"
     );
 }

@@ -111,7 +111,7 @@ pub use heos_playback::{
     PROGRESS_EVENT, PlayMode, PlayState, PlaybackCommand, PlaybackEvent, Progress,
     QUEUE_CHANGED_EVENT, QUEUE_PAGE_SIZE, QueueEntry, QueuePage, REPEAT_MODE_CHANGED_EVENT, Repeat,
     SET_PLAY_MODE_COMMAND, SET_PLAY_STATE_COMMAND, SHUFFLE_MODE_CHANGED_EVENT, heos_play_mode,
-    heos_play_state, heos_queue, playback_event, queue_page_request,
+    heos_play_state, heos_queue, playback_event, queue_page_request, queue_range,
 };
 pub use heos_queue::{
     CLEAR_QUEUE_COMMAND, MOVE_QUEUE_ITEM_COMMAND, PLAY_QUEUE_COMMAND, QueueCommand,

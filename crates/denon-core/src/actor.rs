@@ -108,6 +108,9 @@ const RESOLUTION_SETTLE: Duration = Duration::from_secs(3);
 /// Between two titles of a music server the receiver answered an empty channel layout and the right
 /// one 1.3 s later (X3800H, 2027-01-02).
 const CHANNEL_LAYOUT_SETTLE: Duration = Duration::from_secs(2);
+/// A HEOS connection that lasted this long worked; one that ends sooner each time is opened after
+/// longer and longer pauses.
+const HEOS_SETTLED: Duration = Duration::from_secs(60);
 /// HEOS repeats its events; the same failure this soon after is told as one.
 const SAME_FAILURE: Duration = Duration::from_secs(10);
 /// A source or preset change reports its source and Dirac lines over up to 2 s; one read after a
@@ -422,6 +425,7 @@ impl Receiver {
             heos_session: None,
             heos_retry_at: None,
             heos_failures: 0,
+            heos_started_at: None,
             told_playback_failures: Vec::new(),
             resolution_read_at: None,
             channel_layout_read_at: None,
@@ -932,7 +936,7 @@ impl ReceiverHandle {
     /// source, so it is read first.
     pub async fn control_playback(&self, command: PlaybackCommand) -> Result<(), Error> {
         self.require_heos_source().await?;
-        self.auxiliary.control_playback(command).await
+        self.unless_source_left(self.auxiliary.control_playback(command).await)
     }
 
     /// Jumps to `position` in the title `HeosPlayback::title_revision` names, at most to its end
@@ -942,7 +946,11 @@ impl ReceiverHandle {
     /// is gone.
     pub async fn seek(&self, position: Duration, title_revision: u64) -> Result<(), Error> {
         self.require_heos_source().await?;
-        let result = self.auxiliary.seek(position, title_revision).await;
+        self.unless_source_left(self.auxiliary.seek(position, title_revision).await)
+    }
+
+    /// Another source chosen under a request for the HEOS source is no failure of HEOS.
+    fn unless_source_left<T>(&self, result: Result<T, Error>) -> Result<T, Error> {
         // Unknown again after a lost connection, which is an error to tell.
         let left_heos = || {
             let source = self.snapshot().state.main.source;
@@ -966,7 +974,7 @@ impl ReceiverHandle {
         seen_revision: Option<u64>,
     ) -> Result<u64, Error> {
         self.require_heos_source().await?;
-        self.auxiliary.control_queue(command, seen_revision).await
+        self.unless_source_left(self.auxiliary.control_queue(command, seen_revision).await)
     }
 
     /// Reads the next page of the queue into the snapshot, or a stale queue again from its
@@ -1245,6 +1253,7 @@ struct Actor {
     /// Set after a HEOS session failed while the main zone still plays a HEOS source.
     heos_retry_at: Option<Instant>,
     heos_failures: usize,
+    heos_started_at: Option<Instant>,
     /// What `Event::PlaybackFailed` told lately, and when.
     told_playback_failures: Vec<(Option<String>, Instant)>,
     /// Set by a main zone source switch, once the picture has had time to settle.
@@ -2748,6 +2757,7 @@ impl Actor {
 
     fn start_heos_session(&mut self) {
         self.heos_session = Some(HeosSession::start(Arc::clone(&self.auxiliary)));
+        self.heos_started_at = Some(Instant::now());
     }
 
     /// Without publishing: callers either publish `Media(None)` or reset the whole state.
@@ -2758,13 +2768,12 @@ impl Actor {
         self.auxiliary.set_following_media(false);
     }
 
-    /// `None` from the session means it ended (HEOS failed); its media is then unknown, and
-    /// the session is re-armed with backoff while the HEOS source stays active.
+    /// `None` from the session means it ended (HEOS failed); it is re-armed with backoff while the
+    /// HEOS source stays active.
     fn on_heos_update(&mut self, update: Option<HeosUpdate>) {
         let Some(update) = update else {
             return self.on_heos_session_ended(Instant::now());
         };
-        self.heos_failures = 0;
         self.auxiliary.set_following_media(true);
         match update {
             HeosUpdate::Media(media) => self.set_media(media),
@@ -2788,11 +2797,25 @@ impl Actor {
         self.publish(Event::PlaybackFailed { reason });
     }
 
+    /// The title stays until the next session tells its own; only when that one fails without a
+    /// word is it unknown. A title gone and back with every attempt blinked.
     fn on_heos_session_ended(&mut self, now: Instant) {
         self.heos_session = None;
+        let has_told = self.auxiliary.following_media();
         self.auxiliary.set_following_media(false);
-        self.set_playback(None);
-        self.set_media(None);
+        let lasted = self
+            .heos_started_at
+            .map(|started| now.saturating_duration_since(started));
+        if lasted.is_some_and(|lasted| lasted >= HEOS_SETTLED) {
+            self.heos_failures = 0;
+        }
+        if has_told && self.heos_source_active() {
+            let kept = self.snapshot.borrow().state.playback.clone();
+            self.set_playback(kept.map(unfollowed));
+        } else {
+            self.set_playback(None);
+            self.set_media(None);
+        }
         if self.heos_source_active() {
             self.heos_retry_at = Some(now + next_backoff(&mut self.heos_failures));
         }
@@ -3395,6 +3418,15 @@ impl Actor {
     }
 }
 
+/// What is still shown of `playback` while no session follows it: nothing can be done with it.
+fn unfollowed(playback: HeosPlayback) -> HeosPlayback {
+    HeosPlayback {
+        can_seek: false,
+        queue_stale: true,
+        ..playback
+    }
+}
+
 /// The next delay of `BACKOFF_STEPS` after `failures` failures in a row, counting this one.
 fn next_backoff(failures: &mut usize) -> Duration {
     let step = (*failures).min(BACKOFF_STEPS.len() - 1);
@@ -3429,7 +3461,7 @@ async fn next_line(reader: &mut Option<TelnetReader>) -> Result<Vec<u8>, Error> 
     }
 }
 
-async fn sleep_until(wake_at: Option<Instant>) {
+pub(crate) async fn sleep_until(wake_at: Option<Instant>) {
     match wake_at {
         Some(wake_at) => tokio::time::sleep_until(wake_at).await,
         None => std::future::pending().await,

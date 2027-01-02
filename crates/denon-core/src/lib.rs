@@ -115,6 +115,6 @@ pub use refusal::{
     missing_offer, sound_detail_refusal, takes_channel_levels,
 };
 #[cfg(feature = "test-support")]
-pub use simulator::{SimulatedMusic, SimulatedReceiver, SimulatorProfile, SsdpAnswer};
+pub use simulator::{QueueReads, SimulatedMusic, SimulatedReceiver, SimulatorProfile, SsdpAnswer};
 pub use station_name::station_name_and_genre;
 pub use volume_guard::{MAXIMUM_QUIET_DECIBELS, QuietRefusal, check_step, check_volume};

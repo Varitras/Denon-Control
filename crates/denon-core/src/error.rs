@@ -16,6 +16,10 @@ pub enum Error {
     Unconfirmed { command: String },
     #[error("device reported error {0}")]
     DeviceReported(String),
+    /// The HEOS connection failed or HEOS left a question unanswered; it is a connection of its own,
+    /// so this says nothing about the receiver's.
+    #[error("HEOS does not answer: {0}")]
+    HeosConnection(String),
     /// HEOS needs a signed-in account for this request; the text is HEOS's own.
     #[error("HEOS account not signed in: {0}")]
     HeosSignedOut(String),

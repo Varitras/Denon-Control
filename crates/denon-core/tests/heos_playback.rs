@@ -67,7 +67,7 @@ fn playback_where(event: &Event, wanted: impl Fn(&HeosPlayback) -> bool) -> bool
     matches!(event, Event::Changed(Changed::Playback(Some(playback))) if wanted(playback))
 }
 
-/// Online with the HEOS source active and the session's first playback state published.
+/// Online with the HEOS source active, the playback state and the queue read.
 async fn start_playing() -> (
     SimulatedReceiver,
     ReceiverHandle,
@@ -82,7 +82,9 @@ async fn start_playing() -> (
     .await;
     receiver.inject_line("SINET");
     wait_for(&mut events, |event| {
-        playback_where(event, |playback| playback.mode.is_some())
+        playback_where(event, |playback| {
+            playback.mode.is_some() && playback.queue_revision > 0
+        })
     })
     .await;
     (receiver, handle, events)
@@ -220,7 +222,7 @@ async fn command_without_answer_times_out() {
     receiver.set_heos_reply_delay(UNANSWERED);
     assert!(matches!(
         handle.control_playback(PlaybackCommand::Play).await,
-        Err(Error::Connection(_))
+        Err(Error::HeosConnection(_))
     ));
     receiver.set_heos_reply_delay(Duration::ZERO);
     let reconnected = async {
@@ -474,7 +476,8 @@ async fn equal_events_apart_keep_their_order() {
     );
 }
 
-/// HEOS refusing now playing leaves the title unknown, not the session.
+/// HEOS refusing now playing leaves the title unknown until it is read with the queue, and the
+/// session running.
 #[tokio::test]
 async fn refused_now_playing_keeps_the_session() {
     let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
@@ -492,7 +495,7 @@ async fn refused_now_playing_keeps_the_session() {
     .await;
     tokio::time::sleep(SETTLE).await;
     assert_eq!(receiver.heos_connections_opened(), 1);
-    assert_eq!(handle.snapshot().state.media, None);
+    assert!(handle.snapshot().state.media.is_some());
 }
 
 /// A refused re-read keeps the queue already known.
@@ -798,7 +801,7 @@ async fn a_refused_first_queue_read_is_stale_not_empty() {
     .await;
     receiver.inject_line("SINET");
     let event = wait_for(&mut events, |event| {
-        playback_where(event, |playback| playback.mode.is_some())
+        playback_where(event, |playback| playback.queue_stale)
     })
     .await;
     let Event::Changed(Changed::Playback(Some(playback))) = event else {
@@ -1042,7 +1045,7 @@ async fn queue_seen_before_the_session_ended() -> (
     };
     receiver.drop_heos_connections();
     wait_for(&mut events, |event| {
-        matches!(event, Event::Changed(Changed::Playback(None)))
+        playback_where(event, |playback| playback.queue_stale)
     })
     .await;
     receiver.set_heos_queue(&["X", "Y"]);

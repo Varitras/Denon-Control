@@ -8,18 +8,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use denon_protocol::{
-    BrowseRequest, HeosMessage, HeosPlayback, LibraryPage, LibraryRequest, LibrarySection,
-    MediaKind, NowPlaying, PlayMode, PlayState, PlaybackCommand, PlaybackEvent, Progress,
-    QUEUE_PAGE_SIZE, QueueCommand, QueueEntry,
+    BrowseRequest, HeosPlayback, LibraryPage, LibraryRequest, LibrarySection, MediaKind,
+    NowPlaying, PlayMode, PlayState, PlaybackCommand, PlaybackEvent, Progress, QUEUE_PAGE_SIZE,
+    QueueCommand, QueueEntry, QueuePage,
 };
 use tokio::sync::{MutexGuard, mpsc, oneshot};
 use tokio::time::Instant;
 
 use super::Auxiliary;
 use super::heos_seek::Places;
-use crate::actor::completion;
+use crate::actor::{completion, sleep_until};
 use crate::error::Error;
-use crate::heos_link::{BrowseAnswer, HeosLink};
+use crate::heos_link::{BrowseAnswer, HeosLink, LinkEvent, QueueAnswer};
 
 /// Updates wait for the actor rather than pile up; each carries the session's whole current
 /// playback state, so a later one supersedes an earlier one.
@@ -72,9 +72,6 @@ pub(crate) enum SessionRequest {
     /// Answered with the revision that shows the next page.
     ExtendQueue {
         reply: oneshot::Sender<Result<u64, Error>>,
-    },
-    ReadQueue {
-        reply: oneshot::Sender<Result<Vec<QueueEntry>, Error>>,
     },
     Seek {
         position: Duration,
@@ -145,13 +142,69 @@ async fn send_playback(link: &mut HeosLink, command: PlaybackCommand) -> Result<
 struct Followed {
     playback: HeosPlayback,
     queue_next: usize,
+    queue_read: Option<QueueRead>,
+    /// When the queue is read again by itself, after HEOS left a read unanswered.
+    queue_due: Option<Instant>,
+    /// Why the last read of the queue ended without one.
+    queue_problem: Option<Error>,
     player_id: i64,
     places: Places,
     /// Whether the receiver was asked what it offers for this title.
     asked_for_offer: bool,
 }
 
+/// A read of the queue on its way. HEOS can take long for it, so it goes on beside the events and
+/// commands, and only one at a time.
+struct QueueRead {
+    entries: Vec<QueueEntry>,
+    /// Where the page asked for starts.
+    start: usize,
+    until: usize,
+    /// Goes on after the entries known instead of replacing them.
+    appends: bool,
+    /// HEOS said that it takes longer.
+    is_slow: bool,
+    /// The queue changed meanwhile, so what was read may be the one before.
+    is_outdated: bool,
+}
+
+impl QueueRead {
+    fn new(start: usize, until: usize, appends: bool) -> Self {
+        Self {
+            entries: Vec::new(),
+            start,
+            until,
+            appends,
+            is_slow: false,
+            is_outdated: false,
+        }
+    }
+
+    /// The whole queue once `page` was the last one to read.
+    fn take_page(&mut self, page: QueuePage) -> Option<LoadedQueue> {
+        self.entries.extend(page.entries);
+        self.start += page.listed;
+        // A page that lists nothing ends the read, whatever `count` says.
+        let complete = page.listed == 0 || self.start >= page.count;
+        (complete || self.start >= self.until).then(|| LoadedQueue {
+            entries: std::mem::take(&mut self.entries),
+            next_start: self.start,
+            count: page.count,
+            complete,
+        })
+    }
+}
+
 impl Followed {
+    /// Every page loaded so far.
+    fn whole_queue_read(&self) -> QueueRead {
+        QueueRead::new(0, self.queue_next.max(QUEUE_PAGE_SIZE), false)
+    }
+
+    fn is_queue_read_slow(&self) -> bool {
+        self.queue_read.as_ref().is_some_and(|read| read.is_slow)
+    }
+
     /// What was told about the title before says nothing about this one; the next progress event
     /// names its position and length.
     fn start_title(&mut self) {
@@ -240,13 +293,6 @@ impl Followed {
         self.playback.queue_revision = next_queue_revision();
         self.playback.queue_content_revision = self.playback.queue_revision;
     }
-
-    fn take_queue_read(&mut self, read: Option<LoadedQueue>) {
-        match read {
-            Some(loaded) => self.take_queue(loaded, false),
-            None => self.mark_queue_stale(),
-        }
-    }
 }
 
 struct LoadedQueue {
@@ -254,31 +300,6 @@ struct LoadedQueue {
     next_start: usize,
     count: usize,
     complete: bool,
-}
-
-/// Reads the queue page by page from place `from` until place `until` or its end. Takes no
-/// turn: the caller holds it. A page that lists nothing ends the read, whatever `count` says.
-async fn read_queue_pages(
-    link: &mut HeosLink,
-    from: usize,
-    until: usize,
-) -> Result<LoadedQueue, Error> {
-    let mut entries = Vec::new();
-    let mut start = from;
-    loop {
-        let page = link.queue_page(start).await?;
-        entries.extend(page.entries);
-        start += page.listed;
-        let complete = page.listed == 0 || start >= page.count;
-        if complete || start >= until {
-            return Ok(LoadedQueue {
-                entries,
-                next_start: start,
-                count: page.count,
-                complete,
-            });
-        }
-    }
 }
 
 /// HEOS counts entries, but none of them came with its qid.
@@ -347,7 +368,7 @@ async fn publish(updates: &mpsc::Sender<HeosUpdate>, caused: Vec<HeosUpdate>) {
 }
 
 fn ended() -> Error {
-    Error::Connection("the HEOS source ended".to_owned())
+    Error::HeosConnection("the HEOS source ended".to_owned())
 }
 
 async fn ask_session<T>(
@@ -367,7 +388,7 @@ pub(crate) fn is_session_end(error: &Error) -> bool {
 /// Hands `result` to the caller and keeps a broken connection for the session to end on.
 fn answer<T>(reply: oneshot::Sender<Result<T, Error>>, result: Result<T, Error>) -> Option<Error> {
     let broken = match &result {
-        Err(Error::Connection(reason)) => Some(Error::Connection(reason.clone())),
+        Err(Error::HeosConnection(reason)) => Some(Error::HeosConnection(reason.clone())),
         _ => None,
     };
     // The caller may have stopped waiting; the session goes on either way.
@@ -425,20 +446,18 @@ impl Auxiliary {
         ask_session(&session, |reply| SessionRequest::ExtendQueue { reply }).await
     }
 
-    /// Every queue entry, read page by page on one connection.
+    /// Every queue entry, read page by page over a connection of its own.
     pub(crate) async fn read_queue(&self) -> Result<Vec<QueueEntry>, Error> {
-        let read = async |link: &mut HeosLink| {
-            read_queue_pages(link, 0, usize::MAX)
-                .await
-                .map(|loaded| loaded.entries)
-        };
-        let result = self
-            .on_heos(|reply| SessionRequest::ReadQueue { reply }, read)
-            .await;
-        match result {
-            Err(error) if is_session_end(&error) => self.on_one_shot_link(read).await,
-            other => other,
-        }
+        self.on_one_shot_link(async |link| {
+            let mut read = QueueRead::new(0, usize::MAX, false);
+            loop {
+                let page = link.queue_page(read.start).await?;
+                if let Some(loaded) = read.take_page(page) {
+                    return Ok(loaded.entries);
+                }
+            }
+        })
+        .await
     }
 
     pub(crate) async fn control_playback(&self, command: PlaybackCommand) -> Result<(), Error> {
@@ -499,7 +518,7 @@ impl Auxiliary {
             if updates.send(HeosUpdate::Media(media)).await.is_err() {
                 return Ok(());
             }
-            let mut followed = Followed {
+            Followed {
                 playback: HeosPlayback {
                     state: unless_refused(link.play_state().await)?.unwrap_or_default(),
                     mode: unless_refused(link.play_mode().await)?,
@@ -507,13 +526,13 @@ impl Auxiliary {
                     ..HeosPlayback::default()
                 },
                 queue_next: 0,
+                queue_read: None,
+                queue_due: None,
+                queue_problem: None,
                 player_id: link.player_id()?,
                 places: Places::default(),
                 asked_for_offer: false,
-            };
-            let first_page = read_queue_pages(&mut link, 0, QUEUE_PAGE_SIZE).await;
-            followed.take_queue_read(unless_refused(first_page)?);
-            followed
+            }
         };
         if updates
             .send(HeosUpdate::Playback(followed.playback.clone()))
@@ -522,6 +541,9 @@ impl Auxiliary {
         {
             return Ok(());
         }
+        self.queue_patience().start_connection(Instant::now());
+        let caused = self.read_queue_again(&mut link, &mut followed).await?;
+        publish(updates, caused).await;
         // Beside everything else: the service may take its time or never answer.
         let mut offer = None;
         loop {
@@ -543,8 +565,12 @@ impl Auxiliary {
                     self.run_command(&mut link, &mut followed, updates, request).await?;
                     continue;
                 }
+                () = sleep_until(followed.queue_due) => {
+                    followed.queue_due = None;
+                    self.read_queue_again(&mut link, &mut followed).await?
+                }
                 event = link.next_event() => {
-                    self.apply_event(&mut link, &mut followed, &event?).await?
+                    self.apply_event(&mut link, &mut followed, event?).await?
                 }
             };
             for update in caused {
@@ -590,11 +616,6 @@ impl Auxiliary {
                 let plays = matches!(request, BrowseRequest::Play { .. });
                 self.answer_library(link, followed, updates, reply, result, plays)
                     .await?
-            }
-            SessionRequest::ReadQueue { reply } => {
-                let _turn = self.take_heos_turn().await?;
-                let read = read_queue_pages(link, 0, usize::MAX).await;
-                answer(reply, read.map(|loaded| loaded.entries))
             }
             SessionRequest::Queue {
                 command,
@@ -643,7 +664,7 @@ impl Auxiliary {
     }
 
     /// Playing music fills or replaces the queue, and HEOS announces it as changed even for a
-    /// station, so the queue is read again before the next request runs.
+    /// station, so the read of the queue begins before the next request runs.
     async fn answer_library<T>(
         &self,
         link: &mut HeosLink,
@@ -662,7 +683,8 @@ impl Auxiliary {
     }
 
     /// Sends the edit, waits for HEOS to announce the changed queue, then reads it and
-    /// publishes it before answering, so the caller's answer names a revision the actor has.
+    /// publishes it before answering, so the caller's answer names a revision the actor has. While
+    /// HEOS takes long for a read, the queue is unknown and the edit refused.
     async fn edit_queue(
         &self,
         link: &mut HeosLink,
@@ -671,8 +693,13 @@ impl Auxiliary {
         command: &QueueCommand,
         seen_revision: Option<u64>,
     ) -> Result<u64, Error> {
+        self.await_queue_read(link, followed, updates).await?;
         {
             let _turn = self.take_turn_after_events(link, followed, updates).await?;
+            // An event that came at the last moment may have started a read.
+            if seen_revision.is_some() && followed.queue_read.is_some() {
+                return Err(Error::QueueChanged("it is being read".to_owned()));
+            }
             require_queue_unchanged(&followed.playback, seen_revision)?;
             link.send_queue(command).await?;
         }
@@ -680,6 +707,7 @@ impl Auxiliary {
             return Ok(followed.playback.queue_revision);
         }
         self.follow_changed_queue(link, followed, updates).await?;
+        self.await_queue_read(link, followed, updates).await?;
         Ok(followed.playback.queue_revision)
     }
 
@@ -699,13 +727,13 @@ impl Auxiliary {
             };
             // Applying an event may read, which takes a turn of its own.
             drop(turn);
-            let caused = self.apply_event(link, followed, &event?).await?;
+            let caused = self.apply_event(link, followed, event?).await?;
             publish(updates, caused).await;
         }
     }
 
-    /// Follows a request that changed the queue. The session takes no other request meanwhile,
-    /// so an edit made on the queue before is checked against the one read here.
+    /// Follows a request that changed the queue: the read begun here is on its way before the
+    /// session takes the next request.
     async fn follow_changed_queue(
         &self,
         link: &mut HeosLink,
@@ -713,8 +741,24 @@ impl Auxiliary {
         updates: &mpsc::Sender<HeosUpdate>,
     ) -> Result<(), Error> {
         self.await_queue_change(link, followed, updates).await?;
-        let caused = self.reread_queue(link, followed).await?;
+        let caused = self.read_queue_again(link, followed).await?;
         publish(updates, caused).await;
+        Ok(())
+    }
+
+    /// Waits for the read of the queue on its way, but not once HEOS said that it takes longer:
+    /// commands go on beside it.
+    async fn await_queue_read(
+        &self,
+        link: &mut HeosLink,
+        followed: &mut Followed,
+        updates: &mpsc::Sender<HeosUpdate>,
+    ) -> Result<(), Error> {
+        while followed.queue_read.is_some() && !followed.is_queue_read_slow() {
+            let event = link.next_event().await?;
+            let caused = self.apply_event(link, followed, event).await?;
+            publish(updates, caused).await;
+        }
         Ok(())
     }
 
@@ -732,35 +776,124 @@ impl Auxiliary {
                 return Ok(());
             };
             let event = event?;
-            let announced = denon_protocol::playback_event(&event, followed.player_id)
-                == Some(PlaybackEvent::QueueChanged);
+            let announced = matches!(&event, LinkEvent::Told(told)
+                if denon_protocol::playback_event(told, followed.player_id)
+                    == Some(PlaybackEvent::QueueChanged));
             if announced {
                 return Ok(());
             }
-            let caused = self.apply_event(link, followed, &event).await?;
+            let caused = self.apply_event(link, followed, event).await?;
             publish(updates, caused).await;
         }
     }
 
-    /// Reads again every page loaded so far, and now playing, whose qid follows its track.
-    /// A refused read keeps what is shown, marked stale.
-    async fn reread_queue(
+    /// Begins to read every page loaded so far again, or does so once the read on its way ended.
+    /// After a read HEOS left unanswered this waits, see `QueuePatience`; the queue is stale
+    /// until then.
+    async fn read_queue_again(
         &self,
         link: &mut HeosLink,
         followed: &mut Followed,
     ) -> Result<Vec<HeosUpdate>, Error> {
-        let (loaded, media) = {
-            let _turn = self.take_heos_turn().await?;
-            let until = followed.queue_next.max(QUEUE_PAGE_SIZE);
-            let loaded = unless_refused(read_queue_pages(link, 0, until).await)?;
-            (loaded, unless_refused(link.now_playing().await)?)
-        };
-        followed.take_queue_read(loaded);
-        let mut caused: Vec<HeosUpdate> = media.into_iter().map(HeosUpdate::Media).collect();
-        caused.push(HeosUpdate::Playback(followed.playback.clone()));
-        Ok(caused)
+        if let Some(read) = followed.queue_read.as_mut() {
+            read.is_outdated = true;
+            return Ok(Vec::new());
+        }
+        followed.queue_due = self.queue_patience().pause_until(Instant::now());
+        if followed.queue_due.is_none() {
+            let read = followed.whole_queue_read();
+            self.begin_queue_read(link, followed, read).await?;
+            return Ok(Vec::new());
+        }
+        if followed.playback.queue_stale {
+            return Ok(Vec::new());
+        }
+        followed.mark_queue_stale();
+        Ok(vec![HeosUpdate::Playback(followed.playback.clone())])
     }
 
+    async fn begin_queue_read(
+        &self,
+        link: &mut HeosLink,
+        followed: &mut Followed,
+        read: QueueRead,
+    ) -> Result<(), Error> {
+        // Held for the question only: the answer can take far longer than others may wait.
+        let _turn = self.take_heos_turn().await?;
+        self.queue_patience().note_asked();
+        link.ask_queue_page(read.start).await?;
+        followed.queue_read = Some(read);
+        followed.queue_due = None;
+        Ok(())
+    }
+
+    /// What an answer to a read of the queue causes. A read without a queue keeps what is shown,
+    /// marked stale.
+    async fn take_queue_answer(
+        &self,
+        link: &mut HeosLink,
+        followed: &mut Followed,
+        answer: QueueAnswer,
+    ) -> Result<Vec<HeosUpdate>, Error> {
+        let Some(mut read) = followed.queue_read.take() else {
+            return Ok(Vec::new());
+        };
+        let QueueAnswer::Page(page) = answer else {
+            read.is_slow = true;
+            followed.queue_read = Some(read);
+            followed.mark_queue_stale();
+            return Ok(vec![HeosUpdate::Playback(followed.playback.clone())]);
+        };
+        let is_unanswered = matches!(page, Err(Error::Unconfirmed { .. }));
+        if is_unanswered {
+            self.queue_patience().note_unanswered(Instant::now());
+        } else {
+            self.queue_patience().note_answered();
+        }
+        if read.is_outdated {
+            return self.read_queue_again(link, followed).await;
+        }
+        let page = match page {
+            Ok(page) => page,
+            Err(error) => {
+                tracing::debug!(%error, "HEOS queue not read");
+                followed.queue_problem = Some(error);
+                // The pages before one refused are still as they were.
+                if is_unanswered || !read.appends {
+                    followed.mark_queue_stale();
+                }
+                if is_unanswered {
+                    followed.queue_due = self.queue_patience().pause_until(Instant::now());
+                }
+                return self.queue_updates(link, followed, read.appends).await;
+            }
+        };
+        let Some(loaded) = read.take_page(page) else {
+            self.begin_queue_read(link, followed, read).await?;
+            return Ok(Vec::new());
+        };
+        followed.take_queue(loaded, read.appends);
+        self.queue_updates(link, followed, read.appends).await
+    }
+
+    /// The queue, and after one read from its start now playing, whose qid follows its track.
+    async fn queue_updates(
+        &self,
+        link: &mut HeosLink,
+        followed: &Followed,
+        appended: bool,
+    ) -> Result<Vec<HeosUpdate>, Error> {
+        let playback = HeosUpdate::Playback(followed.playback.clone());
+        if appended {
+            return Ok(vec![playback]);
+        }
+        let _turn = self.take_heos_turn().await?;
+        let media = unless_refused(link.now_playing().await)?;
+        let media = media.into_iter().map(HeosUpdate::Media);
+        Ok(media.chain([playback]).collect())
+    }
+
+    /// Somebody wants it, so it waits for no pause; a read on its way is enough, though.
     /// A stale queue is read again from its start instead: a page appended to it would mix
     /// two orders. So is one read to its end without a usable entry: no page follows it.
     async fn extend_followed_queue(
@@ -769,26 +902,23 @@ impl Auxiliary {
         followed: &mut Followed,
         updates: &mpsc::Sender<HeosUpdate>,
     ) -> Result<u64, Error> {
-        let turn = self.take_turn_after_events(link, followed, updates).await?;
-        if followed.playback.queue_stale || lists_only_unusable(&followed.playback) {
-            drop(turn);
-            let caused = self.reread_queue(link, followed).await?;
-            publish(updates, caused).await;
-            return Ok(followed.playback.queue_revision);
+        drop(self.take_turn_after_events(link, followed, updates).await?);
+        followed.queue_problem = None;
+        let is_unusable = followed.playback.queue_stale || lists_only_unusable(&followed.playback);
+        if followed.queue_read.is_none() && is_unusable {
+            let read = followed.whole_queue_read();
+            self.begin_queue_read(link, followed, read).await?;
+        } else if followed.queue_read.is_none() && !followed.playback.queue_complete {
+            let from = followed.queue_next;
+            let next_page = QueueRead::new(from, from + QUEUE_PAGE_SIZE, true);
+            self.begin_queue_read(link, followed, next_page).await?;
         }
-        if followed.playback.queue_complete {
-            return Ok(followed.playback.queue_revision);
+        self.await_queue_read(link, followed, updates).await?;
+        // A stale queue says itself that it was not read.
+        match followed.queue_problem.take() {
+            Some(error) if !followed.playback.queue_stale => Err(error),
+            _ => Ok(followed.playback.queue_revision),
         }
-        let from = followed.queue_next;
-        let loaded = read_queue_pages(link, from, from + QUEUE_PAGE_SIZE).await?;
-        drop(turn);
-        followed.take_queue(loaded, true);
-        publish(
-            updates,
-            vec![HeosUpdate::Playback(followed.playback.clone())],
-        )
-        .await;
-        Ok(followed.playback.queue_revision)
     }
 
     /// The updates an event of the receiver's player causes; none for others' events.
@@ -796,9 +926,15 @@ impl Auxiliary {
         &self,
         link: &mut HeosLink,
         followed: &mut Followed,
-        event: &HeosMessage,
+        event: LinkEvent,
     ) -> Result<Vec<HeosUpdate>, Error> {
-        let Some(event) = denon_protocol::playback_event(event, followed.player_id) else {
+        let told = match event {
+            LinkEvent::Told(told) => told,
+            LinkEvent::Queue(answer) => {
+                return self.take_queue_answer(link, followed, answer).await;
+            }
+        };
+        let Some(event) = denon_protocol::playback_event(&told, followed.player_id) else {
             return Ok(Vec::new());
         };
         let playback = &mut followed.playback;
@@ -818,7 +954,7 @@ impl Auxiliary {
                 }
             }
             PlaybackEvent::Failed(reason) => return Ok(vec![HeosUpdate::PlaybackFailed(reason)]),
-            PlaybackEvent::QueueChanged => return self.reread_queue(link, followed).await,
+            PlaybackEvent::QueueChanged => return self.read_queue_again(link, followed).await,
             PlaybackEvent::NowPlayingChanged => {
                 let media = {
                     let _turn = self.take_heos_turn().await?;
@@ -849,7 +985,7 @@ impl Auxiliary {
 fn unless_refused<T>(result: Result<T, Error>) -> Result<Option<T>, Error> {
     match result {
         Ok(value) => Ok(Some(value)),
-        Err(error @ (Error::Connection(_) | Error::Shutdown)) => Err(error),
+        Err(error @ (Error::HeosConnection(_) | Error::Shutdown)) => Err(error),
         Err(error) => {
             tracing::debug!(%error, "HEOS playback read refused");
             Ok(None)
