@@ -259,10 +259,8 @@ async fn a_refused_jump_leaves_the_position_and_the_connection_alone() {
     playing.receiver.set_seek_refused(true);
     let opened = playing.receiver.heos_connections_opened();
     let result = playing.seek(120).await;
-    assert!(
-        matches!(result, Err(Error::DeviceReported(_))),
-        "{result:?}"
-    );
+    // The applications show this text, so no port or path of the web request stands in it.
+    assert_eq!(result, Err(Error::DeviceReported("Seek".to_owned())));
     tokio::time::sleep(SETTLE).await;
     assert_eq!(playing.position(), Some(Duration::from_secs(60)));
     assert_eq!(playing.playback().jump_count, 0);

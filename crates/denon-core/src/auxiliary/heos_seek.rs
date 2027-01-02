@@ -45,6 +45,10 @@ impl Auxiliary {
                     command: SEEK_NAME.to_owned(),
                 })
             }
+            Err(Error::DeviceReported(reason)) => {
+                tracing::warn!(reason, "jump refused");
+                Err(Error::DeviceReported(SEEK_NAME.to_owned()))
+            }
             Err(error) => Err(error),
         }
     }
