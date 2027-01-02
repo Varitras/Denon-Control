@@ -13,6 +13,9 @@
 //! - `song <cover> <title>`, `station <cover> <title>`: what it plays; `lake.png`, `dunes.png`,
 //!   `night.png`, `-` for none, and with `slow-` before the name the picture takes 3 seconds
 //! - `queue <title>|<title>`, `progress <position> <duration>` in milliseconds
+//! - `seek on|off|refuse`: whether the next titles offer a jump, `refuse` to offer it and take none;
+//!   `jumps`: the places the app asked for so far
+//! - `reads quick|lost|<milliseconds>`: how long HEOS takes to read the queue, `lost` for ever
 //! - `standby on|off`, `drop` (connections end and nothing answers), `back`
 //! - `refuse <HEOS command>`: HEOS answers the next of these, as `player/move_queue_item`, with an
 //!   error
@@ -35,7 +38,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use denon_core::{
-    DevicePorts, HistoryKind, LibrarySection, SimulatedMusic, SimulatedReceiver, SimulatorProfile,
+    DevicePorts, HistoryKind, LibrarySection, QueueReads, SimulatedMusic, SimulatedReceiver,
+    SimulatorProfile,
 };
 use image::{ImageFormat, Rgb, RgbImage};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -632,6 +636,19 @@ impl Remote {
             "song" | "station" => self.play(word, rest)?,
             "queue" => receiver.set_heos_queue(&rest.split('|').collect::<Vec<_>>()),
             "progress" => self.progress(rest).ok_or("needs two times")?,
+            "seek" => {
+                receiver.set_seek_offered(rest != "off");
+                receiver.set_seek_refused(rest == "refuse");
+            }
+            "jumps" => return Ok(receiver.seeks().join(";")),
+            "reads" => receiver.set_heos_queue_reads(match rest {
+                "quick" => QueueReads::AtOnce,
+                "lost" => QueueReads::Lost,
+                rest => {
+                    let milliseconds = rest.parse().map_err(|_| "needs milliseconds")?;
+                    QueueReads::Slow(Duration::from_millis(milliseconds))
+                }
+            }),
             "standby" => receiver.set_standby(rest == "on"),
             "drop" => {
                 receiver.set_answering(false);

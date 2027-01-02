@@ -145,7 +145,8 @@ impl Follower {
             }
             let history_due = self.observe(&snapshot, now);
             // Without what moves by itself, or every look would be a report.
-            let still = self.view(&snapshot, started, clock.anchor());
+            let (anchor, jump_count) = clock.anchor();
+            let still = (self.view(&snapshot, started, anchor), jump_count);
             if reported.as_ref() != Some(&still) {
                 let view = self.view(&snapshot, now, clock.position(now));
                 self.views.send_replace(Some(view));

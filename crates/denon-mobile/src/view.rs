@@ -74,7 +74,7 @@ pub(crate) fn view(snapshot: &Snapshot, extras: Extras) -> ReceiverView {
         equalizer: equalizer(snapshot, extras.curves),
         signal: signal(snapshot),
         menu_open: state.on_screen_menu.filter(|_| takes_remote_keys(snapshot)),
-        playing: playing(state, extras.position),
+        playing: playing(snapshot, extras.position),
         headphones: headphones(state),
         history: extras.history,
         quick_selects: quick_selects(snapshot),
@@ -519,7 +519,8 @@ fn colorimetry_text(colorimetry: Colorimetry) -> String {
 }
 
 /// `position` replaces the one HEOS told last, which is older than this report.
-fn playing(state: &ReceiverState, position: Option<Duration>) -> Option<PlayingView> {
+fn playing(snapshot: &Snapshot, position: Option<Duration>) -> Option<PlayingView> {
+    let state = &snapshot.state;
     if !is_heos_source(state.main.source.as_ref()) {
         return None;
     }
@@ -537,6 +538,9 @@ fn playing(state: &ReceiverState, position: Option<Duration>) -> Option<PlayingV
             .progress
             .and_then(|progress| progress.duration)
             .map(milliseconds),
+        // Kept values are still shown while the connection is gone.
+        can_seek: playback.can_seek && snapshot.connection == ConnectionState::Online,
+        title_number: playback.title_revision,
         can_skip: media.kind != Some(MediaKind::Station),
         repeat: mode.map(|mode| repeat_view(mode.repeat)),
         shuffle: mode.map(|mode| mode.shuffle),

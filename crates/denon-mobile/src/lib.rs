@@ -20,6 +20,7 @@ mod outcome;
 mod progress;
 mod queue;
 mod reports;
+mod seek;
 mod session;
 mod settings;
 mod source;

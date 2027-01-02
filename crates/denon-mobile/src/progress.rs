@@ -9,6 +9,8 @@ use tokio::time::Instant;
 #[derive(Debug, Default)]
 pub(crate) struct ProgressClock {
     told: Option<Progress>,
+    /// A jump can end at the place told last, and the title counts on from there again.
+    jump_count: u64,
     media: Option<NowPlaying>,
     is_playing: bool,
     /// Where the title stood at `since`.
@@ -21,7 +23,9 @@ impl ProgressClock {
         let playback = state.playback.as_ref();
         let told = playback.and_then(|playback| playback.progress);
         let is_playing = playback.is_some_and(|playback| playback.state == PlayState::Play);
-        let is_new = told != self.told || state.media != self.media;
+        let jump_count = playback.map_or(0, |playback| playback.jump_count);
+        let has_jumped = jump_count != self.jump_count;
+        let is_new = told != self.told || state.media != self.media || has_jumped;
         if !is_new && is_playing == self.is_playing {
             return;
         }
@@ -31,6 +35,7 @@ impl ProgressClock {
         };
         self.since = Some(now);
         self.told = told;
+        self.jump_count = jump_count;
         self.is_playing = is_playing;
         self.media.clone_from(&state.media);
     }
@@ -44,9 +49,10 @@ impl ProgressClock {
         Some(told.duration.map_or(position, |end| position.min(end)))
     }
 
-    /// The position at the last thing told, which does not move by itself.
-    pub fn anchor(&self) -> Option<Duration> {
-        self.told.map(|_| self.base)
+    /// The position at the last thing told, which does not move by itself, with the jump it
+    /// belongs to.
+    pub fn anchor(&self) -> (Option<Duration>, u64) {
+        (self.told.map(|_| self.base), self.jump_count)
     }
 }
 
@@ -86,7 +92,7 @@ mod tests {
         let at = |seconds| clock.position(after(start, seconds));
         assert_eq!(at(4), Some(Duration::from_secs(94)));
         assert_eq!(at(30), Some(Duration::from_secs(100)));
-        assert_eq!(clock.anchor(), Some(Duration::from_secs(90)));
+        assert_eq!(clock.anchor().0, Some(Duration::from_secs(90)));
     }
 
     #[test]
@@ -100,6 +106,20 @@ mod tests {
         clock.follow(&playing(PlayState::Play, 10), after(start, 60));
         let resumed = clock.position(after(start, 62));
         assert_eq!(resumed, Some(Duration::from_secs(17)));
+    }
+
+    #[test]
+    fn a_jump_to_the_place_told_last_counts_from_there_again() {
+        let start = Instant::now();
+        let mut clock = ProgressClock::default();
+        clock.follow(&playing(PlayState::Play, 50), start);
+        let before = clock.anchor();
+        let mut jumped = playing(PlayState::Play, 50);
+        jumped.playback.as_mut().unwrap().jump_count = 1;
+        clock.follow(&jumped, after(start, 4));
+        assert_ne!(clock.anchor(), before);
+        let position = clock.position(after(start, 5));
+        assert_eq!(position, Some(Duration::from_secs(51)));
     }
 
     #[test]

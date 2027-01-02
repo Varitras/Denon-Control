@@ -371,6 +371,14 @@ pub struct PlayingView {
     pub position_ms: Option<u64>,
     /// `None` for a station.
     pub duration_ms: Option<u64>,
+    /// Whether `Session::seek` can jump within this title now. The receiver says so for each title, a
+    /// moment after `duration_ms` is known; never for a station, and not without a connection.
+    #[uniffi(default = false)]
+    pub can_seek: bool,
+    /// Another number for every title that starts, also when it is the same song again. A jump
+    /// chosen under one number is for no other: drop a drag when it changes.
+    #[uniffi(default = 0)]
+    pub title_number: u64,
     /// `false` for a station, which has no next title.
     pub can_skip: bool,
     /// `None` until read.
