@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::RangeInclusive;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use denon_core::{
     Capabilities, Changed, Command, ConnectionState, Connector, DeviceDetail, DeviceDetailKind,
@@ -437,6 +437,8 @@ pub struct DeviceModel {
     known_identity: KnownIdentity,
     notice: Option<Notice>,
     progress_anchor: Option<ProgressAnchor>,
+    /// The position told since the last tick, and how old it was when it was taken.
+    progress_told: Option<(Progress, Duration)>,
     last_tick: Option<f64>,
     history: History,
     recordings: BTreeMap<RequestId, Recording>,
@@ -510,6 +512,7 @@ impl DeviceModel {
             known_identity: KnownIdentity::default(),
             notice: None,
             progress_anchor: None,
+            progress_told: None,
             last_tick: None,
             history: History::default(),
             recordings: BTreeMap::new(),
@@ -568,6 +571,19 @@ impl DeviceModel {
 
     /// `snapshot` is only called for events that change the state: the core has already applied
     /// the change, so the model re-reads instead of repeating the core's rules.
+    /// `age` is how long ago the receiver told `event`. Frames take what came since the last one,
+    /// and a minimised window draws none, so the position in it may be seconds old.
+    pub fn note_progress_age(&mut self, event: &Event, age: Duration) {
+        let Event::Changed(Changed::Playback(playback)) = event else {
+            return;
+        };
+        let told = playback.as_ref().and_then(|playback| playback.progress);
+        let is_known = told.is_some() && told == self.progress_told.map(|(progress, _)| progress);
+        if !is_known {
+            self.progress_told = told.map(|progress| (progress, age));
+        }
+    }
+
     pub fn apply(&mut self, event: &Event, snapshot: impl FnOnce() -> Snapshot) {
         if let Event::Changed(Changed::DeviceDetail(DeviceDetail::SpeakerPreset(_))) = event {
             let preset_known = self.speaker_preset().is_some();
@@ -1528,6 +1544,7 @@ impl DeviceModel {
     /// Progress events carry no time; the first tick after one stands in for its arrival.
     fn anchor_progress(&mut self, now: f64) {
         self.last_tick = Some(now);
+        let told = self.progress_told.take();
         let reported = self.state.playback.as_ref().and_then(|playback| {
             playback
                 .progress
@@ -1537,9 +1554,13 @@ impl DeviceModel {
             self.progress_anchor = None;
             return;
         };
+        let age = told
+            .filter(|(told, _)| *told == progress)
+            .map_or(Duration::ZERO, |(_, age)| age);
         self.progress_anchor = Some(ProgressAnchor::follow(
             self.progress_anchor.as_ref(),
             progress,
+            age,
             state,
             now,
         ));
@@ -3675,6 +3696,52 @@ mod tests {
         let shown = model.shown_progress(12.5).expect("progress");
         assert_eq!(shown.position, std::time::Duration::from_millis(200_500));
         assert_eq!(shown.duration, Some(std::time::Duration::from_secs(245)));
+    }
+
+    fn tell_progress(model: &mut DeviceModel, seconds: u64, age: f64) {
+        let mut told = model.state.playback.clone().unwrap_or_default();
+        told.progress = Some(denon_core::Progress {
+            position: std::time::Duration::from_secs(seconds),
+            duration: Some(std::time::Duration::from_secs(245)),
+        });
+        let event = Event::Changed(Changed::Playback(Some(told.clone())));
+        let mut state = model.state.clone();
+        state.playback = Some(told);
+        model.note_progress_age(&event, std::time::Duration::from_secs_f64(age));
+        model.apply(&event, || Snapshot {
+            state,
+            ..snapshot(ConnectionState::Online, 1)
+        });
+    }
+
+    fn shown_seconds(model: &DeviceModel, now: f64) -> f64 {
+        let shown = model.shown_progress(now).expect("progress");
+        shown.position.as_secs_f64()
+    }
+
+    /// A minimised window draws no frame, so what came meanwhile is taken only when it opens: the
+    /// position jumped back by as much as the last report was old.
+    #[test]
+    fn a_report_taken_late_does_not_set_the_position_back() {
+        let mut model = playing_model(PlayState::Play);
+        model.tick(10.0, false);
+        // Reports of 203 and 208 seconds came after 5 and 10 seconds, the window opens after 14.
+        tell_progress(&mut model, 203, 9.0);
+        tell_progress(&mut model, 208, 4.0);
+        model.tick(24.0, false);
+        assert_eq!(shown_seconds(&model, 24.0), 212.0);
+        assert_eq!(shown_seconds(&model, 25.0), 213.0);
+    }
+
+    /// What else HEOS tells carries the same position once more, which is then older than that.
+    #[test]
+    fn a_change_of_the_mode_does_not_make_the_position_newer() {
+        let mut model = playing_model(PlayState::Play);
+        model.tick(10.0, false);
+        tell_progress(&mut model, 203, 4.0);
+        tell_progress(&mut model, 203, 1.0);
+        model.tick(19.0, false);
+        assert_eq!(shown_seconds(&model, 19.0), 207.0);
     }
 
     #[test]

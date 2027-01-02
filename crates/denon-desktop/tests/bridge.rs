@@ -143,6 +143,7 @@ async fn events_arrive_and_wake_the_ui() {
                 BridgeMessage::Event {
                     device,
                     event: Event::Changed(Changed::ZoneVolume { zone: Zone::Main, volume }),
+                    ..
                 } if device == DEVICE && *volume == Volume::from_telnet("45").unwrap()
             )
         })

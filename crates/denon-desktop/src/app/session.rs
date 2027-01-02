@@ -265,13 +265,18 @@ impl Session {
                     model.library_pictures.receive(&url, result);
                 }
             }
-            BridgeMessage::Event { device, event } => {
+            BridgeMessage::Event {
+                device,
+                event,
+                told_at,
+            } => {
                 let Some(snapshot) = self.bridge.snapshot(&device) else {
                     return;
                 };
                 let Some(model) = model_named(&mut self.models, &device) else {
                     return;
                 };
+                model.note_progress_age(&event, told_at.elapsed());
                 model.apply(&event, || snapshot);
                 let speaker_setup = model.take_speaker_setup_reread();
                 let input_setup = model.take_input_setup_reread();

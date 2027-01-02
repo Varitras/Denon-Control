@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use denon_core::{
     CableTestRecord, CableTestRestore, CableTestRun, Command, Configuration, Confirmation, Devices,
@@ -51,11 +51,10 @@ pub enum BridgeMessage {
     Event {
         device: String,
         event: Event,
+        told_at: Instant,
     },
     /// The UI fell too far behind the receiver's events: rebuild the device from `snapshot`.
-    Resync {
-        device: String,
-    },
+    Resync { device: String },
     /// The outcome of a submitted command or menu selection, keyed by the id it was given.
     Result {
         device: String,
@@ -656,6 +655,7 @@ async fn forward_events(device: String, mut events: broadcast::Receiver<Event>, 
             Ok(event) => BridgeMessage::Event {
                 device: device.clone(),
                 event,
+                told_at: Instant::now(),
             },
             Err(RecvError::Lagged(missed)) => {
                 tracing::warn!(device, missed, "events lost; asking for a resync");

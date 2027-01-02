@@ -27,12 +27,19 @@ pub struct ProgressAnchor {
 
 impl ProgressAnchor {
     /// The anchor after a tick at `now`: kept while report and state stay, restarted at the
-    /// report when a new one arrived, continued from the shown position on a state change.
-    pub fn follow(previous: Option<&Self>, reported: Progress, state: PlayState, now: f64) -> Self {
+    /// report when a new one arrived, `age` before the tick, continued from the shown position on a
+    /// state change.
+    pub fn follow(
+        previous: Option<&Self>,
+        reported: Progress,
+        age: Duration,
+        state: PlayState,
+        now: f64,
+    ) -> Self {
         let restarted = Self {
             reported,
             state: state.clone(),
-            seen_at: now,
+            seen_at: now - age.as_secs_f64(),
             base: reported.position,
         };
         let Some(previous) = previous.filter(|previous| previous.reported == reported) else {
@@ -42,6 +49,7 @@ impl ProgressAnchor {
             return previous.clone();
         }
         Self {
+            seen_at: now,
             base: previous.shown(now),
             ..restarted
         }
